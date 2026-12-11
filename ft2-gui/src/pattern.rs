@@ -365,7 +365,8 @@ pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
     }
 
     // current-row band
-    let band_y = if chan_scroll { 285 - 9 } else { 292 - 9 };
+    // C fills the current-row band at lowerRowsY - 9 (284/291), height 9.
+let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
     v.fill_rect(2, band_y, 628, 9, PAL_DESKTOP);
 
     // row number boxes
