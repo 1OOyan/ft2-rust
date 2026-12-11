@@ -1,6 +1,8 @@
 //! ft2-cli: headless XM→WAV renderer + real-time cpal playback.
 
-use ft2_core::{consts::PLAYMODE_SONG, engine::Engine, loader::load_xm, playback::Player};
+use ft2_core::{
+    consts::PLAYMODE_SONG, engine::Engine, loader::load_module_auto, playback::Player,
+};
 use std::process::exit;
 
 fn main() {
@@ -111,7 +113,7 @@ fn render(input: &str, output: &str, seconds: f32, freq: u32) {
             exit(1);
         }
     };
-    let module = match load_xm(&data) {
+    let module = match load_module_auto(&data) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("failed to load XM: {e}");

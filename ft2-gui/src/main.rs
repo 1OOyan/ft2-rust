@@ -7,7 +7,7 @@
 
 use eframe::egui;
 use ft2_core::data::{Module, PatternNote};
-use ft2_core::loader::load_xm;
+use ft2_core::loader::load_module_auto;
 use ft2_core::playback::Player;
 use ft2_core::tables::note_to_name;
 
@@ -78,7 +78,7 @@ impl Ft2App {
             }
         };
 
-        match load_xm(&bytes) {
+        match load_module_auto(&bytes) {
             Ok(m) => {
                 self.module = Some(m);
                 let name = String::from_utf8_lossy(&self.module.as_ref().unwrap().song.name)

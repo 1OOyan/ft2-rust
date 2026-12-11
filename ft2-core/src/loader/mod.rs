@@ -1,12 +1,29 @@
-//! Module loaders. Phase 1: XM (the native FT2 format). MOD/S3M/STM/etc. come
-//! later.
+//! Module loaders. XM is the native FT2 format; MOD (ProTracker/NoiseTracker/
+//! StarTrekker) follows. S3M/IT come later.
 
 pub mod delta;
+pub mod mod_loader;
 mod reader;
 mod xm;
 
 pub use reader::{Reader, ReadError};
 pub use xm::load_xm;
+
+/// Format sniffing: load XM or MOD based on the file's magic bytes.
+pub fn load_module_auto(data: &[u8]) -> Result<crate::data::Module> {
+    // XM: "Extended Module: " signature at offset 0
+    if data.len() >= 17 && &data[..17] == b"Extended Module: " {
+        return load_xm(data);
+    }
+    // Everything else big enough: let the MOD loader sniff its ID table
+    // (it rejects unknown IDs itself).
+    if data.len() >= 1084 {
+        return load_mod(data);
+    }
+    Err(LoadError::TooSmall)
+}
+
+pub use mod_loader::load_mod;
 
 /// Errors that can occur while loading a module file.
 #[derive(Debug, PartialEq, Eq)]

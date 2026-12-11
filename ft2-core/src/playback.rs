@@ -9,7 +9,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crate::consts::PLAYMODE_SONG;
 use crate::engine::Engine;
-use crate::loader::load_xm;
+use crate::loader::load_module_auto;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender, TryRecvError};
 use std::sync::Arc;
@@ -84,7 +84,7 @@ impl Player {
             loop {
                 match cmd_rx.try_recv() {
                     Ok(Command::Load(bytes)) => {
-                        match load_xm(&bytes) {
+                        match load_module_auto(&bytes) {
                             Ok(module) => {
                                 let eng = engine.get_or_insert_with(|| Engine::new(freq));
                                 eng.load_module(module);
