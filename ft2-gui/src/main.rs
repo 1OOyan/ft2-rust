@@ -452,11 +452,23 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         }
     };
     framework::draw_main_chrome(&mut v, &state);
+    let (notes, num_rows) = module_owned
+        .as_ref()
+        .map(|m| {
+            let patt = m.song.orders[0] as usize;
+            match m.patterns.get(patt) {
+                Some(Some(p)) => (&p.notes[..], p.num_rows),
+                _ => (&[][..], 64),
+            }
+        })
+        .unwrap_or((&[][..], 64));
     pattern::draw_pattern_region(
         &mut v,
         &pattern::PatternState {
             num_channels: module_owned.as_ref().map(|m| m.song.num_channels).unwrap_or(8),
             curr_row: 0,
+            notes,
+            num_rows,
         },
     );
 
