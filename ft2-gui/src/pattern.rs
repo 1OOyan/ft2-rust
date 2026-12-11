@@ -94,19 +94,19 @@ const SCROLL_REC_BYTES: [&str; 4] = [
 /// reference capture at (6,770); 'K' black frame/arrow, 'g' button face,
 /// 'l' top/left highlight, 'd' bottom shadow.
 const SCROLL_ARROW_BTN: [&str; 13] = [
-    "KKKKKKKKKKKKKKKKKKKKKK",
-    "Klllllllllllllllllllll",
-    "Klgggggggggggggggggggg",
-    "KlggggggggggKggggggggg",
-    "KlgggggggggKKggggggggg",
-    "KlggggggggKKKKKKgggggg",
-    "KlgggggggKKKKKKKgggggg",
-    "KlggggggggKKKKKKgggggg",
-    "KlgggggggggKKggggggggg",
-    "KlggggggggggKggggggggg",
-    "Klgggggggggggggggggggg",
-    "Kddddddddddddddddddddd",
-    "KKKKKKKKKKKKKKKKKKKKKK",
+    "KKKKKKKKKKKKKKKKKKKKKKKKKKK",
+    "KlllllllllllllllllllllldK",
+    "KlgggggggggggggggggggggdK",
+    "KlggggggggggKggggggggggdK",
+    "KlgggggggggKKggggggggggdK",
+    "KlggggggggKKKKKKgggggggdK",
+    "KlgggggggKKKKKKKgggggggdK",
+    "KlggggggggKKKKKKgggggggdK",
+    "KlgggggggggKKggggggggggdK",
+    "KlggggggggggKggggggggggdK",
+    "KlgggggggggggggggggggggdK",
+    "KdddddddddddddddddddddddK",
+    "KKKKKKKKKKKKKKKKKKKKKKKKKKK",
 ];
 
 /// Right-hand scroll arrow button block (25x13 half-scale), transcribed
