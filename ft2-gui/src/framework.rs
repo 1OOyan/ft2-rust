@@ -307,7 +307,8 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
         draw_push_button(v, b, false);
     }
     // runtime end = song length (static table value 5 is overwritten at draw time)
-    draw_scrollbar_v(v, 55, 15, 18, 21, 5, s.song_length as u32, s.song_pos as u32);
+    // C: setScrollBarEnd(SB_POS_ED, (song.songLength - 1) + 5)
+    draw_scrollbar_v(v, 55, 15, 18, 21, 5, (s.song_length as u32) + 4, s.song_pos as u32);
     v.text_out_shadow(Font::Font1, 4, 52, PAL_FORGRND, PAL_DSKTOP2, "Songlen.");
     v.text_out_shadow(Font::Font1, 4, 64, PAL_FORGRND, PAL_DSKTOP2, "Repstart");
     draw_pos_ed_nums(v, s);
