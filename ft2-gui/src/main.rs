@@ -513,7 +513,11 @@ fn dump_video(path: &str, module_path: Option<&str>) {
     let orders = [0u8; 64];
     let state = if let Some(module) = &module_owned {
         let song = &module.song;
-        let edit_pattern = song.orders[0] as usize;
+        let dump_pos: usize = std::env::var("FT2_DUMP_POS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        let edit_pattern = song.orders[dump_pos % song.song_length as usize] as usize;
         let mut instr_names: [&str; 8] = [""; 8];
         for i in 0..8 {
             if let Some(ins) = module.instruments.get(1 + i).and_then(|o| o.as_ref()) {
@@ -530,8 +534,15 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         }
         let song_name: &str = Box::leak(cstr(&song.name).into_boxed_str());
         let orders: &[u8] = &song.orders[..song.song_length as usize];
+        // capture state: playback ran for a short time before the stop, so the
+        // song position (and thus the edited pattern) is not necessarily 0
+        let song_pos: u16 = std::env::var("FT2_DUMP_POS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+            .min(song.song_length.saturating_sub(1));
         ChromeState {
-            song_pos: 0,
+            song_pos,
             song_length: song.song_length,
             loop_start: song.song_loop_start,
             orders,
@@ -580,7 +591,11 @@ fn dump_video(path: &str, module_path: Option<&str>) {
     let (notes, num_rows) = module_owned
         .as_ref()
         .map(|m| {
-            let patt = m.song.orders[0] as usize;
+            let dump_pos: usize = std::env::var("FT2_DUMP_POS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let patt = m.song.orders[dump_pos % m.song.song_length as usize] as usize;
             match m.patterns.get(patt) {
                 Some(Some(p)) => (&p.notes[..], p.num_rows),
                 _ => (&[][..], 64),
