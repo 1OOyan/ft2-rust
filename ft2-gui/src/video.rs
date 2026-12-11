@@ -129,9 +129,11 @@ impl Font {
     }
 }
 
-/// Pixel width of a string in a proportional font (C `textWidth`).
+/// Pixel width of a string in a proportional font (C `textWidth`): the last
+/// glyph's 1px spacer is not part of the visible width.
 pub fn text_width(font: Font, text: &str) -> usize {
-    text.as_bytes().iter().map(|&c| font.advance(c)).sum()
+    let w: usize = text.as_bytes().iter().map(|&c| font.advance(c)).sum();
+    w.saturating_sub(1)
 }
 
 pub struct Video {
@@ -295,6 +297,24 @@ impl Video {
                 for col in 0..cw {
                     let on = FONT6_PIXELS[base + col + row * FONT6_W] != 0;
                     self.px(x + col, y + row, if on { fg } else { bg });
+                }
+            }
+            x += cw;
+        }
+    }
+
+    /// Hex digits, foreground only (C `hexOut`).
+    pub fn hex_out_fg(&mut self, mut x: usize, y: usize, fg: u8, val: u32, num_digits: usize) {
+        let cw = Font::Font6.char_w();
+        let chh = Font::Font6.char_h();
+        for i in (0..num_digits).rev() {
+            let nybble = ((val >> (i * 4)) & 15) as usize;
+            let base = nybble * cw;
+            for row in 0..chh {
+                for col in 0..cw {
+                    if FONT6_PIXELS[base + col + row * FONT6_W] != 0 {
+                        self.px(x + col, y + row, fg);
+                    }
                 }
             }
             x += cw;

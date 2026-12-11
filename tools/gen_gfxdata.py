@@ -75,6 +75,73 @@ def decode_rle4(data: bytes):
                     out[base + x] = c2; x += 1
     return w, h, out
 
+# bmpCustomPalette LUT from ft2-clone src/ft2_bmp.c (getFT2PalNrFromPixel)
+BMP_CUSTOM_PALETTE = [
+    0x000000, 0x5397FF, 0x000067, 0x4BFFFF, 0xAB7787,
+    0xFFFFFF, 0x7F7F7F, 0xABCDEF, 0x733747, 0xF7CBDB,
+    0x434343, 0xD3D3D3, 0xFFFF00, 0xC0FFEE, 0xC0FFEE,
+    0xC0FFEE, 0xFF0000,
+]
+
+def decode_rle4_pal(src: bytes):
+    """Mirror of ft2-clone loadBMPTo4BitPal: pixels become FT2 palette
+    indices via the bmpCustomPalette LUT (PAL_TRANSPR=127 on no match)."""
+    bf_off_bits = int.from_bytes(src[10:14], "little")
+    w = int.from_bytes(src[18:22], "little", signed=True)
+    h = int.from_bytes(src[22:26], "little", signed=True)
+    bitcount = int.from_bytes(src[28:30], "little")
+    comp = int.from_bytes(src[30:34], "little")
+    clr_used = int.from_bytes(src[46:50], "little")
+    assert comp == 2
+    pal_entries = clr_used if clr_used else (1 << bitcount)
+    assert pal_entries <= 16
+    pal = []
+    p = 0x36
+    for _ in range(pal_entries):
+        b = src[p]; g = src[p + 1]; r = src[p + 2]
+        p += 4
+        pal.append((r << 16) | (g << 8) | b)
+    while len(pal) < 16:
+        pal.append(0)  # C leaves these uninitialized; valid files never use them
+    lut = {c: i for i, c in enumerate(BMP_CUSTOM_PALETTE)}
+    out = [lut.get(pal[0], 127)] * (w * h)
+    src_i = bf_off_bits
+    x = 0
+    y = h - 1
+    while True:
+        byte = src[src_i]; src_i += 1
+        if byte == 0:
+            byte = src[src_i]; src_i += 1
+            if byte == 0:
+                x = 0; y -= 1
+            elif byte == 1:
+                break
+            elif byte == 2:
+                dx = src[src_i]; src_i += 1
+                dy = src[src_i]; src_i += 1
+                x += dx; y -= dy
+            else:
+                ln = byte >> 1
+                base = y * w
+                for _ in range(ln):
+                    pi = src[src_i]; src_i += 1
+                    out[base + x] = lut.get(pal[pi >> 4], 127); x += 1
+                    if x < w:
+                        out[base + x] = lut.get(pal[pi & 0xF], 127); x += 1
+                if ((byte + 1) >> 1) & 1:
+                    src_i += 1
+        else:
+            pi = src[src_i]; src_i += 1
+            c1 = lut.get(pal[pi >> 4], 127)
+            c2 = lut.get(pal[pi & 0xF], 127)
+            ln = byte >> 1
+            base = y * w
+            for _ in range(ln):
+                out[base + x] = c1; x += 1
+                if x < w:
+                    out[base + x] = c2; x += 1
+    return w, h, out
+
 def parse_widths(src: str, name: str):
     m = re.search(r"const uint8_t " + name + r"\[\d+\]\s*=[^{]*\{(.*?)\};", src, re.S)
     body = re.sub(r"//[^\n]*", "", m.group(1))
@@ -152,6 +219,17 @@ def main():
     lines.append("pub const FONT2_WIDTHS: [u8; 128] = [" + ",".join(map(str, f2w)) + "];")
     lines.append("")
 
+    # logo + badge sprite sheets (4-bit palette BMPs -> palette indices)
+    logo_src = open(f"{src_dir}/gfxdata/ft2_bmp_logo.c").read()
+    for name, rust in [("ft2LogoBadgesBMP", "LOGO_BADGES"), ("ft2ByBadgesBMP", "BY_BADGES")]:
+        lw, lh, lpx = decode_rle4_pal(parse_array(logo_src, name))
+        lines.append(f"pub const {rust}_W: usize = {lw};")
+        lines.append(f"pub const {rust}_H: usize = {lh};")
+        lines.append(f"pub const {rust}_PIXELS: [u8; {lw * lh}] = [")
+        for i in range(0, len(lpx), 32):
+            lines.append("    " + ",".join(str(v) for v in lpx[i:i + 32]) + ",")
+        lines.append("];")
+        lines.append("")
     lines.extend(lines_bg)
     for n, pal in enumerate(parse_pals(tables_src)):
         lines.append(f"/// FT2 palette {n} (palTable[{n}]), 6-bit VGA values.")

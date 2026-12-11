@@ -117,6 +117,13 @@ pub struct ChromeState<'a> {
     pub time_s: u8,
     pub song_name: &'a str,
     pub instr_names: [&'a str; 8],
+    pub sample_names: [&'a str; 5],
+    /// editor.srcInstr / curInstr / instrBankOffset (instrument list selection)
+    pub src_instr: u16,
+    pub cur_instr: u16,
+    /// editor.srcSmp / curSmp / sampleBankOffset (sample list selection)
+    pub src_smp: u16,
+    pub cur_smp: u16,
 }
 
 /// C `drawFramework` (src/ft2_gui.c:922).
@@ -134,8 +141,31 @@ pub fn draw_framework(v: &mut Video, x: u16, y: u16, w: u16, h: u16, type1: bool
         v.v_line(x, y + 1, h, PAL_DSKTOP2);
         v.h_line(x + 1, y + h, w, PAL_DSKTOP1);
         v.v_line(x + w, y + 1, h - 1, PAL_DSKTOP1);
-        v.fill_rect(x + 1, y + 1, w - 1, h - 1, PAL_DESKTOP);
+        // C clearRect = memset 0 = palette index 0 (black)
+        v.fill_rect(x + 1, y + 1, w - 1, h - 1, PAL_BCKGRND);
     }
+}
+
+/// C `drawScrollBar` dynamic vertical thumb (src/ft2_scrollbars.c:258+).
+pub fn draw_scrollbar_v(v: &mut Video, x: usize, y: usize, w: usize, h: usize, page: u32, end: u32, pos: u32) {
+    v.fill_rect(x, y, w, h, PAL_BCKGRND); // clearRect
+    let thumb_x = x + 1;
+    let thumb_w = w - 2;
+    let size = (((h as f64 / end as f64) * page as f64) + 0.5) as i32;
+    let size = size.clamp(1, h as i32) as usize;
+    let mut thumb_h = size.max(5);
+    let mut thumb_y = if end > page {
+        let length = h - thumb_h;
+        let span = end - page;
+        y + ((length as f64 / span as f64) * pos as f64 + 0.5) as usize
+    } else {
+        y
+    };
+    thumb_y = thumb_y.clamp(y, y + h - 1);
+    if thumb_y + thumb_h > y + h {
+        thumb_h = y + h - thumb_y;
+    }
+    v.fill_rect(thumb_x, thumb_y, thumb_w, thumb_h, PAL_PATTEXT);
 }
 
 /// C `drawPushButton` (src/ft2_pushbuttons.c:422), unpressed/pressed states.
@@ -219,9 +249,10 @@ fn dec3(val: u16) -> String {
 
 /// C `drawPosEdNums` (src/ft2_pattern_ed.c:1980), non-extended layout.
 fn draw_pos_ed_nums(v: &mut Video, s: &ChromeState) {
-    v.fill_rect(8, 4, 39, 15, PAL_DESKTOP);
+    // C clearRect = black for the two order boxes, DESKTOP for the middle row
+    v.fill_rect(8, 4, 39, 15, PAL_BCKGRND);
     v.fill_rect(8, 22, 39, 7, PAL_DESKTOP);
-    v.fill_rect(8, 32, 39, 15, PAL_DESKTOP);
+    v.fill_rect(8, 32, 39, 15, PAL_BCKGRND);
     let song_pos = s.song_pos.min(s.song_length.saturating_sub(1));
 
     for y in 0..2u16 {
@@ -246,6 +277,23 @@ fn draw_pos_ed_nums(v: &mut Video, s: &ChromeState) {
     }
 }
 
+/// The FT2 logo + "by" badge sprite blits (C `drawPushButton` bitmapFlag
+/// path via `blitFast`: plain palette-index copies, no colorkey).
+pub fn draw_logo_area(v: &mut Video, logo_type: u8, badge_type: u8) {
+    let lbase = (logo_type as usize) * 2 * 32 * LOGO_BADGES_W;
+    for y in 0..32usize {
+        for x in 0..LOGO_BADGES_W {
+            v.px(112 + x, y, LOGO_BADGES_PIXELS[lbase + y * LOGO_BADGES_W + x]);
+        }
+    }
+    let bbase = (badge_type as usize) * 2 * 32 * BY_BADGES_W;
+    for y in 0..32usize {
+        for x in 0..BY_BADGES_W {
+            v.px(266 + x, y, BY_BADGES_PIXELS[bbase + y * BY_BADGES_W + x]);
+        }
+    }
+}
+
 /// The full main-screen chrome above the pattern editor (non-extended).
 pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     // position editor
@@ -258,11 +306,16 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     ] {
         draw_push_button(v, b, false);
     }
+    // runtime end = song length (static table value 5 is overwritten at draw time)
+    draw_scrollbar_v(v, 55, 15, 18, 21, 5, s.song_length as u32, s.song_pos as u32);
     v.text_out_shadow(Font::Font1, 4, 52, PAL_FORGRND, PAL_DSKTOP2, "Songlen.");
     v.text_out_shadow(Font::Font1, 4, 64, PAL_FORGRND, PAL_DSKTOP2, "Repstart");
     draw_pos_ed_nums(v, s);
     v.hex_out_bg(59, 52, PAL_FORGRND, PAL_DESKTOP, s.song_length as u32, 2);
     v.hex_out_bg(59, 64, PAL_FORGRND, PAL_DESKTOP, s.loop_start as u32, 2);
+
+    // logo + badge
+    draw_logo_area(v, 0, 0);
 
     // left menu
     draw_framework(v, 291, 0, 65, 173, true);
@@ -328,11 +381,48 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     v.fill_rect(445, 97, 118, 58, PAL_BCKGRND);
     draw_push_button(v, &SAMPLE_LIST_UP, false);
     draw_push_button(v, &SAMPLE_LIST_DOWN, false);
-    for i in 0..8 {
-        // instrument name text boxes (446, 5+i*11, 140, 10)
-        let (tx, ty) = (446 + 1, (5 + i * 11) as usize);
-        v.text_out(Font::Font1, tx, ty, PAL_BTNTEXT, s.instr_names[i]);
+    draw_scrollbar_v(v, 566, 112, 18, 28, 5, 16, 0);
+
+    // instrument list (C non-extended branch, src/ft2_pattern_ed.c:2298+)
+    v.fill_rect(424, 5, 15, 87, PAL_BCKGRND);
+    v.fill_rect(446, 5, 139, 87, PAL_BCKGRND);
+    if (1..=8).contains(&s.src_instr) {
+        let y = 5 + ((s.src_instr - 1) * 11) as usize;
+        if (5..=82).contains(&y) {
+            v.fill_rect(424, y, 15, 10, PAL_BUTTONS);
+        }
     }
+    if (1..=8).contains(&s.cur_instr) {
+        let y = 5 + ((s.cur_instr - 1) * 11) as usize;
+        if (5..=82).contains(&y) {
+            v.fill_rect(446, y, 139, 10, PAL_BUTTONS);
+        }
+    }
+    for i in 0..8 {
+        v.hex_out_fg(424, 5 + i * 11, PAL_FORGRND, (1 + i) as u32, 2);
+        v.text_out(Font::Font1, 447, 5 + i * 11, PAL_FORGRND, s.instr_names[i]);
+    }
+
+    // sample list
+    v.fill_rect(424, 99, 15, 54, PAL_BCKGRND);
+    v.fill_rect(446, 99, 115, 54, PAL_BCKGRND);
+    if s.src_smp < 5 {
+        let y = 99 + (s.src_smp * 11) as usize;
+        if (36..=143).contains(&y) {
+            v.fill_rect(424, y, 15, 10, PAL_BUTTONS);
+        }
+    }
+    if s.cur_smp < 5 {
+        let y = 99 + (s.cur_smp * 11) as usize;
+        if (36..=143).contains(&y) {
+            v.fill_rect(446, y, 115, 10, PAL_BUTTONS);
+        }
+    }
+    for i in 0..5 {
+        v.hex_out_fg(424, 99 + i * 11, PAL_FORGRND, i as u32, 2);
+        v.text_out(Font::Font1, 447, 99 + i * 11, PAL_FORGRND, s.sample_names[i]);
+    }
+
     for b in BANK_BUTTONS.iter().take(8) {
         draw_push_button(v, b, false);
     }
@@ -341,5 +431,5 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     // song name
     draw_framework(v, 421, 155, 166, 18, true);
     draw_framework(v, 423, 157, 162, 14, false);
-    v.text_out(Font::Font1, 447, 157, PAL_BTNTEXT, s.song_name);
+    v.text_out(Font::Font1, 426, 159, PAL_FORGRND, s.song_name);
 }

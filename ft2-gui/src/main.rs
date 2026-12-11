@@ -394,6 +394,14 @@ fn dump_video(path: &str, module_path: Option<&str>) {
                 instr_names[i] = Box::leak(cstr(&ins.name).into_boxed_str());
             }
         }
+        let mut sample_names: [&str; 5] = [""; 5];
+        if let Some(ins) = module.instruments.get(1).and_then(|o| o.as_ref()) {
+            for i in 0..5 {
+                if let Some(smp) = ins.samples.get(i) {
+                    sample_names[i] = Box::leak(cstr(&smp.name).into_boxed_str());
+                }
+            }
+        }
         let song_name: &str = Box::leak(cstr(&song.name).into_boxed_str());
         let orders: &[u8] = &song.orders[..song.song_length as usize];
         ChromeState {
@@ -403,7 +411,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             orders,
             bpm: song.bpm,
             speed: song.speed,
-            row_skip: 0,
+            row_skip: 1,
             edit_pattern: edit_pattern as u16,
             patt_len: module.pattern_num_rows[edit_pattern] as u16,
             global_vol: song.global_volume,
@@ -412,6 +420,11 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             time_s: 0,
             song_name,
             instr_names,
+            sample_names,
+            src_instr: 1,
+            cur_instr: 1,
+            src_smp: 0,
+            cur_smp: 0,
         }
     } else {
         ChromeState {
@@ -421,7 +434,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             orders: &orders,
             bpm: 131,
             speed: 7,
-            row_skip: 0,
+            row_skip: 1,
             edit_pattern: 5,
             patt_len: 64,
             global_vol: 64,
@@ -430,6 +443,11 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             time_s: 0,
             song_name: "Crisp",
             instr_names: ["Bass"; 8],
+            sample_names: [""; 5],
+            src_instr: 1,
+            cur_instr: 1,
+            src_smp: 0,
+            cur_smp: 0,
         }
     };
     framework::draw_main_chrome(&mut v, &state);
