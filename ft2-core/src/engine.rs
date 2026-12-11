@@ -323,6 +323,53 @@ impl Engine {
                     }
                     self.tick_replayer();
                     self.update_voices();
+
+                    // parity debug: dump channel+voice state at a fixed tick
+                    // (same point as the FT2_STATE_DUMP instrumentation in
+                    // ft2-clone's audioCallback tick branch)
+                    static STATE_DONE: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if self.module.song.row == 0 && self.module.song.tick == 6
+                        && !STATE_DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
+                    {
+                        use std::io::Write;
+                        if let Ok(path) = std::env::var("FT2_STATE_DUMP") {
+                            if let Ok(mut f) = std::fs::File::create(path) {
+                                for i in 0..self.module.song.num_channels.min(32) {
+                                    let ch = &self.channels[i];
+                                    let v = &self.voices[i];
+                                    let mut rec = [0f32; 24];
+                                    rec[0] = ch.status as f32;
+                                    rec[1] = ch.out_period as f32;
+                                    rec[2] = ch.real_period as f32;
+                                    rec[3] = ch.out_vol as f32;
+                                    rec[4] = ch.final_pan as f32;
+                                    rec[5] = ch.vibrato_pos as f32;
+                                    rec[6] = ch.vibrato_depth as f32;
+                                    rec[7] = ch.vibrato_speed as f32;
+                                    rec[8] = v.position as f32;
+                                    rec[9] = (v.position_frac & MIXER_FRAC_MASK as u64) as f32;
+                                    rec[10] = (v.delta >> 32) as f32;
+                                    rec[11] = (v.delta & MIXER_FRAC_MASK) as f32;
+                                    rec[12] = v.f_curr_volume_l;
+                                    rec[13] = v.f_curr_volume_r;
+                                    rec[14] = v.f_target_volume_l;
+                                    rec[15] = v.f_target_volume_r;
+                                    rec[16] = v.loop_type as f32;
+                                    rec[17] = v.sample_end as f32;
+                                    rec[18] = v.loop_start as f32;
+                                    rec[19] = v.loop_length as f32;
+                                    rec[20] = v.active as u8 as f32;
+                                    rec[21] = ch.instr_num as f32;
+                                    rec[22] = ch.smp_num as f32;
+                                    rec[23] = ch.note_num as f32;
+                                    for x in rec {
+                                        let _ = f.write_all(&x.to_le_bytes());
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 self.tick_sample_counter = self.samples_per_tick_int as i32;
                 self.tick_sample_counter_frac += self.samples_per_tick_frac;
@@ -343,6 +390,36 @@ impl Engine {
             buffer_position += samples_to_mix;
             self.tick_sample_counter -= samples_to_mix as i32;
             samples_left -= samples_to_mix;
+        }
+
+        // parity debug: dump pre-normalization mix floats (interleaved L/R),
+        // mirrors the FT2_MIX_DUMP instrumentation in ft2-clone's audioCallback
+        static DUMPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if std::env::var_os("FT2_MIX_DUMP").is_some() {
+            use std::io::Write;
+            let limit = 48000u64 * 4;
+            let dumped = DUMPED.load(std::sync::atomic::Ordering::Relaxed);
+            if dumped < limit {
+                let mut n = n as u64;
+                if dumped + n > limit {
+                    n = limit - dumped;
+                }
+                let mut bytes = Vec::with_capacity(n as usize * 8);
+                for i in 0..n as usize {
+                    bytes.extend_from_slice(&self.mix_buffer_l[i].to_le_bytes());
+                    bytes.extend_from_slice(&self.mix_buffer_r[i].to_le_bytes());
+                }
+                if let Ok(path) = std::env::var("FT2_MIX_DUMP") {
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .append(true)
+                        .create(true)
+                        .open(path)
+                    {
+                        let _ = f.write_all(&bytes[..(n as usize) * 8]);
+                        DUMPED.store(dumped + n, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
         }
 
         // normalize to output
