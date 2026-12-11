@@ -326,16 +326,14 @@ pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
             v.fill_rect(xoffs, yoff, len, SCOPE_HEIGHT, PAL_BCKGRND);
             v.h_line(xoffs, liney, len, PAL_PATTEXT);
             draw_scope_number(v, xoffs, yoff, i as u8);
-            // rec. symbol: C blits bmp.scopeRec per channel gated by
-            // config.multiRecChn[i]; the captured reference config has the
-            // first four channels enabled (probe: multiRec=1111000000).
+            // rec. symbol: C's blit is unconditional per channel (the
+            // config.multiRecChn gate in ft2_scopes.c only wraps the debug
+            // probe above it, so every scope shows its rec glyph).
             // Glyph transcribed from the reference capture at (4,126).
-            if i < 4 {
-                for r in 0..4 {
-                    for c in 0..13 {
-                        if SCROLL_REC_BYTES[r].as_bytes()[c] == b'1' {
-                            v.fill_rect(xoffs + 1 + c, yoff + 31 + r, 1, 1, PAL_MOUSEPT);
-                        }
+            for r in 0..4 {
+                for c in 0..13 {
+                    if SCROLL_REC_BYTES[r].as_bytes()[c] == b'1' {
+                        v.fill_rect(xoffs + 1 + c, yoff + 31 + r, 1, 1, PAL_MOUSEPT);
                     }
                 }
             }
