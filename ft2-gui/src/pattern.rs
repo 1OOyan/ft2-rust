@@ -308,16 +308,9 @@ pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
             v.fill_rect(xoffs, yoff, len, SCOPE_HEIGHT, PAL_BCKGRND);
             v.h_line(xoffs, liney, len, PAL_PATTEXT);
             draw_scope_number(v, xoffs, yoff, i as u8);
-            // rec. symbol (config.multiRecChn defaults to all-on); C blit()
-            // skips PAL_TRANSPR pixels
-            for ry in 0..SCOPE_REC_H {
-                for rx in 0..SCOPE_REC_W {
-                    let idx = SCOPE_REC_PIXELS[ry * SCOPE_REC_W + rx];
-                    if idx != 127 {
-                        v.px(xoffs + 1 + rx, yoff + 31 + ry, idx);
-                    }
-                }
-            }
+            // rec. symbol: C only blits it for channels enabled in
+            // config.multiRecChn, which defaults to 0 (verified against the
+            // C app's own config dump), so nothing is drawn by default.
             xoffs += len + 3;
         }
     }
