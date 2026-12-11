@@ -17,6 +17,12 @@ mod gfxdata;
 mod pattern;
 mod video;
 
+/// NUL-terminated byte buffer to &str.
+fn cstr(b: &[u8]) -> String {
+    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    String::from_utf8_lossy(&b[..end]).into_owned()
+}
+
 /// XM effect number (0..=35) -> tracker letter (0-9, A-Z).
 fn efx_letter(efx: u8) -> char {
     if efx < 10 {
@@ -61,6 +67,7 @@ struct Ft2App {
     playing: bool,
     position: Option<(u16, u8, u8)>,
     selected: Option<(usize, usize, usize)>,
+    video: video::Video,
 }
 
 impl Ft2App {
@@ -73,6 +80,7 @@ impl Ft2App {
             playing: false,
             position: None,
             selected: None,
+            video: video::Video::new(),
         }
     }
 
@@ -161,7 +169,124 @@ impl Ft2App {
 }
 
 impl eframe::App for Ft2App {
+    /// FT2 replica rendering: the 632x400 software framebuffer (chrome +
+    /// pattern region) uploaded as a nearest-filtered texture, shown 1:1 at
+    /// 2x upscale filling the 1264x800 window.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll_player();
+        if self.playing {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
+
+        let Some(module) = self.module.as_ref() else {
+            ui.centered_and_justified(|ui| {
+                ui.label("No module loaded. Launch as: ft2-gui song.xm");
+            });
+            return;
+        };
+
+        let (song_pos, patt, row) = self.position.unwrap_or((0, 0, 0));
+        let _ = patt;
+        let song = &module.song;
+        let song_len = (song.song_length as usize).max(1);
+        let edit_pattern = song.orders[song_pos as usize % song_len] as usize;
+
+        // name buffers kept alive for the &str references below
+        let mut name_bufs: Vec<String> = Vec::with_capacity(14);
+        for i in 0..8 {
+            name_bufs.push(match module.instruments.get(1 + i).and_then(|o| o.as_ref()) {
+                Some(ins) => cstr(&ins.name),
+                None => String::new(),
+            });
+        }
+        if let Some(ins) = module.instruments.get(1).and_then(|o| o.as_ref()) {
+            for i in 0..5 {
+                name_bufs.push(match ins.samples.get(i) {
+                    Some(s) => cstr(&s.name),
+                    None => String::new(),
+                });
+            }
+        } else {
+            for _ in 0..5 {
+                name_bufs.push(String::new());
+            }
+        }
+        name_bufs.push(cstr(&song.name));
+        let mut instr_names: [&str; 8] = [""; 8];
+        for i in 0..8 {
+            instr_names[i] = &name_bufs[i];
+        }
+        let mut sample_names: [&str; 5] = [""; 5];
+        for i in 0..5 {
+            sample_names[i] = &name_bufs[8 + i];
+        }
+        let song_name: &str = &name_bufs[13];
+
+        let state = framework::ChromeState {
+            song_pos,
+            song_length: song.song_length,
+            loop_start: song.song_loop_start,
+            orders: &song.orders[..song_len],
+            bpm: song.bpm,
+            speed: song.speed,
+            row_skip: 1,
+            edit_pattern: edit_pattern as u16,
+            patt_len: module.pattern_num_rows[edit_pattern] as u16,
+            global_vol: song.global_volume,
+            time_h: 0,
+            time_m: 0,
+            time_s: 0,
+            song_name,
+            instr_names,
+            sample_names,
+            src_instr: 1,
+            cur_instr: 1,
+            src_smp: 0,
+            cur_smp: 0,
+        };
+
+        let (notes, num_rows) = match module.patterns.get(edit_pattern) {
+            Some(Some(p)) => (&p.notes[..], p.num_rows),
+            _ => (&[][..], 64),
+        };
+        let pstate = pattern::PatternState {
+            num_channels: song.num_channels,
+            curr_row: row as u16,
+            notes,
+            num_rows,
+        };
+
+        self.video.fb.fill(video::PAL_BCKGRND);
+        framework::draw_main_chrome(&mut self.video, &state);
+        pattern::draw_pattern_region(&mut self.video, &pstate);
+
+        let rgb = self.video.to_rgb();
+        let tex_opts = egui::TextureOptions {
+            magnification: egui::TextureFilter::Nearest,
+            minification: egui::TextureFilter::Nearest,
+            ..Default::default()
+        };
+        let tex = ui.ctx().load_texture(
+            "ft2_frame",
+            egui::ColorImage::from_rgb([video::SCREEN_W, video::SCREEN_H], &rgb),
+            tex_opts,
+        );
+
+        let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
+        panel.show(ui, |ui| {
+            let img = egui::Image::from_texture(&tex)
+                .fit_to_exact_size(egui::vec2(
+                    (video::SCREEN_W * 2) as f32,
+                    (video::SCREEN_H * 2) as f32,
+                ));
+            ui.add(img);
+        });
+    }
+}
+
+impl Ft2App {
+    #[allow(dead_code)]
+    fn ui_legacy(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_player();
         if self.playing {
             // Keep repainting so the position readout stays live.
@@ -502,7 +627,7 @@ fn main() -> eframe::Result<()> {
         .cloned();
 
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1264.0, 800.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -513,6 +638,8 @@ fn main() -> eframe::Result<()> {
             if let Some(path) = initial.as_deref() {
                 app.path = path.to_string();
                 app.open_file(path);
+                // C ft2-clone auto-plays on argv load; mirror that
+                app.play();
             }
             Ok(Box::new(app))
         }),
