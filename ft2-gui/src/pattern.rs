@@ -67,6 +67,9 @@ fn char_out_outlined(v: &mut Video, x: usize, y: usize, color: u8, chr: u8) {
 
 /// C `drawScopeNumber` (outline=false path).
 fn draw_scope_number(v: &mut Video, x: usize, y: usize, ch: u8) {
+    if std::env::var_os("FT2_GUITRACE").is_some() {
+        eprintln!("GUITRACE draw_scope_number x={x} y={y}");
+    }
     let x = x + 1;
     let y = y + 1;
     let ch = ch + 1;
@@ -150,6 +153,9 @@ fn blit_scroll_arrow_btn(v: &mut Video, x0: usize, y0: usize, mirror: bool) {
 /// C `drawRowNums`: two-digit row number at x=8 and x=608 (font4).
 /// config.ptnHex=1: raw hex digits.
 fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool) {
+    if std::env::var_os("FT2_GUITRACE").is_some() {
+        eprintln!("GUITRACE draw_row_nums y={y} row={row}");
+    }
     let pix = if selected {
         PAL_FORGRND
     } else if row & 3 == 0 {
@@ -174,6 +180,9 @@ fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool) {
 
 /// C `drawChannelNumbering`.
 fn draw_channel_numbering(v: &mut Video, y: usize, chans: usize, x_start: usize, step: usize) {
+    if std::env::var_os("FT2_GUITRACE").is_some() && y >= 160 && y <= 170 {
+        eprintln!("GUITRACE draw_channel_numbering y={y}");
+    }
     let mut x = x_start;
     for ch in 1..=chans {
         if ch < 10 {
@@ -214,6 +223,9 @@ fn font4_glyph(v: &mut Video, x: usize, y: usize, cell: usize, w: usize, color: 
 /// effect (C showNoteNum + showInstrNum + showVolEfx + showEfx, >6ch layout,
 /// ptnAlternativeLayout=1 zero markers).
 fn draw_cell(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, color: u8) {
+    if std::env::var_os("FT2_GUITRACE").is_some() && y >= 160 && y <= 170 {
+        eprintln!("GUITRACE draw_cell x={x} y={y}");
+    }
     // note column
     let nx = x + 3;
     if c.note == 0 || c.note > 97 {
@@ -276,6 +288,9 @@ pub struct PatternState<'a> {
 
 /// Scopes region + pattern structure + cell content.
 pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
+    if std::env::var_os("FT2_NOPATTERN").is_some() {
+        return;
+    }
     // ---- scopes (drawScopes / drawScopeFramework) ----
     draw_framework(v, 0, 92, 291, 81, true);
     let chans = s.num_channels.clamp(2, 16);
