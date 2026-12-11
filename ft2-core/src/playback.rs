@@ -1,0 +1,227 @@
+//! Real-time playback via cpal.
+//!
+//! Threading model: the [`Engine`] lives entirely on the audio thread (inside
+//! the cpal callback) so it never crosses a thread boundary. The main thread
+//! talks to it through an `mpsc` channel of [`Command`]s, which the callback
+//! drains at the top of each invocation. The engine is created/loaded on the
+//! audio thread in response to a `Load` command.
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use crate::consts::PLAYMODE_SONG;
+use crate::engine::Engine;
+use crate::loader::load_xm;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Sender, TryRecvError};
+use std::sync::Arc;
+
+/// Render in chunks no larger than this (the engine caps a single call anyway).
+const CHUNK: usize = 4096;
+
+/// Control commands sent from the main thread to the audio thread.
+#[derive(Debug)]
+pub enum Command {
+    /// Load an XM from raw bytes (loaded on the audio thread).
+    Load(Vec<u8>),
+    /// Start playback.
+    Play { mode: i8, row: i16 },
+    /// Stop playback (engine keeps the loaded module).
+    Stop,
+    /// Ask the playback loop to wind down.
+    Quit,
+}
+
+/// Handles a real-time output stream driving the engine.
+pub struct Player {
+    /// Held only to keep the stream alive (dropping it stops playback).
+    #[allow(dead_code)]
+    stream: cpal::Stream,
+    cmd_tx: Sender<Command>,
+    frames_rendered: Arc<AtomicU64>,
+    running: Arc<AtomicBool>,
+    /// Packed playback position (song_pos << 16 | patt_num << 8 | row),
+    /// refreshed by the audio callback; 0 when nothing is loaded.
+    pos: Arc<AtomicU32>,
+}
+
+impl Player {
+    /// Open the default output device and start a (paused-until-play) stream.
+    pub fn new() -> Result<Player, String> {
+        let host = cpal::default_host();
+        let device = host
+            .default_output_device()
+            .ok_or_else(|| "no default output device found".to_string())?;
+        let supported = device
+            .default_output_config()
+            .map_err(|e| format!("default output config: {e}"))?;
+
+        let freq = supported.sample_rate(); // u32
+        let channels = supported.channels() as usize; // u16 -> usize
+        let stream_config = supported.config();
+
+        let (cmd_tx, cmd_rx) = channel::<Command>();
+        let frames_rendered = Arc::new(AtomicU64::new(0));
+        let running = Arc::new(AtomicBool::new(true));
+        let pos = Arc::new(AtomicU32::new(0));
+
+        let fr = frames_rendered.clone();
+        let pos_c = pos.clone();
+        let run_err = running.clone();
+        let run_data = running.clone();
+        let error_callback = move |e: cpal::Error| {
+            eprintln!("audio stream error: {e}");
+            run_err.store(false, Ordering::Relaxed);
+        };
+
+        // State owned by the audio thread (moved into the callback).
+        let mut engine: Option<Engine> = None;
+        let mut scratch_l: Vec<f32> = Vec::new();
+        let mut scratch_r: Vec<f32> = Vec::new();
+
+        let data_callback = move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| {
+            // 1) drain control commands
+            loop {
+                match cmd_rx.try_recv() {
+                    Ok(Command::Load(bytes)) => {
+                        match load_xm(&bytes) {
+                            Ok(module) => {
+                                let eng = engine.get_or_insert_with(|| Engine::new(freq));
+                                eng.load_module(module);
+                            }
+                            Err(err) => eprintln!("XM load error: {err}"),
+                        }
+                    }
+                    Ok(Command::Play { mode, row }) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.start_playing(mode, row);
+                        }
+                    }
+                    Ok(Command::Stop) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.stop_playing();
+                        }
+                    }
+                    Ok(Command::Quit) => {
+                        run_data.store(false, Ordering::Relaxed);
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        run_data.store(false, Ordering::Relaxed);
+                        break;
+                    }
+                }
+            }
+
+            // 2) render into the (interleaved) output buffer
+            let frames = data.len() / channels.max(1);
+            let mut played = false;
+
+            if let Some(e) = engine.as_mut() {
+                if scratch_l.len() < frames {
+                    scratch_l.resize(frames, 0.0);
+                    scratch_r.resize(frames, 0.0);
+                }
+                let mut pos = 0usize;
+                while pos < frames {
+                    let n = (frames - pos).min(CHUNK);
+                    e.render_stereo(&mut scratch_l[pos..pos + n], &mut scratch_r[pos..pos + n]);
+                    pos += n;
+                }
+                played = true;
+                fr.fetch_add(frames as u64, Ordering::Relaxed);
+                let (sp, pn, row) = e.position();
+                pos_c.store(
+                    ((sp as u32) << 16) | ((pn as u32) << 8) | (row as u32),
+                    Ordering::Relaxed,
+                );
+            }
+
+            // 3) map stereo scratch -> device channel layout
+            if played {
+                match channels {
+                    0 => {}
+                    1 => {
+                        for i in 0..frames {
+                            data[i] = (scratch_l[i] + scratch_r[i]) * 0.5;
+                        }
+                    }
+                    2 => {
+                        for i in 0..frames {
+                            data[2 * i] = scratch_l[i];
+                            data[2 * i + 1] = scratch_r[i];
+                        }
+                    }
+                    _ => {
+                        for s in data.iter_mut() {
+                            *s = 0.0;
+                        }
+                        for i in 0..frames {
+                            data[channels * i] = scratch_l[i];
+                            if channels > 1 {
+                                data[channels * i + 1] = scratch_r[i];
+                            }
+                        }
+                    }
+                }
+            } else {
+                for s in data.iter_mut() {
+                    *s = 0.0;
+                }
+            }
+        };
+
+        let stream = device
+            .build_output_stream::<f32, _, _>(stream_config, data_callback, error_callback, None)
+            .map_err(|e| format!("build output stream: {e}"))?;
+
+        stream
+            .play()
+            .map_err(|e| format!("start stream: {e}"))?;
+
+        Ok(Player {
+            stream,
+            cmd_tx,
+            frames_rendered,
+            running,
+            pos,
+        })
+    }
+
+    pub fn load(&self, xm_bytes: Vec<u8>) {
+        let _ = self.cmd_tx.send(Command::Load(xm_bytes));
+    }
+
+    pub fn play(&self) {
+        let _ = self.cmd_tx.send(Command::Play {
+            mode: PLAYMODE_SONG,
+            row: 0,
+        });
+    }
+
+    /// Stop playback; the loaded module stays loaded.
+    pub fn stop(&self) {
+        let _ = self.cmd_tx.send(Command::Stop);
+    }
+
+    /// Current position as (song_pos, pattern, row), or None when idle.
+    pub fn position(&self) -> Option<(u16, u8, u8)> {
+        let p = self.pos.load(Ordering::Relaxed);
+        if p == 0 {
+            return None;
+        }
+        Some(((p >> 16) as u16, ((p >> 8) & 0xFF) as u8, (p & 0xFF) as u8))
+    }
+
+    pub fn quit(&self) {
+        let _ = self.cmd_tx.send(Command::Quit);
+    }
+
+    /// Total frames rendered by the audio callback so far.
+    pub fn frames_rendered(&self) -> u64 {
+        self.frames_rendered.load(Ordering::Relaxed)
+    }
+
+    /// False once an audio error occurred or the callback was told to quit.
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::Relaxed)
+    }
+}

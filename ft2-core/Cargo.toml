@@ -1,0 +1,15 @@
+[package]
+name = "ft2-core"
+description = "High-accuracy FastTracker II (XM) engine: data model, loader, replayer, mixer. Pure, no UI/audio backend."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+# Real-time cpal playback (used by ft2-cli / ft2-gui). The core engine stays
+# dependency-free; this feature only pulls in the audio backend.
+playback = ["dep:cpal"]
+
+[dependencies]
+# Core engine: zero external dependencies (pure). XM is parsed manually.
+cpal = { version = "0.18.2", optional = true }

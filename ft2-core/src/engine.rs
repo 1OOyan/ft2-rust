@@ -1,0 +1,374 @@
+//! The engine: owns the module, channels, voices, mix buffers and all audio /
+//! replayer timing state. The replayer and mixer are implemented as `impl
+//! Engine` blocks in their own modules.
+
+use crate::consts::*;
+use crate::data::{Channel, Module};
+use crate::mixer::voice::Voice;
+use crate::tables::{calc_log_table, calc_panning_table};
+
+const FT2_MIX_FRAC_SCALE: f64 = 65536.0;
+const FT2_MID_C_RATE: f64 = 8363.0;
+const FT2_MID_C_AMIGA_PERIOD: f64 = 1712.0;
+
+/// Maximum samples mixed per render call (generous headroom for audio
+/// callback buffers).
+const MAX_RENDER_SAMPLES: usize = 16384;
+
+pub struct Engine {
+    // --- module + playback state ---
+    pub module: Module,
+    pub channels: Vec<Channel>,
+    pub voices: Vec<Voice>,
+
+    // --- playback control ---
+    pub play_mode: i8,
+    pub song_playing: bool,
+    pub music_paused: bool,
+    pub audio_paused: bool,
+    /// Set when song playback reaches the end (loop start) during WAV render.
+    pub wav_reached_end: bool,
+    /// Bxx position-jump overflowed the order list.
+    pub bxx_overflow: bool,
+
+    // --- audio config ---
+    pub audio_freq: u32,
+    pub interpolation: u8,
+    pub volume_ramping: bool,
+    pub precise_bpm: bool,
+    pub(crate) boost_level: u8,
+    pub(crate) master_vol: u16,
+    pub(crate) bit_depth_32: bool,
+    pub(crate) f_audio_normalize_mul: f32,
+
+    // --- replayer-derived vars (calc_replayer_vars) ---
+    pub(crate) frequency_mul_factor: u32,
+    pub(crate) frequency_div_factor: u32,
+    pub(crate) delta_mul: f64,
+    pub(crate) log_tab: Vec<u32>,
+    pub(crate) song_tick_duration_56fp: Vec<u64>,
+
+    // --- tick timing ---
+    pub(crate) tick_sample_counter: i32,
+    pub(crate) tick_sample_counter_frac: u64,
+    pub(crate) samples_per_tick_int: u32,
+    pub(crate) samples_per_tick_frac: u64,
+    pub(crate) samples_per_tick_int_tab: Vec<u32>,
+    pub(crate) samples_per_tick_frac_tab: Vec<u64>,
+    pub(crate) quick_vol_ramp_samples: u32,
+    pub(crate) f_quick_vol_ramp_samples_mul: f32,
+    pub(crate) f_samples_per_tick_int_mul: f32,
+
+    // --- buffers ---
+    pub(crate) mix_buffer_l: Vec<f32>,
+    pub(crate) mix_buffer_r: Vec<f32>,
+    pub(crate) panning_table: Vec<f32>,
+}
+
+impl Engine {
+    /// Create an engine at the given output sample rate (empty module).
+    pub fn new(audio_freq: u32) -> Self {
+        let mut engine = Engine {
+            module: Module::new_empty(),
+            channels: (0..MAX_CHANNELS).map(|_| Channel::new()).collect(),
+            voices: (0..(MAX_CHANNELS * 2)).map(|_| Voice::new()).collect(),
+            play_mode: PLAYMODE_IDLE,
+            song_playing: false,
+            music_paused: false,
+            audio_paused: false,
+            wav_reached_end: false,
+            bxx_overflow: false,
+            audio_freq,
+            interpolation: INTERPOLATION_SINC8, // ft2-clone default (sinc, 8 point)
+            volume_ramping: true,
+            precise_bpm: false,
+            boost_level: 8,
+            master_vol: 256,
+            bit_depth_32: true,
+            f_audio_normalize_mul: 1.0,
+            frequency_mul_factor: 0,
+            frequency_div_factor: 0,
+            delta_mul: 1.0,
+            log_tab: Vec::new(),
+            song_tick_duration_56fp: vec![0; (MAX_BPM - MIN_BPM + 1) as usize],
+            tick_sample_counter: 0,
+            tick_sample_counter_frac: 0,
+            samples_per_tick_int: 0,
+            samples_per_tick_frac: 0,
+            samples_per_tick_int_tab: vec![0; (MAX_BPM - MIN_BPM + 1) as usize],
+            samples_per_tick_frac_tab: vec![0; (MAX_BPM - MIN_BPM + 1) as usize],
+            quick_vol_ramp_samples: 0,
+            f_quick_vol_ramp_samples_mul: 0.0,
+            f_samples_per_tick_int_mul: 0.0,
+            mix_buffer_l: vec![0.0; MAX_RENDER_SAMPLES],
+            mix_buffer_r: vec![0.0; MAX_RENDER_SAMPLES],
+            panning_table: Vec::new(),
+        };
+
+        engine.log_tab = calc_log_table();
+        engine.panning_table = calc_panning_table();
+        engine.calc_misc_replayer_vars();
+        engine.set_audio_amp(engine.boost_level, engine.master_vol, engine.bit_depth_32);
+        engine.calc_replayer_vars(FT2_REF_AUDIO_RATE, audio_freq as i32);
+        engine.set_mixer_bpm(engine.module.song.bpm);
+        engine
+    }
+
+    /// Load a module (replaces the current one) and reset playback state.
+    pub fn load_module(&mut self, module: Module) {
+        self.module = module;
+        self.play_mode = PLAYMODE_IDLE;
+        self.song_playing = false;
+        self.music_paused = false;
+        self.wav_reached_end = false;
+        self.bxx_overflow = false;
+        self.reset_channels();
+        self.stop_voices();
+        self.set_mixer_bpm(self.module.song.bpm);
+        self.module.song.tick = 1;
+        self.module.song.song_pos = 0;
+        self.module.song.patt_num = self.module.song.orders[0] as i16;
+        let patt = (self.module.song.patt_num as usize) & 0xFF;
+        self.module.song.curr_num_rows = self.module.pattern_num_rows[patt] as i16;
+        self.tick_sample_counter = 0;
+        self.tick_sample_counter_frac = 0;
+    }
+
+    // ------------------------------------------------------------------
+    // config setters
+    // ------------------------------------------------------------------
+
+    pub fn set_audio_amp(&mut self, amp: u8, master_vol: u16, bit_depth_32: bool) {
+        let amp = (amp as i32).clamp(1, 32);
+        let master_vol = (master_vol as i32).clamp(0, 256);
+        let mut f_amp = (amp * master_vol) as f32 / (32.0 * 256.0);
+        if !bit_depth_32 {
+            f_amp *= 32768.0;
+        }
+        self.f_audio_normalize_mul = f_amp;
+        self.boost_level = amp as u8;
+        self.master_vol = master_vol as u16;
+        self.bit_depth_32 = bit_depth_32;
+    }
+
+    pub fn set_interpolation(&mut self, interpolation: u8) {
+        self.interpolation = interpolation;
+    }
+
+    pub fn set_volume_ramping(&mut self, on: bool) {
+        self.volume_ramping = on;
+    }
+
+    /// Reference FT2 rate for WAV rendering (up to 48kHz). Live mode uses
+    /// FT2_REF_AUDIO_RATE (44100).
+    pub fn set_reference_freq(&mut self, reference_ft2_audio_freq: i32, audio_freq: i32) {
+        self.calc_replayer_vars(reference_ft2_audio_freq, audio_freq);
+        self.set_mixer_bpm(self.module.song.bpm);
+    }
+
+    // ------------------------------------------------------------------
+    // derived-variable computation
+    // ------------------------------------------------------------------
+
+    pub fn calc_misc_replayer_vars(&mut self) {
+        // logTab[i] = round(16777216 * exp2(i / 768))
+        for i in 0..(4 * 12 * 16) {
+            self.log_tab[i] =
+                (16777216.0 * (2.0f64).powf(i as f64 * (1.0 / 768.0))).round() as u32;
+        }
+    }
+
+    pub fn calc_replayer_vars(&mut self, reference_ft2_audio_freq: i32, audio_freq: i32) {
+        assert!(audio_freq > 0);
+
+        let mut reference_ft2_audio_freq = reference_ft2_audio_freq;
+        if reference_ft2_audio_freq > 48000 {
+            reference_ft2_audio_freq = 48000;
+        }
+        let d_ref_freq = reference_ft2_audio_freq as f64;
+        let audio_freq_f = audio_freq as f64;
+
+        self.frequency_mul_factor =
+            (256.0 * FT2_MIX_FRAC_SCALE / d_ref_freq * FT2_MID_C_RATE).round() as u32;
+        self.frequency_div_factor =
+            (FT2_MIX_FRAC_SCALE * FT2_MID_C_AMIGA_PERIOD / d_ref_freq * FT2_MID_C_RATE).round()
+                as u32;
+        self.delta_mul = ((MIXER_FRAC_SCALE as f64 / FT2_MIX_FRAC_SCALE) * d_ref_freq) / audio_freq_f;
+
+        let d_quick_vol_ramp_samples =
+            reference_ft2_audio_freq as f64 / (reference_ft2_audio_freq / 200) as f64;
+        self.quick_vol_ramp_samples = (audio_freq_f / d_quick_vol_ramp_samples).round() as u32;
+        self.f_quick_vol_ramp_samples_mul = 1.0 / self.quick_vol_ramp_samples as f32;
+
+        for bpm in MIN_BPM..=MAX_BPM {
+            let d_ft2_bpm_hz;
+            if self.precise_bpm {
+                d_ft2_bpm_hz = bpm as f64 / 2.5;
+            } else {
+                let ref_f = reference_ft2_audio_freq as i64;
+                let ft2_samples_per_tick = ((ref_f << 1) + (ref_f >> 1)) / bpm as i64;
+                d_ft2_bpm_hz = reference_ft2_audio_freq as f64 / ft2_samples_per_tick as f64;
+            }
+
+            let d_samples_per_tick = audio_freq_f / d_ft2_bpm_hz;
+            let d_spt_int = d_samples_per_tick.floor();
+            let d_spt_frac = d_samples_per_tick - d_spt_int;
+
+            let i = (bpm - MIN_BPM) as usize;
+            self.samples_per_tick_int_tab[i] = d_spt_int as u32;
+            self.samples_per_tick_frac_tab[i] = (d_spt_frac * BPM_FRAC_SCALE as f64) as u64;
+            self.song_tick_duration_56fp[i] =
+                ((1.0 / d_ft2_bpm_hz) * (1u64 << 56) as f64).round() as u64;
+        }
+    }
+
+    pub fn set_mixer_bpm(&mut self, bpm: u16) {
+        if bpm < MIN_BPM as u16 || bpm > MAX_BPM as u16 {
+            return;
+        }
+        let i = (bpm - MIN_BPM as u16) as usize;
+        self.samples_per_tick_int = self.samples_per_tick_int_tab[i];
+        self.samples_per_tick_frac = self.samples_per_tick_frac_tab[i];
+        self.f_samples_per_tick_int_mul = 1.0 / self.samples_per_tick_int as f32;
+    }
+
+    // ------------------------------------------------------------------
+    // transport
+    // ------------------------------------------------------------------
+
+    pub fn start_playing(&mut self, mode: i8, row: i16) {
+        if mode == PLAYMODE_PATT || mode == PLAYMODE_RECPATT {
+            self.set_song_pos(-1, row, true);
+        } else {
+            self.set_song_pos(self.module.song.song_pos, row, true);
+        }
+        self.play_mode = mode;
+        self.song_playing = true;
+        self.reset_replayer_state();
+
+        if self.module.song.speed == 0 {
+            self.module.song.speed = self.module.song.initial_speed;
+        }
+        self.tick_sample_counter = 0;
+        self.tick_sample_counter_frac = 0;
+    }
+
+    pub fn stop_playing(&mut self) {
+        self.play_mode = PLAYMODE_IDLE;
+        self.song_playing = false;
+        self.stop_voices();
+        self.module.song.song_pos = 0;
+        self.module.song.row = 0;
+        self.module.song.patt_num = self.module.song.orders[0] as i16;
+        self.module.song.tick = 1;
+        self.module.song.global_volume = 64;
+    }
+
+    pub fn stop_voices(&mut self) {
+        for i in 0..MAX_CHANNELS {
+            self.channels[i].reset(false);
+            self.voices[i] = Voice::new();
+            self.voices[MAX_CHANNELS + i] = Voice::new();
+        }
+    }
+
+    pub fn set_song_pos(&mut self, song_pos: i16, row: i16, reset_tick: bool) {
+        if song_pos > -1 {
+            self.module.song.song_pos = song_pos;
+            if self.module.song.song_length > 0
+                && self.module.song.song_pos >= self.module.song.song_length as i16
+            {
+                self.module.song.song_pos = self.module.song.song_length as i16 - 1;
+            }
+            self.module.song.patt_num =
+                self.module.song.orders[(self.module.song.song_pos as usize) & 0xFF] as i16;
+            let patt = (self.module.song.patt_num as usize) & 0xFF;
+            self.module.song.curr_num_rows = self.module.pattern_num_rows[patt] as i16;
+        }
+        if row > -1 {
+            self.module.song.row = row;
+            if self.module.song.row >= self.module.song.curr_num_rows {
+                self.module.song.row = self.module.song.curr_num_rows - 1;
+            }
+        }
+        if reset_tick {
+            self.module.song.tick = 1;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // rendering
+    // ------------------------------------------------------------------
+
+    /// Render `num_samples` stereo samples into the output buffers using the
+    /// tick-driven replayer + mixer (the audio-callback equivalent). Output is
+    /// normalized float in -1.0..1.0.
+    pub fn render_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+        let n = out_l.len().min(out_r.len()).min(MAX_RENDER_SAMPLES);
+
+        // zero the mix range
+        for i in 0..n {
+            self.mix_buffer_l[i] = 0.0;
+            self.mix_buffer_r[i] = 0.0;
+        }
+
+        let mut buffer_position = 0usize;
+        let mut samples_left = n;
+        while samples_left > 0 {
+            if self.tick_sample_counter <= 0 {
+                // new replayer tick
+                if !self.music_paused {
+                    if self.volume_ramping {
+                        self.reset_ramp_volumes();
+                    }
+                    self.tick_replayer();
+                    self.update_voices();
+                }
+                self.tick_sample_counter = self.samples_per_tick_int as i32;
+                self.tick_sample_counter_frac += self.samples_per_tick_frac;
+                if self.tick_sample_counter_frac >= BPM_FRAC_SCALE {
+                    self.tick_sample_counter_frac &= BPM_FRAC_MASK;
+                    self.tick_sample_counter += 1;
+                }
+            }
+
+            let mut samples_to_mix = samples_left;
+            if self.tick_sample_counter > 0
+                && samples_to_mix > self.tick_sample_counter as usize
+            {
+                samples_to_mix = self.tick_sample_counter as usize;
+            }
+
+            self.do_channel_mixing(buffer_position, samples_to_mix);
+            buffer_position += samples_to_mix;
+            self.tick_sample_counter -= samples_to_mix as i32;
+            samples_left -= samples_to_mix;
+        }
+
+        // normalize to output
+        let mul = self.f_audio_normalize_mul;
+        for i in 0..n {
+            out_l[i] = (self.mix_buffer_l[i] * mul).clamp(-1.0, 1.0);
+            out_r[i] = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
+        }
+    }
+
+    pub fn reset_ramp_volumes(&mut self) {
+        let num_channels = self.module.song.num_channels;
+        for i in 0..num_channels {
+            let v = &mut self.voices[i];
+            v.f_curr_volume_l = v.f_target_volume_l;
+            v.f_curr_volume_r = v.f_target_volume_r;
+            v.volume_ramp_length = 0;
+        }
+    }
+
+    /// Current playback position info (for UI / status).
+    pub fn position(&self) -> (u16, u8, u8) {
+        (
+            self.module.song.song_pos as u16,
+            self.module.song.patt_num as u8,
+            self.module.song.row as u8,
+        )
+    }
+}

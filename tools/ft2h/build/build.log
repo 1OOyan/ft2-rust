@@ -1,0 +1,472 @@
+/home/stoyan/repo/ft2-clone/src/ft2_sample_loader.c: In function ‘detectSample’:
+/home/stoyan/repo/ft2-clone/src/ft2_sample_loader.c:77:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   77 |         fread(D, 1, sizeof (D), f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_module_loader.c: In function ‘detectModule’:
+/home/stoyan/repo/ft2-clone/src/ft2_module_loader.c:89:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   89 |         fread(D, 1, sizeof (D), f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_module_loader.c:92:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   92 |         fread(I, 1, 4, f);
+      |         ^~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_module_loader.c:164:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  164 |         fread(D, 1, 2, f);
+      |         ^~~~~~~~~~~~~~~~~
+In file included from /home/stoyan/repo/ft2-clone/src/ft2_replayer.h:5,
+                 from /home/stoyan/repo/ft2-clone/src/ft2_header.h:15,
+                 from /home/stoyan/repo/ft2-clone/src/ft2_module_loader.c:12:
+/home/stoyan/repo/ft2-clone/src/ft2_module_loader.c: In function ‘handleModuleLoadFromArg’:
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:41:30: warning: ignoring return value of ‘getcwd’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   41 | #define UNICHAR_GETCWD(a, b) getcwd(a, b)
+      |                              ^~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_module_loader.c:575:9: note: in expansion of macro ‘UNICHAR_GETCWD’
+  575 |         UNICHAR_GETCWD(tmpPathU, PATH_MAX);
+      |         ^~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_module_loader.c:578:9: note: in expansion of macro ‘UNICHAR_CHDIR’
+  578 |         UNICHAR_CHDIR(editor.binaryPathU);
+      |         ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_module_loader.c:584:17: note: in expansion of macro ‘UNICHAR_CHDIR’
+  584 |                 UNICHAR_CHDIR(tmpPathU); // set old path back
+      |                 ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_module_loader.c:594:9: note: in expansion of macro ‘UNICHAR_CHDIR’
+  594 |         UNICHAR_CHDIR(tmpPathU); // set old path back
+      |         ^~~~~~~~~~~~~
+In file included from /home/stoyan/repo/ft2-clone/src/ft2_replayer.h:5,
+                 from /home/stoyan/repo/ft2-clone/src/ft2_header.h:15,
+                 from /home/stoyan/repo/ft2-clone/src/ft2_diskop.c:27:
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c: In function ‘setupExecutablePath’:
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:41:30: warning: ignoring return value of ‘getcwd’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   41 | #define UNICHAR_GETCWD(a, b) getcwd(a, b)
+      |                              ^~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c:98:9: note: in expansion of macro ‘UNICHAR_GETCWD’
+   98 |         UNICHAR_GETCWD(editor.binaryPathU, PATH_MAX);
+      |         ^~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c: In function ‘setDiskOpItem’:
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c:2097:33: note: in expansion of macro ‘UNICHAR_CHDIR’
+ 2097 |                                 UNICHAR_CHDIR(FReq_CurPathU);
+      |                                 ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c:2113:33: note: in expansion of macro ‘UNICHAR_CHDIR’
+ 2113 |                                 UNICHAR_CHDIR(FReq_CurPathU);
+      |                                 ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c:2129:33: note: in expansion of macro ‘UNICHAR_CHDIR’
+ 2129 |                                 UNICHAR_CHDIR(FReq_CurPathU);
+      |                                 ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c:2145:33: note: in expansion of macro ‘UNICHAR_CHDIR’
+ 2145 |                                 UNICHAR_CHDIR(FReq_CurPathU);
+      |                                 ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c:2161:33: note: in expansion of macro ‘UNICHAR_CHDIR’
+ 2161 |                                 UNICHAR_CHDIR(FReq_CurPathU);
+      |                                 ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c: In function ‘diskOp_ReadDirectoryThread’:
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:41:30: warning: ignoring return value of ‘getcwd’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   41 | #define UNICHAR_GETCWD(a, b) getcwd(a, b)
+      |                              ^~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c:1911:9: note: in expansion of macro ‘UNICHAR_GETCWD’
+ 1911 |         UNICHAR_GETCWD(FReq_CurPathU, PATH_MAX);
+      |         ^~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c: In function ‘showDiskOpScreen’:
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c:2268:33: note: in expansion of macro ‘UNICHAR_CHDIR’
+ 2268 |                                 UNICHAR_CHDIR(home);
+      |                                 ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c:2274:25: note: in expansion of macro ‘UNICHAR_CHDIR’
+ 2274 |                         UNICHAR_CHDIR(FReq_ModCurPathU);
+      |                         ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:41:30: warning: ignoring return value of ‘getcwd’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   41 | #define UNICHAR_GETCWD(a, b) getcwd(a, b)
+      |                              ^~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_diskop.c:2277:17: note: in expansion of macro ‘UNICHAR_GETCWD’
+ 2277 |                 UNICHAR_GETCWD(FReq_ModCurPathU, PATH_MAX);
+      |                 ^~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_audioselector.c: In function ‘getAudioOutputDeviceFromConfig’:
+/home/stoyan/repo/ft2-clone/src/ft2_audioselector.c:45:17: warning: ignoring return value of ‘fgets’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   45 |                 fgets(devString, MAX_DEV_STR_LEN, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_audioselector.c: In function ‘getAudioInputDeviceFromConfig’:
+/home/stoyan/repo/ft2-clone/src/ft2_audioselector.c:93:17: warning: ignoring return value of ‘fgets’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   93 |                 fgets(devString, MAX_DEV_STR_LEN, f); // skip first line (we want the input device)
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_audioselector.c:94:17: warning: ignoring return value of ‘fgets’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   94 |                 fgets(devString, MAX_DEV_STR_LEN, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_inst_ed.c: In function ‘fileIsInstr’:
+/home/stoyan/repo/ft2-clone/src/ft2_inst_ed.c:3498:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+ 3498 |         fread(header, 1, sizeof (header), f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_inst_ed.c: In function ‘loadInstrThread’:
+/home/stoyan/repo/ft2-clone/src/ft2_inst_ed.c:3140:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+ 3140 |         fread(&xi_h, INSTR_XI_HEADER_SIZE, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_inst_ed.c:3317:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+ 3317 |                 fread(&pat_h, 1, sizeof (patHdr_t), f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /home/stoyan/repo/ft2-clone/src/ft2_replayer.h:5,
+                 from /home/stoyan/repo/ft2-clone/src/ft2_header.h:15,
+                 from /home/stoyan/repo/ft2-clone/src/ft2_sample_saver.c:12:
+/home/stoyan/repo/ft2-clone/src/ft2_sample_saver.c: In function ‘saveSampleThread’:
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_sample_saver.c:519:17: note: in expansion of macro ‘UNICHAR_CHDIR’
+  519 |                 UNICHAR_CHDIR(getDiskOpSmpPath());
+      |                 ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_unicode.h:40:26: warning: ignoring return value of ‘chdir’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 | #define UNICHAR_CHDIR(a) chdir(a)
+      |                          ^~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_sample_saver.c:530:17: note: in expansion of macro ‘UNICHAR_CHDIR’
+  530 |                 UNICHAR_CHDIR(oldPathU);
+      |                 ^~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/ft2_config.c: In function ‘setConfigFileLocation’:
+/home/stoyan/repo/ft2-clone/src/ft2_config.c:666:33: warning: ignoring return value of ‘getcwd’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  666 |                                 getcwd(editor.configFileLocationU, PATH_MAX - ft2DotCfgStrLen - 1);
+      |                                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_stk.c: In function ‘loadSTK’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_stk.c:125:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  125 |                 fread(tmpBuffer, 1, 64 * 4 * 4, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c: In function ‘loadIT’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:134:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  134 |         fread(&header, sizeof (header), 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:175:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  175 |         fread(insOffs, 4, header.insNum, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:176:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  176 |         fread(smpOffs, 4, header.smpNum, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:177:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  177 |         fread(patOffs, 4, header.patNum, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:182:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  182 |                 fread(&smpHdrs[i], sizeof (itSmpHdr_t), 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:225:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  225 |                         fread(&itIns, sizeof (itIns), 1, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:366:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  366 |                         fread(&itIns, sizeof (itIns), 1, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:546:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  546 |                 fread(&length, 2, 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:547:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  547 |                 fread(&numRows, 2, 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:567:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  567 |                 fread(tmpBuffer, 1, length, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c: In function ‘loadSample’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:1539:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+ 1539 |                         fread(s->dataPtr, 2, s->length, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:1541:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+ 1541 |                         fread(s->dataPtr, 1, s->length, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c: In function ‘loadCompressed16BitSample’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:1401:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+ 1401 |                 fread(&packedLen, sizeof (uint16_t), 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:1402:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+ 1402 |                 fread(tmpBuffer, 1, packedLen, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c: In function ‘loadCompressed8BitSample’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:1438:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+ 1438 |                 fread(&packedLen, sizeof (uint16_t), 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_it.c:1439:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+ 1439 |                 fread(tmpBuffer, 1, packedLen, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_xm.c: In function ‘loadInstrHeader’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_xm.c:196:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  196 |         fread(&readSize, 4, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_xm.c:209:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  209 |         fread(&ih, readSize, 1, f); // read instrument header
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_xm.c:276:33: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  276 |                                 fread(&extraSampleLengths[j], 4, 1, f); // used for skipping data in loadInstrSample()
+      |                                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_stm.c: In function ‘loadSTM’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_stm.c:82:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   82 |         fread(songTmp.orders, 1, maxOrders, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_xm.c: In function ‘loadInstrSample’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_stm.c:122:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  122 |                 fread(tmpBuffer, 1, 64 * 4 * 4, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_xm.c:372:49: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  372 |                                                 fread(s->dataPtr, 2, s->length, f);
+      |                                                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_xm.c:374:49: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  374 |                                                 fread(s->dataPtr, 1, s->length, f);
+      |                                                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_xm.c: In function ‘loadADPCMSample’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_xm.c:573:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  573 |         fread(deltaLUT, 1, 16, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c: In function ‘detectBEM’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:110:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  110 |         fread(ID, 1, 4, f);
+      |         ^~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:127:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  127 |         fread(&strLength, 2, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:135:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  135 |         fread(ID, 1, 64, f);
+      |         ^~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c: In function ‘loadBEM’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:157:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  157 |         fread(&header, 1, sizeof (header), f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:166:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  166 |         fread(&strLength, 2, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:168:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  168 |         fread(&strLength, 2, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:198:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  198 |                 fread(ins->note2SampleLUT, 1, 96, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:205:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  205 |                 fread(ins->volEnvPoints, 2, 12*2, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:212:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  212 |                 fread(ins->panEnvPoints, 2, 12*2, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:218:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  218 |                 fread(&ins->fadeout, 2, 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:239:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  239 |                         fread(&s->length, 4, 1, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:240:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  240 |                         fread(&s->loopStart, 4, 1, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:242:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  242 |                         fread(&loopEnd, 4, 1, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:246:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  246 |                         fread(&flags, 2, 1, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:268:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  268 |         fread(rowsInPattern, 2, header.numpat, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:269:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  269 |         fread(trackList, 2, header.numpat * header.numchn, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:274:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  274 |                 fread(&trackBytesInFile, 2, 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_mod.c: In function ‘loadMOD’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:398:33: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  398 |                                 fread(s->dataPtr, 2, s->length, f);
+      |                                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:400:33: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  400 |                                 fread(s->dataPtr, 1, s->length, f);
+      |                                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_mod.c:180:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  180 |                         fread(tmpBuffer, 1, 64 * numChannels * 4, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_mod.c:229:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  229 |                         fread(tmpBuffer, 1, 64 * 4 * 4, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c: In function ‘readString’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:89:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   89 |         fread(&length, 2, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_bem.c:95:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   95 |         fread(out, 1, length, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_s3m.c: In function ‘loadS3M’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_s3m.c:184:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  184 |                         fread(tmpBuffer, 1, packedPattLen, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_s3m.c:592:41: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  592 |                                         fread(s->dataPtr, 2, s->length, f);
+      |                                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_s3m.c:594:41: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  594 |                                         fread(s->dataPtr, 1, s->length, f);
+      |                                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_digi.c: In function ‘loadDIGI’:
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_digi.c:124:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  124 |                         fread(&pattSize, 2, 1, f); pattSize = SWAP16(pattSize);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_digi.c:129:33: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  129 |                                 fread(bitMasks, 1, 64, f);
+      |                                 ^~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_digi.c:131:33: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  131 |                                 fread(tmpBuffer, 1, pattSize-64, f);
+      |                                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/modloaders/ft2_load_digi.c:168:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  168 |                         fread(tmpBuffer, 1, 64 * songTmp.numChannels * 4, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_iff.c: In function ‘loadIFF’:
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_iff.c:38:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   38 |         fread(hdr, 1, 4, f);
+      |         ^~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_iff.c:50:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   50 |                 fread(&blockName, 4, 1, f); if (feof(f)) break;
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_iff.c:51:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   51 |                 fread(&blockSize, 4, 1, f); if (feof(f)) break;
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_iff.c:99:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   99 |         fread(&loopStart,  4, 1, f); loopStart = SWAP32(loopStart);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_iff.c:100:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  100 |         fread(&loopLength, 4, 1, f); loopLength = SWAP32(loopLength);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_iff.c:102:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  102 |         fread(&sampleRate, 2, 1, f); sampleRate = SWAP16(sampleRate);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_iff.c:158:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  158 |                 fread(s->name, 1, nameLen, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c: In function ‘loadWAV’:
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:62:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   62 |                 fread(&chunkID, 4, 1, f); if (feof(f)) break;
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:63:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   63 |                 fread(&chunkSize, 4, 1, f); if (feof(f)) break;
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:86:41: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   86 |                                         fread(&chunkID, 4, 1, f);
+      |                                         ^~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:92:57: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   92 |                                                         fread(&chunkID, 4, 1, f);
+      |                                                         ^~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:93:57: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   93 |                                                         fread(&chunkSize, 4, 1, f);
+      |                                                         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:144:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  144 |         fread(&audioFormat, 2, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:145:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  145 |         fread(&numChannels, 2, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:146:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  146 |         fread(&sampleRate,  4, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:148:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  148 |         fread(&bitsPerSample, 2, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:155:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  155 |                 fread(&audioFormat, 2, 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:614:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  614 |                 fread(&numLoops, 4, 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:619:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  619 |                         fread(&loopType, 4, 1, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:620:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  620 |                         fread(&loopStart, 4, 1, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:621:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  621 |                         fread(&loopEnd, 4, 1, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:641:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  641 |                 fread(&xtraFlags, 4, 1, f); // flags
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:646:25: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  646 |                         fread(&tmpPan, 2, 1, f);
+      |                         ^~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:659:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  659 |                 fread(&tmpVol, 2, 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:674:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  674 |                 fread(s->name, 1, inamLen, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c: In function ‘wavIsStereo’:
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:707:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  707 |                 fread(&chunkID, 4, 1, f); if (feof(f)) break;
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:708:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  708 |                 fread(&chunkSize, 4, 1, f); if (feof(f)) break;
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_wav.c:734:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  734 |         fread(&numChannels, 2, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_flac.c: In function ‘detectFLAC’:
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_flac.c:71:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   71 |         fread(h, 1, 4, f);
+      |         ^~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_mp3.c: In function ‘detectMP3’:
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_mp3.c:62:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   62 |         fread(h, 1, 10, f);
+      |         ^~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_mp3.c:74:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   74 |                 fread(h, 1, 4, f);
+      |                 ^~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_ogg.c: In function ‘detectOGG’:
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_ogg.c:70:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   70 |         fread(h, 1, 4, f);
+      |         ^~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_brr.c: In function ‘loadBRR’:
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_brr.c:141:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  141 |                 fread(&loopStartBlock, 2, 1, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c: In function ‘loadAIFF’:
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:40:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   40 |         fread(compType, 1, 4, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:55:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   55 |                 fread(&blockName, 4, 1, f); if (feof(f)) break;
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:56:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   56 |                 fread(&blockSize, 4, 1, f); if (feof(f)) break;
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:97:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   97 |         fread(&numChannels, 2, 1, f); numChannels = SWAP16(numChannels);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:99:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+   99 |         fread(&bitDepth, 2, 1, f); bitDepth = SWAP16(bitDepth);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:100:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  100 |         fread(sampleRateBytes, 1, 10, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:113:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  113 |                 fread(&compType, 1, 4, f);
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:143:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  143 |         fread(&offset, 4, 1, f);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c: In function ‘aiffIsStereo’:
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:622:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  622 |                 fread(&chunkID, 4, 1, f); chunkID = SWAP32(chunkID); if (feof(f)) break;
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:623:17: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  623 |                 fread(&chunkSize, 4, 1, f); chunkSize = SWAP32(chunkSize); if (feof(f)) break;
+      |                 ^~~~~~~~~~~~~~~~~~~~~~~~~~
+/home/stoyan/repo/ft2-clone/src/smploaders/ft2_load_aiff.c:649:9: warning: ignoring return value of ‘fread’ declared with attribute ‘warn_unused_result’ [-Wunused-result]
+  649 |         fread(&numChannels, 2, 1, f); numChannels = SWAP16(numChannels);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~

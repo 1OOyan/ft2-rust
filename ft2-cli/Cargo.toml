@@ -1,0 +1,13 @@
+[package]
+name = "ft2-cli"
+description = "CLI for the ft2-core FastTracker II engine: render XM→WAV (headless), play (phase 2)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ft2-cli"
+path = "src/main.rs"
+
+[dependencies]
+ft2-core = { path = "../ft2-core", features = ["playback"] }
