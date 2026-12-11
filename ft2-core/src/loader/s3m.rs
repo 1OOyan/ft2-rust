@@ -1,0 +1,638 @@
+//! Scream Tracker 3 (.S3M) loader.
+//!
+//! Port of ft2-clone's `loadS3M` (src/modloaders/ft2_load_s3m.c): header
+//! validation, order-table sanitation (254 separators, 255 truncation), the
+//! ST3 packed-pattern format including its shared-effect-memory quirks and
+//! effect-number conversions, and raw (uncompressed, packFlag rejected)
+//! sample loading with mid-C-frequency -> relative-note/finetune conversion.
+//!
+//! Stereo handling deviates from ft2-clone on purpose (see the delta module's
+//! note): real .s3m files store interleaved LRLR; ft2-clone treats stereo as
+//! two contiguous blocks. This loader de-interleaves correctly and averages
+//! the channels to mono, like the XM path does.
+
+use super::reader::Reader;
+use super::{LoadError, Result};
+use crate::consts::*;
+use crate::data::{fix_sample_edges, Instrument, Module, Pattern, PatternNote, Sample, SamplePcm};
+use std::sync::Arc;
+
+const S3M_HEADER_SIZE: usize = 96;
+const SMP_HDR_SIZE: usize = 80;
+
+/// ST3 sample mid-C frequency -> relative note + finetune (C `setSampleC4Hz`).
+fn set_sample_c4_hz(s: &mut Sample, d_c4_hz: i32) {
+    let mut hz = d_c4_hz as f64;
+    if hz <= 0.0 {
+        hz = 44100.0;
+    }
+    let d_c4_period_offset = (NOTE_C4 as f64 * 16.0) + 16.0;
+    let mut note = (d_c4_period_offset + ((hz / 8363.0).log2() * (12.0 * 16.0))).round() as i32;
+    // hi-limit is A#9 at highest finetune; B-9 is bugged in FT2
+    note = note.clamp(0, (10 * 12 * 16) - 1);
+    s.finetune = (((note & 31) - 16) << 3) as i8; // 0..31 -> -128..120
+    s.relative_note = (((note & !31) >> 4) - NOTE_C4 as i32) as i8;
+}
+
+/// ffi==2 unsigned 8-bit -> signed, with correct interleaved stereo downmix.
+fn conv8_bit_raw(buf: &[u8], stereo: bool) -> Vec<i8> {
+    if stereo {
+        let n = buf.len() / 2;
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let l = (buf[2 * i] ^ 0x80) as i8;
+            let r = (buf[2 * i + 1] ^ 0x80) as i8;
+            out.push(((l as i32 + r as i32) >> 1) as i8);
+        }
+        out
+    } else {
+        buf.iter().map(|&b| (b ^ 0x80) as i8).collect()
+    }
+}
+
+/// ffi==2 unsigned 16-bit -> signed, with correct interleaved stereo downmix.
+fn conv16_bit_raw(buf: &[u8], stereo: bool) -> Vec<i16> {
+    let vals: Vec<i16> = buf
+        .chunks(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    if stereo {
+        let n = vals.len() / 2;
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let l = (vals[2 * i] as u16 ^ 0x8000) as i16;
+            let r = (vals[2 * i + 1] as u16 ^ 0x8000) as i16;
+            out.push(((l as i32 + r as i32) >> 1) as i16);
+        }
+        out
+    } else {
+        vals.into_iter().map(|v| (v as u16 ^ 0x8000) as i16).collect()
+    }
+}
+
+/// Interleaved stereo 8/16-bit -> mono average (signed data, ffi==1).
+fn downmix_stereo_i8(buf: &[u8]) -> Vec<i8> {
+    let n = buf.len() / 2;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let l = buf[2 * i] as i8;
+        let r = buf[2 * i + 1] as i8;
+        out.push(((l as i32 + r as i32) >> 1) as i8);
+    }
+    out
+}
+
+fn downmix_stereo_i16(buf: &[u8]) -> Vec<i16> {
+    let vals: Vec<i16> = buf
+        .chunks(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let n = vals.len() / 2;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let l = vals[2 * i] as i32;
+        let r = vals[2 * i + 1] as i32;
+        out.push(((l + r) >> 1) as i16);
+    }
+    out
+}
+
+/// Load a .S3M file into a [`Module`].
+pub fn load_s3m(data: &[u8]) -> Result<Module> {
+    if data.len() < S3M_HEADER_SIZE {
+        return Err(LoadError::TooSmall);
+    }
+    let mut r = Reader::new(data);
+
+    let name = r.read_bytes(28)?.to_vec();
+    r.skip(1); // _magic_pinit
+    let smp_type = r.read_u8()?;
+    r.skip(2); // _reserved1
+    let num_orders = r.read_i16()? as i32;
+    let num_samples = r.read_i16()? as i32;
+    let num_patterns = r.read_i16()? as i32;
+    r.skip(2); // flags
+    r.skip(2); // junk3
+    let ffi = r.read_u16()?;
+    let id: Vec<u8> = r.read_bytes(4)?.to_vec();
+    let _global_vol = r.read_u8()?;
+    let speed = r.read_u8()?;
+    let bpm = r.read_u8()?;
+    r.set_pos(S3M_HEADER_SIZE); // skip mastermul/ultraclick/pan/reserved/chnSettings
+
+    if smp_type != 16 {
+        return Err(LoadError::Corrupt);
+    }
+    if ffi < 1 || ffi > 2 {
+        return Err(LoadError::Corrupt);
+    }
+    if num_samples > MAX_INST as i32 {
+        return Err(LoadError::Corrupt);
+    }
+    if num_orders > MAX_ORDERS as i32 {
+        return Err(LoadError::TooManyOrders);
+    }
+    if num_patterns > MAX_PATTERNS as i32 {
+        return Err(LoadError::TooManyPatterns);
+    }
+    let _ = &id;
+
+    // ---- order table ----
+    // pad by 255, read numOrders entries, drop 254 separators, truncate at 255
+    let mut orders = vec![255u8; MAX_ORDERS];
+    let raw_orders = r.read_bytes(num_orders as usize)?;
+    orders[..num_orders as usize].copy_from_slice(raw_orders);
+
+    let mut removed = 0usize;
+    let mut offset = 0usize;
+    for i in 0..num_orders as usize {
+        if orders[i] != 254 {
+            orders[offset] = orders[i];
+            offset += 1;
+        } else {
+            removed += 1;
+        }
+    }
+    let mut song_length = num_orders as usize;
+    if removed <= song_length {
+        song_length -= removed;
+    } else {
+        song_length = 1;
+    }
+    for i in 1..song_length {
+        if orders[i] == 255 {
+            song_length = i;
+            break;
+        }
+    }
+    // clear unused song table entries
+    for i in song_length..MAX_ORDERS - 1 {
+        orders[i] = 0;
+    }
+
+    let mut module = Module::new_empty();
+    // S3M uses Amiga periods
+    module.linear_periods = false;
+    module.song.name[..20].copy_from_slice(&name[..20]);
+    module.song.song_length = song_length as u16;
+    module.song.bpm = bpm as u16;
+    module.song.speed = speed as u16;
+    module.song.initial_speed = speed as u16;
+    module.song.orders.copy_from_slice(&orders);
+
+    // ---- offset tables ----
+    let mut sample_offsets = vec![0u32; num_samples.max(0) as usize];
+    for i in 0..num_samples as usize {
+        let u16v = r.read_u16()?;
+        sample_offsets[i] = (u16v as u32) << 4;
+    }
+    let mut pattern_offsets = vec![0u32; num_patterns.max(0) as usize];
+    for i in 0..num_patterns as usize {
+        let u16v = r.read_u16()?;
+        pattern_offsets[i] = (u16v as u32) << 4;
+    }
+
+    // ---- patterns ----
+    let mut highest_channel = 0usize;
+    for i in 0..num_patterns as usize {
+        if pattern_offsets[i] == 0 {
+            continue; // empty pattern
+        }
+        let off = pattern_offsets[i] as usize;
+        if off >= data.len() {
+            continue;
+        }
+        let mut pr = Reader::new(&data[off..]);
+        let packed_len = pr.read_u16()? as usize;
+        if packed_len == 0 || packed_len > 12288 {
+            continue;
+        }
+        let buf = { let mut b = pr.read_bytes(packed_len)?.to_vec(); b.resize(12288, 0); b };
+
+        // per-channel ST3 effect memory
+        let mut alastnfo = [0u8; MAX_CHANNELS];
+        let mut alastefx = [0u8; MAX_CHANNELS];
+        let mut alastvibnfo = [0u8; MAX_CHANNELS];
+        let mut alast_gxx_instr = [0u8; MAX_CHANNELS];
+
+        let mut patt = Pattern::new(64, MAX_CHANNELS);
+        let mut index = 0usize;
+        let mut chn;
+        let mut row = 0usize;
+        while index < packed_len {
+            let bits = buf[index];
+            index += 1;
+
+            if bits == 0 {
+                row += 1;
+                if row >= 64 {
+                    break;
+                }
+                continue;
+            }
+
+            chn = (bits & 31) as usize;
+            if chn > highest_channel {
+                highest_channel = chn;
+            }
+            let mut tn = PatternNote::default();
+
+            // note and sample
+            if bits & 32 != 0 {
+                let note_byte = buf[index];
+                index += 1;
+                let instr_byte = buf[index];
+                index += 1;
+                tn.instr = instr_byte;
+                if tn.instr > MAX_INST as u8 {
+                    tn.instr = 0;
+                }
+                if note_byte == 254 {
+                    tn.note = NOTE_OFF;
+                } else if note_byte == 255 {
+                    tn.note = 0;
+                } else {
+                    let n = 1 + (note_byte & 0x0F) + ((note_byte >> 4) as u8) * 12;
+                    tn.note = if n > 96 { 0 } else { n };
+                }
+            }
+
+            // volume column
+            if bits & 64 != 0 {
+                let vol = buf[index];
+                index += 1;
+                tn.vol = if vol <= 64 { vol + 0x10 } else { 0 };
+            }
+
+            // effect
+            if bits & 128 != 0 {
+                tn.efx = buf[index];
+                index += 1;
+                tn.efx_data = buf[index];
+                index += 1;
+
+                if tn.efx_data > 0 {
+                    alastnfo[chn] = tn.efx_data;
+                    if tn.efx == 8 || tn.efx == 21 {
+                        alastvibnfo[chn] = tn.efx_data; // H/U
+                    }
+                }
+
+                // in ST3, a lot of effects directly share the same memory!
+                if tn.efx_data == 0 && tn.efx != 7 {
+                    // G
+                    let efx = tn.efx;
+                    if efx == 8 || efx == 21 {
+                        tn.efx_data = alastvibnfo[chn];
+                    } else if (efx >= 4 && efx <= 12) || (efx >= 17 && efx <= 19) {
+                        tn.efx_data = alastnfo[chn];
+                    }
+                    // same effect as last one -> clear data unless J/S or fine slides
+                    if efx == alastefx[chn] && tn.efx != 10 && tn.efx != 19 {
+                        let nfo = tn.efx_data;
+                        let fine_pitch = (efx == 5 || efx == 6) && (nfo & 0xF0) == 0xF0;
+                        let extra_fine_pitch = (efx == 5 || efx == 6) && (nfo & 0xF0) == 0xE0;
+                        let fine_vol = (efx == 4 || efx == 11)
+                            && ((nfo > 0xF0) || ((nfo & 0xF) == 0xF && (nfo & 0xF0) > 0));
+                        if !fine_pitch && !extra_fine_pitch && !fine_vol {
+                            tn.efx_data = 0;
+                        }
+                    }
+                }
+
+                if tn.efx > 0 {
+                    alastefx[chn] = tn.efx;
+                }
+
+                convert_st3_effect(&mut tn, alast_gxx_instr[chn]);
+            }
+
+            if tn.instr != 0 && tn.efx != 3 {
+                alast_gxx_instr[chn] = tn.instr;
+            }
+
+            patt.notes[row * MAX_CHANNELS + chn] = tn;
+        }
+
+        let idx = i;
+        if idx < MAX_PATTERNS {
+            module.patterns[idx] = Some(patt);
+            module.pattern_num_rows[idx] = 64;
+        }
+    }
+
+    module.song.num_channels = (highest_channel + 1).min(MAX_CHANNELS);
+
+    // ---- samples ----
+    for i in 0..num_samples as usize {
+        if sample_offsets[i] == 0 {
+            continue;
+        }
+        let off = sample_offsets[i] as usize;
+        if off + SMP_HDR_SIZE > data.len() {
+            continue;
+        }
+        let mut sr = Reader::new(&data[off..off + SMP_HDR_SIZE]);
+        let smp_type = sr.read_u8()?; // 1 = sample, 2 = AdLib
+        if smp_type == 2 {
+            continue; // AdLib instruments unsupported (warning only in C)
+        }
+        if smp_type != 1 {
+            continue;
+        }
+        sr.skip(12); // junk1
+        let offset_h = sr.read_u8()? as u32;
+        let offset_l = sr.read_u16()? as u32;
+        let mut length = sr.read_i32()?;
+        let loop_start = sr.read_i32()?;
+        let loop_end = sr.read_i32()?;
+        let volume = sr.read_u8()?;
+        sr.skip(1); // junk2
+        let pack_flag = sr.read_u8()?;
+        let flags = sr.read_u8()?;
+        let mut mid_c_freq = sr.read_i32()?;
+        sr.skip(4); // junk3
+        sr.skip(2); // junk4
+        sr.skip(6); // junk5
+        let smp_name: [u8; 22] = {
+            let n = sr.read_bytes(28)?;
+            let mut a = [0u8; 22];
+            a.copy_from_slice(&n[..22]);
+            a
+        };
+
+        let offset_in_file = ((offset_h << 16) | offset_l) << 4;
+        if offset_in_file >= data.len() as u32 {
+            continue;
+        }
+        if (flags & (255 - 1 - 2 - 4)) != 0 || pack_flag != 0 {
+            return Err(LoadError::Corrupt);
+        }
+        if offset_in_file == 0 || length <= 0 {
+            continue;
+        }
+
+        let ins_idx = i + 1;
+        if ins_idx > MAX_INST as usize {
+            continue;
+        }
+
+        if mid_c_freq > 65535 {
+            mid_c_freq = 65535; // ST3 (and OpenMPT) does this
+        }
+        // fix "miracle man.s3m" and other broken S3Ms
+        let off_us = offset_in_file as usize;
+        if off_us + length as usize > data.len() {
+            length = (data.len() - off_us) as i32;
+        }
+
+        let has_loop = flags & 1 != 0;
+        let stereo = flags & 2 != 0;
+        let sample_16bit = flags & 4 != 0;
+
+        if stereo {
+            length <<= 1;
+        }
+
+        let data_off = off_us;
+        let raw_len = length as usize;
+        let raw = if data_off + raw_len > data.len() {
+            &data[data_off..]
+        } else {
+            &data[data_off..data_off + raw_len]
+        };
+
+        let pcm: SamplePcm = if sample_16bit {
+            if ffi == 2 {
+                SamplePcm::from_i16(&conv16_bit_raw(raw, stereo))
+            } else if stereo {
+                SamplePcm::from_i16(&downmix_stereo_i16(raw))
+            } else {
+                let vals: Vec<i16> = raw
+                    .chunks(2)
+                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                SamplePcm::from_i16(&vals)
+            }
+        } else if ffi == 2 {
+            SamplePcm::from_i8(&conv8_bit_raw(raw, stereo))
+        } else if stereo {
+            SamplePcm::from_i8(&downmix_stereo_i8(raw))
+        } else {
+            SamplePcm::from_i8(&raw.iter().map(|&b| b as i8).collect::<Vec<i8>>())
+        };
+
+        let mut loop_length = loop_end - loop_start;
+        let mut loop_start_v = loop_start;
+        if loop_length <= 1
+            || loop_start_v + loop_length > length
+            || loop_length == 0
+        {
+            loop_start_v = 0;
+            loop_length = 0;
+        }
+        let mut smp_flags = 0u8;
+        if has_loop && loop_length > 0 {
+            smp_flags |= LOOP_FORWARD;
+        }
+        if sample_16bit {
+            smp_flags |= SAMPLE_16BIT;
+        }
+
+        let mut ins = Instrument::new_empty();
+        ins.name.copy_from_slice(&smp_name);
+        let s = &mut ins.samples[0];
+        s.name.copy_from_slice(&smp_name);
+        s.length = (pcm.logical_len()) as i32;
+        s.volume = volume;
+        s.loop_start = loop_start_v;
+        s.loop_length = loop_length;
+        s.flags = smp_flags;
+        set_sample_c4_hz(s, mid_c_freq);
+
+        let mut pcm = pcm;
+        let left_edge_taps =
+            fix_sample_edges(&mut pcm, s.length, loop_start_v, loop_length, smp_flags);
+        s.left_edge_taps = left_edge_taps;
+        s.pcm = Some(Arc::new(pcm));
+
+        module.instruments[ins_idx] = Some(ins);
+    }
+
+    Ok(module)
+}
+
+/// ST3 effect-number conversion + shared-memory rules (C `switch (efx)`).
+fn convert_st3_effect(tn: &mut PatternNote, last_gxx: u8) {
+    match tn.efx {
+        1 => {
+            // A -> F (speed); A00 does nothing, cap at 0x1F
+            tn.efx = 0xF;
+            if tn.efx_data == 0 {
+                tn.efx = 0;
+                tn.efx_data = 0;
+            } else if tn.efx_data > 0x1F {
+                tn.efx_data = 0x1F;
+            }
+        }
+        2 => tn.efx = 0xB, // B -> position jump
+        3 => tn.efx = 0xD, // C -> pattern break
+        4 => {
+            // D -> vol slide / fine slide up/down
+            if tn.efx_data > 0xF0 {
+                tn.efx = 0xE;
+                tn.efx_data = 0xB0 | (tn.efx_data & 0xF);
+            } else if (tn.efx_data & 0x0F) == 0x0F && (tn.efx_data & 0xF0) > 0 {
+                tn.efx = 0xE;
+                tn.efx_data = 0xA0 | (tn.efx_data >> 4);
+            } else {
+                tn.efx = 0xA;
+                if tn.efx_data & 0x0F != 0 {
+                    // on D/K, last nybble has first priority in ST3
+                    tn.efx_data &= 0x0F;
+                }
+            }
+        }
+        5 | 6 => {
+            // E/F -> fine or normal pitch slides
+            if (tn.efx_data & 0xF0) >= 0xE0 {
+                let tmp;
+                if (tn.efx_data & 0xF0) == 0xE0 {
+                    tmp = 0x21;
+                } else {
+                    tmp = 0xE;
+                }
+                tn.efx_data &= 0x0F;
+                if tn.efx == 5 {
+                    tn.efx_data |= 0x20;
+                } else {
+                    tn.efx_data |= 0x10;
+                }
+                tn.efx = tmp;
+                if tn.efx == 0x21 && tn.efx_data == 0 {
+                    tn.efx = 0;
+                }
+            } else {
+                // convert to normal 1xx/2xx slide
+                tn.efx = 7 - tn.efx;
+            }
+        }
+        7 => {
+            // G -> porta ctrl
+            tn.efx = 3;
+            // fix illegal slides (to new instruments)
+            if tn.instr != 0 && tn.instr != last_gxx {
+                tn.instr = last_gxx;
+            }
+        }
+        11 => {
+            // K -> vol slide / fine slide with vibrato fallback
+            if tn.efx_data > 0xF0 {
+                tn.efx = 0xE;
+                tn.efx_data = 0xB0 | (tn.efx_data & 0xF);
+                if tn.vol == 0 {
+                    tn.vol = 0xB0;
+                }
+            } else if (tn.efx_data & 0x0F) == 0x0F && (tn.efx_data & 0xF0) > 0 {
+                tn.efx = 0xE;
+                tn.efx_data = 0xA0 | (tn.efx_data >> 4);
+                if tn.vol == 0 {
+                    tn.vol = 0xB0;
+                }
+            } else {
+                tn.efx = 6;
+                if tn.efx_data & 0x0F != 0 {
+                    tn.efx_data &= 0x0F;
+                }
+            }
+        }
+        8 => tn.efx = 0x04, // H -> vibrato
+        9 => tn.efx = 0x1D, // I -> ?
+        10 => tn.efx = 0x00, // J -> none
+        12 => tn.efx = 0x05, // L -> ?
+        15 => tn.efx = 0x09, // O -> sample offset
+        17 => tn.efx = 0x1B, // Q -> ?
+        18 => tn.efx = 0x07, // R -> multi-retrig
+        19 => {
+            // S -> extended effect letter
+            tn.efx = 0xE;
+            let tmp = tn.efx_data >> 4;
+            tn.efx_data &= 0x0F;
+            match tmp {
+                0x1 => tn.efx_data |= 0x30,
+                0x2 => tn.efx_data |= 0x50,
+                0x3 => tn.efx_data |= 0x40,
+                0x4 => tn.efx_data |= 0x70,
+                0x8 => {
+                    tn.efx = 8;
+                    tn.efx_data = ((tn.efx_data & 0x0F) << 4) | (tn.efx_data & 0x0F);
+                }
+                0xB => tn.efx_data |= 0x60,
+                0xC => {
+                    // note cut
+                    tn.efx_data |= 0xC0;
+                    if tn.efx_data == 0xC0 {
+                        // EC0 does nothing in ST3 but cuts voice in FT2
+                        tn.efx = 0;
+                        tn.efx_data = 0;
+                    }
+                }
+                0xD => {
+                    // note delay
+                    tn.efx_data |= 0xD0;
+                    if tn.note == 0 || tn.note == NOTE_OFF {
+                        // EDx without a note does nothing in ST3
+                        tn.efx = 0;
+                        tn.efx_data = 0;
+                    } else if tn.efx_data == 0xD0 {
+                        // ED0 prevents note/smp/vol from updating in ST3
+                        tn.note = 0;
+                        tn.instr = 0;
+                        tn.vol = 0;
+                        tn.efx = 0;
+                        tn.efx_data = 0;
+                    }
+                }
+                0xE => tn.efx_data |= 0xE0,
+                0xF => tn.efx_data |= 0xF0,
+                _ => {
+                    tn.efx = 0;
+                    tn.efx_data = 0;
+                }
+            }
+        }
+        20 => {
+            // T -> speed
+            tn.efx = 0xF;
+            if tn.efx_data < 0x21 {
+                // Txx < 33 does nothing in ST3
+                tn.efx = 0;
+                tn.efx_data = 0;
+            }
+        }
+        22 => {
+            // V -> global volume
+            if tn.efx_data > 0x40 {
+                tn.efx = 0;
+                tn.efx_data = 0;
+            } else {
+                tn.efx = 0x10;
+            }
+        }
+        24 => {
+            // X -> 7-bit panning + surround
+            if tn.efx_data > 0x80 {
+                tn.efx = 0;
+                tn.efx_data = 0;
+            } else {
+                tn.efx = 8;
+                let pan = tn.efx_data as i32 * 2;
+                tn.efx_data = pan.min(255) as u8;
+            }
+        }
+        _ => {
+            tn.efx = 0;
+            tn.efx_data = 0;
+        }
+    }
+}

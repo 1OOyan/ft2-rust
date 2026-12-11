@@ -3,17 +3,24 @@
 
 pub mod delta;
 pub mod mod_loader;
+pub mod s3m;
 mod reader;
 mod xm;
 
 pub use reader::{Reader, ReadError};
+pub use s3m::load_s3m;
 pub use xm::load_xm;
 
-/// Format sniffing: load XM or MOD based on the file's magic bytes.
+/// Format sniffing: load XM, S3M or MOD based on the file's magic bytes.
 pub fn load_module_auto(data: &[u8]) -> Result<crate::data::Module> {
     // XM: "Extended Module: " signature at offset 0
     if data.len() >= 17 && &data[..17] == b"Extended Module: " {
         return load_xm(data);
+    }
+    // S3M: "SCRM" ID at offset 44 and type byte 16 at offset 29
+    // (ft2-clone's detectModule: memcmp("SCRM", &D[0x2C], 4) && D[0x1D] == 16)
+    if data.len() >= 48 && &data[44..48] == b"SCRM" && data[29] == 16 {
+        return load_s3m(data);
     }
     // Everything else big enough: let the MOD loader sniff its ID table
     // (it rejects unknown IDs itself).
