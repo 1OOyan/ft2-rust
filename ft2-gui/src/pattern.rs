@@ -1,16 +1,19 @@
 //! Port of ft2-clone's pattern-editor region: channel scopes (y 92..173) and
-//! the pattern borders / row numbers / channel numbering (y 174..399).
+//! the pattern borders / row numbers / channel numbering / cell content
+//! (y 174..399).
 //!
 //! Coordinates transcribed from src/ft2_pattern_draw.c (drawPatternBorders,
-//! drawPatternEditor), src/scopes/ft2_scopes.c (drawScopes) and the coord
-//! tables in src/ft2_tables.c. Cell content (notes/effects text) is a later
-//! increment; this module draws the static region structure.
+//! drawPatternEditor, show* cell routines), src/scopes/ft2_scopes.c
+//! (drawScopes) and the coord tables in src/ft2_tables.c. Config defaults
+//! confirmed by instrumenting the C app: ptnHex=1, ptnAlternativeLayout=1,
+//! ptnShowVolColumn=1, ptnInstrZero=0, ptnFont=0, ptnLineLight=1 (step 4),
+//! ptnChnNumbers=1, ptnFrmWrk=1.
 
 use crate::framework::draw_framework;
 use crate::gfxdata::*;
 use crate::video::{
     Font, Video, PAL_BCKGRND, PAL_BLCKTXT, PAL_DESKTOP, PAL_DSKTOP1, PAL_DSKTOP2, PAL_FORGRND,
-    PAL_MOUSEPT, PAL_PATTEXT, SCREEN_W,
+    PAL_MOUSEPT, PAL_PATTEXT,
 };
 
 pub const SCOPE_HEIGHT: usize = 36;
@@ -29,24 +32,29 @@ const SCOPE_LENS: [[u16; 16]; 7] = [
 // Channel column widths (chanWidths), indexed by (chans >> 1) - 1.
 const CHAN_WIDTHS: [u16; 6] = [141, 141, 93, 69, 45, 45];
 
-/// Non-extended pattern editor coordinates (pattCoordTable[0][0][0] /
-/// pattCoord2Table[0][0][0]).
-const LOWER_ROWS_Y: usize = 292;
-const UPPER_ROWS_TEXT_Y: usize = 177;
-const MID_ROW_TEXT_Y: usize = 283;
-const LOWER_ROWS_TEXT_Y: usize = 293;
-const NUM_UPPER_ROWS: usize = 13;
-const NUM_LOWER_ROWS: usize = 13;
-// framework boxes (pattCoord2Table[0][0][0])
-const UPPER_FRM_Y: usize = 175;
-const LOWER_FRM_Y: usize = 291;
-const UPPER_FRM_H: usize = 107;
-const LOWER_FRM_H: usize = 107;
-
-/// hex2Dec table from src/ft2_tables.c: decimal value of hex digit pair.
-fn hex2dec(row: u8) -> u8 {
-    (row >> 4) * 10 + (row & 15)
-}
+// vol2charTab2 (tiny-font glyph indices for the volume column)
+const VOL2CHAR_TAB2: [u8; 16] = [42, 0, 1, 2, 3, 4, 36, 37, 38, 39, 28, 31, 25, 40, 41, 22];
+// sharpNote1Char_med / sharpNote2Char_med (font4 pixel offsets)
+const SHARP1_MED: [u16; 12] = [96, 96, 104, 104, 112, 120, 120, 128, 128, 80, 80, 88];
+const SHARP2_MED: [u16; 12] = [288, 296, 288, 296, 288, 288, 296, 288, 296, 288, 296, 288];
+const NOTE_TAB1: [u8; 96] = {
+    let mut t = [0u8; 96];
+    let mut i = 0;
+    while i < 96 {
+        t[i] = (i % 12) as u8;
+        i += 1;
+    }
+    t
+};
+const NOTE_TAB2: [u8; 96] = {
+    let mut t = [0u8; 96];
+    let mut i = 0;
+    while i < 96 {
+        t[i] = (i / 12) as u8;
+        i += 1;
+    }
+    t
+};
 
 /// C `charOutOutlined`: black outline in 4 directions + colored glyph.
 fn char_out_outlined(v: &mut Video, x: usize, y: usize, color: u8, chr: u8) {
@@ -71,6 +79,7 @@ fn draw_scope_number(v: &mut Video, x: usize, y: usize, ch: u8) {
 }
 
 /// C `drawRowNums`: two-digit row number at x=8 and x=608 (font4).
+/// config.ptnHex=1: raw hex digits.
 fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool) {
     let pix = if selected {
         PAL_FORGRND
@@ -80,8 +89,7 @@ fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool) {
     } else {
         PAL_PATTEXT
     };
-    let dec = hex2dec(row);
-    for (x_pos, digit) in [(8usize, dec >> 4), (8 + 8, dec & 15)] {
+    for (x_pos, digit) in [(8usize, row >> 4), (8 + 8, row & 15)] {
         let base = digit as usize * 8;
         for ry in 0..8 {
             for rx in 0..8 {
@@ -94,7 +102,7 @@ fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool) {
     }
 }
 
-/// C `drawChannelNumbering` at upperRowsY+2.
+/// C `drawChannelNumbering`.
 fn draw_channel_numbering(v: &mut Video, y: usize, chans: usize, x_start: usize, step: usize) {
     let mut x = x_start;
     for ch in 1..=chans {
@@ -108,43 +116,12 @@ fn draw_channel_numbering(v: &mut Video, y: usize, chans: usize, x_start: usize,
     }
 }
 
-pub struct PatternState<'a> {
-    pub num_channels: usize,
-    pub curr_row: u16,
-    /// Pattern row-major cells (MAX_CHANNELS wide) for the edited pattern.
-    pub notes: &'a [ft2_core::data::PatternNote],
-    pub num_rows: usize,
-}
-
-// vol2charTab2 (tiny-font glyph indices for the volume column)
-const VOL2CHAR_TAB2: [u8; 16] = [42, 0, 1, 2, 3, 4, 36, 37, 38, 39, 28, 31, 25, 40, 41, 22];
-// sharpNote1Char_med / sharpNote2Char_med / noteTab1 / noteTab2 (pixel offsets)
-const SHARP1_MED: [u16; 12] = [96, 96, 104, 104, 112, 120, 120, 128, 128, 80, 80, 88];
-const SHARP2_MED: [u16; 12] = [288, 296, 288, 296, 288, 288, 296, 288, 296, 288, 296, 288];
-const NOTE_TAB1: [u8; 96] = {
-    let mut t = [0u8; 96];
-    let mut i = 0;
-    while i < 96 {
-        t[i] = (i % 12) as u8;
-        i += 1;
-    }
-    t
-};
-const NOTE_TAB2: [u8; 96] = {
-    let mut t = [0u8; 96];
-    let mut i = 0;
-    while i < 96 {
-        t[i] = (i / 12) as u8;
-        i += 1;
-    }
-    t
-};
-
 /// C `pattCharOut` FONT_TYPE3: tiny-font glyph (4x7, cell = chr*4).
 fn patt_char_out3(v: &mut Video, x: usize, y: usize, chr: u8, color: u8) {
-    let base = chr as usize * (FONT3_W / 43);
-    for row in 0..(FONT3_H) {
-        for col in 0..(FONT3_W / 43) {
+    let cw = FONT3_W / 43;
+    let base = chr as usize * cw;
+    for row in 0..FONT3_H {
+        for col in 0..cw {
             if FONT3_PIXELS[base + col + row * FONT3_W] != 0 {
                 v.px(x + col, y + row, color);
             }
@@ -164,13 +141,16 @@ fn font4_glyph(v: &mut Video, x: usize, y: usize, cell: usize, w: usize, color: 
 }
 
 /// One pattern cell: note name / key-off / empty dots, instrument, volume,
-/// effect (C showNoteNum + showInstrNum + showVolEfx + showEfx, >6ch layout).
+/// effect (C showNoteNum + showInstrNum + showVolEfx + showEfx, >6ch layout,
+/// ptnAlternativeLayout=1 zero markers).
 fn draw_cell(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, color: u8) {
     // note column
     let nx = x + 3;
     if c.note == 0 || c.note > 97 {
-        // empty: three-dot marker, font4 cell 43, 24x8
-        font4_glyph(v, nx, y, 43 * 8, 24, color);
+        // empty: alt-layout marker = 3 single pixels at +6/+14/+22, y+3
+        v.px(nx + 3, y + 3, color);
+        v.px(nx + 11, y + 3, color);
+        v.px(nx + 19, y + 3, color);
     } else if c.note == 97 {
         // key off: font4 cell 40, 24x8
         font4_glyph(v, nx, y, 40 * 8, 24, color);
@@ -183,30 +163,48 @@ fn draw_cell(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote,
         font4_glyph(v, nx + 8, y, c2, 8, color);
         font4_glyph(v, nx + 16, y, c3, 8, color);
     }
-    // instrument (tiny font, leading zeros suppressed)
+    // instrument: alt-layout zero marker, else both hex nibbles
     let ix = x + 31;
-    let chr1 = c.instr >> 4;
-    let chr2 = c.instr & 15;
-    if chr1 > 0 {
-        patt_char_out3(v, ix, y, chr1, color);
-        if chr1 > 0 || chr2 > 0 {
-            patt_char_out3(v, ix + 4, y, chr2, color);
-        }
+    if c.instr == 0 {
+        v.px(ix + 1, y + 3, color);
+        v.px(ix + 5, y + 3, color);
+    } else {
+        patt_char_out3(v, ix, y, c.instr >> 4, color);
+        patt_char_out3(v, ix + 4, y, c.instr & 15, color);
     }
-    // volume column (tiny font, always drawn)
+    // volume column
     let vx = x + 43;
-    let v1 = VOL2CHAR_TAB2[(c.vol >> 4) as usize];
-    let v2 = if c.vol < 0x10 { 42 } else { c.vol & 15 };
-    patt_char_out3(v, vx, y, v1, color);
-    patt_char_out3(v, vx + 4, y, v2, color);
-    // effect + data (tiny font, always drawn)
+    if c.vol == 0 {
+        v.px(vx + 1, y + 3, color);
+        v.px(vx + 5, y + 3, color);
+    } else {
+        let v1 = VOL2CHAR_TAB2[(c.vol >> 4) as usize];
+        let v2 = if c.vol < 0x10 { 42 } else { c.vol & 15 };
+        patt_char_out3(v, vx, y, v1, color);
+        patt_char_out3(v, vx + 4, y, v2, color);
+    }
+    // effect + data
     let ex = x + 55;
-    patt_char_out3(v, ex, y, c.efx, color);
-    patt_char_out3(v, ex + 4, y, c.efx_data >> 4, color);
-    patt_char_out3(v, ex + 8, y, c.efx_data & 15, color);
+    if c.efx == 0 && c.efx_data == 0 {
+        v.px(ex + 1, y + 3, color);
+        v.px(ex + 5, y + 3, color);
+        v.px(ex + 9, y + 3, color);
+    } else {
+        patt_char_out3(v, ex, y, c.efx, color);
+        patt_char_out3(v, ex + 4, y, c.efx_data >> 4, color);
+        patt_char_out3(v, ex + 8, y, c.efx_data & 15, color);
+    }
 }
 
-/// Scopes region + pattern border structure (cell text drawn later).
+pub struct PatternState<'a> {
+    pub num_channels: usize,
+    pub curr_row: u16,
+    /// Pattern row-major cells (MAX_CHANNELS wide) for the edited pattern.
+    pub notes: &'a [ft2_core::data::PatternNote],
+    pub num_rows: usize,
+}
+
+/// Scopes region + pattern structure + cell content.
 pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
     // ---- scopes (drawScopes / drawScopeFramework) ----
     draw_framework(v, 0, 92, 291, 81, true);
@@ -239,66 +237,82 @@ pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
         }
     }
 
-    // ---- pattern borders (drawPatternBorders, non-extended, framework on) ----
+    // ---- pattern borders ----
+    // Channel scroll shown when more channels than fit (ft2_pattern_ed.c:2723).
+    let chan_scroll = s.num_channels > 8;
+    let (frm_upper_y, frm_lower_y, frm_h, rows_text_upper, mid_text_y, lower_text_y, num_upper, num_lower) =
+        if chan_scroll {
+            // pattCoordTable[0][1][0] / pattCoord2Table[0][1][0]
+            (175, 284, 100, 177, 276, 286, 12, 12)
+        } else {
+            (175, 291, 107, 177, 283, 293, 13, 13)
+        };
+
     v.v_line(0, 174, 225, PAL_DSKTOP1);
     v.v_line(631, 173, 226, PAL_DSKTOP2);
     v.v_line(1, 174, 225, PAL_DESKTOP);
     v.v_line(630, 174, 225, PAL_DESKTOP);
     v.h_line(0, 173, 631, PAL_DSKTOP1);
     v.h_line(1, 174, 630, PAL_DESKTOP);
-    v.h_line(1, 398, 630, PAL_DESKTOP);
-    v.h_line(0, 399, 632, PAL_DSKTOP2);
+    if !chan_scroll {
+        v.h_line(1, 398, 630, PAL_DESKTOP);
+        v.h_line(0, 399, 632, PAL_DSKTOP2);
+    } else {
+        // channel scrollbar framework + scrollbar (28,385,576,13)
+        draw_framework(v, 0, 383, 632, 17, true);
+        let (sx, sy, sw, sh) = (28, 385, 576, 13);
+        v.fill_rect(sx, sy, sw, sh, PAL_BCKGRND);
+        let end = s.num_channels as u32;
+        let page = 8u32;
+        let size = (((sw as f64 / end as f64) * page as f64) + 0.5) as i32;
+        let mut thumb_w = size.clamp(1, sw as i32) as usize;
+        if thumb_w < 5 {
+            thumb_w = 5;
+        }
+        let thumb_x = if end > page {
+            let length = sw - thumb_w;
+            let span = end - page;
+            sx + ((length as f64 / span as f64) * 0.0 + 0.5) as usize
+        } else {
+            sx
+        };
+        v.fill_rect(thumb_x, sy + 1, thumb_w, sh - 2, PAL_PATTEXT);
+    }
 
     // current-row band
-    v.fill_rect(2, LOWER_ROWS_Y - 9, 628, 9, PAL_DESKTOP);
+    let band_y = if chan_scroll { 285 - 9 } else { 292 - 9 };
+    v.fill_rect(2, band_y, 628, 9, PAL_DESKTOP);
 
-    // row number boxes (top-left, top-right, bottom-left, bottom-right)
-    draw_framework(v, 2, UPPER_FRM_Y as u16, 25, UPPER_FRM_H as u16, false);
-    draw_framework(v, 604, UPPER_FRM_Y as u16, 26, UPPER_FRM_H as u16, false);
-    draw_framework(v, 2, LOWER_FRM_Y as u16, 25, LOWER_FRM_H as u16, false);
-    draw_framework(v, 604, LOWER_FRM_Y as u16, 26, LOWER_FRM_H as u16, false);
+    // row number boxes
+    draw_framework(v, 2, frm_upper_y as u16, 25, frm_h as u16, false);
+    draw_framework(v, 604, frm_upper_y as u16, 26, frm_h as u16, false);
+    draw_framework(v, 2, frm_lower_y as u16, 25, frm_h as u16, false);
+    draw_framework(v, 604, frm_lower_y as u16, 26, frm_h as u16, false);
 
-    // channel columns: pattern editor shows min(numChannels, maxVisible=8)
+    // channel columns: pattern editor shows min(numChannels, 8) columns
     let chans_vis = chans.min(8);
     let chan_width = (CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize) + 2;
+    let step = chan_width + 1; // patternChannelWidth
     let mut xoffs = 28usize;
     for _ in 0..chans_vis {
-        v.v_line(xoffs - 1, UPPER_FRM_Y, UPPER_FRM_H, PAL_DESKTOP);
-        v.v_line(xoffs - 1, LOWER_FRM_Y, LOWER_FRM_H + 1, PAL_DESKTOP);
-        draw_framework(v, xoffs as u16, UPPER_FRM_Y as u16, chan_width as u16, UPPER_FRM_H as u16, false);
-        draw_framework(v, xoffs as u16, LOWER_FRM_Y as u16, chan_width as u16, LOWER_FRM_H as u16, false);
-        xoffs += chan_width + 1;
+        v.v_line(xoffs - 1, frm_upper_y, frm_h, PAL_DESKTOP);
+        v.v_line(xoffs - 1, frm_lower_y, frm_h + 1, PAL_DESKTOP);
+        draw_framework(v, xoffs as u16, frm_upper_y as u16, chan_width as u16, frm_h as u16, false);
+        draw_framework(v, xoffs as u16, frm_lower_y as u16, chan_width as u16, frm_h as u16, false);
+        xoffs += step;
     }
 
     // channel numbering (drawn last in C)
-    draw_channel_numbering(v, UPPER_FRM_Y + 2, chans_vis, 30, chan_width + 1);
+    draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step);
 
-    // row numbers: upper block rows curr-13..curr-1, middle curr, lower curr+1..curr+13
+    // row numbers + cell content, C's exact textY progression
     let curr = s.curr_row as i32;
-    for i in 0..NUM_UPPER_ROWS {
-        let row = curr - (NUM_UPPER_ROWS as i32) + i as i32;
-        if row >= 0 {
-            draw_row_nums(v, UPPER_ROWS_TEXT_Y + i * 8, row as u8, row == curr);
-        }
-    }
-    if curr >= 0 {
-        draw_row_nums(v, MID_ROW_TEXT_Y, curr as u8, true);
-    }
-    for i in 0..NUM_LOWER_ROWS {
-        let row = curr + 1 + i as i32;
-        if row >= 0 {
-            draw_row_nums(v, LOWER_ROWS_TEXT_Y + i * 8, row as u8, false);
-        }
-    }
-
-    // ---- pattern cell content ----
-    let step = chan_width + 1; // patternChannelWidth
-    // C's exact textY progression around the cursor row
-    let mut row = curr - NUM_UPPER_ROWS as i32;
-    let mut text_y = UPPER_ROWS_TEXT_Y as i32;
-    for _ in 0..(NUM_UPPER_ROWS + 1 + NUM_LOWER_ROWS) {
+    let mut row = curr - num_upper as i32;
+    let mut text_y = rows_text_upper as i32;
+    for _ in 0..(num_upper + 1 + num_lower) {
         if row >= 0 && (row as usize) < s.num_rows {
             let color = if row == curr { PAL_FORGRND } else { PAL_PATTEXT };
+            draw_row_nums(v, text_y as usize, row as u8, row == curr);
             for j in 0..chans_vis {
                 let idx = row as usize * 32 + j;
                 if idx >= s.notes.len() {
@@ -308,16 +322,15 @@ pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
             }
         }
         row += 1;
-        if row as usize >= s.num_rows {
+        if row >= s.num_rows as i32 {
             break;
         }
         if row == curr {
-            text_y = MID_ROW_TEXT_Y as i32;
+            text_y = mid_text_y as i32;
         } else if row == curr + 1 {
-            text_y = LOWER_ROWS_TEXT_Y as i32;
+            text_y = lower_text_y as i32;
         } else {
             text_y += 8;
         }
     }
-    let _ = SCREEN_W;
 }

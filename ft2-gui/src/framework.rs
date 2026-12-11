@@ -353,9 +353,10 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     v.text_out_shadow(Font::Font1, 204, 80, PAL_FORGRND, PAL_DSKTOP2, "Time");
     v.char_out_shadow(Font::Font1, 250, 80, PAL_FORGRND, PAL_DSKTOP2, b':');
     v.char_out_shadow(Font::Font1, 270, 80, PAL_FORGRND, PAL_DSKTOP2, b':');
-    v.text_out_fixed(Font::Font1, 236, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_h as u16));
-    v.text_out_fixed(Font::Font1, 256, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_m as u16));
-    v.text_out_fixed(Font::Font1, 276, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_s as u16));
+    // C drawPlaybackTime: textOutFixed at x+0 / x+20 / x+40 with x=235
+    v.text_out_fixed(Font::Font1, 235, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_h as u16));
+    v.text_out_fixed(Font::Font1, 255, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_m as u16));
+    v.text_out_fixed(Font::Font1, 275, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_s as u16));
 
     // right menu
     draw_framework(v, 356, 0, 65, 173, true);
