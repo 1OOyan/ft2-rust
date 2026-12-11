@@ -82,13 +82,31 @@ def parse_widths(src: str, name: str):
     assert len(vals) == 128, (name, len(vals))
     return vals
 
-def parse_pal0(src: str):
+def parse_pals(src: str):
+    """All 12 palettes of palTable[12][16], brace-depth split."""
     start = src.index("pal16 palTable[12][16]")
-    end = src.index("\n\t},", start)
-    body = re.sub(r"//[^\n]*", "", src[start:end])
-    triples = re.findall(r"\{(\d+),\s*(\d+),\s*(\d+)\}", body)
-    assert len(triples) == 16, len(triples)
-    return [(int(a), int(b), int(c)) for a, b, c in triples]
+    blocks = []
+    depth = 0
+    cur = None
+    j = start
+    while j < len(src) and len(blocks) < 12:
+        c = src[j]
+        if c == "{":
+            if depth == 1:
+                cur = j + 1
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 1:
+                blocks.append(src[cur:j])
+        j += 1
+    out = []
+    for b in blocks:
+        b = re.sub(r"//[^\n]*", "", b)
+        triples = re.findall(r"\{(\d+),\s*(\d+),\s*(\d+)\}", b.replace("\n", " "))
+        assert len(triples) == 16, len(triples)
+        out.append([(int(a), int(bb), int(c)) for a, bb, c in triples])
+    return out
 
 def main():
     src_dir = sys.argv[1] if len(sys.argv) > 1 else "../ft2-clone/src"
@@ -96,6 +114,17 @@ def main():
     tables_src = open(f"{src_dir}/ft2_tables.c").read()
 
     fonts = ["font1", "font2", "font3", "font4", "font6", "font7", "font8"]
+    # button sprite sheet (arrow glyphs etc.), 8px tall sprites, 90px wide
+    bw, bh, bpx = decode_rle4(parse_array(fonts_src, "buttonGfxBMP"))
+    lines_bg = [
+        f"pub const BUTTONGFX_W: usize = {bw};",
+        f"pub const BUTTONGFX_H: usize = {bh};",
+        f"pub const BUTTONGFX_PIXELS: [u8; {bw * bh}] = [",
+    ]
+    for i in range(0, len(bpx), 32):
+        lines_bg.append("    " + ",".join(str(v) for v in bpx[i:i + 32]) + ",")
+    lines_bg.append("];")
+    lines_bg.append("")
     dims = {}
     lines = [
         "#![allow(dead_code)] // not every font is used by every screen yet",
@@ -123,12 +152,16 @@ def main():
     lines.append("pub const FONT2_WIDTHS: [u8; 128] = [" + ",".join(map(str, f2w)) + "];")
     lines.append("")
 
-    pal = parse_pal0(tables_src)
-    lines.append("/// Default FT2 palette (palTable[0]), 6-bit VGA values.")
-    lines.append("pub const PAL_TABLE0: [[u8; 3]; 16] = [")
-    for r, g, b in pal:
-        lines.append(f"    [{r}, {g}, {b}],")
-    lines.append("];")
+    lines.extend(lines_bg)
+    for n, pal in enumerate(parse_pals(tables_src)):
+        lines.append(f"/// FT2 palette {n} (palTable[{n}]), 6-bit VGA values.")
+        lines.append(f"pub const PAL_TABLE{n}: [[u8; 3]; 16] = [")
+        for r, g, b in pal:
+            lines.append(f"    [{r}, {g}, {b}],")
+        lines.append("];")
+        lines.append("")
+    lines.append("/// Palette index of the reference ft2-clone run (default cfg_StdPalNum).")
+    lines.append("pub const DEFAULT_PAL_NUM: usize = 8;")
     lines.append("")
 
     out = "repo/ft2-clone-rs/ft2-gui/src/gfxdata.rs" if __name__ == "__main__" and not sys.argv[1:] else "ft2-gui/src/gfxdata.rs"

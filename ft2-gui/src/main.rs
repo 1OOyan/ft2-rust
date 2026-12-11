@@ -12,6 +12,7 @@ use ft2_core::loader::load_module_auto;
 use ft2_core::playback::Player;
 use ft2_core::tables::note_to_name;
 
+mod framework;
 mod gfxdata;
 mod video;
 
@@ -364,20 +365,74 @@ impl eframe::App for Ft2App {
 
 /// Render a verification frame of the FT2-style video layer to a PPM file
 /// (used to pixel-compare against the C ft2-clone without opening a window).
-fn dump_video(path: &str) {
-    use video::{Font, Video};
+/// With a module path, the chrome readouts show that module's real data so
+/// pixel diffs against the C reference are pure layout/graphics.
+fn dump_video(path: &str, module_path: Option<&str>) {
+    use framework::ChromeState;
+    use video::Video;
     let mut v = Video::new();
-    // palette swatch strip
-    for i in 0..16 {
-        v.fill_rect(4 + i * 20, 4, 20, 12, i as u8);
-    }
-    // font samples on desktop background
-    v.fill_rect(0, 32, 300, 40, video::PAL_DESKTOP);
-    v.text_out(Font::Font1, 4, 36, video::PAL_FORGRND, "BPM 131 Spd. 07 Ln.008");
-    v.text_out_fixed(Font::Font1, 4, 50, video::PAL_FORGRND, video::PAL_DESKTOP, "fixed-width text");
-    v.text_out_tiny(120, 52, video::PAL_PATTEXT, "TinyFont 0123");
-    v.fill_rect(0, 80, 400, 24, video::PAL_BUTTONS);
-    v.text_out(Font::Font2, 4, 82, video::PAL_BTNTEXT, "Big 16x20");
+
+    let cstr = |b: &[u8]| -> String {
+        let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+        String::from_utf8_lossy(&b[..end]).into_owned()
+    };
+
+    let module_owned = module_path.and_then(|mp| {
+        let data = std::fs::read(mp).unwrap();
+        match load_module_auto(&data) {
+            Ok(m) => Some(m),
+            Err(e) => panic!("{mp}: {e:?}"),
+        }
+    });
+    let orders = [0u8; 64];
+    let state = if let Some(module) = &module_owned {
+        let song = &module.song;
+        let edit_pattern = song.orders[0] as usize;
+        let mut instr_names: [&str; 8] = [""; 8];
+        for i in 0..8 {
+            if let Some(ins) = module.instruments.get(1 + i).and_then(|o| o.as_ref()) {
+                instr_names[i] = Box::leak(cstr(&ins.name).into_boxed_str());
+            }
+        }
+        let song_name: &str = Box::leak(cstr(&song.name).into_boxed_str());
+        let orders: &[u8] = &song.orders[..song.song_length as usize];
+        ChromeState {
+            song_pos: 0,
+            song_length: song.song_length,
+            loop_start: song.song_loop_start,
+            orders,
+            bpm: song.bpm,
+            speed: song.speed,
+            row_skip: 0,
+            edit_pattern: edit_pattern as u16,
+            patt_len: module.pattern_num_rows[edit_pattern] as u16,
+            global_vol: song.global_volume,
+            time_h: 0,
+            time_m: 0,
+            time_s: 0,
+            song_name,
+            instr_names,
+        }
+    } else {
+        ChromeState {
+            song_pos: 8,
+            song_length: 20,
+            loop_start: 0,
+            orders: &orders,
+            bpm: 131,
+            speed: 7,
+            row_skip: 0,
+            edit_pattern: 5,
+            patt_len: 64,
+            global_vol: 64,
+            time_h: 0,
+            time_m: 0,
+            time_s: 0,
+            song_name: "Crisp",
+            instr_names: ["Bass"; 8],
+        }
+    };
+    framework::draw_main_chrome(&mut v, &state);
 
     let rgb = v.to_rgb();
     let mut out = format!("P6\n{} {}\n255\n", video::SCREEN_W, video::SCREEN_H).into_bytes();
@@ -390,7 +445,12 @@ fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(pos) = args.iter().position(|a| a == "--dump-video") {
         if let Some(path) = args.get(pos + 1) {
-            dump_video(path);
+            let module = args
+                .iter()
+                .skip(pos + 2)
+                .find(|a| std::path::Path::new(a).is_file())
+                .map(|s| s.as_str());
+            dump_video(path, module);
             return Ok(());
         }
     }

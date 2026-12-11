@@ -1,0 +1,345 @@
+//! Port of ft2-clone's main-screen chrome: framework rectangles, pushbuttons
+//! with captions/sprite glyphs, shadowed labels and the numeric readouts.
+//!
+//! All coordinates transcribed 1:1 from ft2-clone's `pushButtons`/`textBoxes`
+//! tables (src/ft2_pushbuttons.c, src/ft2_textboxes.c) and the draw functions
+//! in src/ft2_gui.c / src/ft2_pattern_ed.c / src/ft2_pushbuttons.c.
+
+use crate::gfxdata::*;
+use crate::video::{
+    text_width, Font, Video, PAL_BCKGRND, PAL_BTNTEXT, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS,
+    PAL_DESKTOP, PAL_DSKTOP1, PAL_DSKTOP2, PAL_FORGRND, PAL_PATTEXT,
+};
+
+pub struct PushButton {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+    pub cap1: &'static str,
+    pub cap2: Option<&'static str>,
+}
+
+const fn pb(x: u16, y: u16, w: u16, h: u16, cap1: &'static str) -> PushButton {
+    PushButton { x, y, w, h, cap1, cap2: None }
+}
+
+// ------ POSITION EDITOR ------
+pub const POSED_POS_UP: PushButton = pb(55, 2, 18, 13, "\x01");
+pub const POSED_POS_DOWN: PushButton = pb(55, 36, 18, 13, "\x02");
+pub const POSED_INS: PushButton = pb(74, 2, 35, 16, "Ins.");
+pub const POSED_PATT_UP: PushButton = pb(74, 19, 18, 13, "\x01");
+pub const POSED_PATT_DOWN: PushButton = pb(91, 19, 18, 13, "\x02");
+pub const POSED_DEL: PushButton = pb(74, 33, 35, 16, "Del.");
+pub const POSED_LEN_UP: PushButton = pb(74, 50, 18, 13, "\x01");
+pub const POSED_LEN_DOWN: PushButton = pb(91, 50, 18, 13, "\x02");
+pub const POSED_REP_UP: PushButton = pb(74, 62, 18, 13, "\x01");
+pub const POSED_REP_DOWN: PushButton = pb(91, 62, 18, 13, "\x02");
+
+// ------ SONG/PATTERN ------
+pub const BPM_UP: PushButton = pb(168, 34, 18, 13, "\x01");
+pub const BPM_DOWN: PushButton = pb(185, 34, 18, 13, "\x02");
+pub const SPEED_UP: PushButton = pb(168, 48, 18, 13, "\x01");
+pub const SPEED_DOWN: PushButton = pb(185, 48, 18, 13, "\x02");
+pub const ADD_UP: PushButton = pb(168, 62, 18, 13, "\x01");
+pub const ADD_DOWN: PushButton = pb(185, 62, 18, 13, "\x02");
+pub const PATT_UP: PushButton = pb(253, 34, 18, 13, "\x01");
+pub const PATT_DOWN: PushButton = pb(270, 34, 18, 13, "\x02");
+pub const PATTLEN_UP: PushButton = pb(253, 48, 18, 13, "\x01");
+pub const PATTLEN_DOWN: PushButton = pb(270, 48, 18, 13, "\x02");
+pub const PATT_EXPAND: PushButton = pb(209, 62, 40, 13, "Expd.");
+pub const PATT_SHRINK: PushButton = pb(248, 62, 40, 13, "Srnk.");
+
+// ------ LEFT MENU ------
+pub const ABOUT: PushButton = pb(294, 2, 59, 16, "About");
+pub const NIBBLES: PushButton = pb(294, 19, 59, 16, "Nibbles");
+pub const ZAP: PushButton = pb(294, 36, 59, 16, "Zap");
+pub const TRIM: PushButton = pb(294, 53, 59, 16, "Trim");
+pub const EXTEND_VIEW: PushButton = pb(294, 70, 59, 16, "Extend");
+pub const TRANSPOSE: PushButton = pb(294, 87, 59, 16, "Transps.");
+pub const INST_ED_EXT: PushButton = pb(294, 104, 59, 16, "I.E.Ext.");
+pub const SMP_ED_EXT: PushButton = pb(294, 121, 59, 16, "S.E.Ext.");
+pub const ADV_EDIT: PushButton = pb(294, 138, 59, 16, "Adv. Edit");
+pub const ADD_CHANNELS: PushButton = pb(294, 155, 30, 16, "Add");
+pub const SUB_CHANNELS: PushButton = pb(323, 155, 30, 16, "Sub");
+
+// ------ RIGHT MENU ------
+pub const PLAY_SONG: PushButton = pb(359, 2, 59, 16, "Play sng.");
+pub const PLAY_PATT: PushButton = pb(359, 19, 59, 16, "Play ptn.");
+pub const STOP: PushButton = pb(359, 36, 59, 16, "Stop");
+pub const REC_SONG: PushButton = pb(359, 53, 59, 16, "Rec. sng.");
+pub const REC_PATT: PushButton = pb(359, 70, 59, 16, "Rec. ptn.");
+pub const DISK_OP: PushButton = pb(359, 87, 59, 16, "Disk op.");
+pub const INSTR_ED: PushButton = pb(359, 104, 59, 16, "Instr. Ed.");
+pub const SMP_ED: PushButton = pb(359, 121, 59, 16, "Smp. Ed.");
+pub const CONFIG: PushButton = pb(359, 138, 59, 16, "Config");
+pub const HELP: PushButton = pb(359, 155, 59, 16, "Help");
+
+// ------ INSTRUMENT SWITCHER ------
+pub const SAMPLE_LIST_UP: PushButton = pb(566, 99, 18, 13, "\x01");
+pub const SAMPLE_LIST_DOWN: PushButton = pb(566, 140, 18, 13, "\x02");
+pub const SWAP_BANK: PushButton = PushButton { x: 590, y: 144, w: 39, h: 27, cap1: "Swap", cap2: Some("Bank") };
+
+/// Instrument bank buttons (01-08 .. 79-80), two columns of eight.
+pub const BANK_BUTTONS: [PushButton; 16] = [
+    pb(590, 2, 39, 16, "01-08"),
+    pb(590, 19, 39, 16, "09-10"),
+    pb(590, 36, 39, 16, "11-18"),
+    pb(590, 53, 39, 16, "19-20"),
+    pb(590, 73, 39, 16, "21-28"),
+    pb(590, 90, 39, 16, "29-30"),
+    pb(590, 107, 39, 16, "31-38"),
+    pb(590, 124, 39, 16, "39-40"),
+    pb(590, 2, 39, 16, "41-48"),
+    pb(590, 19, 39, 16, "49-50"),
+    pb(590, 36, 39, 16, "51-58"),
+    pb(590, 53, 39, 16, "59-60"),
+    pb(590, 73, 39, 16, "61-68"),
+    pb(590, 90, 39, 16, "69-70"),
+    pb(590, 107, 39, 16, "71-78"),
+    pb(590, 124, 39, 16, "79-80"),
+];
+
+/// State the chrome readouts display.
+pub struct ChromeState<'a> {
+    pub song_pos: u16,
+    pub song_length: u16,
+    pub loop_start: u16,
+    pub orders: &'a [u8],
+    pub bpm: u16,
+    pub speed: u16,
+    pub row_skip: u16,
+    pub edit_pattern: u16,
+    pub patt_len: u16,
+    pub global_vol: u16,
+    pub time_h: u8,
+    pub time_m: u8,
+    pub time_s: u8,
+    pub song_name: &'a str,
+    pub instr_names: [&'a str; 8],
+}
+
+/// C `drawFramework` (src/ft2_gui.c:922).
+pub fn draw_framework(v: &mut Video, x: u16, y: u16, w: u16, h: u16, type1: bool) {
+    let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+    let (w, h) = (w - 1, h - 1);
+    if type1 {
+        v.h_line(x, y, w, PAL_DSKTOP1);
+        v.v_line(x, y + 1, h - 1, PAL_DSKTOP1);
+        v.h_line(x, y + h, w, PAL_DSKTOP2);
+        v.v_line(x + w, y, h + 1, PAL_DSKTOP2);
+        v.fill_rect(x + 1, y + 1, w - 1, h - 1, PAL_DESKTOP);
+    } else {
+        v.h_line(x, y, w + 1, PAL_DSKTOP2);
+        v.v_line(x, y + 1, h, PAL_DSKTOP2);
+        v.h_line(x + 1, y + h, w, PAL_DSKTOP1);
+        v.v_line(x + w, y + 1, h - 1, PAL_DSKTOP1);
+        v.fill_rect(x + 1, y + 1, w - 1, h - 1, PAL_DESKTOP);
+    }
+}
+
+/// C `drawPushButton` (src/ft2_pushbuttons.c:422), unpressed/pressed states.
+pub fn draw_push_button(v: &mut Video, b: &PushButton, pressed: bool) {
+    let (x, y, w, h) = (b.x as usize, b.y as usize, b.w as usize, b.h as usize);
+    v.fill_rect(x + 1, y + 1, w - 2, h - 2, PAL_BUTTONS);
+    v.h_line(x, y, w, PAL_BCKGRND);
+    v.h_line(x, y + h - 1, w, PAL_BCKGRND);
+    v.v_line(x, y, h, PAL_BCKGRND);
+    v.v_line(x + w - 1, y, h, PAL_BCKGRND);
+    if !pressed {
+        v.h_line(x + 1, y + 1, w - 3, PAL_BUTTON1);
+        v.v_line(x + 1, y + 2, h - 4, PAL_BUTTON1);
+        v.h_line(x + 1, y + h - 2, w - 2, PAL_BUTTON2);
+        v.v_line(x + w - 2, y + 1, h - 3, PAL_BUTTON2);
+    } else {
+        v.h_line(x + 1, y + 1, w - 2, PAL_BUTTON2);
+        v.v_line(x + 1, y + 2, h - 3, PAL_BUTTON2);
+    }
+
+    if b.cap1.is_empty() {
+        return;
+    }
+
+    // sprite-glyph captions (\x01..\x04 arrows, \x05.. small numbers, \x0A disk)
+    let bytes = b.cap1.as_bytes();
+    if bytes.len() == 1 && bytes[0] < 32 {
+        let ch = bytes[0];
+        let text_w = match ch {
+            0x01 | 0x02 => 6,
+            0x03 | 0x04 => 7,
+            0x05..=0x0A => 5,
+            0x0B => 10,
+            _ => 8,
+        };
+        let mut tx = x + (w - text_w) / 2;
+        let mut ty = y + (h - 8) / 2;
+        if pressed {
+            tx += 1;
+            ty += 1;
+        }
+        let base = (ch as usize - 1) * 8;
+        for row in 0..8 {
+            for col in 0..text_w {
+                if BUTTONGFX_PIXELS[base + col + row * BUTTONGFX_W] != 0 {
+                    v.px(tx + col, ty + row, PAL_BTNTEXT);
+                }
+            }
+        }
+        return;
+    }
+
+    // normal text captions, centered
+    let mut ty = y + (h - (FONT1_H - 2)) / 2;
+    if let Some(cap2) = b.cap2 {
+        let tw = text_width(Font::Font1, cap2);
+        let tx = x + (w - tw) / 2;
+        let ty2 = ty + 6;
+        if pressed {
+            v.text_out(Font::Font1, tx + 1, ty2 + 1, PAL_BTNTEXT, cap2);
+        } else {
+            v.text_out(Font::Font1, tx, ty2, PAL_BTNTEXT, cap2);
+        }
+        ty = ty.wrapping_sub(5);
+    }
+    let tw = text_width(Font::Font1, b.cap1);
+    let tx = x + (w - tw) / 2;
+    if pressed {
+        v.text_out(Font::Font1, tx + 1, ty + 1, PAL_BTNTEXT, b.cap1);
+    } else {
+        v.text_out(Font::Font1, tx, ty, PAL_BTNTEXT, b.cap1);
+    }
+}
+
+fn dec2(val: u16) -> String {
+    format!("{:02}", val.min(99))
+}
+fn dec3(val: u16) -> String {
+    format!("{:03}", val.min(999))
+}
+
+/// C `drawPosEdNums` (src/ft2_pattern_ed.c:1980), non-extended layout.
+fn draw_pos_ed_nums(v: &mut Video, s: &ChromeState) {
+    v.fill_rect(8, 4, 39, 15, PAL_DESKTOP);
+    v.fill_rect(8, 22, 39, 7, PAL_DESKTOP);
+    v.fill_rect(8, 32, 39, 15, PAL_DESKTOP);
+    let song_pos = s.song_pos.min(s.song_length.saturating_sub(1));
+
+    for y in 0..2u16 {
+        let entry = song_pos.wrapping_sub(2 - y);
+        if entry >= s.song_length || entry as usize >= s.orders.len() {
+            continue;
+        }
+        v.patt_two_hex_out(8, (4 + y * 8) as usize, entry as u8, PAL_PATTEXT);
+        v.patt_two_hex_out(32, (4 + y * 8) as usize, s.orders[entry as usize], PAL_PATTEXT);
+    }
+    v.patt_two_hex_out(8, 22, song_pos as u8, PAL_FORGRND);
+    if (song_pos as usize) < s.orders.len() {
+        v.patt_two_hex_out(32, 22, s.orders[song_pos as usize], PAL_FORGRND);
+    }
+    for y in 0..2u16 {
+        let entry = song_pos + 1 + y;
+        if entry >= s.song_length || entry as usize >= s.orders.len() {
+            break;
+        }
+        v.patt_two_hex_out(8, (32 + y * 8) as usize, entry as u8, PAL_PATTEXT);
+        v.patt_two_hex_out(32, (32 + y * 8) as usize, s.orders[entry as usize], PAL_PATTEXT);
+    }
+}
+
+/// The full main-screen chrome above the pattern editor (non-extended).
+pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
+    // position editor
+    draw_framework(v, 0, 0, 112, 77, true);
+    draw_framework(v, 2, 2, 51, 19, false);
+    draw_framework(v, 2, 30, 51, 19, false);
+    for b in [
+        &POSED_POS_UP, &POSED_POS_DOWN, &POSED_INS, &POSED_PATT_UP, &POSED_PATT_DOWN,
+        &POSED_DEL, &POSED_LEN_UP, &POSED_LEN_DOWN, &POSED_REP_UP, &POSED_REP_DOWN,
+    ] {
+        draw_push_button(v, b, false);
+    }
+    v.text_out_shadow(Font::Font1, 4, 52, PAL_FORGRND, PAL_DSKTOP2, "Songlen.");
+    v.text_out_shadow(Font::Font1, 4, 64, PAL_FORGRND, PAL_DSKTOP2, "Repstart");
+    draw_pos_ed_nums(v, s);
+    v.hex_out_bg(59, 52, PAL_FORGRND, PAL_DESKTOP, s.song_length as u32, 2);
+    v.hex_out_bg(59, 64, PAL_FORGRND, PAL_DESKTOP, s.loop_start as u32, 2);
+
+    // left menu
+    draw_framework(v, 291, 0, 65, 173, true);
+    for b in [
+        &ABOUT, &NIBBLES, &ZAP, &TRIM, &EXTEND_VIEW, &TRANSPOSE, &INST_ED_EXT,
+        &SMP_ED_EXT, &ADV_EDIT, &ADD_CHANNELS, &SUB_CHANNELS,
+    ] {
+        draw_push_button(v, b, false);
+    }
+
+    // song/pattern box
+    draw_framework(v, 112, 32, 94, 45, true);
+    draw_framework(v, 206, 32, 85, 45, true);
+    for b in [
+        &BPM_UP, &BPM_DOWN, &SPEED_UP, &SPEED_DOWN, &ADD_UP, &ADD_DOWN, &PATT_UP,
+        &PATT_DOWN, &PATTLEN_UP, &PATTLEN_DOWN, &PATT_EXPAND, &PATT_SHRINK,
+    ] {
+        draw_push_button(v, b, false);
+    }
+    v.text_out_shadow(Font::Font1, 116, 36, PAL_FORGRND, PAL_DSKTOP2, "BPM");
+    v.text_out_shadow(Font::Font1, 116, 50, PAL_FORGRND, PAL_DSKTOP2, "Spd.");
+    v.text_out_shadow(Font::Font1, 116, 64, PAL_FORGRND, PAL_DSKTOP2, "Add.");
+    v.text_out_shadow(Font::Font1, 210, 36, PAL_FORGRND, PAL_DSKTOP2, "Ptn.");
+    v.text_out_shadow(Font::Font1, 210, 50, PAL_FORGRND, PAL_DSKTOP2, "Ln.");
+    v.text_out_fixed(Font::Font1, 145, 36, PAL_FORGRND, PAL_DESKTOP, &dec3(s.bpm));
+    v.text_out_fixed(Font::Font1, 152, 50, PAL_FORGRND, PAL_DESKTOP, &dec2(s.speed));
+    v.text_out_fixed(Font::Font1, 152, 64, PAL_FORGRND, PAL_DESKTOP, &dec2(s.row_skip));
+    v.hex_out_bg(237, 36, PAL_FORGRND, PAL_DESKTOP, s.edit_pattern as u32, 2);
+    v.hex_out_bg(230, 50, PAL_FORGRND, PAL_DESKTOP, s.patt_len as u32, 3);
+
+    // status bar
+    draw_framework(v, 0, 77, 291, 15, true);
+    v.text_out_shadow(Font::Font1, 4, 80, PAL_FORGRND, PAL_DSKTOP2, "Global volume");
+    v.text_out_fixed(Font::Font1, 87, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.global_vol));
+    v.text_out_shadow(Font::Font1, 204, 80, PAL_FORGRND, PAL_DSKTOP2, "Time");
+    v.char_out_shadow(Font::Font1, 250, 80, PAL_FORGRND, PAL_DSKTOP2, b':');
+    v.char_out_shadow(Font::Font1, 270, 80, PAL_FORGRND, PAL_DSKTOP2, b':');
+    v.text_out_fixed(Font::Font1, 236, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_h as u16));
+    v.text_out_fixed(Font::Font1, 256, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_m as u16));
+    v.text_out_fixed(Font::Font1, 276, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_s as u16));
+
+    // right menu
+    draw_framework(v, 356, 0, 65, 173, true);
+    for b in [
+        &PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED,
+        &SMP_ED, &CONFIG, &HELP,
+    ] {
+        draw_push_button(v, b, false);
+    }
+
+    // instrument switcher
+    draw_framework(v, 421, 0, 166, 3, true);
+    draw_framework(v, 442, 3, 3, 91, true);
+    draw_framework(v, 421, 94, 166, 3, true);
+    draw_framework(v, 442, 97, 3, 58, true);
+    draw_framework(v, 563, 97, 24, 58, true);
+    draw_framework(v, 587, 0, 45, 71, true);
+    draw_framework(v, 587, 71, 45, 71, true);
+    draw_framework(v, 587, 142, 45, 31, true);
+    v.fill_rect(421, 3, 21, 91, PAL_BCKGRND);
+    v.fill_rect(445, 3, 142, 91, PAL_BCKGRND);
+    v.fill_rect(421, 97, 21, 58, PAL_BCKGRND);
+    v.fill_rect(445, 97, 118, 58, PAL_BCKGRND);
+    draw_push_button(v, &SAMPLE_LIST_UP, false);
+    draw_push_button(v, &SAMPLE_LIST_DOWN, false);
+    for i in 0..8 {
+        // instrument name text boxes (446, 5+i*11, 140, 10)
+        let (tx, ty) = (446 + 1, (5 + i * 11) as usize);
+        v.text_out(Font::Font1, tx, ty, PAL_BTNTEXT, s.instr_names[i]);
+    }
+    for b in BANK_BUTTONS.iter().take(8) {
+        draw_push_button(v, b, false);
+    }
+    draw_push_button(v, &SWAP_BANK, false);
+
+    // song name
+    draw_framework(v, 421, 155, 166, 18, true);
+    draw_framework(v, 423, 157, 162, 14, false);
+    v.text_out(Font::Font1, 447, 157, PAL_BTNTEXT, s.song_name);
+}

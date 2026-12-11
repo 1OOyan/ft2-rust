@@ -33,15 +33,34 @@ pub fn color6_to_8(x: u8) -> u8 {
     ((((x as u32) * 255) + (63 / 2)) / 63) as u8
 }
 
-/// The default FT2 palette (palTable[0]) plus ft2-clone's custom entries.
-pub fn default_palette() -> Vec<u32> {
+/// One of ft2-clone's 12 built-in palettes.
+pub fn pal_table(n: usize) -> &'static [[u8; 3]; 16] {
+    match n {
+        0 => &PAL_TABLE0,
+        1 => &PAL_TABLE1,
+        2 => &PAL_TABLE2,
+        3 => &PAL_TABLE3,
+        4 => &PAL_TABLE4,
+        5 => &PAL_TABLE5,
+        6 => &PAL_TABLE6,
+        7 => &PAL_TABLE7,
+        8 => &PAL_TABLE8,
+        9 => &PAL_TABLE9,
+        10 => &PAL_TABLE10,
+        _ => &PAL_TABLE11,
+    }
+}
+
+/// The FT2 palette (by index) plus ft2-clone's custom entries.
+pub fn default_palette(pal_num: usize) -> Vec<u32> {
+    let table = pal_table(pal_num);
     let mut pal = vec![0u32; 128];
     for i in 0..16 {
-        let [r, g, b] = PAL_TABLE0[i];
+        let [r, g, b] = table[i];
         pal[i] = ((color6_to_8(r) as u32) << 16) | ((color6_to_8(g) as u32) << 8) | color6_to_8(b) as u32;
     }
     // ft2-clone custom entries (src/ft2_palette.c setPalette)
-    let [r, g, b] = PAL_TABLE0[PAL_PATTEXT as usize];
+    let [r, g, b] = table[PAL_PATTEXT as usize];
     let sub = 96i32; // LOOP_PIN_COL_SUB
     let lr = (r as i32 - sub).clamp(0, 63) as u8;
     let lg = (g as i32 - sub).clamp(0, 63) as u8;
@@ -57,6 +76,8 @@ pub enum Font {
     Font1,
     Font2,
     Font3,
+    Font4,
+    Font6,
 }
 
 impl Font {
@@ -65,6 +86,8 @@ impl Font {
             Font::Font1 => FONT1_W / 128,
             Font::Font2 => FONT2_W / 128,
             Font::Font3 => FONT3_W / 43,
+            Font::Font4 => 8,
+            Font::Font6 => 7,
         }
     }
     fn char_h(self) -> usize {
@@ -72,6 +95,8 @@ impl Font {
             Font::Font1 => FONT1_H,
             Font::Font2 => FONT2_H,
             Font::Font3 => FONT3_H,
+            Font::Font4 => 8,
+            Font::Font6 => 8,
         }
     }
     fn stride(self) -> usize {
@@ -79,6 +104,8 @@ impl Font {
             Font::Font1 => FONT1_W,
             Font::Font2 => FONT2_W,
             Font::Font3 => FONT3_W,
+            Font::Font4 => FONT4_W,
+            Font::Font6 => FONT6_W,
         }
     }
     fn pixels(self) -> &'static [u8] {
@@ -86,6 +113,8 @@ impl Font {
             Font::Font1 => &FONT1_PIXELS,
             Font::Font2 => &FONT2_PIXELS,
             Font::Font3 => &FONT3_PIXELS,
+            Font::Font4 => &FONT4_PIXELS,
+            Font::Font6 => &FONT6_PIXELS,
         }
     }
     /// Advance width of a glyph (proportional for fonts 1/2).
@@ -94,8 +123,15 @@ impl Font {
             Font::Font1 => FONT1_WIDTHS[(chr & 0x7F) as usize] as usize,
             Font::Font2 => FONT2_WIDTHS[(chr & 0x7F) as usize] as usize,
             Font::Font3 => FONT3_W / 43,
+            Font::Font4 => 8,
+            Font::Font6 => 7,
         }
     }
+}
+
+/// Pixel width of a string in a proportional font (C `textWidth`).
+pub fn text_width(font: Font, text: &str) -> usize {
+    text.as_bytes().iter().map(|&c| font.advance(c)).sum()
 }
 
 pub struct Video {
@@ -107,7 +143,7 @@ impl Video {
     pub fn new() -> Self {
         Video {
             fb: vec![PAL_BCKGRND; SCREEN_W * SCREEN_H],
-            palette: default_palette(),
+            palette: default_palette(DEFAULT_PAL_NUM),
         }
     }
 
@@ -208,6 +244,74 @@ impl Video {
             };
             self.char_out(Font::Font3, curr_x, y, color, glyph);
             curr_x += Font::Font3.char_w();
+        }
+    }
+
+    /// Glyph with shadow at +1,+1 (C `charOutShadow`).
+    pub fn char_out_shadow(&mut self, font: Font, x: usize, y: usize, color: u8, shadow: u8, chr: u8) {
+        let mut chr = chr;
+        if chr > 127 + 31 {
+            chr = b' ';
+        }
+        chr &= 0x7F;
+        if chr == b' ' {
+            return;
+        }
+        let cw = font.char_w();
+        let ch = font.char_h();
+        let stride = font.stride();
+        let pix = font.pixels();
+        let base = chr as usize * cw;
+        for row in 0..ch {
+            for col in 0..cw {
+                if pix[base + col + row * stride] != 0 {
+                    self.px(x + col + 1, y + row + 1, shadow);
+                    self.px(x + col, y + row, color);
+                }
+            }
+        }
+    }
+
+    /// Proportional string with shadow (C `textOutShadow`).
+    pub fn text_out_shadow(&mut self, font: Font, x: usize, y: usize, color: u8, shadow: u8, text: &str) {
+        let mut curr_x = x;
+        for &chr in text.as_bytes() {
+            if chr == 0 {
+                break;
+            }
+            self.char_out_shadow(font, curr_x, y, color, shadow, chr);
+            curr_x += font.advance(chr);
+        }
+    }
+
+    /// Hex digits with background using font6 (C `hexOutBg`).
+    pub fn hex_out_bg(&mut self, mut x: usize, y: usize, fg: u8, bg: u8, val: u32, num_digits: usize) {
+        let cw = Font::Font6.char_w();
+        let chh = Font::Font6.char_h();
+        for i in (0..num_digits).rev() {
+            let nybble = ((val >> (i * 4)) & 15) as usize;
+            let base = nybble * cw;
+            for row in 0..chh {
+                for col in 0..cw {
+                    let on = FONT6_PIXELS[base + col + row * FONT6_W] != 0;
+                    self.px(x + col, y + row, if on { fg } else { bg });
+                }
+            }
+            x += cw;
+        }
+    }
+
+    /// Two hex digits side by side in font4 (C `pattTwoHexOut`).
+    pub fn patt_two_hex_out(&mut self, x: usize, y: usize, val: u8, color_idx: u8) {
+        for i in 0..2 {
+            let nybble = (((val >> (4 * (1 - i))) & 15) as usize) * 8;
+            for row in 0..8 {
+                for col in 0..8 {
+                    if FONT4_PIXELS[nybble + col + row * FONT4_W] != 0 {
+                        self.px(x + col + i * 8, y + row, color_idx);
+                    }
+                }
+            }
         }
     }
 
