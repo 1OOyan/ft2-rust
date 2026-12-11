@@ -82,7 +82,7 @@ impl Engine {
             interpolation: INTERPOLATION_SINC8, // ft2-clone default (sinc, 8 point)
             volume_ramping: true,
             precise_bpm: false,
-            boost_level: 8,
+            boost_level: 10, // ft2-clone default (config.boostLevel)
             master_vol: 256,
             bit_depth_32: true,
             f_audio_normalize_mul: 1.0,
