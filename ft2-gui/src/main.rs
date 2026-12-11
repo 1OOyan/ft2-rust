@@ -14,6 +14,7 @@ use ft2_core::tables::note_to_name;
 
 mod framework;
 mod gfxdata;
+mod pattern;
 mod video;
 
 /// XM effect number (0..=35) -> tracker letter (0-9, A-Z).
@@ -451,6 +452,13 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         }
     };
     framework::draw_main_chrome(&mut v, &state);
+    pattern::draw_pattern_region(
+        &mut v,
+        &pattern::PatternState {
+            num_channels: module_owned.as_ref().map(|m| m.song.num_channels).unwrap_or(8),
+            curr_row: 0,
+        },
+    );
 
     let rgb = v.to_rgb();
     let mut out = format!("P6\n{} {}\n255\n", video::SCREEN_W, video::SCREEN_H).into_bytes();

@@ -219,8 +219,17 @@ def main():
     lines.append("pub const FONT2_WIDTHS: [u8; 128] = [" + ",".join(map(str, f2w)) + "];")
     lines.append("")
 
-    # logo + badge sprite sheets (4-bit palette BMPs -> palette indices)
+    # logo + badge + scope-rec sprite sheets (4-bit palette BMPs -> palette indices)
     logo_src = open(f"{src_dir}/gfxdata/ft2_bmp_logo.c").read()
+    scopes_src = open(f"{src_dir}/gfxdata/ft2_bmp_scopes.c").read()
+    sw, sh, spx = decode_rle4_pal(parse_array(scopes_src, "scopeRecBMP"))
+    lines.append(f"pub const SCOPE_REC_W: usize = {sw};")
+    lines.append(f"pub const SCOPE_REC_H: usize = {sh};")
+    lines.append(f"pub const SCOPE_REC_PIXELS: [u8; {sw * sh}] = [")
+    for i in range(0, len(spx), 32):
+        lines.append("    " + ",".join(str(v) for v in spx[i:i + 32]) + ",")
+    lines.append("];")
+    lines.append("")
     for name, rust in [("ft2LogoBadgesBMP", "LOGO_BADGES"), ("ft2ByBadgesBMP", "BY_BADGES")]:
         lw, lh, lpx = decode_rle4_pal(parse_array(logo_src, name))
         lines.append(f"pub const {rust}_W: usize = {lw};")

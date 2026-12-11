@@ -28,6 +28,7 @@ pub const PAL_DSKTOP2: u8 = 8;
 pub const PAL_DSKTOP1: u8 = 9;
 pub const PAL_BUTTON2: u8 = 10;
 pub const PAL_BUTTON1: u8 = 11;
+pub const PAL_MOUSEPT: u8 = 12;
 
 pub fn color6_to_8(x: u8) -> u8 {
     ((((x as u32) * 255) + (63 / 2)) / 63) as u8
