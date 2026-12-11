@@ -171,6 +171,184 @@ impl Ft2App {
         }
     }
 
+    /// Pos-editor / song / pattern button semantics, ported from
+    /// ft2-clone's pbPosEd* / pbBPM* / pbSpeed* / pbEditPatt* / pbPattLen* /
+    /// expandPattern / shrinkPattern. Mutates the GUI module copy and pushes
+    /// the result to the audio thread.
+    fn song_nudge(&mut self, hit: Option<&str>) {
+        let hit = match hit {
+            Some(h) => h,
+            None => return,
+        };
+        let m = match self.module.as_mut() {
+            Some(m) => m,
+            None => return,
+        };
+        let song = &mut m.song;
+        let sp = song.song_pos.max(0) as usize;
+        match hit {
+            "ins" => {
+                if song.song_length < 255 {
+                    let old = song.orders[sp];
+                    for i in 0..(255 - sp) {
+                        song.orders[255 - i] = song.orders[254 - i];
+                    }
+                    song.orders[sp] = old;
+                    song.song_length += 1;
+                }
+            }
+            "del" => {
+                if song.song_length > 1 {
+                    let old = song.orders[sp];
+                    if sp < 254 {
+                        for i in 0..(254 - sp) {
+                            song.orders[sp + i] = song.orders[sp + 1 + i];
+                        }
+                    }
+                    song.song_length -= 1;
+                    if song.song_loop_start >= song.song_length {
+                        song.song_loop_start = song.song_length - 1;
+                    }
+                    if sp > song.song_length as usize - 1 {
+                        song.song_pos = (song.song_length - 1) as i16;
+                    }
+                    let _ = old;
+                }
+            }
+            "patt_up" => {
+                if song.orders[sp] < 255 {
+                    song.orders[sp] += 1;
+                }
+            }
+            "patt_down" => {
+                if song.orders[sp] > 0 {
+                    song.orders[sp] -= 1;
+                }
+            }
+            "len_up" => {
+                if song.song_length < 255 {
+                    song.song_length += 1;
+                }
+            }
+            "len_down" => {
+                if song.song_length > 1 {
+                    song.song_length -= 1;
+                }
+            }
+            "rep_up" => {
+                if song.song_loop_start < song.song_length - 1 {
+                    song.song_loop_start += 1;
+                }
+            }
+            "rep_down" => {
+                if song.song_loop_start > 0 {
+                    song.song_loop_start -= 1;
+                }
+            }
+            "bpm_up" => {
+                if song.bpm < 255 {
+                    song.bpm += 1;
+                }
+            }
+            "bpm_down" => {
+                if song.bpm > 1 {
+                    song.bpm -= 1;
+                }
+            }
+            "speed_up" => {
+                if song.speed < 31 {
+                    song.speed += 1;
+                }
+            }
+            "speed_down" => {
+                if song.speed > 1 {
+                    song.speed -= 1;
+                }
+            }
+            "edit_patt_up" => {
+                if song.patt_num < 255 {
+                    song.patt_num += 1;
+                    let rows = m.pattern_num_rows[(song.patt_num as usize) & 0xFF] as i16;
+                    if song.row >= rows {
+                        song.row = rows - 1;
+                    }
+                }
+            }
+            "edit_patt_down" => {
+                if song.patt_num > 0 {
+                    song.patt_num -= 1;
+                    let rows = m.pattern_num_rows[(song.patt_num as usize) & 0xFF] as i16;
+                    if song.row >= rows {
+                        song.row = rows - 1;
+                    }
+                }
+            }
+            "ptn_len_up" | "ptn_len_down" | "expand" | "shrink" => {
+                let patt = song.orders[sp] as usize;
+                let rows = m.pattern_num_rows[patt] as usize;
+                let new_rows = match hit {
+                    "ptn_len_up" => {
+                        if rows < ft2_core::consts::MAX_PATT_LEN {
+                            rows + 1
+                        } else {
+                            return;
+                        }
+                    }
+                    "ptn_len_down" => {
+                        if rows > 1 {
+                            rows - 1
+                        } else {
+                            return;
+                        }
+                    }
+                    "expand" => {
+                        if rows > ft2_core::consts::MAX_PATT_LEN / 2 {
+                            return;
+                        }
+                        rows * 2
+                    }
+                    _ => {
+                        // shrink (C asks via okBox; the headless GUI skips the dialog)
+                        if rows > 1 {
+                            rows / 2
+                        } else {
+                            return;
+                        }
+                    }
+                };
+                if let Some(Some(p)) = m.patterns.get_mut(patt) {
+                    if hit == "expand" {
+                        // C copies rows[0..numRows] into rows[numRows..2*numRows]
+                        let src: Vec<ft2_core::data::PatternNote> = p.notes.clone();
+                        for i in 0..rows {
+                            p.notes.push(src[i]);
+                        }
+                    } else {
+                        p.notes.truncate(new_rows * ft2_core::consts::MAX_CHANNELS);
+                    }
+                    p.num_rows = new_rows;
+                }
+                m.pattern_num_rows[patt] = new_rows as i16;
+                let notes = m
+                    .patterns
+                    .get(patt)
+                    .and_then(|p| p.as_ref())
+                    .map(|p| p.notes.clone())
+                    .unwrap_or_default();
+                drop(m);
+                if let Some(p) = self.player.as_ref() {
+                    p.pattern_edit(patt as u16, new_rows as i16, notes);
+                }
+                return;
+            }
+            _ => return,
+        }
+        let m2 = self.module.as_ref().unwrap();
+        if let Some(p) = self.player.as_ref() {
+            p.song_edits(m2);
+        }
+    }
+
     fn poll_player(&mut self) {
         if let Some(p) = self.player.as_ref() {
             if !p.is_running() && self.playing {
@@ -429,6 +607,24 @@ impl eframe::App for Ft2App {
                     ("stop", &framework::STOP),
                     ("pos_up", &framework::POSED_POS_UP),
                     ("pos_down", &framework::POSED_POS_DOWN),
+                    ("ins", &framework::POSED_INS),
+                    ("del", &framework::POSED_DEL),
+                    ("patt_up", &framework::POSED_PATT_UP),
+                    ("patt_down", &framework::POSED_PATT_DOWN),
+                    ("len_up", &framework::POSED_LEN_UP),
+                    ("len_down", &framework::POSED_LEN_DOWN),
+                    ("rep_up", &framework::POSED_REP_UP),
+                    ("rep_down", &framework::POSED_REP_DOWN),
+                    ("bpm_up", &framework::BPM_UP),
+                    ("bpm_down", &framework::BPM_DOWN),
+                    ("speed_up", &framework::SPEED_UP),
+                    ("speed_down", &framework::SPEED_DOWN),
+                    ("edit_patt_up", &framework::EDIT_PATT_UP),
+                    ("edit_patt_down", &framework::EDIT_PATT_DOWN),
+                    ("ptn_len_up", &framework::PTN_LEN_UP),
+                    ("ptn_len_down", &framework::PTN_LEN_DOWN),
+                    ("expand", &framework::EXPAND_PATT),
+                    ("shrink", &framework::SHRINK_PATT),
                 ]
                 .iter()
                 .find(|(_, b)| {
@@ -465,7 +661,7 @@ impl eframe::App for Ft2App {
                             self.seek(np.min(len - 1) as i16, r as i16);
                         }
                     }
-                    _ => {}
+                    _ => self.song_nudge(hit),
                 }
             }
         }
@@ -897,4 +1093,100 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod btn_tests {
+    use super::*;
+
+    fn app() -> Ft2App {
+        let m = ft2_core::loader::load_module_auto(&std::fs::read("/tmp/xmtest/camelmag.xm").unwrap()).unwrap();
+        Ft2App {
+            player: None,
+            module: Some(m),
+            path: String::new(),
+            status: String::new(),
+            playing: false,
+            position: Some((0, 0, 0)),
+            selected: None,
+            video: video::Video::new(),
+            muted: [false; 32],
+            rec: [false; 32],
+            cursor_ch: 0,
+            cursor_row: 0,
+            chan_offset: 0,
+            dragging_pos: false,
+        }
+    }
+
+    #[test]
+    fn ins_shifts_orders_and_grows_length() {
+        let mut a = app();
+        let before = a.module.as_ref().unwrap().song.orders[0];
+        let len0 = a.module.as_ref().unwrap().song.song_length;
+        a.song_nudge(Some("ins"));
+        let m = a.module.as_ref().unwrap();
+        assert_eq!(m.song.song_length, len0 + 1);
+        assert_eq!(m.song.orders[0], before);
+    }
+
+    #[test]
+    fn del_shrinks_and_clamps() {
+        let mut a = app();
+        let len0 = a.module.as_ref().unwrap().song.song_length;
+        a.song_nudge(Some("del"));
+        let m = a.module.as_ref().unwrap();
+        assert_eq!(m.song.song_length, len0 - 1);
+        assert!(m.song.song_loop_start < m.song.song_length);
+    }
+
+    #[test]
+    fn bpm_speed_and_nudges_move_within_bounds() {
+        let mut a = app();
+        let bpm0 = a.module.as_ref().unwrap().song.bpm;
+        let spd0 = a.module.as_ref().unwrap().song.speed;
+        a.song_nudge(Some("bpm_up"));
+        a.song_nudge(Some("bpm_up"));
+        assert_eq!(a.module.as_ref().unwrap().song.bpm, bpm0 + 2);
+        a.song_nudge(Some("speed_up"));
+        assert_eq!(a.module.as_ref().unwrap().song.speed, spd0 + 1);
+        for _ in 0..300 {
+            a.song_nudge(Some("bpm_down"));
+            a.song_nudge(Some("speed_down"));
+        }
+        let m = a.module.as_ref().unwrap();
+        assert_eq!(m.song.bpm, 1);
+        assert_eq!(m.song.speed, 1);
+    }
+
+    #[test]
+    fn len_and_rep_nudges() {
+        let mut a = app();
+        let l0 = a.module.as_ref().unwrap().song.song_length;
+        a.song_nudge(Some("len_up"));
+        assert_eq!(a.module.as_ref().unwrap().song.song_length, l0 + 1);
+        a.song_nudge(Some("rep_up"));
+        assert_eq!(a.module.as_ref().unwrap().song.song_loop_start, 1);
+        a.song_nudge(Some("rep_down"));
+        a.song_nudge(Some("rep_down"));
+        assert_eq!(a.module.as_ref().unwrap().song.song_loop_start, 0);
+    }
+
+    #[test]
+    fn patt_and_pattlen_and_expand_shrink() {
+        let mut a = app();
+        let sp = a.module.as_ref().unwrap().song.song_pos as usize;
+        let patt0 = a.module.as_ref().unwrap().song.orders[sp];
+        a.song_nudge(Some("patt_up"));
+        let m = a.module.as_ref().unwrap();
+        assert_eq!(m.song.orders[sp], patt0 + 1);
+        let patt = m.song.orders[sp] as usize;
+        let rows0 = m.pattern_num_rows[patt] as usize;
+        a.song_nudge(Some("ptn_len_up"));
+        assert_eq!(a.module.as_ref().unwrap().pattern_num_rows[patt] as usize, rows0 + 1);
+        a.song_nudge(Some("expand"));
+        assert_eq!(a.module.as_ref().unwrap().pattern_num_rows[patt] as usize, (rows0 + 1) * 2);
+        a.song_nudge(Some("shrink"));
+        assert_eq!(a.module.as_ref().unwrap().pattern_num_rows[patt] as usize, rows0 + 1);
+    }
 }

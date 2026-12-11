@@ -30,6 +30,17 @@ pub enum Command {
     Seek { song_pos: i16, row: i16 },
     /// Overwrite one pattern cell (GUI editor).
     Edit { patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote },
+    /// GUI song-level edits (pos editor nudges, BPM/speed, orders).
+    SongEdits {
+        orders: Vec<u8>,
+        song_length: u16,
+        song_loop_start: u16,
+        bpm: u16,
+        speed: u16,
+        initial_speed: u16,
+    },
+    /// GUI pattern edits (length nudges, expand/shrink): whole-pattern replace.
+    PatternEdit { patt: u16, num_rows: i16, notes: Vec<crate::data::PatternNote> },
     /// Ask the playback loop to wind down.
     Quit,
 }
@@ -107,6 +118,38 @@ impl Player {
                     Ok(Command::Seek { song_pos, row }) => {
                         if let Some(e) = engine.as_mut() {
                             e.set_song_pos(song_pos, row, true);
+                        }
+                    }
+                    Ok(Command::SongEdits {
+                        orders,
+                        song_length,
+                        song_loop_start,
+                        bpm,
+                        speed,
+                        initial_speed,
+                    }) => {
+                        if let Some(e) = engine.as_mut() {
+                            if let Ok(o) = orders.try_into() {
+                                e.module.song.orders = o;
+                            }
+                            e.module.song.song_length = song_length;
+                            e.module.song.song_loop_start = song_loop_start;
+                            e.module.song.bpm = bpm;
+                            e.module.song.speed = speed;
+                            e.module.song.initial_speed = initial_speed;
+                            e.set_mixer_bpm(bpm);
+                        }
+                    }
+                    Ok(Command::PatternEdit { patt, num_rows, notes }) => {
+                        if let Some(e) = engine.as_mut() {
+                            let idx = patt as usize;
+                            if let Some(Some(p)) = e.module.patterns.get_mut(idx) {
+                                p.num_rows = num_rows as usize;
+                                p.notes = notes;
+                            }
+                            if idx < e.module.pattern_num_rows.len() {
+                                e.module.pattern_num_rows[idx] = num_rows;
+                            }
                         }
                     }
                     Ok(Command::Edit { patt, row, ch, cell }) => {
@@ -235,6 +278,23 @@ impl Player {
     /// Overwrite one pattern cell on the audio thread (GUI editor).
     pub fn edit(&self, patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote) {
         let _ = self.cmd_tx.send(Command::Edit { patt, row, ch, cell });
+    }
+
+    /// Push GUI song-level edits (pos editor nudges, BPM/speed) to the audio thread.
+    pub fn song_edits(&self, m: &crate::data::Module) {
+        let _ = self.cmd_tx.send(Command::SongEdits {
+            orders: m.song.orders.to_vec(),
+            song_length: m.song.song_length,
+            song_loop_start: m.song.song_loop_start,
+            bpm: m.song.bpm,
+            speed: m.song.speed,
+            initial_speed: m.song.initial_speed,
+        });
+    }
+
+    /// Replace one pattern on the audio thread (length nudges, expand/shrink).
+    pub fn pattern_edit(&self, patt: u16, num_rows: i16, notes: Vec<crate::data::PatternNote>) {
+        let _ = self.cmd_tx.send(Command::PatternEdit { patt, num_rows, notes });
     }
 
     /// Current position as (song_pos, pattern, row), or None when idle.
