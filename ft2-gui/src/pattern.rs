@@ -334,6 +334,28 @@ pub struct PatternState<'a> {
     pub muted: &'a [bool],
     /// config.multiRecChn: armed channels show the rec symbol in the scope.
     pub rec: &'a [bool],
+    /// editor cursor channel (arrow left/right, click): drives the cursor
+    /// block column (C writeCursor takes xPos from cursor.ch).
+    pub cursor_ch: usize,
+}
+
+/// Channel column step (chanWidth + 1) for click/key hit-testing.
+pub fn pattern_step(num_channels: usize) -> usize {
+    let chans_vis = num_channels.min(8);
+    let chan_width = (CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize) + 2;
+    chan_width + 1
+}
+
+/// Invert C's textY progression: map a pattern-region y to a row index.
+pub fn row_at_y(y: usize, curr: i32, chan_scroll: bool) -> i32 {
+    let (mid_text_y, lower_text_y) = if chan_scroll { (276, 286) } else { (283, 293) };
+    if y >= lower_text_y {
+        curr + 1 + (y - lower_text_y) as i32 / 8
+    } else if y >= mid_text_y {
+        curr
+    } else {
+        curr - (((mid_text_y - y) as i32 + 3) / 8)
+    }
 }
 
 /// Scope box rectangles in 632x400 space for click hit-testing (C's
@@ -524,9 +546,10 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
     }
 
     // cursor block (C writeCursor): inverts the palette (idx ^ 4) of a 9-row
-    // block over the cursor cell's note column; the captured reference state
-    // has the cursor on row 0, channel 1, note object.
-    let cx = 29 + 3;
+    // block; C pins its row to editor.ptnCursorY = lowerRowsY - 9 (the band)
+    // and takes the column from cursor.ch, so the block tracks the cursor
+    // channel at the band row.
+    let cx = 29 + s.cursor_ch * step + 3;
     for y in 0..9usize {
         for x in 0..24usize {
             let i = (band_y as usize + y) * SCREEN_W + cx + x;

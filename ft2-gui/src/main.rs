@@ -72,6 +72,10 @@ struct Ft2App {
     muted: [bool; 32],
     /// config.multiRecChn (armed channels show the rec symbol)
     rec: [bool; 32],
+    /// editor cursor channel (arrow left/right, click)
+    cursor_ch: usize,
+    /// editor cursor row (arrow up/down, click)
+    cursor_row: u16,
 }
 
 impl Ft2App {
@@ -86,6 +90,8 @@ impl Ft2App {
             selected: None,
             video: video::Video::new(),
             muted: [false; 32],
+            cursor_ch: 0,
+            cursor_row: 0,
             rec: [true, true, true, true, true, false, false, false, false, false,
                   false, false, false, false, false, false, false, false, false, false,
                   false, false, false, false, false, false, false, false, false, false,
@@ -265,6 +271,7 @@ impl eframe::App for Ft2App {
             num_rows,
             muted: &self.muted,
             rec: &self.rec,
+            cursor_ch: self.cursor_ch,
         };
 
         self.video.fb.fill(video::PAL_BCKGRND);
@@ -292,6 +299,69 @@ impl eframe::App for Ft2App {
                 ));
             ui.add(img)
         });
+
+        // pattern-editor clicks and cursor keys (C cursorLeft/Right etc.)
+        {
+            let keys = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::ArrowLeft),
+                    i.key_pressed(egui::Key::ArrowRight),
+                    i.key_pressed(egui::Key::ArrowUp),
+                    i.key_pressed(egui::Key::ArrowDown),
+                )
+            });
+            if keys.0 && self.cursor_ch > 0 {
+                self.cursor_ch -= 1;
+            }
+            if keys.1 && self.module.as_ref().map_or(true, |m| self.cursor_ch + 1 < m.song.num_channels) {
+                self.cursor_ch += 1;
+            }
+            let nrows = match self.module.as_ref() {
+                Some(m) => {
+                    let sp = self.position.map_or(0, |(p, _, _)| p) as usize;
+                    let len = m.song.song_length as usize;
+                    let ep = m.song.orders[sp % len] as usize;
+                    m.pattern_num_rows[ep] as u16
+                }
+                None => 64,
+            };
+            if keys.2 && self.cursor_row > 0 {
+                self.cursor_row -= 1;
+            }
+            if keys.3 && self.cursor_row + 1 < nrows {
+                self.cursor_row += 1;
+            }
+            if (keys.0 || keys.1 || keys.2 || keys.3) && !self.playing {
+                let sp = self.position.map_or(0, |(p, _, _)| p);
+                self.seek(sp as i16, self.cursor_row as i16);
+            }
+            if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+                if panel_resp.inner.rect.contains(pos) {
+                    let local = (pos - panel_resp.inner.rect.min) / 2.0;
+                    let (lx, ly) = (local.x as f32, local.y as f32);
+                    if let Some(m) = self.module.as_ref() {
+                        let chans_vis = m.song.num_channels.min(8);
+                        let step = pattern::pattern_step(m.song.num_channels) as f32;
+                        let chan_scroll = m.song.num_channels > 8;
+                        let upper_y = if chan_scroll { 175.0 } else { 175.0 };
+                        let lower_end = if chan_scroll { 383.0 } else { 398.0 };
+                        if lx >= 29.0 && lx < 29.0 + chans_vis as f32 * step && ly >= upper_y && ly < lower_end {
+                            let curr = self.position.map_or(0, |(p, _, r)| r as i32);
+                            let row = pattern::row_at_y(ly as usize, curr, chan_scroll);
+                            let ch = ((lx - 29.0) / step) as usize;
+                            if ch < chans_vis {
+                                self.cursor_ch = ch;
+                                self.cursor_row = row.clamp(0, nrows as i32 - 1) as u16;
+                                if !self.playing {
+                                    let sp = self.position.map_or(0, |(p, _, _)| p);
+                                    self.seek(sp as i16, self.cursor_row as i16);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // scope clicks: left toggles mute (clicking a muted channel unmutes
         // and arms rec), right solos the channel (C channelMode)
@@ -670,6 +740,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             num_rows,
             muted: &dump_muted,
             rec: &dump_rec,
+            cursor_ch: std::env::var("FT2_DUMP_CURSOR").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
         },
     );
 
