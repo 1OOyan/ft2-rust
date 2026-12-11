@@ -67,6 +67,7 @@ pub struct Engine {
 
 static TRACE_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 static TL_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+static CT_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 
 impl Engine {
     /// Create an engine at the given output sample rate (empty module).
@@ -213,7 +214,18 @@ impl Engine {
                 d_ft2_bpm_hz = reference_ft2_audio_freq as f64 / ft2_samples_per_tick as f64;
             }
 
-            let d_samples_per_tick = audio_freq_f / d_ft2_bpm_hz;
+            // ft2-clone builds with -ffast-math, which re-associates the
+            // division chain audioFreq / (refFreq / spt) into
+            // (audioFreq * spt) / refFreq; the double results differ in the
+            // last bits and shift the per-tick fractional accumulation
+            // crossings, so mirror the re-associated form here.
+            let d_samples_per_tick = if self.precise_bpm {
+                audio_freq_f / d_ft2_bpm_hz
+            } else {
+                let ref_f = reference_ft2_audio_freq as i64;
+                let ft2_spt = ((ref_f << 1) + (ref_f >> 1)) / bpm as i64;
+                (audio_freq_f * ft2_spt as f64) / ref_f as f64
+            };
             let d_spt_int = d_samples_per_tick.floor();
             let d_spt_frac = d_samples_per_tick - d_spt_int;
 
@@ -435,6 +447,31 @@ impl Engine {
                 && samples_to_mix > self.tick_sample_counter as usize
             {
                 samples_to_mix = self.tick_sample_counter as usize;
+            }
+
+            if std::env::var_os("FT2_CALLTRACE").is_some() {
+                use std::io::Write;
+                static CT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !CT.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    if let Ok(path) = std::env::var("FT2_CALLTRACE") {
+                        if let Ok(f) = std::fs::File::create(path) {
+                            CT_FILE.lock().unwrap().replace(f);
+                        }
+                    }
+                }
+                if let Some(f) = CT_FILE.lock().unwrap().as_mut() {
+                    let rec = [
+                        n as u32,
+                        samples_to_mix as u32,
+                        self.tick_sample_counter as u32,
+                        self.samples_per_tick_int,
+                        self.tick_sample_counter_frac as u32,
+                        (self.tick_sample_counter_frac >> 32) as u32,
+                    ];
+                    for v in rec {
+                        let _ = f.write_all(&v.to_le_bytes());
+                    }
+                }
             }
 
             if std::env::var_os("FT2_TICKLEN").is_some() {
