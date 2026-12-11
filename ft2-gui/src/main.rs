@@ -466,7 +466,9 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         &mut v,
         &pattern::PatternState {
             num_channels: module_owned.as_ref().map(|m| m.song.num_channels).unwrap_or(8),
-            curr_row: 0,
+            // matches the C reference capture state: argv load auto-plays and
+            // the capture was stopped with the pattern cursor at row 3
+            curr_row: 3,
             notes,
             num_rows,
         },
