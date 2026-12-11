@@ -1,3 +1,4 @@
+#![allow(dead_code)] // palette indices / primitives land with the framework port
 //! Software framebuffer replica of ft2-clone's video layer.
 //!
 //! ft2-clone renders its whole GUI into a 632x400 palette-indexed framebuffer
