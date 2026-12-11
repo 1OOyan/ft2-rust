@@ -77,7 +77,7 @@ fn draw_scope_number(v: &mut Video, x: usize, y: usize, ch: u8) {
         v.char_out(Font::Font1, x, y, PAL_MOUSEPT, b'0' + ch);
     } else {
         v.char_out(Font::Font1, x, y, PAL_MOUSEPT, b'0' + ch / 10);
-        v.char_out(Font::Font1, x + (FONT1_W / 128 + 1), y, PAL_MOUSEPT, b'0' + ch % 10);
+        v.char_out(Font::Font1, x + 7, y, PAL_MOUSEPT, b'0' + ch % 10);
     }
 }
 
@@ -406,6 +406,9 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
         draw_framework(v, xoffs as u16, frm_lower_y as u16, chan_width as u16, frm_h as u16, false);
         xoffs += step;
     }
+    // C draws the closing separator one past the last channel column
+    v.v_line(xoffs - 1, frm_upper_y, frm_h, PAL_DESKTOP);
+    v.v_line(xoffs - 1, frm_lower_y, frm_h + 1, PAL_DESKTOP);
 
     // channel numbering (drawn last in C)
     draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step);
