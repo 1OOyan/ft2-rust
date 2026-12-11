@@ -89,13 +89,14 @@ fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool) {
     } else {
         PAL_PATTEXT
     };
-    for (x_pos, digit) in [(8usize, row >> 4), (8 + 8, row & 15)] {
-        let base = digit as usize * 8;
-        for ry in 0..8 {
-            for rx in 0..8 {
-                if FONT4_PIXELS[base + rx + ry * FONT4_W] != 0 {
-                    v.px(x_pos + rx, y + ry, pix);
-                    v.px(608 + rx, y + ry, pix);
+    for copy_x in [8usize, 608] {
+        for (dx, digit) in [(0usize, row >> 4), (8, row & 15)] {
+            let base = digit as usize * 8;
+            for ry in 0..8 {
+                for rx in 0..8 {
+                    if FONT4_PIXELS[base + rx + ry * FONT4_W] != 0 {
+                        v.px(copy_x + dx + rx, y + ry, pix);
+                    }
                 }
             }
         }
