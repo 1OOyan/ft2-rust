@@ -28,6 +28,8 @@ pub enum Command {
     Stop,
     /// Jump to a song position / row.
     Seek { song_pos: i16, row: i16 },
+    /// Overwrite one pattern cell (GUI editor).
+    Edit { patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote },
     /// Ask the playback loop to wind down.
     Quit,
 }
@@ -105,6 +107,17 @@ impl Player {
                     Ok(Command::Seek { song_pos, row }) => {
                         if let Some(e) = engine.as_mut() {
                             e.set_song_pos(song_pos, row, true);
+                        }
+                    }
+                    Ok(Command::Edit { patt, row, ch, cell }) => {
+                        if let Some(e) = engine.as_mut() {
+                            if let Some(Some(p)) = e.module.patterns.get_mut(patt as usize) {
+                                let idx = (row as usize) * crate::consts::MAX_CHANNELS
+                                    + ch as usize;
+                                if idx < p.notes.len() {
+                                    p.notes[idx] = cell;
+                                }
+                            }
                         }
                     }
                     Ok(Command::Quit) => {
@@ -212,6 +225,11 @@ impl Player {
     /// Jump the playback head to a song position / row.
     pub fn seek(&self, song_pos: i16, row: i16) {
         let _ = self.cmd_tx.send(Command::Seek { song_pos, row });
+    }
+
+    /// Overwrite one pattern cell on the audio thread (GUI editor).
+    pub fn edit(&self, patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote) {
+        let _ = self.cmd_tx.send(Command::Edit { patt, row, ch, cell });
     }
 
     /// Current position as (song_pos, pattern, row), or None when idle.

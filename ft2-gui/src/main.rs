@@ -6,10 +6,14 @@
 //! the player's command channel and polls its playback position per frame.
 
 use eframe::egui;
+use ft2_core::consts::MAX_CHANNELS;
 use ft2_core::data::{Module, PatternNote};
 use ft2_core::loader::load_module_auto;
 use ft2_core::playback::Player;
 use ft2_core::tables::note_to_name;
+
+mod gfxdata;
+mod video;
 
 /// XM effect number (0..=35) -> tracker letter (0-9, A-Z).
 fn efx_letter(efx: u8) -> char {
@@ -54,6 +58,7 @@ struct Ft2App {
     status: String,
     playing: bool,
     position: Option<(u16, u8, u8)>,
+    selected: Option<(usize, usize, usize)>,
 }
 
 impl Ft2App {
@@ -65,6 +70,7 @@ impl Ft2App {
             status: "Open an XM file to start.".to_string(),
             playing: false,
             position: None,
+            selected: None,
         }
     }
 
@@ -238,18 +244,20 @@ impl eframe::App for Ft2App {
                 ui.label(format!("pattern {patt_idx} is empty"));
                 return;
             };
-            let num_ch = module.song.num_channels.min(ft2_core::consts::MAX_CHANNELS);
+            let num_ch = module.song.num_channels.min(MAX_CHANNELS);
             ui.monospace(format!(
                 "pattern {patt_idx}  ({}/{})",
                 pattern.num_rows,
                 num_ch
             ));
+            let patt_data = pattern.clone();
 
+            let mut pending_select: Option<(usize, usize, usize)> = None;
             egui::ScrollArea::vertical().show(ui, |ui| {
                 egui::Grid::new("pattern")
                     .num_columns(num_ch + 1)
                     .show(ui, |ui| {
-                        for r in 0..pattern.num_rows {
+                        for r in 0..patt_data.num_rows {
                             let is_cur = r as u8 == row;
                             let row_label = format!("{r:02X}");
                             let row_resp = ui.selectable_label(is_cur, row_label);
@@ -257,12 +265,21 @@ impl eframe::App for Ft2App {
                                 pending_seek = Some((song_pos as i16, r as i16));
                             }
                             for ch in 0..num_ch {
-                                let n = pattern.get(r, ch);
+                                let n = patt_data.get(r, ch);
                                 let txt = cell_text(&n);
-                                if is_cur {
-                                    ui.colored_label(egui::Color32::LIGHT_GREEN, txt);
+                                let is_sel = self
+                                    .selected
+                                    .map_or(false, |(sp, sr, sc)| {
+                                        sp == patt_idx && sr == r && sc == ch
+                                    });
+                                let rt = if is_cur {
+                                    egui::RichText::new(txt).color(egui::Color32::LIGHT_GREEN)
                                 } else {
-                                    ui.monospace(txt);
+                                    egui::RichText::new(txt)
+                                };
+                                let resp = ui.selectable_label(is_sel, rt);
+                                if resp.clicked() {
+                                    pending_select = Some((patt_idx, r, ch));
                                 }
                             }
                             ui.end_row();
@@ -272,16 +289,117 @@ impl eframe::App for Ft2App {
             if let Some((sp, r)) = pending_seek {
                 self.seek(sp, r);
             }
+            if let Some(sel) = pending_select {
+                self.selected = Some(sel);
+            }
+            ui.separator();
+
+            // ---- cell editor ----
+            let mut edit_send: Option<(usize, usize, usize, PatternNote)> = None;
+            if let Some((pi, r, ch)) = self.selected {
+                let mut changed = false;
+                if let Some(p) = self.module.as_mut().and_then(|m| {
+                    let p = m.patterns.get_mut(pi)?;
+                    p.as_mut()
+                }) {
+                    let idx = r * MAX_CHANNELS + ch;
+                    if idx < p.notes.len() {
+                        let cell = &mut p.notes[idx];
+                        let note_name = match note_to_name(cell.note) {
+                            Some((name, octave)) => format!("{name}{octave}"),
+                            None if cell.note == 97 => "OFF".to_string(),
+                            None => "---".to_string(),
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Cell ({pi},{r:02X},{ch}):"));
+                            ui.label("note");
+                            changed |= ui
+                                .add(egui::DragValue::new(&mut cell.note).range(0..=97).speed(1))
+                                .changed();
+                            ui.label(note_name.clone());
+                            ui.label("instr");
+                            changed |= ui
+                                .add(egui::DragValue::new(&mut cell.instr).range(0..=255).speed(1))
+                                .changed();
+                            ui.label("vol");
+                            changed |= ui
+                                .add(egui::DragValue::new(&mut cell.vol).range(0..=255).speed(1))
+                                .changed();
+                            ui.label("efx");
+                            changed |= ui
+                                .add(egui::DragValue::new(&mut cell.efx).range(0..=35).speed(1))
+                                .changed();
+                            ui.label("data");
+                            changed |= ui
+                                .add(
+                                    egui::DragValue::new(&mut cell.efx_data)
+                                        .range(0..=255)
+                                        .speed(1),
+                                )
+                                .changed();
+                        });
+                    }
+                }
+                if changed {
+                    if let Some(p) = self
+                        .module
+                        .as_ref()
+                        .and_then(|m| m.patterns.get(pi))
+                        .and_then(|p| p.as_ref())
+                    {
+                        edit_send = Some((pi, r, ch, p.notes[r * MAX_CHANNELS + ch]));
+                    }
+                }
+            } else {
+                ui.label("Click a cell to edit it.");
+            }
+            if let Some((pi, r, ch, c)) = edit_send {
+                if let Some(pl) = self.player.as_ref() {
+                    pl.edit(pi as u16, r as u16, ch as u8, c);
+                }
+            }
         });
     }
 }
 
+/// Render a verification frame of the FT2-style video layer to a PPM file
+/// (used to pixel-compare against the C ft2-clone without opening a window).
+fn dump_video(path: &str) {
+    use video::{Font, Video};
+    let mut v = Video::new();
+    // palette swatch strip
+    for i in 0..16 {
+        v.fill_rect(4 + i * 20, 4, 20, 12, i as u8);
+    }
+    // font samples on desktop background
+    v.fill_rect(0, 32, 300, 40, video::PAL_DESKTOP);
+    v.text_out(Font::Font1, 4, 36, video::PAL_FORGRND, "BPM 131 Spd. 07 Ln.008");
+    v.text_out_fixed(Font::Font1, 4, 50, video::PAL_FORGRND, video::PAL_DESKTOP, "fixed-width text");
+    v.text_out_tiny(120, 52, video::PAL_PATTEXT, "TinyFont 0123");
+    v.fill_rect(0, 80, 400, 24, video::PAL_BUTTONS);
+    v.text_out(Font::Font2, 4, 82, video::PAL_BTNTEXT, "Big 16x20");
+
+    let rgb = v.to_rgb();
+    let mut out = format!("P6\n{} {}\n255\n", video::SCREEN_W, video::SCREEN_H).into_bytes();
+    out.extend_from_slice(&rgb);
+    std::fs::write(path, out).expect("write ppm");
+    eprintln!("wrote {path}");
+}
+
 fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(pos) = args.iter().position(|a| a == "--dump-video") {
+        if let Some(path) = args.get(pos + 1) {
+            dump_video(path);
+            return Ok(());
+        }
+    }
+
     // Optional: `ft2-gui song.xm` auto-loads the module on startup.
-    let initial = std::env::args()
-        .skip(1)
-        .next()
-        .filter(|p| std::path::Path::new(p).is_file());
+    let initial = args
+        .iter()
+        .find(|a| !a.starts_with('-') && std::path::Path::new(a).is_file())
+        .cloned();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]),
