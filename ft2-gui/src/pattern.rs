@@ -12,8 +12,8 @@
 use crate::framework::draw_framework;
 use crate::gfxdata::*;
 use crate::video::{
-    Font, Video, PAL_BCKGRND, PAL_BLCKTXT, PAL_DESKTOP, PAL_DSKTOP1, PAL_DSKTOP2, PAL_FORGRND,
-    PAL_MOUSEPT, PAL_PATTEXT,
+    Font, Video, PAL_BCKGRND, PAL_BLCKTXT, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_DESKTOP,
+    PAL_DSKTOP1, PAL_DSKTOP2, PAL_FORGRND, PAL_MOUSEPT, PAL_PATTEXT,
 };
 
 pub const SCOPE_HEIGHT: usize = 36;
@@ -75,6 +75,75 @@ fn draw_scope_number(v: &mut Video, x: usize, y: usize, ch: u8) {
     } else {
         v.char_out(Font::Font1, x, y, PAL_MOUSEPT, b'0' + ch / 10);
         v.char_out(Font::Font1, x + (FONT1_W / 128 + 1), y, PAL_MOUSEPT, b'0' + ch % 10);
+    }
+}
+
+/// Channel-scroll arrow button pixel blocks (44x26), transcribed from the C
+/// reference capture at (6,770); 'K' black frame/arrow, 'g' button face,
+/// 'l' top/left highlight, 'd' bottom shadow.
+const SCROLL_ARROW_BTN: [&str; 13] = [
+    "KKKKKKKKKKKKKKKKKKKKKK",
+    "Klllllllllllllllllllll",
+    "Klgggggggggggggggggggg",
+    "KlggggggggggKggggggggg",
+    "KlgggggggggKKggggggggg",
+    "KlggggggggKKKKKKgggggg",
+    "KlgggggggKKKKKKKgggggg",
+    "KlggggggggKKKKKKgggggg",
+    "KlgggggggggKKggggggggg",
+    "KlggggggggggKggggggggg",
+    "Klgggggggggggggggggggg",
+    "Kddddddddddddddddddddd",
+    "KKKKKKKKKKKKKKKKKKKKKK",
+];
+
+/// Right-hand scroll arrow button block (25x13 half-scale), transcribed
+/// separately: the right button is wider than the left and keeps its
+/// highlight on the left edge; only the arrow glyph points the other way.
+const SCROLL_ARROW_BTN_R: [&str; 13] = [
+    "KKKKKKKKKKKKKKKKKKKKKKKKK",
+    "KlllllllllllllllllllllldK",
+    "KlgggggggggggggggggggggdK",
+    "KlggggggggggKggggggggggdK",
+    "KlggggggggggKKgggggggggdK",
+    "KlgggggggKKKKKKggggggggdK",
+    "KlgggggggKKKKKKKgggggggdK",
+    "KlgggggggKKKKKKggggggggdK",
+    "KlggggggggggKKgggggggggdK",
+    "KlggggggggggKggggggggggdK",
+    "KlgggggggggggggggggggggdK",
+    "KdddddddddddddddddddddddK",
+    "KKKKKKKKKKKKKKKKKKKKKKKKK",
+];
+
+fn blit_scroll_arrow_btn_r(v: &mut Video, x0: usize, y0: usize) {
+    for (ry, row) in SCROLL_ARROW_BTN_R.iter().enumerate() {
+        for (rx, ch) in row.chars().enumerate() {
+            let idx = match ch {
+                'K' => PAL_BCKGRND,
+                'g' => PAL_BUTTONS,
+                'l' => PAL_BUTTON1,
+                'd' => PAL_BUTTON2,
+                _ => continue,
+            };
+            v.px(x0 + rx, y0 + ry, idx);
+        }
+    }
+}
+
+fn blit_scroll_arrow_btn(v: &mut Video, x0: usize, y0: usize, mirror: bool) {
+    for (ry, row) in SCROLL_ARROW_BTN.iter().enumerate() {
+        for (rx, ch) in row.chars().enumerate() {
+            let col = if mirror { 43 - rx } else { rx };
+            let idx = match ch {
+                'K' => PAL_BCKGRND,
+                'g' => PAL_BUTTONS,
+                'l' => PAL_BUTTON1,
+                'd' => PAL_BUTTON2,
+                _ => continue,
+            };
+            v.px(x0 + col, y0 + ry, idx);
+        }
     }
 }
 
@@ -278,6 +347,13 @@ pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
             sx
         };
         v.fill_rect(thumb_x, sy + 1, thumb_w, sh - 2, PAL_PATTEXT);
+
+        // channel-scroll arrow buttons (ft2-clone PB_CHAN_SCROLL_LEFT/RIGHT,
+        // shown by drawPatternBorders when ui.pattChanScrollShown): the pixel
+        // blocks are transcribed from the C reference capture; the right
+        // button mirrors the left one.
+        blit_scroll_arrow_btn(v, 3, 385, false);
+        blit_scroll_arrow_btn_r(v, 604, 385);
     }
 
     // current-row band
