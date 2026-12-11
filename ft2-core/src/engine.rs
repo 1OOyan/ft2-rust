@@ -65,6 +65,8 @@ pub struct Engine {
     pub(crate) panning_table: Vec<f32>,
 }
 
+static TRACE_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
 impl Engine {
     /// Create an engine at the given output sample rate (empty module).
     pub fn new(audio_freq: u32) -> Self {
@@ -324,12 +326,48 @@ impl Engine {
                     self.tick_replayer();
                     self.update_voices();
 
+                    // parity debug: per-tick ch8 voice trace (rows 0..=2)
+                    if self.module.song.row <= 2 {
+                        use std::io::Write;
+                        static TRACE_F: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(false);
+                        if !TRACE_F.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            if let Ok(path) = std::env::var("FT2_TRACE") {
+                                if let Ok(f) = std::fs::File::create(path) {
+                                    TRACE_FILE.lock().unwrap().replace(f);
+                                }
+                            }
+                        }
+                        if let Some(f) = TRACE_FILE.lock().unwrap().as_mut() {
+                            let v = &self.voices[8];
+                            let rec2 = [
+                                self.module.song.row as f32,
+                                self.module.song.tick as f32,
+                                (v.delta >> 32) as f32,
+                                (v.position_frac & MIXER_FRAC_MASK as u64) as f32,
+                                v.active as u8 as f32,
+                                self.channels[8].status as f32,
+                                (v.delta & MIXER_FRAC_MASK as u64) as f32,
+                                self.channels[8].final_period as f32,
+                            ];
+                            let rec3 = [
+                                self.channels[8].out_period as f32,
+                                self.channels[8].instr_num as f32,
+                                self.channels[8].note_num as f32,
+                                self.channels[8].smp_num as f32,
+                            ];
+                            for x in rec2.iter().chain(rec3.iter()) {
+                                let _ = f.write_all(&x.to_le_bytes());
+                            }
+                        }
+                    }
+
                     // parity debug: dump channel+voice state at a fixed tick
                     // (same point as the FT2_STATE_DUMP instrumentation in
                     // ft2-clone's audioCallback tick branch)
                     static STATE_DONE: std::sync::atomic::AtomicBool =
                         std::sync::atomic::AtomicBool::new(false);
-                    if self.module.song.row == 0 && self.module.song.tick == 6
+                    if self.module.song.row == 0 && self.module.song.tick == 2
                         && !STATE_DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
                     {
                         use std::io::Write;

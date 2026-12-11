@@ -404,9 +404,16 @@ impl Engine {
                 _ => crate::tables::AUTOVIB_SINE_TAB[auto_vib_pos as usize] as i16,
             };
 
-            let auto_vib_val = ((auto_vib_val as i32 * auto_vib_amp as i32) >> (6 + 8)) as u16;
-            let mut tmp_period = (self.channels[ch_idx].out_period as u32).wrapping_add(auto_vib_val as u32);
-            if tmp_period >= 32000 {
+            // C computes the addition as int16_t arithmetic: the amplitude is
+            // cast through int16_t (amps above 32767, i.e. depth > 128, become
+            // negative), the product is shifted, wrapped back to int16_t, and
+            // then sign-extended into the u16 period sum.
+            let auto_vib_val: i16 =
+                ((auto_vib_val as i32 * (auto_vib_amp as i16) as i32) >> (6 + 8)) as i16;
+            let mut tmp_period = (self.channels[ch_idx].out_period as i32) + auto_vib_val as i32;
+            // C: uint16_t tmpPeriod = outPeriod + autoVibVal; then an unsigned
+            // >= 32000 check, so a negative sum wraps huge and also lands on 0.
+            if tmp_period < 0 || tmp_period >= 32000 {
                 tmp_period = 0;
             }
             // MIDI pitch bend omitted (no MIDI in phase 1)
