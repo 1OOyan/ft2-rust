@@ -217,6 +217,11 @@ impl Player {
         });
     }
 
+    /// Start playback in an explicit play mode (song / pattern / ...).
+    pub fn play_mode(&self, mode: i8, row: i16) {
+        let _ = self.cmd_tx.send(Command::Play { mode, row });
+    }
+
     /// Stop playback; the loaded module stays loaded.
     pub fn stop(&self) {
         let _ = self.cmd_tx.send(Command::Stop);

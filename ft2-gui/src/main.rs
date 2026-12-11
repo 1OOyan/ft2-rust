@@ -76,6 +76,10 @@ struct Ft2App {
     cursor_ch: usize,
     /// editor cursor row (arrow up/down, click)
     cursor_row: u16,
+    /// ui.channelOffset: first visible channel (channel scrollbar drag)
+    chan_offset: usize,
+    /// pos-scrollbar drag in progress
+    dragging_pos: bool,
 }
 
 impl Ft2App {
@@ -92,6 +96,8 @@ impl Ft2App {
             muted: [false; 32],
             cursor_ch: 0,
             cursor_row: 0,
+            chan_offset: 0,
+            dragging_pos: false,
             rec: [true, true, true, true, true, false, false, false, false, false,
                   false, false, false, false, false, false, false, false, false, false,
                   false, false, false, false, false, false, false, false, false, false,
@@ -272,6 +278,7 @@ impl eframe::App for Ft2App {
             muted: &self.muted,
             rec: &self.rec,
             cursor_ch: self.cursor_ch,
+            chan_offset: self.chan_offset,
         };
 
         self.video.fb.fill(video::PAL_BCKGRND);
@@ -359,6 +366,106 @@ impl eframe::App for Ft2App {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // push buttons + scrollbar drags (C push buttons / scrollbars)
+        if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+            let pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
+            let local = (pos - panel_resp.inner.rect.min) / 2.0;
+            let (lx, ly) = (local.x as usize, local.y as usize);
+            // position scrollbar (55,15,18,21): drag seeks the song position
+            if lx >= 55 && lx < 73 && ly >= 15 && ly < 36 {
+                if pressed {
+                    self.dragging_pos = true;
+                }
+                if self.dragging_pos && self.module.is_some() {
+                    let end = self.module.as_ref().map(|m| m.song.song_length as u32 + 4).unwrap_or(5);
+                    let page = 5u32;
+                    let (h, y0) = (21usize, 15usize);
+                    let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
+                    let span = h - thumb_h;
+                    if span > 0 && end > page {
+                        let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0)
+                            * (end as f32 - page as f32))
+                            / span as f32)
+                            .round() as i32;
+                        let np = newp.clamp(0, (end - page) as i32) as u16;
+                        let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
+                        if np != sp {
+                            self.seek(np as i16, r as i16);
+                        }
+                    }
+                }
+            } else if pressed {
+                self.dragging_pos = false;
+            }
+            // channel scrollbar (28,385,576,13): drag scrolls the channel window
+            if lx >= 28 && lx < 604 && ly >= 385 && ly < 398 {
+                if let Some(m) = self.module.as_ref() {
+                    let end = m.song.num_channels as u32;
+                    let page = 8u32;
+                    if end > page {
+                        let sw = 576usize;
+                        let thumb_w = (((sw as f32 / end as f32) * page as f32) + 0.5) as usize;
+                        let span = sw - thumb_w;
+                        let newo = if span > 0 {
+                            (((lx as f32 - 28.0 - thumb_w as f32 / 2.0)
+                                * (end as f32 - page as f32))
+                                / span as f32)
+                                .round() as i32
+                        } else {
+                            0
+                        };
+                        self.chan_offset = newo.clamp(0, (end - page) as i32) as usize;
+                    }
+                }
+            }
+            if pressed {
+                let hit = [
+                    ("play_song", &framework::PLAY_SONG),
+                    ("play_patt", &framework::PLAY_PATT),
+                    ("stop", &framework::STOP),
+                    ("pos_up", &framework::POSED_POS_UP),
+                    ("pos_down", &framework::POSED_POS_DOWN),
+                ]
+                .iter()
+                .find(|(_, b)| {
+                    lx >= b.x as usize
+                        && lx < b.x as usize + b.w as usize
+                        && ly >= b.y as usize
+                        && ly < b.y as usize + b.h as usize
+                })
+                .map(|(id, _)| *id);
+                match hit {
+                    Some("play_song") | Some("play_patt") => {
+                        if let Some(p) = self.player.as_ref() {
+                            let mode = if hit == Some("play_song") {
+                                ft2_core::consts::PLAYMODE_SONG
+                            } else {
+                                ft2_core::consts::PLAYMODE_PATT
+                            };
+                            let row = self.position.map_or(0, |(_, _, r)| r);
+                            p.play_mode(mode, row as i16);
+                            self.playing = true;
+                        }
+                    }
+                    Some("stop") => {
+                        if let Some(p) = self.player.as_ref() {
+                            p.stop();
+                        }
+                        self.playing = false;
+                    }
+                    Some("pos_up") | Some("pos_down") => {
+                        if let Some(m) = self.module.as_ref() {
+                            let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
+                            let len = m.song.song_length;
+                            let np = if hit == Some("pos_up") { sp + 1 } else { sp.wrapping_sub(1) };
+                            self.seek(np.min(len - 1) as i16, r as i16);
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -741,6 +848,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             muted: &dump_muted,
             rec: &dump_rec,
             cursor_ch: std::env::var("FT2_DUMP_CURSOR").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            chan_offset: 0,
         },
     );
 

@@ -225,12 +225,12 @@ fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool) {
 }
 
 /// C `drawChannelNumbering`.
-fn draw_channel_numbering(v: &mut Video, y: usize, chans: usize, x_start: usize, step: usize) {
+fn draw_channel_numbering(v: &mut Video, y: usize, chans: usize, x_start: usize, step: usize, offset: usize) {
     if std::env::var_os("FT2_GUITRACE").is_some() && y >= 160 && y <= 170 {
         eprintln!("GUITRACE draw_channel_numbering y={y}");
     }
     let mut x = x_start;
-    for ch in 1..=chans {
+    for ch in offset + 1..=offset + chans {
         if ch < 10 {
             char_out_outlined(v, x, y, PAL_MOUSEPT, b'0' + ch as u8);
         } else {
@@ -337,6 +337,8 @@ pub struct PatternState<'a> {
     /// editor cursor channel (arrow left/right, click): drives the cursor
     /// block column (C writeCursor takes xPos from cursor.ch).
     pub cursor_ch: usize,
+    /// ui.channelOffset: first visible channel column (channel scrollbar).
+    pub chan_offset: usize,
 }
 
 /// Channel column step (chanWidth + 1) for click/key hit-testing.
@@ -514,7 +516,7 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
     v.v_line(xoffs - 1, frm_lower_y, frm_h + 1, PAL_DESKTOP);
 
     // channel numbering (drawn last in C)
-    draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step);
+    draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
 
     // row numbers + cell content, C's exact textY progression
     let curr = s.curr_row as i32;
@@ -525,7 +527,7 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
             let color = if row == curr { PAL_FORGRND } else { PAL_PATTEXT };
             draw_row_nums(v, text_y as usize, row as u8, row == curr);
             for j in 0..chans_vis {
-                let idx = row as usize * 32 + j;
+                let idx = row as usize * 32 + s.chan_offset + j;
                 if idx >= s.notes.len() {
                     break;
                 }
@@ -549,11 +551,14 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
     // block; C pins its row to editor.ptnCursorY = lowerRowsY - 9 (the band)
     // and takes the column from cursor.ch, so the block tracks the cursor
     // channel at the band row.
-    let cx = 29 + s.cursor_ch * step + 3;
-    for y in 0..9usize {
-        for x in 0..24usize {
-            let i = (band_y as usize + y) * SCREEN_W + cx + x;
-            v.fb[i] ^= 4;
+    let cx_vis = s.cursor_ch.saturating_sub(s.chan_offset);
+    if cx_vis < chans_vis {
+        let cx = 29 + cx_vis * step + 3;
+        for y in 0..9usize {
+            for x in 0..24usize {
+                let i = (band_y as usize + y) * SCREEN_W + cx + x;
+                v.fb[i] ^= 4;
+            }
         }
     }
 }
