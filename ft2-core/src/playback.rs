@@ -26,6 +26,8 @@ pub enum Command {
     Play { mode: i8, row: i16 },
     /// Stop playback (engine keeps the loaded module).
     Stop,
+    /// Jump to a song position / row.
+    Seek { song_pos: i16, row: i16 },
     /// Ask the playback loop to wind down.
     Quit,
 }
@@ -98,6 +100,11 @@ impl Player {
                     Ok(Command::Stop) => {
                         if let Some(e) = engine.as_mut() {
                             e.stop_playing();
+                        }
+                    }
+                    Ok(Command::Seek { song_pos, row }) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.set_song_pos(song_pos, row, true);
                         }
                     }
                     Ok(Command::Quit) => {
@@ -200,6 +207,11 @@ impl Player {
     /// Stop playback; the loaded module stays loaded.
     pub fn stop(&self) {
         let _ = self.cmd_tx.send(Command::Stop);
+    }
+
+    /// Jump the playback head to a song position / row.
+    pub fn seek(&self, song_pos: i16, row: i16) {
+        let _ = self.cmd_tx.send(Command::Seek { song_pos, row });
     }
 
     /// Current position as (song_pos, pattern, row), or None when idle.

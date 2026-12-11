@@ -1,57 +1,55 @@
 //! ft2-gui: egui GUI for the ft2-core FastTracker II engine.
 //!
-//! Minimal XM player: open a module, play/stop, watch the position.
-//! The engine lives on the audio thread (see [`ft2_core::playback`]);
-//! the GUI talks to it through the player's command channel and polls
-//! its playback position once per frame.
+//! XM player with a read-only pattern view: open a module, play/stop,
+//! watch the position, click rows/orders to seek. The engine lives on the
+//! audio thread (see [`ft2_core::playback`]); the GUI talks to it through
+//! the player's command channel and polls its playback position per frame.
 
 use eframe::egui;
+use ft2_core::data::{Module, PatternNote};
 use ft2_core::loader::load_xm;
 use ft2_core::playback::Player;
+use ft2_core::tables::note_to_name;
 
-/// Static module info extracted on the main thread when a file is opened
-/// (the audio thread keeps its own copy of the loaded module).
-struct ModuleInfo {
-    name: String,
-    num_channels: usize,
-    num_instruments: usize,
-    num_patterns: usize,
-    bpm: u16,
-    speed: u16,
-    song_length: u16,
-    orders: Vec<u8>,
+/// XM effect number (0..=35) -> tracker letter (0-9, A-Z).
+fn efx_letter(efx: u8) -> char {
+    if efx < 10 {
+        (b'0' + efx) as char
+    } else {
+        (b'A' + efx - 10) as char
+    }
 }
 
-fn module_info_from_xm(bytes: &[u8]) -> Option<ModuleInfo> {
-    let m = load_xm(bytes).ok()?;
-    let name = String::from_utf8_lossy(&m.song.name)
-        .trim_matches('\0')
-        .trim()
-        .to_string();
-    let num_instruments = m.instruments.iter().filter(|i| i.is_some()).count();
-    let num_patterns = m.patterns.iter().filter(|p| p.is_some()).count();
-    let orders: Vec<u8> = m
-        .song
-        .orders
-        .iter()
-        .copied()
-        .take(m.song.song_length as usize)
-        .collect();
-    Some(ModuleInfo {
-        name,
-        num_channels: m.song.num_channels,
-        num_instruments,
-        num_patterns,
-        bpm: m.song.bpm,
-        speed: m.song.speed,
-        song_length: m.song.song_length,
-        orders,
-    })
+/// One pattern cell as tracker-style text: `C-4 01 D 0A`, `---`, etc.
+fn cell_text(n: &PatternNote) -> String {
+    let mut s = String::new();
+    if n.note > 0 {
+        if let Some((name, octave)) = note_to_name(n.note) {
+            s.push_str(name);
+            s.push_str(&octave.to_string());
+        } else {
+            s.push_str("---");
+        }
+        s.push(' ');
+        if n.instr > 0 {
+            s.push_str(&format!("{:02X}", n.instr));
+        } else {
+            s.push_str("..");
+        }
+    } else {
+        s.push_str("---");
+    }
+    if n.efx > 0 {
+        s.push(' ');
+        s.push(efx_letter(n.efx));
+        s.push_str(&format!("{:02X}", n.efx_data));
+    }
+    s
 }
 
 struct Ft2App {
     player: Option<Player>,
-    info: Option<ModuleInfo>,
+    module: Option<Module>,
     path: String,
     status: String,
     playing: bool,
@@ -62,7 +60,7 @@ impl Ft2App {
     fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         Self {
             player: None,
-            info: None,
+            module: None,
             path: String::new(),
             status: "Open an XM file to start.".to_string(),
             playing: false,
@@ -75,17 +73,23 @@ impl Ft2App {
             Ok(b) => b,
             Err(e) => {
                 self.status = format!("failed to read {path}: {e}");
-                self.info = None;
+                self.module = None;
                 return;
             }
         };
 
-        // Main-thread copy for display info (the audio thread loads its own).
-        match module_info_from_xm(&bytes) {
-            Some(info) => self.info = Some(info),
-            None => {
-                self.status = format!("{path}: not a valid XM module");
-                self.info = None;
+        match load_xm(&bytes) {
+            Ok(m) => {
+                self.module = Some(m);
+                let name = String::from_utf8_lossy(&self.module.as_ref().unwrap().song.name)
+                    .trim_matches('\0')
+                    .trim()
+                    .to_string();
+                self.status = format!("loaded {name}");
+            }
+            Err(e) => {
+                self.status = format!("{path}: {e}");
+                self.module = None;
                 return;
             }
         }
@@ -106,8 +110,6 @@ impl Ft2App {
         if let Some(p) = self.player.as_ref() {
             p.load(bytes);
         }
-        let name = self.info.as_ref().map(|i| i.name.clone()).unwrap_or_default();
-        self.status = format!("loaded {name}");
     }
 
     fn play(&mut self) {
@@ -126,6 +128,12 @@ impl Ft2App {
         }
     }
 
+    fn seek(&mut self, song_pos: i16, row: i16) {
+        if let Some(p) = self.player.as_ref() {
+            p.seek(song_pos, row);
+        }
+    }
+
     fn poll_player(&mut self) {
         if let Some(p) = self.player.as_ref() {
             if !p.is_running() && self.playing {
@@ -134,6 +142,13 @@ impl Ft2App {
             }
             self.position = p.position();
         }
+    }
+
+    fn module_name(m: &Module) -> String {
+        String::from_utf8_lossy(&m.song.name)
+            .trim_matches('\0')
+            .trim()
+            .to_string()
     }
 }
 
@@ -155,61 +170,15 @@ impl eframe::App for Ft2App {
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(self.info.is_some() && !self.playing, egui::Button::new("Play"))
+                    .add_enabled(self.module.is_some() && !self.playing, egui::Button::new("Play"))
                     .clicked()
                 {
                     self.play();
                 }
-                if ui
-                    .add_enabled(self.playing, egui::Button::new("Stop"))
-                    .clicked()
-                {
+                if ui.add_enabled(self.playing, egui::Button::new("Stop")).clicked() {
                     self.stop();
                 }
-            });
-        });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            if let Some(info) = self.info.as_ref() {
-                ui.heading(&info.name);
                 ui.separator();
-
-                egui::Grid::new("info").striped(true).show(ui, |ui| {
-                    ui.label("Channels:");
-                    ui.label(info.num_channels.to_string());
-                    ui.end_row();
-                    ui.label("Instruments:");
-                    ui.label(info.num_instruments.to_string());
-                    ui.end_row();
-                    ui.label("Patterns:");
-                    ui.label(info.num_patterns.to_string());
-                    ui.end_row();
-                    ui.label("Song length:");
-                    ui.label(format!("{} orders", info.song_length));
-                    ui.end_row();
-                    ui.label("BPM:");
-                    ui.label(info.bpm.to_string());
-                    ui.end_row();
-                    ui.label("Speed:");
-                    ui.label(info.speed.to_string());
-                    ui.end_row();
-                });
-
-                ui.add_space(8.0);
-                ui.separator();
-
-                match self.position {
-                    Some((song_pos, patt, row)) => {
-                        ui.monospace(format!(
-                            "position: order {song_pos}  pattern {patt}  row {row}"
-                        ));
-                    }
-                    None => {
-                        ui.label(self.playing.then(|| "playing...").unwrap_or("idle"));
-                    }
-                }
-
-                ui.add_space(8.0);
                 ui.colored_label(
                     if self.playing {
                         egui::Color32::LIGHT_GREEN
@@ -218,22 +187,90 @@ impl eframe::App for Ft2App {
                     },
                     &self.status,
                 );
+            });
+        });
 
-                // Order list (clickable would be a later milestone).
-                if !info.orders.is_empty() {
-                    ui.add_space(8.0);
-                    ui.separator();
-                    ui.label("Orders:");
-                    ui.horizontal_wrapped(|ui| {
-                        for (i, o) in info.orders.iter().enumerate() {
-                            ui.label(format!("{i}:{o}"));
-                        }
-                    });
-                }
-            } else {
+        egui::CentralPanel::default().show(ui, |ui| {
+            let Some(module) = self.module.as_ref() else {
                 ui.centered_and_justified(|ui| {
                     ui.label("No module loaded. Enter a path above and press Open.");
                 });
+                return;
+            };
+
+            let name = Self::module_name(module);
+            ui.horizontal(|ui| {
+                ui.heading(&name);
+                ui.separator();
+                ui.monospace(format!(
+                    "{} ch  {} BPM  speed {}",
+                    module.song.num_channels, module.song.bpm, module.song.speed
+                ));
+            });
+            ui.separator();
+
+            // Order list: click to seek to that order.
+            let song_len = module.song.song_length as usize;
+            let orders: Vec<u8> = module.song.orders[..song_len].to_vec();
+            let mut pending_seek: Option<(i16, i16)> = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Orders:");
+                for (i, o) in orders.iter().enumerate() {
+                    let current = self.position.map_or(false, |(sp, _, _)| sp as usize == i);
+                    let resp = ui.selectable_label(current, format!("{i}:{o}"));
+                    if resp.clicked() {
+                        pending_seek = Some((i as i16, 0));
+                    }
+                }
+            });
+            ui.separator();
+
+            // Pattern view of the pattern currently being played.
+            let (song_pos, patt, row) = match self.position {
+                Some(p) => p,
+                None => {
+                    ui.label("Press Play to start.");
+                    return;
+                }
+            };
+            let patt_idx = patt as usize;
+            let Some(Some(pattern)) = module.patterns.get(patt_idx) else {
+                ui.label(format!("pattern {patt_idx} is empty"));
+                return;
+            };
+            let num_ch = module.song.num_channels.min(ft2_core::consts::MAX_CHANNELS);
+            ui.monospace(format!(
+                "pattern {patt_idx}  ({}/{})",
+                pattern.num_rows,
+                num_ch
+            ));
+
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                egui::Grid::new("pattern")
+                    .num_columns(num_ch + 1)
+                    .show(ui, |ui| {
+                        for r in 0..pattern.num_rows {
+                            let is_cur = r as u8 == row;
+                            let row_label = format!("{r:02X}");
+                            let row_resp = ui.selectable_label(is_cur, row_label);
+                            if row_resp.clicked() {
+                                pending_seek = Some((song_pos as i16, r as i16));
+                            }
+                            for ch in 0..num_ch {
+                                let n = pattern.get(r, ch);
+                                let txt = cell_text(&n);
+                                if is_cur {
+                                    ui.colored_label(egui::Color32::LIGHT_GREEN, txt);
+                                } else {
+                                    ui.monospace(txt);
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+            if let Some((sp, r)) = pending_seek {
+                self.seek(sp, r);
             }
         });
     }
@@ -241,16 +278,13 @@ impl eframe::App for Ft2App {
 
 fn main() -> eframe::Result<()> {
     // Optional: `ft2-gui song.xm` auto-loads the module on startup.
-    let initial = std::env::args().skip(1).next().filter(|p| {
-        let ok = std::path::Path::new(p).is_file();
-        if !ok {
-            eprintln!("ft2-gui: no such file: {p}");
-        }
-        ok
-    });
+    let initial = std::env::args()
+        .skip(1)
+        .next()
+        .filter(|p| std::path::Path::new(p).is_file());
 
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([720.0, 480.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native(
