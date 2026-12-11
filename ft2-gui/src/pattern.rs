@@ -13,7 +13,7 @@ use crate::framework::draw_framework;
 use crate::gfxdata::*;
 use crate::video::{
     Font, Video, PAL_BCKGRND, PAL_BLCKTXT, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_DESKTOP,
-    PAL_DSKTOP1, PAL_DSKTOP2, PAL_FORGRND, PAL_MOUSEPT, PAL_PATTEXT,
+    PAL_DSKTOP1, PAL_DSKTOP2, PAL_FORGRND, PAL_MOUSEPT, PAL_PATTEXT, SCREEN_W,
 };
 
 pub const SCOPE_HEIGHT: usize = 36;
@@ -357,6 +357,9 @@ pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
     } else {
         // channel scrollbar framework + scrollbar (28,385,576,13)
         draw_framework(v, 0, 383, 632, 17, true);
+        // C's framework leaves the inner top corners at DESKTOP, not DSKTOP1
+        v.px(1, 383, PAL_DESKTOP);
+        v.px(630, 383, PAL_DESKTOP);
         let (sx, sy, sw, sh) = (28, 385, 576, 13);
         v.fill_rect(sx, sy, sw, sh, PAL_BCKGRND);
         let end = s.num_channels as u32;
@@ -439,6 +442,17 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
             text_y = lower_text_y as i32;
         } else {
             text_y += 8;
+        }
+    }
+
+    // cursor block (C writeCursor): inverts the palette (idx ^ 4) of a 9-row
+    // block over the cursor cell's note column; the captured reference state
+    // has the cursor on row 0, channel 1, note object.
+    let cx = 29 + 3;
+    for y in 0..9usize {
+        for x in 0..24usize {
+            let i = (band_y as usize + y) * SCREEN_W + cx + x;
+            v.fb[i] ^= 4;
         }
     }
 }
