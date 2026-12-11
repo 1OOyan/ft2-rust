@@ -1,0 +1,1275 @@
+//! Impulse Tracker (.IT) loader.
+//!
+//! Port of ft2-clone's `loadIT` (src/modloaders/ft2_load_it.c): header, order
+//! list, instrument/sample loading (new + old instrument headers, samples as
+//! instruments), the IT packed-pattern format with per-channel repeat masks,
+//! the IT -> FT2 effect conversion switch (including the deliberate
+//! "disable unsupported effects" writes of efx > 35, which the replayer drops),
+//! the IT volume-column translation, and both IT sample decompressors.
+//!
+//! ft2-clone's own header comment says IT conversion is lossy and exists
+//! mainly for sample/pattern extraction; this port reproduces that behavior.
+
+use super::reader::Reader;
+use super::{set_sample_c4_hz, LoadError, Result};
+use crate::consts::*;
+use crate::data::{fix_sample_edges, Envelope, Instrument, Module, Pattern, PatternNote, Sample, SamplePcm};
+use std::sync::Arc;
+
+const IT_HEADER_SIZE: usize = 192;
+const SMP_HDR_SIZE: usize = 80;
+const INS_HDR_SIZE: usize = 550;
+const OLD_INS_HDR_SIZE: usize = 554;
+
+/// ST3-style volume-portamento conversion table (C `volPortaConv`).
+const VOL_PORTA_CONV: [u8; 9] = [1, 4, 8, 16, 32, 64, 96, 128, 255];
+
+/// Read `len` bytes at `off`, zero-filling when the file is truncated
+/// (C's `fread` into stale buffers; zero is the deterministic choice).
+fn read_padded(data: &[u8], off: usize, len: usize) -> Vec<u8> {
+    let mut v = vec![0u8; len];
+    if off < data.len() {
+        let n = (data.len() - off).min(len);
+        v[..n].copy_from_slice(&data[off..off + n]);
+    }
+    v
+}
+
+/// Little-endian u16/u32 reads over a zero-padded window (C reads 4/2 bytes
+/// through unaligned pointers past the end of the packed buffer).
+fn le_u16(src: &[u8], off: usize) -> u16 {
+    let mut b = [0u8; 2];
+    for i in 0..2 {
+        b[i] = if off + i < src.len() { src[off + i] } else { 0 };
+    }
+    u16::from_le_bytes(b)
+}
+
+fn le_u32(src: &[u8], off: usize) -> u32 {
+    let mut b = [0u8; 4];
+    for i in 0..4 {
+        b[i] = if off + i < src.len() { src[off + i] } else { 0 };
+    }
+    u32::from_le_bytes(b)
+}
+
+/// IT 16-bit sample decompressor (C `decompress16BitData`).
+fn decompress16_bit(dst: &mut [i16], src: &[u8]) {
+    let src = {
+        let mut s = src.to_vec();
+        s.resize(s.len() + 16, 0);
+        s
+    };
+    let mut di = 0usize;
+    let mut so = 0usize; // byte offset
+    let mut last_val: i16 = 0;
+    let mut bit_depth: u32 = 17;
+    let mut bit_depth_inv: u32 = 0;
+    let mut bits_read: u32 = 0;
+
+    let mut block_length = dst.len();
+    while block_length != 0 && di < dst.len() {
+        let bytes32 = le_u32(&src, so) >> bits_read;
+        bits_read += bit_depth;
+        so += (bits_read >> 3) as usize;
+        bits_read &= 7;
+
+        if bit_depth <= 6 {
+            let bytes32 = bytes32 << (bit_depth_inv & 0x1F);
+            let bytes16 = bytes32 as u16;
+            if bytes16 != 0x8000 {
+                last_val = last_val.wrapping_add((bytes16 as i16) >> (bit_depth_inv & 0x1F));
+                dst[di] = last_val;
+                di += 1;
+                block_length -= 1;
+            } else {
+                let mut byte8 = ((bytes32 >> 16) & 0xF) + 1;
+                if byte8 >= bit_depth {
+                    byte8 += 1;
+                }
+                bit_depth = byte8 as u32;
+                bit_depth_inv = 16;
+                if bit_depth_inv < bit_depth {
+                    bit_depth_inv += 1;
+                }
+                bit_depth_inv -= bit_depth;
+                bits_read += 4;
+            }
+            continue;
+        }
+
+        let bytes16 = bytes32 as u16;
+
+        if bit_depth <= 16 {
+            let mut tmp16 = 0xFFFFu16 >> (bit_depth_inv & 0x1F);
+            let mut bytes16 = bytes16 & tmp16;
+            tmp16 = (tmp16 >> 1) - 8;
+            if bytes16 > tmp16.wrapping_add(16) || bytes16 <= tmp16 {
+                bytes16 <<= bit_depth_inv & 0x1F;
+                last_val = last_val.wrapping_add((bytes16 as i16) >> (bit_depth_inv & 0x1F));
+                dst[di] = last_val;
+                di += 1;
+                block_length -= 1;
+                continue;
+            }
+            let mut byte8 = bytes16.wrapping_sub(tmp16) as u8;
+            if (byte8 as u32) >= bit_depth {
+                byte8 += 1;
+            }
+            bit_depth = byte8 as u32;
+            bit_depth_inv = 16;
+            if bit_depth_inv < bit_depth {
+                bit_depth_inv += 1;
+            }
+            bit_depth_inv -= bit_depth;
+            continue;
+        }
+
+        // bitDepth > 16
+        if bytes32 & 0x10000 != 0 {
+            bit_depth = (bytes16 as u8 + 1) as u32;
+            bit_depth_inv = 16 - bit_depth;
+        } else {
+            last_val = last_val.wrapping_add(bytes16 as i16);
+            dst[di] = last_val;
+            di += 1;
+            block_length -= 1;
+        }
+    }
+}
+
+/// IT 8-bit sample decompressor (C `decompress8BitData`).
+fn decompress8_bit(dst: &mut [i8], src: &[u8]) {
+    let src = {
+        let mut s = src.to_vec();
+        s.resize(s.len() + 16, 0);
+        s
+    };
+    let mut di = 0usize;
+    let mut so = 0usize;
+    let mut last_val: u8 = 0;
+    let mut bit_depth: u32 = 9;
+    let mut bit_depth_inv: u32 = 0;
+    let mut bits_read: u32 = 0;
+
+    let mut block_length = dst.len();
+    while block_length != 0 && di < dst.len() {
+        let bytes16 = le_u16(&src, so) >> bits_read;
+        bits_read += bit_depth;
+        so += (bits_read >> 3) as usize;
+        bits_read &= 7;
+
+        let mut byte8 = (bytes16 & 0xFF) as u8;
+
+        if bit_depth <= 6 {
+            let bytes16 = bytes16 << (bit_depth_inv & 0x1F);
+            byte8 = (bytes16 & 0xFF) as u8;
+            if byte8 != 0x80 {
+                let sh = (bit_depth_inv & 0x1F) as u32;
+                let d = (byte8 as i8) >> sh;
+                last_val = last_val.wrapping_add(d as u8);
+                dst[di] = last_val as i8;
+                di += 1;
+                block_length -= 1;
+                continue;
+            }
+            byte8 = ((bytes16 >> 8) & 7) as u8;
+            bits_read += 3;
+            so += (bits_read >> 3) as usize;
+            bits_read &= 7;
+        } else if bit_depth == 8 {
+            if byte8 < 0x7C || byte8 > 0x83 {
+                last_val = last_val.wrapping_add(byte8);
+                dst[di] = last_val as i8;
+                di += 1;
+                block_length -= 1;
+                continue;
+            }
+            byte8 -= 0x7C;
+        } else if bit_depth < 8 {
+            byte8 = byte8.wrapping_shl(1);
+            if byte8 < 0x78 || byte8 > 0x86 {
+                let sh = (bit_depth_inv & 0x1F) as u32;
+                last_val = last_val.wrapping_add(((byte8 as i8) >> sh) as u8);
+                dst[di] = last_val as i8;
+                di += 1;
+                block_length -= 1;
+                continue;
+            }
+            byte8 = (byte8 >> 1).wrapping_sub(0x3C);
+        } else {
+            let bytes16 = bytes16 & 0x1FF;
+            if (bytes16 & 0x100) == 0 {
+                last_val = last_val.wrapping_add(byte8);
+                dst[di] = last_val as i8;
+                di += 1;
+                block_length -= 1;
+                continue;
+            }
+        }
+
+        byte8 += 1;
+        if (byte8 as u32) >= bit_depth {
+            byte8 += 1;
+        }
+        bit_depth = byte8 as u32;
+        bit_depth_inv = 8;
+        if bit_depth_inv < bit_depth {
+            bit_depth_inv += 1;
+        }
+        bit_depth_inv -= bit_depth;
+    }
+}
+
+/// IT envelope header -> ft2-clone envelope fields.
+struct ItEnv {
+    flags: u8,
+    num: u8,
+    loop_begin: u8,
+    loop_end: u8,
+    sus_begin: u8,
+    sus_end: u8,
+    nodes: Vec<(i16, i16)>, // (tick, magnitude)
+}
+
+fn read_env(data: &[u8], off: usize) -> ItEnv {
+    let mut e = ItEnv {
+        flags: 0,
+        num: 0,
+        loop_begin: 0,
+        loop_end: 0,
+        sus_begin: 0,
+        sus_end: 0,
+        nodes: Vec::with_capacity(25),
+    };
+    if off + 6 > data.len() {
+        return e;
+    }
+    e.flags = data[off];
+    e.num = data[off + 1];
+    e.loop_begin = data[off + 2];
+    e.loop_end = data[off + 3];
+    e.sus_begin = data[off + 4];
+    e.sus_end = data[off + 5];
+    for j in 0..25 {
+        let no = off + 6 + j * 3;
+        let magnitude = if no < data.len() { data[no] } else { 0 } as i8 as i16;
+        let tick = le_u16(data, no + 1) as i16;
+        e.nodes.push((tick, magnitude));
+    }
+    e
+}
+
+/// Build an ft2-clone-style Envelope from an IT env header (C's env loading,
+/// including the "loop end point tick + 1" hack and the sus-loop-only hack).
+fn it_env_to_envelope(env: &ItEnv, pan: bool) -> Envelope {
+    let mut out = Envelope::new_empty();
+    let enabled = env.flags & 1 != 0;
+    if !enabled || env.num == 0 {
+        return out;
+    }
+    let loop_on = env.flags & 2 != 0;
+    let sus_on = env.flags & 4 != 0;
+
+    if env.flags & 1 != 0 {
+        out.flags |= ENV_ENABLED;
+    }
+    if loop_on {
+        out.flags |= ENV_LOOP;
+    }
+    if sus_on {
+        out.flags |= ENV_SUSTAIN;
+    }
+
+    out.length = env.num.min(12);
+    out.loop_start = env.loop_begin.min(11);
+    out.loop_end = env.loop_end.min(11);
+    out.sustain = env.sus_end.min(11);
+
+    // hack: if sus loop only, set as normal loop + set sustain point
+    if !loop_on && sus_on {
+        out.loop_start = env.sus_begin.min(11);
+        out.loop_end = env.sus_end.min(11);
+        out.sustain = env.sus_end.min(11);
+        out.flags |= ENV_LOOP + ENV_SUSTAIN;
+    }
+
+    for j in 0..out.length as usize {
+        let (tick, magnitude) = env.nodes[j];
+        out.points[j] = (tick, if pan { magnitude + 32 } else { magnitude });
+    }
+
+    // increase loop end point tick by one to better match IT style env looping
+    if out.flags & ENV_LOOP != 0 {
+        let le = out.loop_end as usize;
+        if le < 12 {
+            out.points[le].0 = env.nodes[le].0.wrapping_add(1);
+        }
+    }
+    let _ = pan;
+    out
+}
+
+/// IT sample auto-vibrato -> instrument auto-vib (C `setAutoVibrato`).
+fn set_auto_vibrato(ins: &mut Instrument, av_speed: u8, av_depth: u8, av_rate: u8, av_wave: u8) {
+    ins.auto_vib.typ = av_wave;
+    if ins.auto_vib.typ > 3 || av_rate == 0 {
+        ins.auto_vib = Default::default();
+        return;
+    }
+    ins.auto_vib.rate = av_speed.min(63);
+    let sweep = ((av_depth as i32 * 256) + 128) / av_rate as i32;
+    ins.auto_vib.sweep = sweep.min(255) as u8;
+    ins.auto_vib.depth = av_depth.min(15);
+}
+
+/// Load one IT sample (C `loadSample`), including the compressed paths.
+fn load_it_sample(data: &[u8], hdr: &[u8]) -> Sample {
+    let mut s = Sample::new_empty();
+    let sample_is_16bit = hdr[18] & 2 != 0;
+    let compressed = hdr[18] & 8 != 0;
+    let has_loop = hdr[18] & 16 != 0;
+    let pingpong_loop = hdr[18] & 64 != 0;
+    let signed_samples = hdr[46] & 1 != 0;
+    let delta_encoded = hdr[46] & 4 != 0;
+
+    if sample_is_16bit {
+        s.flags |= SAMPLE_16BIT;
+    }
+    if has_loop {
+        s.flags |= if pingpong_loop { LOOP_PINGPONG } else { LOOP_FORWARD };
+    }
+
+    let length = le_u32(hdr, 48);
+    let loop_begin = le_u32(hdr, 52);
+    let loop_end = le_u32(hdr, 56);
+    let c5_speed = le_u32(hdr, 60) as i32;
+    let offset_in_file = le_u32(hdr, 72) as usize;
+
+    s.length = length as i32;
+    s.loop_start = loop_begin as i32;
+    s.loop_length = loop_end.wrapping_sub(loop_begin) as i32;
+    s.volume = hdr[19];
+
+    s.panning = 128;
+    if hdr[47] & 128 != 0 {
+        let pan = (hdr[47] & 127) * 4; // 0..64 -> 0..256
+        s.panning = pan.min(255) as u8;
+    }
+
+    set_sample_c4_hz(&mut s, c5_speed);
+
+    if s.length <= 0 || offset_in_file == 0 {
+        return s; // empty sample
+    }
+
+    let out_len = s.length as usize;
+    if compressed {
+        let mut dst8: Vec<u8> = vec![0; out_len];
+        let mut so = offset_in_file;
+        let mut done = 0usize;
+        while done < out_len {
+            let block = 32768usize.min(out_len - done);
+            let packed_len = le_u16(data, so) as usize;
+            so += 2;
+            let packed = read_padded(data, so, packed_len);
+            so += packed_len;
+            if sample_is_16bit {
+                let mut dst16 = vec![0i16; block / 2];
+                decompress16_bit(&mut dst16, &packed);
+                if delta_encoded {
+                    let mut last: i16 = 0;
+                    for v in dst16.iter_mut() {
+                        last = last.wrapping_add(*v);
+                        *v = last;
+                    }
+                }
+                for (i, v) in dst16.into_iter().enumerate() {
+                    let o = done + i * 2;
+                    if o + 1 < out_len {
+                        dst8[o] = (v & 0xFF) as u8;
+                        dst8[o + 1] = ((v >> 8) & 0xFF) as u8;
+                    }
+                }
+            } else {
+                let mut dst = vec![0i8; block];
+                decompress8_bit(&mut dst, &packed);
+                if delta_encoded {
+                    let mut last: i8 = 0;
+                    for v in dst.iter_mut() {
+                        last = last.wrapping_add(*v);
+                        *v = last;
+                    }
+                }
+                for (i, v) in dst.into_iter().enumerate() {
+                    dst8[done + i] = v as u8;
+                }
+            }
+            done += block;
+        }
+        // convert the byte soup back to typed PCM
+        if sample_is_16bit {
+            let vals: Vec<i16> = dst8
+                .chunks(2)
+                .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            s.pcm = Some(Arc::new(SamplePcm::from_i16(&vals)));
+        } else {
+            let vals: Vec<i8> = dst8.iter().map(|&b| b as i8).collect();
+            s.pcm = Some(Arc::new(SamplePcm::from_i8(&vals)));
+        }
+    } else {
+        let raw = read_padded(data, offset_in_file, if sample_is_16bit { out_len * 2 } else { out_len });
+        if sample_is_16bit {
+            let mut vals: Vec<i16> = raw
+                .chunks(2)
+                .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            if !signed_samples {
+                for v in vals.iter_mut() {
+                    *v = (*v as u16 ^ 0x8000) as i16;
+                }
+            }
+            s.pcm = Some(Arc::new(SamplePcm::from_i16(&vals)));
+        } else {
+            let mut vals: Vec<i8> = raw.iter().map(|&b| b as i8).collect();
+            if !signed_samples {
+                for v in vals.iter_mut() {
+                    *v = *v ^ (-128i8);
+                }
+            }
+            s.pcm = Some(Arc::new(SamplePcm::from_i8(&vals)));
+        }
+    }
+
+    s
+}
+/// Convert one pattern cell's effect (C's IT -> FT2 switch on 'A'+(efx-1)).
+fn convert_it_effect(
+    p: &mut PatternNote,
+    old_effects: bool,
+    compat_gxx: bool,
+    mem: &mut ItMem,
+    instruments: &[Option<Instrument>],
+) {
+    if p.efx == 0 {
+        p.efx_data = 0;
+    } else {
+        let it_efx = b'A'.wrapping_add(p.efx.wrapping_sub(1));
+        match it_efx {
+            b'A' => {
+                // set speed
+                if p.efx_data == 0 {
+                    p.efx = 0;
+                    p.efx_data = 0;
+                } else {
+                    p.efx = 0xF;
+                    if p.efx_data > 31 {
+                        p.efx_data = 31;
+                    }
+                }
+            }
+            b'B' => p.efx = 0xB, // position jump
+            b'C' => p.efx = 0xD, // pattern break
+            b'D' => {
+                // volume slide
+                if p.efx_data == 0 {
+                    let last = mem.last_dxy[mem.chn];
+                    let last_was_fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
+                    if last_was_fine {
+                        p.efx_data = last;
+                    }
+                } else {
+                    mem.last_dxy[mem.chn] = p.efx_data;
+                }
+                if (p.efx_data & 0x0F) == 0x0F && (p.efx_data >> 4) > 0 {
+                    p.efx = 0xE;
+                    p.efx_data = 0xA0 + (p.efx_data >> 4);
+                } else if (p.efx_data >> 4) == 0x0F && (p.efx_data & 0x0F) > 0 {
+                    p.efx = 0xE;
+                    p.efx_data = 0xB0 + (p.efx_data & 0x0F);
+                } else {
+                    p.efx = 0xA;
+                }
+            }
+            b'E' => {
+                // portamento down
+                if p.efx_data == 0 {
+                    let last = mem.last_exy[mem.chn];
+                    let fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
+                    let extra = (last & 0x0F) == 0x0E || (last >> 4) == 0x0E;
+                    if fine || extra {
+                        p.efx_data = last;
+                    }
+                } else {
+                    mem.last_exy[mem.chn] = p.efx_data;
+                }
+                if (p.efx_data as i16) < 224 {
+                    p.efx = 0x2;
+                } else if (p.efx_data >> 4) == 0x0E {
+                    p.efx = 16 + (b'X' - b'G');
+                    p.efx_data = 0x20 + (p.efx_data & 0x0F);
+                } else if (p.efx_data >> 4) == 0x0F {
+                    p.efx = 0xE;
+                    p.efx_data = 0x20 + (p.efx_data & 0x0F);
+                }
+            }
+            b'F' => {
+                // portamento up
+                if p.efx_data == 0 {
+                    let last = mem.last_fxy[mem.chn];
+                    let fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
+                    let extra = (last & 0x0F) == 0x0E || (last >> 4) == 0x0E;
+                    if fine || extra {
+                        p.efx_data = last;
+                    }
+                } else {
+                    mem.last_fxy[mem.chn] = p.efx_data;
+                }
+                if (p.efx_data as i16) < 224 {
+                    p.efx = 0x1;
+                } else if (p.efx_data >> 4) == 0x0E {
+                    p.efx = 16 + (b'X' - b'G');
+                    p.efx_data = 0x10 + (p.efx_data & 0x0F);
+                } else if (p.efx_data >> 4) == 0x0F {
+                    p.efx = 0xE;
+                    p.efx_data = 0x10 + (p.efx_data & 0x0F);
+                }
+            }
+            b'G' => {
+                // tone portamento
+                p.efx = 3;
+                // remove illegal slides (this is not quite right, but good enough)
+                if !compat_gxx && p.instr != 0 && p.instr != mem.last_g_instr[mem.chn] {
+                    p.efx = 0;
+                    p.efx_data = 0;
+                }
+            }
+            b'H' => {
+                // vibrato
+                p.efx = 4;
+                if !old_effects && p.efx_data > 0 {
+                    p.efx_data = (p.efx_data & 0xF0) | ((p.efx_data & 0x0F) >> 1);
+                }
+            }
+            b'I' => {
+                // tremor
+                p.efx = 16 + (b'T' - b'G');
+                let mut on_time = (p.efx_data >> 4) as i8;
+                if on_time > 0 {
+                    on_time -= 1; // closer to IT2 (but still off)
+                }
+                let mut off_time = (p.efx_data & 0x0F) as i8;
+                if off_time > 0 {
+                    off_time -= 1;
+                }
+                p.efx_data = ((on_time as u8) << 4) | (off_time as u8);
+            }
+            b'J' => {
+                // arpeggio (FT2 = reversed order)
+                p.efx = 0;
+                if p.efx_data != 0 {
+                    let swapped = (p.efx_data >> 4) | (p.efx_data << 4);
+                    mem.last_jxy[mem.chn] = swapped;
+                    p.efx_data = swapped;
+                } else {
+                    p.efx_data = mem.last_jxy[mem.chn];
+                }
+            }
+            b'K' => {
+                // volume slide + vibrato
+                if p.efx_data == 0 {
+                    let last = mem.last_kxy[mem.chn];
+                    let last_was_fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
+                    if last_was_fine {
+                        p.efx_data = last;
+                    }
+                } else {
+                    mem.last_kxy[mem.chn] = p.efx_data;
+                }
+                if (p.efx_data & 0x0F) == 0x0F && (p.efx_data >> 4) > 0 {
+                    if p.vol == 0 {
+                        p.vol = 1 + 203; // IT2 vibrato of param 0 (to be converted)
+                    }
+                    p.efx = 0xE;
+                    p.efx_data = 0xA0 + (p.efx_data >> 4);
+                } else if (p.efx_data >> 4) == 0x0F && (p.efx_data & 0x0F) > 0 {
+                    if p.vol == 0 {
+                        p.vol = 1 + 203;
+                    }
+                    p.efx = 0xE;
+                    p.efx_data = 0xB0 + (p.efx_data & 0x0F);
+                } else {
+                    p.efx = 0x6;
+                }
+            }
+            b'L' => {
+                // volume slide + tone portamento
+                if p.efx_data == 0 {
+                    let last = mem.last_lxy[mem.chn];
+                    let last_was_fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
+                    if last_was_fine {
+                        p.efx_data = last;
+                    }
+                } else {
+                    mem.last_lxy[mem.chn] = p.efx_data;
+                }
+                if (p.efx_data & 0x0F) == 0x0F && (p.efx_data >> 4) > 0 {
+                    if p.vol == 0 {
+                        p.vol = 1 + 193; // IT2 tone portamento of param 0
+                    }
+                    p.efx = 0xE;
+                    p.efx_data = 0xA0 + (p.efx_data >> 4);
+                } else if (p.efx_data >> 4) == 0x0F && (p.efx_data & 0x0F) > 0 {
+                    if p.vol == 0 {
+                        p.vol = 1 + 193;
+                    }
+                    p.efx = 0xE;
+                    p.efx_data = 0xB0 + (p.efx_data & 0x0F);
+                } else {
+                    p.efx = 0x5;
+                }
+            }
+            b'O' => {
+                // set sample offset
+                p.efx = 0x9;
+                if p.efx_data > 0 {
+                    mem.last_oxx[mem.chn] = p.efx_data;
+                }
+                // handle offsets past the end of the sample
+                if mem.last_instr[mem.chn] > 0
+                    && mem.last_oxx[mem.chn] > 0
+                    && p.note > 0
+                    && p.note <= 96
+                {
+                    if let Some(ins) = instruments.get(mem.last_instr[mem.chn] as usize).and_then(|i| i.as_ref()) {
+                        let sample = ins.note2sample_lut[(p.note - 1) as usize];
+                        if (sample as usize) < MAX_SMP_PER_INST {
+                            let s = &ins.samples[sample as usize];
+                            if s.length > 0 {
+                                let loop_enabled = (s.flags & (LOOP_FORWARD | LOOP_PINGPONG)) != 0;
+                                let sample_end = if loop_enabled {
+                                    s.loop_start + s.loop_length
+                                } else {
+                                    s.length
+                                };
+                                if (mem.last_oxx[mem.chn] as u64) * 256 >= sample_end as u64 {
+                                    if old_effects {
+                                        if loop_enabled {
+                                            p.efx_data = (sample_end >> 8) as u8;
+                                        }
+                                    } else {
+                                        p.efx = 0;
+                                        p.efx_data = 0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            b'P' => {
+                // panning slide
+                p.efx = 16 + (b'P' - b'G');
+                if (p.efx_data >> 4) == 0 {
+                    let mut param = (((p.efx_data & 0x0F) * 255) + 32) / 64;
+                    if param > 15 {
+                        param = 15;
+                    }
+                    p.efx_data = param << 4;
+                } else if (p.efx_data & 0x0F) == 0 {
+                    let mut param = (((p.efx_data >> 4) * 255) + 32) / 64;
+                    if param > 15 {
+                        param = 15;
+                    }
+                    p.efx_data = param;
+                }
+            }
+            b'Q' => {
+                // note retrigger
+                p.efx = 16 + (b'R' - b'G');
+                if (p.efx_data & 0xF0) == 0x00 {
+                    p.efx_data |= 0x80;
+                }
+            }
+            b'R' => {
+                // tremolo
+                p.efx = 7;
+                p.efx_data = (p.efx_data & 0xF0) | ((p.efx_data & 0x0F) >> 1);
+            }
+            b'S' => {
+                // special effects
+                match p.efx_data >> 4 {
+                    0x1 => p.efx = 0xE3, // set glissando control
+                    0x3 => {
+                        if (p.efx_data & 0x0F) > 2 {
+                            p.efx = 0;
+                            p.efx_data = 0;
+                        } else {
+                            p.efx = 0xE4;
+                        }
+                    }
+                    0x4 => {
+                        if (p.efx_data & 0x0F) > 2 {
+                            p.efx = 0;
+                            p.efx_data = 0;
+                        } else {
+                            p.efx = 0xE7;
+                        }
+                    }
+                    0x8 => {
+                        p.efx = 0x08;
+                        p.efx_data = (p.efx_data << 4) | (p.efx_data & 0x0F);
+                    }
+                    0xB => p.efx = 0xE6, // pattern loop
+                    0xC => p.efx = 0xEC, // note cut
+                    0xD => p.efx = 0xED, // note delay
+                    0xE => p.efx = 0xEE, // pattern delay
+                    _ => {
+                        p.efx = 0;
+                        p.efx_data = 0;
+                    }
+                }
+            }
+            b'T' => {
+                // set tempo (BPM); tempo slide is not supported
+                p.efx = 0xF;
+                if p.efx_data < 32 {
+                    p.efx = 0;
+                    p.efx_data = 0;
+                }
+            }
+            b'V' => {
+                // set global volume (IT2 0..128 -> FT2 0..64)
+                p.efx = 16 + (b'G' - b'G');
+                p.efx_data >>= 1;
+                if p.efx_data > 64 {
+                    p.efx_data = 64;
+                }
+            }
+            b'W' => {
+                // global volume slide (IT2 0..128 -> FT2 0..64)
+                p.efx = 16 + (b'H' - b'G');
+                if (p.efx_data >> 4) == 0 {
+                    let param = p.efx_data & 0x0F;
+                    if param > 1 {
+                        p.efx_data = param >> 1;
+                    }
+                } else if (p.efx_data & 0x0F) == 0 {
+                    let param = p.efx_data >> 4;
+                    if param > 1 {
+                        p.efx_data = (param >> 1) << 4;
+                    }
+                }
+            }
+            b'X' => p.efx = 8, // set 8-bit panning
+            _ => {
+                p.efx = 0;
+                p.efx_data = 0;
+            }
+        }
+    }
+
+    if p.instr != 0 && p.efx != 0x3 {
+        mem.last_g_instr[mem.chn] = p.instr;
+    }
+}
+
+/// Per-channel effect memory for the IT conversion pass.
+pub(crate) struct ItMem {
+    pub chn: usize,
+    pub last_instr: [u8; MAX_CHANNELS],
+    pub last_g_instr: [u8; MAX_CHANNELS],
+    pub last_dxy: [u8; MAX_CHANNELS],
+    pub last_exy: [u8; MAX_CHANNELS],
+    pub last_fxy: [u8; MAX_CHANNELS],
+    pub last_jxy: [u8; MAX_CHANNELS],
+    pub last_kxy: [u8; MAX_CHANNELS],
+    pub last_lxy: [u8; MAX_CHANNELS],
+    pub last_oxx: [u8; MAX_CHANNELS],
+}
+
+impl ItMem {
+    fn new() -> Self {
+        ItMem {
+            chn: 0,
+            last_instr: [0; MAX_CHANNELS],
+            last_g_instr: [0; MAX_CHANNELS],
+            last_dxy: [0; MAX_CHANNELS],
+            last_exy: [0; MAX_CHANNELS],
+            last_fxy: [0; MAX_CHANNELS],
+            last_jxy: [0; MAX_CHANNELS],
+            last_kxy: [0; MAX_CHANNELS],
+            last_lxy: [0; MAX_CHANNELS],
+            last_oxx: [0; MAX_CHANNELS],
+        }
+    }
+}
+
+/// IT volume column -> XM volume column byte (C's vol column block).
+fn convert_it_vol_column(p: &mut PatternNote) {
+    if p.vol == 0 {
+        return;
+    }
+    let vol = p.vol.wrapping_sub(1);
+    if vol <= 64 {
+        p.vol = vol + 0x10;
+    } else if vol <= 74 {
+        p.vol = 0x90 + vol.wrapping_sub(65);
+    } else if vol <= 84 {
+        p.vol = 0x80 + vol.wrapping_sub(75);
+    } else if vol <= 94 {
+        p.vol = 0x70 + vol.wrapping_sub(85);
+    } else if vol <= 104 {
+        p.vol = 0x60 + vol.wrapping_sub(95);
+    } else if vol <= 114 {
+        let param = vol.wrapping_sub(105);
+        p.vol = 0;
+        if p.efx == 0 && p.efx_data == 0 {
+            p.efx = 2;
+            p.efx_data = param.wrapping_mul(4);
+        }
+    } else if vol <= 124 {
+        let param = vol.wrapping_sub(115);
+        p.vol = 0;
+        if p.efx == 0 && p.efx_data == 0 {
+            p.efx = 1;
+            p.efx_data = param.wrapping_mul(4);
+        }
+    } else if vol <= 192 {
+        p.vol = 0xC0 + (((vol.wrapping_sub(128)) * 15) / 64);
+    } else if (193..=202).contains(&vol) {
+        let param = vol.wrapping_sub(193);
+        if p.efx == 0 && p.efx_data == 0 {
+            p.vol = 0;
+            p.efx = 3;
+            p.efx_data = if param == 0 {
+                0
+            } else {
+                VOL_PORTA_CONV[(param - 1) as usize]
+            };
+        } else {
+            p.vol = 0xF0 + param;
+        }
+    } else if vol <= 212 {
+        p.vol = 0xB0 + vol.wrapping_sub(203);
+    }
+}
+
+/// Load an .IT file into a [`Module`].
+pub fn load_it(data: &[u8]) -> Result<Module> {
+    if data.len() < IT_HEADER_SIZE {
+        return Err(LoadError::TooSmall);
+    }
+    let mut r = Reader::new(data);
+    let id: Vec<u8> = r.read_bytes(4)?.to_vec();
+    let song_name: Vec<u8> = r.read_bytes(26)?.to_vec();
+    let row_highlight = r.read_u16()?;
+    let ord_num = r.read_u16()?;
+    let ins_num = r.read_u16()?;
+    let smp_num = r.read_u16()?;
+    let pat_num = r.read_u16()?;
+    let _cwtv = r.read_u16()?;
+    let cmwt = r.read_u16()?;
+    let flags = r.read_u16()?;
+    let _special = r.read_u16()?;
+    let _global_vol = r.read_u8()?;
+    let _mixing_vol = r.read_u8()?;
+    let speed = r.read_u8()?;
+    let bpm = r.read_u8()?;
+
+    let _ = id;
+    let _ = row_highlight;
+
+    if ord_num > 257 || ins_num > 256 || smp_num > 256 || pat_num > 256 {
+        return Err(LoadError::Corrupt);
+    }
+
+    let old_format = cmwt < 0x200;
+    let song_uses_instruments = flags & 4 != 0;
+    let old_effects = flags & 16 != 0;
+    let compat_gxx = flags & 32 != 0;
+
+    let mut module = Module::new_empty();
+    module.linear_periods = flags & 8 != 0;
+    module.song.name[..20].copy_from_slice(&song_name[..20]);
+    module.song.speed = speed as u16;
+    module.song.initial_speed = speed as u16;
+    module.song.bpm = bpm as u16;
+
+    // ---- order list (254 separators skipped, 255 terminates) ----
+    let orders_start = IT_HEADER_SIZE;
+    let mut song_length = 0usize;
+    let mut o = orders_start;
+    while o < data.len() && song_length < MAX_ORDERS - 1 {
+        let patt = data[o];
+        o += 1;
+        if patt == 254 {
+            continue;
+        }
+        if patt == 255 {
+            break;
+        }
+        module.song.orders[song_length] = patt;
+        song_length += 1;
+    }
+    module.song.song_length = song_length as u16;
+
+    // ---- offset tables ----
+    let tables_off = IT_HEADER_SIZE + ord_num as usize;
+    let ins_offs: Vec<usize> = (0..ins_num as usize)
+        .map(|i| le_u32(data, tables_off + i * 4) as usize)
+        .collect();
+    let smp_offs_base = tables_off + ins_num as usize * 4;
+    let smp_offs: Vec<usize> = (0..smp_num as usize)
+        .map(|i| le_u32(data, smp_offs_base + i * 4) as usize)
+        .collect();
+    let pat_offs_base = smp_offs_base + smp_num as usize * 4;
+    let pat_offs: Vec<usize> = (0..pat_num as usize)
+        .map(|i| le_u32(data, pat_offs_base + i * 4) as usize)
+        .collect();
+
+    // ---- sample headers ----
+    let mut smp_hdrs: Vec<Vec<u8>> = Vec::with_capacity(smp_num as usize);
+    for i in 0..smp_num as usize {
+        smp_hdrs.push(read_padded(data, smp_offs[i], SMP_HDR_SIZE));
+    }
+
+    // ---- instruments / samples-as-instruments ----
+    let num_ins = (ins_num as usize).min(MAX_INST as usize);
+    let mut sample_lists: Vec<Vec<u8>> = Vec::new();
+
+    if !song_uses_instruments {
+        let n = (smp_num as usize).min(MAX_INST as usize);
+        for i in 0..n {
+            let hdr = &smp_hdrs[i];
+            let mut ins = Instrument::new_empty();
+            ins.name[..22].copy_from_slice(&hdr[20..42]);
+            let length = le_u32(hdr, 48);
+            if length > 0 {
+                set_auto_vibrato(&mut ins, hdr[76], hdr[77], hdr[78], hdr[79]);
+                let mut s = load_it_sample(data, hdr);
+                s.name[..22].copy_from_slice(&hdr[20..42]);
+                let taps = fix_sample_edges_for(&mut s);
+                ins.samples[0] = s;
+                let _ = taps;
+            } else {
+                ins.samples[0].length = 0;
+            }
+            module.instruments[1 + i] = Some(ins);
+            sample_lists.push(vec![i as u8]);
+        }
+    } else {
+        for i in 0..num_ins {
+            let mut ins = Instrument::new_empty();
+            let (sample_list, note_lut) = if old_format {
+                let h = read_padded(data, ins_offs[i], OLD_INS_HDR_SIZE);
+                ins.name[..22].copy_from_slice(&h[32..54]);
+                ins.fadeout = ((le_u16(&h, 24) as u32) * 64).min(4095) as u16;
+                // sample list: unique smpNoteTable[12+j]>>8 for j in 0..96
+                let list = build_sample_list(&h);
+                let lut = build_note_lut(&h, &list);
+                // volume envelope (old format: packed u16 points)
+                load_old_vol_env(&mut ins, &h);
+                (list, lut)
+            } else {
+                let h = read_padded(data, ins_offs[i], INS_HDR_SIZE);
+                ins.name[..22].copy_from_slice(&h[32..54]);
+                ins.fadeout = ((le_u16(&h, 20) as u32) * 32).min(4095) as u16;
+                let list = build_sample_list(&h);
+                let lut = build_note_lut(&h, &list);
+                ins.vol_env = it_env_to_envelope(&read_env(&h, 304), false);
+                ins.pan_env = it_env_to_envelope(&read_env(&h, 386), true);
+                (list, lut)
+            };
+            ins.note2sample_lut.copy_from_slice(&note_lut);
+
+            // single-sample instruments inherit the sample's auto-vibrato
+            if sample_list.len() == 1 {
+                let hdr = &smp_hdrs[sample_list[0] as usize];
+                set_auto_vibrato(&mut ins, hdr[76], hdr[77], hdr[78], hdr[79]);
+            }
+
+            for (j, smp_idx) in sample_list.iter().enumerate() {
+                let hdr = &smp_hdrs[*smp_idx as usize];
+                let mut s = load_it_sample(data, hdr);
+                s.name[..22].copy_from_slice(&hdr[20..42]);
+                fix_sample_edges_for(&mut s);
+                ins.samples[j] = s;
+            }
+            module.instruments[1 + i] = Some(ins);
+            sample_lists.push(sample_list);
+        }
+    }
+
+    // ---- patterns ----
+    let mut max_ch: usize = 0;
+    let num_patts = pat_num as usize;
+    for i in 0..num_patts {
+        if pat_offs[i] == 0 {
+            continue;
+        }
+        let off = pat_offs[i];
+        if off + 8 > data.len() {
+            continue;
+        }
+        let length = le_u16(data, off) as usize;
+        let num_rows = le_u16(data, off + 2).min(MAX_PATT_LEN as u16) as usize;
+        if num_rows == 0 {
+            continue;
+        }
+
+        let buf = read_padded(data, off + 8, length);
+        let mut last_mask = [0u8; 64];
+        let mut last_note: Vec<PatternNote> = vec![PatternNote::default(); 64];
+        let mut patt = Pattern::new(num_rows, MAX_CHANNELS);
+
+        let mut bytes_read = 0usize;
+        let mut row = 0usize;
+        let mut bo = 0usize;
+        while bytes_read < length && row < num_rows {
+            let byte = buf[bo];
+            bo += 1;
+            bytes_read += 1;
+
+            if byte == 0 {
+                row += 1;
+                continue;
+            }
+
+            let ch = ((byte - 1) & 63) as usize;
+            if ch > max_ch {
+                max_ch = ch;
+            }
+
+            if byte & 128 != 0 {
+                if bo >= buf.len() {
+                    break;
+                }
+                last_mask[ch] = buf[bo];
+                bo += 1;
+                bytes_read += 1;
+            }
+
+            let mask = last_mask[ch];
+            // C starts each cell from zero and copies repeated fields from the
+            // per-channel last note only where the mask says so
+            let mut cell = PatternNote::default();
+            if mask & 16 != 0 {
+                cell.note = last_note[ch].note;
+            }
+            if mask & 32 != 0 {
+                cell.instr = last_note[ch].instr;
+            }
+            if mask & 64 != 0 {
+                cell.vol = last_note[ch].vol;
+            }
+            if mask & 128 != 0 {
+                cell.efx = last_note[ch].efx;
+                cell.efx_data = last_note[ch].efx_data;
+            }
+
+            if mask & 1 != 0 {
+                if bo >= buf.len() {
+                    break;
+                }
+                let note_byte = buf[bo];
+                bo += 1;
+                bytes_read += 1;
+                let mut note = note_byte;
+                if note < 120 {
+                    note += 1;
+                    if note < 12 || note >= 96 + 12 {
+                        note = 0;
+                    } else {
+                        note -= 12;
+                    }
+                } else if note != 254 {
+                    note = NOTE_OFF;
+                }
+                if note > NOTE_OFF && note != 254 {
+                    note = 0;
+                }
+                cell.note = note;
+                last_note[ch].note = note;
+            }
+            if mask & 2 != 0 {
+                if bo >= buf.len() {
+                    break;
+                }
+                let ins = buf[bo];
+                bo += 1;
+                bytes_read += 1;
+                cell.instr = if ins > MAX_INST as u8 { 0 } else { ins };
+                last_note[ch].instr = cell.instr;
+            }
+            if mask & 4 != 0 {
+                if bo >= buf.len() {
+                    break;
+                }
+                let v = buf[bo];
+                bo += 1;
+                bytes_read += 1;
+                cell.vol = 1 + v;
+                last_note[ch].vol = cell.vol;
+            }
+            if mask & 8 != 0 {
+                if bo + 1 >= buf.len() {
+                    break;
+                }
+                cell.efx = buf[bo];
+                bo += 1;
+                bytes_read += 1;
+                cell.efx_data = buf[bo];
+                bo += 1;
+                bytes_read += 1;
+                last_note[ch].efx = cell.efx;
+                last_note[ch].efx_data = cell.efx_data;
+            }
+
+            if ch < MAX_CHANNELS {
+                patt.notes[row * MAX_CHANNELS + ch] = cell;
+            }
+        }
+
+        if i < MAX_PATTERNS {
+            module.patterns[i] = Some(patt);
+            module.pattern_num_rows[i] = num_rows as i16;
+        }
+    }
+
+    let num_channels = (((max_ch + 1) + 1) & !1).min(MAX_CHANNELS);
+    module.song.num_channels = num_channels;
+
+    // ---- effect + volume column conversion pass ----
+    let mut mem = ItMem::new();
+    for i in 0..num_patts {
+        let Some(patt) = module.patterns[i].as_mut() else {
+            continue;
+        };
+        let rows = module.pattern_num_rows[i] as usize;
+        for row in 0..rows {
+            for ch in 0..num_channels {
+                mem.chn = ch;
+                let p = &mut patt.notes[row * MAX_CHANNELS + ch];
+
+                if p.instr > 0 {
+                    mem.last_instr[ch] = p.instr;
+                }
+
+                convert_it_effect(p, old_effects, compat_gxx, &mut mem, &module.instruments);
+                convert_it_vol_column(p);
+
+                // note cut
+                if p.note == 254 {
+                    p.note = 0;
+                    if p.efx == 0 && p.efx_data == 0 {
+                        p.efx = 0xE;
+                        p.efx_data = 0xC0;
+                    } else if p.vol == 0 {
+                        p.vol = 0x10;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(module)
+}
+
+/// Unique sample indices from an instrument header's note table (C's
+/// sampleList construction): smpNoteTable[12+j] >> 8 for j in 0..96.
+fn build_sample_list(hdr: &[u8]) -> Vec<u8> {
+    let mut list: Vec<u8> = Vec::new();
+    let mut added = [false; 256];
+    for j in 0..96 {
+        let sample = (le_u16(hdr, 64 + (12 + j) * 2) >> 8) as u8;
+        if sample > 0 && !added[(sample - 1) as usize] && list.len() < MAX_SMP_PER_INST {
+            added[(sample - 1) as usize] = true;
+            list.push(sample - 1);
+        }
+    }
+    list
+}
+
+/// New note-to-sample table mapped onto the sample list (C's LUT rebuild).
+fn build_note_lut(hdr: &[u8], list: &[u8]) -> [u8; 96] {
+    let mut lut = [0u8; 96];
+    for j in 0..96 {
+        let mut in_smp = (le_u16(hdr, 64 + (12 + j) * 2) >> 8) as u8;
+        let mut out_smp = 0u8;
+        if in_smp > 0 {
+            in_smp -= 1;
+            out_smp = 0;
+            while (out_smp as usize) < list.len() && list[out_smp as usize] != in_smp {
+                out_smp += 1;
+            }
+            if out_smp as usize >= list.len() {
+                out_smp = 0;
+            }
+        }
+        lut[j] = out_smp;
+    }
+    lut
+}
+
+/// Old-format (pre-2.00) volume envelope: packed u16 points, tick in the low
+/// byte, magnitude in the high byte, 0xFF-terminated.
+fn load_old_vol_env(ins: &mut Instrument, h: &[u8]) {
+    let vol_env_flags = h[17];
+    if vol_env_flags & 1 == 0 {
+        return;
+    }
+    let loop_on = vol_env_flags & 2 != 0;
+    let sus_on = vol_env_flags & 4 != 0;
+
+    let mut env = Envelope::new_empty();
+    env.flags |= ENV_ENABLED;
+    if loop_on {
+        env.flags |= ENV_LOOP;
+    }
+    if sus_on {
+        env.flags |= ENV_SUSTAIN;
+    }
+
+    let mut j = 0usize;
+    while j < 12 {
+        let pt = le_u16(h, 504 + j * 2);
+        if (pt >> 8) as u8 == 0xFF {
+            break; // end of volume envelope
+        }
+        env.points[j] = ((pt & 0xFF) as i16, (pt >> 8) as i8 as i16);
+        j += 1;
+    }
+    env.length = j as u8;
+
+    env.loop_start = h[18].min(11);
+    env.loop_end = h[19].min(11);
+    env.sustain = h[21].min(11);
+
+    // hack: if sus loop only, set as normal loop + set sustain point
+    if !loop_on && sus_on {
+        env.loop_start = h[20].min(11);
+        env.loop_end = h[21].min(11);
+        env.sustain = h[21].min(11);
+        env.flags |= ENV_LOOP + ENV_SUSTAIN;
+    }
+
+    // increase loop end point tick by one to better match IT style env looping
+    if env.flags & ENV_LOOP != 0 && (env.loop_end as usize) < 12 {
+        env.points[env.loop_end as usize].0 += 1;
+    }
+
+    ins.vol_env = env;
+}
+
+/// fix_sample_edges wrapper working on the Sample's PCM buffer.
+fn fix_sample_edges_for(s: &mut Sample) {
+    if let Some(arc) = s.pcm.as_mut() {
+        // Arc has no DerefMut; the buffer is uniquely owned here
+        if let Some(pcm) = Arc::get_mut(arc) {
+            let taps = fix_sample_edges(pcm, s.length, s.loop_start, s.loop_length, s.flags);
+            s.left_edge_taps = taps;
+        }
+    }
+}

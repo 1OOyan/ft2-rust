@@ -12,27 +12,13 @@
 //! the channels to mono, like the XM path does.
 
 use super::reader::Reader;
-use super::{LoadError, Result};
+use super::{set_sample_c4_hz, LoadError, Result};
 use crate::consts::*;
-use crate::data::{fix_sample_edges, Instrument, Module, Pattern, PatternNote, Sample, SamplePcm};
+use crate::data::{fix_sample_edges, Instrument, Module, Pattern, PatternNote, SamplePcm};
 use std::sync::Arc;
 
 const S3M_HEADER_SIZE: usize = 96;
 const SMP_HDR_SIZE: usize = 80;
-
-/// ST3 sample mid-C frequency -> relative note + finetune (C `setSampleC4Hz`).
-fn set_sample_c4_hz(s: &mut Sample, d_c4_hz: i32) {
-    let mut hz = d_c4_hz as f64;
-    if hz <= 0.0 {
-        hz = 44100.0;
-    }
-    let d_c4_period_offset = (NOTE_C4 as f64 * 16.0) + 16.0;
-    let mut note = (d_c4_period_offset + ((hz / 8363.0).log2() * (12.0 * 16.0))).round() as i32;
-    // hi-limit is A#9 at highest finetune; B-9 is bugged in FT2
-    note = note.clamp(0, (10 * 12 * 16) - 1);
-    s.finetune = (((note & 31) - 16) << 3) as i8; // 0..31 -> -128..120
-    s.relative_note = (((note & !31) >> 4) - NOTE_C4 as i32) as i8;
-}
 
 /// ffi==2 unsigned 8-bit -> signed, with correct interleaved stereo downmix.
 fn conv8_bit_raw(buf: &[u8], stereo: bool) -> Vec<i8> {

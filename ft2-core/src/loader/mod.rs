@@ -2,20 +2,41 @@
 //! StarTrekker) follows. S3M/IT come later.
 
 pub mod delta;
+pub mod it;
 pub mod mod_loader;
 pub mod s3m;
 mod reader;
 mod xm;
 
+pub use it::load_it;
 pub use reader::{Reader, ReadError};
 pub use s3m::load_s3m;
 pub use xm::load_xm;
 
-/// Format sniffing: load XM, S3M or MOD based on the file's magic bytes.
+/// S3M/IT sample mid-C frequency -> relative note + finetune
+/// (ft2-clone's `setSampleC4Hz`, 5-bit finetune precision).
+pub(crate) fn set_sample_c4_hz(s: &mut crate::data::Sample, d_c4_hz: i32) {
+    let mut hz = d_c4_hz as f64;
+    if hz <= 0.0 {
+        hz = 44100.0;
+    }
+    let d_c4_period_offset = (crate::consts::NOTE_C4 as f64 * 16.0) + 16.0;
+    let mut note = (d_c4_period_offset + ((hz / 8363.0).log2() * (12.0 * 16.0))).round() as i32;
+    // hi-limit is A#9 at highest finetune; B-9 is bugged in FT2
+    note = note.clamp(0, (10 * 12 * 16) - 1);
+    s.finetune = (((note & 31) - 16) << 3) as i8; // 0..31 -> -128..120
+    s.relative_note = (((note & !31) >> 4) - crate::consts::NOTE_C4 as i32) as i8;
+}
+
+/// Format sniffing: load XM, S3M, IT or MOD based on the file's magic bytes.
 pub fn load_module_auto(data: &[u8]) -> Result<crate::data::Module> {
     // XM: "Extended Module: " signature at offset 0
     if data.len() >= 17 && &data[..17] == b"Extended Module: " {
         return load_xm(data);
+    }
+    // IT: "IMPM" signature at offset 0
+    if data.len() >= 4 && &data[..4] == b"IMPM" {
+        return load_it(data);
     }
     // S3M: "SCRM" ID at offset 44 and type byte 16 at offset 29
     // (ft2-clone's detectModule: memcmp("SCRM", &D[0x2C], 4) && D[0x1D] == 16)
