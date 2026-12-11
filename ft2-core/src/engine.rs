@@ -66,6 +66,7 @@ pub struct Engine {
 }
 
 static TRACE_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+static TL_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 
 impl Engine {
     /// Create an engine at the given output sample rate (empty module).
@@ -308,15 +309,26 @@ impl Engine {
     pub fn render_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
         let n = out_l.len().min(out_r.len()).min(MAX_RENDER_SAMPLES);
 
-        // zero the mix range
-        for i in 0..n {
-            self.mix_buffer_l[i] = 0.0;
-            self.mix_buffer_r[i] = 0.0;
-        }
+        // ft2-clone's audio callback chunking: SDL delivers output in fixed
+        // chunks (setupAudio's configAudioBufSize, default 1024 samples),
+        // each callback zeroes its mix range, splits ticks at the callback
+        // boundary, and consumes the mix buffer at callback end. Mirroring
+        // this matters because per-chunk position arithmetic (loop wraps,
+        // fractional carries) is not associative across chunk boundaries.
+        let cb_size = 1024usize;
+        let mut out_pos = 0usize;
+        while out_pos < n {
+            let cb = cb_size.min(n - out_pos);
 
-        let mut buffer_position = 0usize;
-        let mut samples_left = n;
-        while samples_left > 0 {
+            // zero the mix range
+            for i in 0..cb {
+                self.mix_buffer_l[i] = 0.0;
+                self.mix_buffer_r[i] = 0.0;
+            }
+
+            let mut buffer_position = 0usize;
+            let mut samples_left = cb;
+            while samples_left > 0 {
             if self.tick_sample_counter <= 0 {
                 // new replayer tick
                 if !self.music_paused {
@@ -425,6 +437,20 @@ impl Engine {
                 samples_to_mix = self.tick_sample_counter as usize;
             }
 
+            if std::env::var_os("FT2_TICKLEN").is_some() {
+                use std::io::Write;
+                static TL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !TL.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    if let Ok(path) = std::env::var("FT2_TICKLEN") {
+                        if let Ok(f) = std::fs::File::create(path) {
+                            TL_FILE.lock().unwrap().replace(f);
+                        }
+                    }
+                }
+                if let Some(f) = TL_FILE.lock().unwrap().as_mut() {
+                    let _ = f.write_all(&(samples_to_mix as u32).to_le_bytes());
+                }
+            }
             self.do_channel_mixing(buffer_position, samples_to_mix);
             buffer_position += samples_to_mix;
             self.tick_sample_counter -= samples_to_mix as i32;
@@ -439,12 +465,12 @@ impl Engine {
             let limit = 48000u64 * 4;
             let dumped = DUMPED.load(std::sync::atomic::Ordering::Relaxed);
             if dumped < limit {
-                let mut n = n as u64;
-                if dumped + n > limit {
-                    n = limit - dumped;
+                let mut cnt = cb as u64;
+                if dumped + cnt > limit {
+                    cnt = limit - dumped;
                 }
-                let mut bytes = Vec::with_capacity(n as usize * 8);
-                for i in 0..n as usize {
+                let mut bytes = Vec::with_capacity(cnt as usize * 8);
+                for i in 0..cnt as usize {
                     bytes.extend_from_slice(&self.mix_buffer_l[i].to_le_bytes());
                     bytes.extend_from_slice(&self.mix_buffer_r[i].to_le_bytes());
                 }
@@ -454,19 +480,23 @@ impl Engine {
                         .create(true)
                         .open(path)
                     {
-                        let _ = f.write_all(&bytes[..(n as usize) * 8]);
-                        DUMPED.store(dumped + n, std::sync::atomic::Ordering::Relaxed);
+                        let _ = f.write_all(&bytes[..(cnt as usize) * 8]);
+                        DUMPED.store(dumped + cnt, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
             }
         }
 
-        // normalize to output
+        // consume this callback's mix buffer (ft2-clone clears on read)
         let mul = self.f_audio_normalize_mul;
-        for i in 0..n {
-            out_l[i] = (self.mix_buffer_l[i] * mul).clamp(-1.0, 1.0);
-            out_r[i] = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
+        for i in 0..cb {
+            out_l[out_pos + i] = (self.mix_buffer_l[i] * mul).clamp(-1.0, 1.0);
+            out_r[out_pos + i] = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
+            self.mix_buffer_l[i] = 0.0;
+            self.mix_buffer_r[i] = 0.0;
         }
+        out_pos += cb;
+        } // while out_pos < n
     }
 
     pub fn reset_ramp_volumes(&mut self) {
