@@ -6,6 +6,7 @@ pub mod it;
 pub mod mod_loader;
 pub mod s3m;
 mod reader;
+pub mod sanitize;
 mod xm;
 
 pub use it::load_it;

@@ -175,6 +175,15 @@ pub fn load_xm(data: &[u8]) -> Result<Module> {
         ctx.module.pattern_num_rows[(ctx.module.song.patt_num as usize) & 0xFF] as i16;
     ctx.module.song.tick = 1;
 
+    // ft2_module_loader.c runs sanitizeInstrument + sanitizeSample over every
+    // loaded instrument/sample; mirror it so editor-range clamps apply.
+    for ins in ctx.module.instruments.iter_mut().flatten() {
+        crate::loader::sanitize::sanitize_instrument(ins);
+        for s in ins.samples.iter_mut() {
+            crate::loader::sanitize::sanitize_sample(s);
+        }
+    }
+
     Ok(ctx.module)
 }
 

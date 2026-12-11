@@ -327,7 +327,7 @@ impl Engine {
                     self.update_voices();
 
                     // parity debug: per-tick ch8 voice trace (rows 0..=2)
-                    if self.module.song.row <= 2 {
+                    if true {
                         use std::io::Write;
                         static TRACE_F: std::sync::atomic::AtomicBool =
                             std::sync::atomic::AtomicBool::new(false);
@@ -365,18 +365,15 @@ impl Engine {
                     // parity debug: dump channel+voice state at a fixed tick
                     // (same point as the FT2_STATE_DUMP instrumentation in
                     // ft2-clone's audioCallback tick branch)
-                    static STATE_DONE: std::sync::atomic::AtomicBool =
-                        std::sync::atomic::AtomicBool::new(false);
-                    if self.module.song.row == 0 && self.module.song.tick == 2
-                        && !STATE_DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
+                    if self.module.song.row <= 2
                     {
                         use std::io::Write;
                         if let Ok(path) = std::env::var("FT2_STATE_DUMP") {
-                            if let Ok(mut f) = std::fs::File::create(path) {
+                            if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
                                 for i in 0..self.module.song.num_channels.min(32) {
                                     let ch = &self.channels[i];
                                     let v = &self.voices[i];
-                                    let mut rec = [0f32; 24];
+                                    let mut rec = [0f32; 28];
                                     rec[0] = ch.status as f32;
                                     rec[1] = ch.out_period as f32;
                                     rec[2] = ch.real_period as f32;
@@ -401,6 +398,10 @@ impl Engine {
                                     rec[21] = ch.instr_num as f32;
                                     rec[22] = ch.smp_num as f32;
                                     rec[23] = ch.note_num as f32;
+                                    rec[24] = ch.final_period as f32;
+                                    rec[25] = ch.auto_vib_pos as f32;
+                                    rec[26] = ch.auto_vib_amp as f32;
+                                    rec[27] = ch.auto_vib_sweep as f32;
                                     for x in rec {
                                         let _ = f.write_all(&x.to_le_bytes());
                                     }
