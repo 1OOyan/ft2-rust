@@ -68,6 +68,10 @@ struct Ft2App {
     position: Option<(u16, u8, u8)>,
     selected: Option<(usize, usize, usize)>,
     video: video::Video,
+    /// editor.channelMuted (scope click toggles)
+    muted: [bool; 32],
+    /// config.multiRecChn (armed channels show the rec symbol)
+    rec: [bool; 32],
 }
 
 impl Ft2App {
@@ -81,6 +85,11 @@ impl Ft2App {
             position: None,
             selected: None,
             video: video::Video::new(),
+            muted: [false; 32],
+            rec: [true, true, true, true, true, false, false, false, false, false,
+                  false, false, false, false, false, false, false, false, false, false,
+                  false, false, false, false, false, false, false, false, false, false,
+                  false, false],
         }
     }
 
@@ -254,6 +263,8 @@ impl eframe::App for Ft2App {
             curr_row: row as u16,
             notes,
             num_rows,
+            muted: &self.muted,
+            rec: &self.rec,
         };
 
         self.video.fb.fill(video::PAL_BCKGRND);
@@ -273,14 +284,54 @@ impl eframe::App for Ft2App {
         );
 
         let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
-        panel.show(ui, |ui| {
+        let panel_resp = panel.show(ui, |ui| {
             let img = egui::Image::from_texture(&tex)
                 .fit_to_exact_size(egui::vec2(
                     (video::SCREEN_W * 2) as f32,
                     (video::SCREEN_H * 2) as f32,
                 ));
-            ui.add(img);
+            ui.add(img)
         });
+
+        // scope clicks: left toggles mute (clicking a muted channel unmutes
+        // and arms rec), right solos the channel (C channelMode)
+        if let Some(nch) = self.module.as_ref().map(|m| m.song.num_channels) {
+            let rects = pattern::scope_rects(nch);
+            if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+                if panel_resp.inner.rect.contains(pos) {
+                    let local = (pos - panel_resp.inner.rect.min) / 2.0;
+                    let (lx, ly) = (local.x as usize, local.y as usize);
+                    let hit = rects
+                        .iter()
+                        .position(|&(x, y, w, h)| lx >= x && lx < x + w && ly >= y && ly < y + h);
+                    let pressed = ui.input(|i| {
+                        i.pointer.button_pressed(egui::PointerButton::Primary)
+                            || i.pointer.button_pressed(egui::PointerButton::Secondary)
+                    });
+                    if let (Some(i), true) = (hit, pressed) {
+                        if i < 32 {
+                            let solo = ui.input(|i| {
+                                i.pointer.button_pressed(egui::PointerButton::Secondary)
+                            });
+                            if solo {
+                                let others_muted =
+                                    (0..nch).any(|k| k != i && self.muted[k]) && !(0..nch).any(|k| k != i && !self.muted[k]);
+                                for k in 0..nch {
+                                    if k < 32 {
+                                        self.muted[k] = !others_muted && k != i;
+                                    }
+                                }
+                            } else if self.muted[i] {
+                                self.muted[i] = false;
+                                self.rec[i] = true;
+                            } else {
+                                self.muted[i] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -602,6 +653,12 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             }
         })
         .unwrap_or((&[][..], 64));
+    let dump_muted = [false; 32];
+    let mut dump_rec = [false; 32];
+    dump_rec[0] = true;
+    dump_rec[1] = true;
+    dump_rec[2] = true;
+    dump_rec[3] = true;
     pattern::draw_pattern_region(
         &mut v,
         &pattern::PatternState {
@@ -611,6 +668,8 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             curr_row: std::env::var("FT2_DUMP_ROW").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             notes,
             num_rows,
+            muted: &dump_muted,
+            rec: &dump_rec,
         },
     );
 

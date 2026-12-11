@@ -90,6 +90,34 @@ fn draw_scope_number(v: &mut Video, x: usize, y: usize, ch: u8) {
     }
 }
 
+const SCOPE_MUTE_CROSS: [&str; 25] = [
+    "111110000000000000000000000000000111000000",
+    "111111111110000000000000000001111111111000",
+    "011111111111100000000000000011111111111000",
+    "100000001111111000000000001111110000001100",
+    "000000000001111110000000011110000000000000",
+    "000000000000011111100000111000000000000000",
+    "000000000000000011111011100000000000000000",
+    "000000000000000000111111000000000000000000",
+    "000000000000000000011111100000000000000000",
+    "000000000000000000011111110000000000000000",
+    "000000000000000000110001111100000000000000",
+    "000000000000000001100000011110000000000000",
+    "000000000000000011100000001111000000000000",
+    "000000000000000010000000000011110000000000",
+    "000000000000000100000000000000111000000000",
+    "000000000000001100000000000000011100000000",
+    "000000000000011000000000000000001111000000",
+    "000000000000110000000000000000000111100000",
+    "000000000000100000000000000000000001110000",
+    "000000000001100000000000000000000000111000",
+    "000000000001000000000000000000000000011100",
+    "000000000010000000000000000000000000001110",
+    "000000000010000000000000000000000000000110",
+    "000000000100000000000000000000000000000010",
+    "000000000100000000000000000000000000000000",
+];
+
 /// Rec-symbol glyph (bmp.scopeRec, 13x4), transcribed from the reference
 /// capture at (4,126) for channels with config.multiRecChn set.
 const SCROLL_REC_BYTES: [&str; 4] = [
@@ -302,6 +330,29 @@ pub struct PatternState<'a> {
     /// Pattern row-major cells (MAX_CHANNELS wide) for the edited pattern.
     pub notes: &'a [ft2_core::data::PatternNote],
     pub num_rows: usize,
+    /// editor.channelMuted: muted channels show the cross instead of a scope.
+    pub muted: &'a [bool],
+    /// config.multiRecChn: armed channels show the rec symbol in the scope.
+    pub rec: &'a [bool],
+}
+
+/// Scope box rectangles in 632x400 space for click hit-testing (C's
+/// testScopesMouseDown geometry: chansPerRow = numChannels >> 1).
+pub fn scope_rects(num_channels: usize) -> Vec<(usize, usize, usize, usize)> {
+    let chans = num_channels.max(2);
+    let per_row = chans / 2;
+    let lens = &SCOPE_LENS[(per_row - 1).min(15)];
+    let mut out = Vec::new();
+    for row in 0..2 {
+        let mut xoffs = 3usize;
+        let yoff = if row == 0 { 95 } else { 134 };
+        for i in row * per_row..(row + 1) * per_row {
+            let len = lens[i] as usize;
+            out.push((xoffs, yoff, len, SCOPE_HEIGHT));
+            xoffs += len + 3;
+        }
+    }
+    out
 }
 
 /// Scopes region + pattern structure + cell content.
@@ -324,6 +375,23 @@ pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
             let len = lens[i] as usize;
             // per-scope sunken framework (ft2_scopes.c:159)
             draw_framework(v, (xoffs - 1) as u16, fy as u16, (len + 2) as u16, 38, false);
+            if s.muted.get(i).copied().unwrap_or(false) {
+                // muted channel: black box + cross graphic (C redrawScope);
+                // no flat line, no rec symbol; the number draws on top.
+                v.fill_rect(xoffs, yoff, len, SCOPE_HEIGHT, PAL_BCKGRND);
+                let cw = SCOPE_MUTE_CROSS[0].len();
+                let cx = xoffs + ((len.saturating_sub(cw)) >> 1);
+                for r in 0..SCOPE_MUTE_CROSS.len() {
+                    for c in 0..cw {
+                        if SCOPE_MUTE_CROSS[r].as_bytes()[c] == b'1' {
+                            v.px(cx + c, yoff + 6 + r, PAL_MOUSEPT);
+                        }
+                    }
+                }
+                draw_scope_number(v, xoffs, yoff, i as u8);
+                xoffs += len + 3;
+                continue;
+            }
             // stopped playback: inactive scope = black box + flat PATTEXT line
             v.fill_rect(xoffs, yoff, len, SCOPE_HEIGHT, PAL_BCKGRND);
             v.h_line(xoffs, liney, len, PAL_PATTEXT);
@@ -331,7 +399,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
             // rec. symbol: C blits bmp.scopeRec only for channels armed in
             // config.multiRecChn; the captured config arms channels 1-4
             // (STATE probe: multiRec=1111...). Glyph transcribed at (4,126).
-            if i < 4 {
+            if s.rec.get(i).copied().unwrap_or(false) {
                 for r in 0..4 {
                     for c in 0..13 {
                         if SCROLL_REC_BYTES[r].as_bytes()[c] == b'1' {
