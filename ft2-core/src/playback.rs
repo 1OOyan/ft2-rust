@@ -103,6 +103,7 @@ impl Player {
         let mut scratch_r: Vec<f32> = Vec::new();
 
         let data_callback = move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| {
+
             // 1) drain control commands
             loop {
                 match cmd_rx.try_recv() {
