@@ -150,6 +150,9 @@ pub struct ChromeState<'a> {
     /// editor.srcSmp / curSmp / sampleBankOffset (sample list selection)
     pub src_smp: u16,
     pub cur_smp: u16,
+    /// editor.instrBankOffset / sampleBankOffset (which bank the lists show)
+    pub instr_bank_offset: u16,
+    pub sample_bank_offset: u16,
 }
 
 /// C `drawFramework` (src/ft2_gui.c:922).
@@ -414,40 +417,42 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     // instrument list (C non-extended branch, src/ft2_pattern_ed.c:2298+)
     v.fill_rect(424, 5, 15, 87, PAL_BCKGRND);
     v.fill_rect(446, 5, 139, 87, PAL_BCKGRND);
-    if (1..=8).contains(&s.src_instr) {
-        let y = 5 + ((s.src_instr - 1) * 11) as usize;
+    let ioff = s.instr_bank_offset;
+    if (ioff..=ioff + 8).contains(&s.src_instr) {
+        let y = 5 + ((s.src_instr - ioff - 1) * 11) as usize;
         if (5..=82).contains(&y) {
             v.fill_rect(424, y, 15, 10, PAL_BUTTONS);
         }
     }
-    if (1..=8).contains(&s.cur_instr) {
-        let y = 5 + ((s.cur_instr - 1) * 11) as usize;
+    if (ioff..=ioff + 8).contains(&s.cur_instr) {
+        let y = 5 + ((s.cur_instr - ioff - 1) * 11) as usize;
         if (5..=82).contains(&y) {
             v.fill_rect(446, y, 139, 10, PAL_BUTTONS);
         }
     }
     for i in 0..8 {
-        v.hex_out_fg(424, 5 + i * 11, PAL_FORGRND, (1 + i) as u32, 2);
+        v.hex_out_fg(424, 5 + i * 11, PAL_FORGRND, (1 + ioff + i as u16) as u32, 2);
         v.text_out(Font::Font1, 447, 5 + i * 11, PAL_FORGRND, s.instr_names[i]);
     }
 
     // sample list
     v.fill_rect(424, 99, 15, 54, PAL_BCKGRND);
     v.fill_rect(446, 99, 115, 54, PAL_BCKGRND);
-    if s.src_smp < 5 {
-        let y = 99 + (s.src_smp * 11) as usize;
+    let soff = s.sample_bank_offset;
+    if (soff..=soff + 4).contains(&s.src_smp) {
+        let y = 99 + ((s.src_smp - soff) * 11) as usize;
         if (36..=143).contains(&y) {
             v.fill_rect(424, y, 15, 10, PAL_BUTTONS);
         }
     }
-    if s.cur_smp < 5 {
-        let y = 99 + (s.cur_smp * 11) as usize;
+    if (soff..=soff + 4).contains(&s.cur_smp) {
+        let y = 99 + ((s.cur_smp - soff) * 11) as usize;
         if (36..=143).contains(&y) {
             v.fill_rect(446, y, 115, 10, PAL_BUTTONS);
         }
     }
     for i in 0..5 {
-        v.hex_out_fg(424, 99 + i * 11, PAL_FORGRND, i as u32, 2);
+        v.hex_out_fg(424, 99 + i * 11, PAL_FORGRND, (soff + i as u16) as u32, 2);
         v.text_out(Font::Font1, 447, 99 + i * 11, PAL_FORGRND, s.sample_names[i]);
     }
 

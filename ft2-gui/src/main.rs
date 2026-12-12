@@ -79,6 +79,15 @@ struct Ft2App {
     inst_ed_state: inst_ed::EdState,
     /// per-channel piano snapshot from the audio thread
     piano: Option<ft2_core::scope::SharedPiano>,
+    // instrument/sample switcher state (C editor.srcInstr/curInstr/srcSmp/
+    // curSmp/instrBankOffset/sampleBankOffset/instrBankSwapped)
+    src_instr: u8,
+    src_smp: u8,
+    cur_smp: u8,
+    instr_bank_offset: u8,
+    sample_bank_offset: u8,
+    instr_bank_swapped: bool,
+    dragging_smp_sb: bool,
     /// runtime copy of C's config.std* Predef. presets (left-click reads,
     /// right-click stores)
     std_presets: [inst_ed::StdPreset; 6],
@@ -142,6 +151,13 @@ impl Ft2App {
             inst_ed_state: inst_ed::EdState::default(),
             std_presets: inst_ed::STD_PRESETS,
             piano: None,
+            src_instr: 1,
+            src_smp: 0,
+            cur_smp: 0,
+            instr_bank_offset: 0,
+            sample_bank_offset: 0,
+            instr_bank_swapped: false,
+            dragging_smp_sb: false,
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
             about_state: about::AboutState::new(),
             dragging_pos: false,
@@ -200,6 +216,68 @@ impl Ft2App {
                 self.playing = true;
             }
         }
+    }
+
+    /// C incCurIns (ft2_replayer.c:3332): bump, auto-swap bank across the
+    /// 0x40 boundary, rebase the bank offset.
+    fn inc_cur_ins(&mut self) {
+        if self.cur_instr >= ft2_core::consts::MAX_INST as u8 {
+            return;
+        }
+        self.cur_instr += 1;
+        if (self.cur_instr > 0x40 && !self.instr_bank_swapped)
+            || (self.cur_instr <= 0x40 && self.instr_bank_swapped)
+        {
+            self.swap_instr_bank();
+        }
+        self.instr_bank_offset = (self.cur_instr.saturating_sub(1) / 8) * 8;
+        if self.instr_bank_offset > (ft2_core::consts::MAX_INST as u8 - 8) {
+            self.instr_bank_offset = ft2_core::consts::MAX_INST as u8 - 8;
+        }
+    }
+
+    /// C decCurIns (ft2_replayer.c:3314).
+    fn dec_cur_ins(&mut self) {
+        if self.cur_instr <= 1 {
+            return;
+        }
+        self.cur_instr -= 1;
+        if (self.cur_instr > 0x40 && !self.instr_bank_swapped)
+            || (self.cur_instr <= 0x40 && self.instr_bank_swapped)
+        {
+            self.swap_instr_bank();
+        }
+        self.instr_bank_offset = (self.cur_instr.saturating_sub(1) / 8) * 8;
+    }
+
+    /// C pbSwapInstrBank (ft2_pattern_ed.c:2427).
+    fn swap_instr_bank(&mut self) {
+        self.instr_bank_swapped = !self.instr_bank_swapped;
+        if self.instr_bank_swapped {
+            self.instr_bank_offset = self.instr_bank_offset.wrapping_add(64);
+        } else {
+            self.instr_bank_offset = self.instr_bank_offset.wrapping_sub(64);
+        }
+    }
+
+    /// C incCurSmp / decCurSmp (ft2_replayer.c:3352+).
+    fn inc_cur_smp(&mut self) {
+        if self.cur_smp >= (ft2_core::consts::MAX_SMP_PER_INST as u8 - 1) {
+            return;
+        }
+        self.cur_smp += 1;
+        self.sample_bank_offset = (self.cur_smp / 5) * 5;
+        if self.sample_bank_offset > (ft2_core::consts::MAX_SMP_PER_INST as u8 - 5) {
+            self.sample_bank_offset = ft2_core::consts::MAX_SMP_PER_INST as u8 - 5;
+        }
+    }
+
+    fn dec_cur_smp(&mut self) {
+        if self.cur_smp == 0 {
+            return;
+        }
+        self.cur_smp -= 1;
+        self.sample_bank_offset = (self.cur_smp / 5) * 5;
     }
 
     fn play(&mut self) {
@@ -715,14 +793,22 @@ impl eframe::App for Ft2App {
         // name buffers kept alive for the &str references below
         let mut name_bufs: Vec<String> = Vec::with_capacity(14);
         for i in 0..8 {
-            name_bufs.push(match module.instruments.get(1 + i).and_then(|o| o.as_ref()) {
+            name_bufs.push(match module
+                .instruments
+                .get(1 + self.instr_bank_offset as usize + i)
+                .and_then(|o| o.as_ref())
+            {
                 Some(ins) => cstr(&ins.name),
                 None => String::new(),
             });
         }
-        if let Some(ins) = module.instruments.get(1).and_then(|o| o.as_ref()) {
+        if let Some(ins) = module
+            .instruments
+            .get(self.cur_instr as usize)
+            .and_then(|o| o.as_ref())
+        {
             for i in 0..5 {
-                name_bufs.push(match ins.samples.get(i) {
+                name_bufs.push(match ins.samples.get(self.sample_bank_offset as usize + i) {
                     Some(s) => cstr(&s.name),
                     None => String::new(),
                 });
@@ -760,10 +846,12 @@ impl eframe::App for Ft2App {
             song_name,
             instr_names,
             sample_names,
-            src_instr: 1,
-            cur_instr: 1,
-            src_smp: 0,
-            cur_smp: 0,
+            src_instr: self.src_instr as u16,
+            cur_instr: self.cur_instr as u16,
+            src_smp: self.src_smp as u16,
+            cur_smp: self.cur_smp as u16,
+            instr_bank_offset: self.instr_bank_offset as u16,
+            sample_bank_offset: self.sample_bank_offset as u16,
         };
 
         let (notes, num_rows) = match module.patterns.get(edit_pattern) {
@@ -818,6 +906,7 @@ impl eframe::App for Ft2App {
                         &mut self.video,
                         m,
                         self.cur_instr as u16,
+                        self.cur_smp,
                         self.inst_ed_state.sel_point,
                         &active,
                     );
@@ -962,17 +1051,18 @@ impl eframe::App for Ft2App {
             // shift+UP/DOWN inc/dec the current instrument (C incCurIns/decCurIns)
             let shift = ui.input(|i| i.modifiers.shift);
             let nrows_us = nrows as usize;
-            if keys.2 && nrows_us > 0 {
+            if keys.2 {
                 if shift {
-                    self.cur_instr = (self.cur_instr + 1).min(ft2_core::consts::MAX_INST as u8);
-                } else {
-                    self.cursor_row = ((self.cursor_row as usize + nrows_us - 1) % nrows_us) as u16;
+                    self.dec_cur_ins();
+                } else if nrows_us > 0 {
+                    self.cursor_row =
+                        ((self.cursor_row as usize + nrows_us - 1) % nrows_us) as u16;
                 }
             }
-            if keys.3 && nrows_us > 0 {
+            if keys.3 {
                 if shift {
-                    self.cur_instr = self.cur_instr.saturating_sub(1).max(1);
-                } else {
+                    self.inc_cur_ins();
+                } else if nrows_us > 0 {
                     self.cursor_row = ((self.cursor_row as usize + 1) % nrows_us) as u16;
                 }
             }
@@ -1103,8 +1193,11 @@ impl eframe::App for Ft2App {
                 // refresh scrollbar positions from the module every frame
                 if let Some(m) = self.module.as_ref() {
                     if let Some(ins) = m.instrument(self.cur_instr as usize) {
+                        let smp_i = (self.cur_smp as usize)
+                            .min(ins.samples.len().saturating_sub(1));
                         for i in 0..7 {
-                            self.inst_ed_state.sb_pos[i] = inst_ed::field_pos(ins, i);
+                            self.inst_ed_state.sb_pos[i] =
+                                inst_ed::field_pos(ins, i, smp_i);
                         }
                     }
                 }
@@ -1119,7 +1212,9 @@ impl eframe::App for Ft2App {
                         if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
                             if let Some((idx, pos)) = inst_ed::sb_drag(&self.inst_ed_state, mx) {
                                 if pos != self.inst_ed_state.sb_pos[idx] {
-                                    inst_ed::set_field(ins, idx, pos);
+                                    let smp_i = (self.cur_smp as usize)
+                                        .min(ins.samples.len().saturating_sub(1));
+                                    inst_ed::set_field(ins, idx, pos, smp_i);
                                     self.inst_ed_state.sb_pos[idx] = pos;
                                     sb_changed = true;
                                 }
@@ -1258,12 +1353,14 @@ impl eframe::App for Ft2App {
                             for &(ax, ay, aw, field, dir) in arrows.iter() {
                                 if inrect(ax, ay, aw, 13) {
                                     let end = inst_ed::INST_SCROLL_ENDS[field];
+                                    let smp_i = (self.cur_smp as usize)
+                                        .min(ins.samples.len().saturating_sub(1));
                                     let np = inst_ed::field_scroll(
                                         self.inst_ed_state.sb_pos[field],
                                         end,
                                         dir,
                                     );
-                                    inst_ed::set_field(ins, field, np);
+                                    inst_ed::set_field(ins, field, np, smp_i);
                                     self.inst_ed_state.sb_pos[field] = np;
                                     edited = true;
                                     break;
@@ -1271,19 +1368,21 @@ impl eframe::App for Ft2App {
                             }
                             // relative-note buttons
                             if !edited {
-                                if inrect(441, 312, 94, 16) {
-                                    inst_ed::rel_oct_up(ins);
-                                    edited = true;
-                                } else if inrect(536, 312, 93, 16) {
-                                    inst_ed::rel_up(ins);
-                                    edited = true;
-                                } else if inrect(441, 329, 94, 16) {
-                                    inst_ed::rel_oct_down(ins);
-                                    edited = true;
-                                } else if inrect(536, 329, 93, 16) {
-                                    inst_ed::rel_down(ins);
-                                    edited = true;
-                                }
+                                let smp_i = (self.cur_smp as usize)
+                                .min(ins.samples.len().saturating_sub(1));
+                            if inrect(441, 312, 94, 16) {
+                                inst_ed::rel_oct_up(ins, smp_i);
+                                edited = true;
+                            } else if inrect(536, 312, 93, 16) {
+                                inst_ed::rel_up(ins, smp_i);
+                                edited = true;
+                            } else if inrect(441, 329, 94, 16) {
+                                inst_ed::rel_oct_down(ins, smp_i);
+                                edited = true;
+                            } else if inrect(536, 329, 93, 16) {
+                                inst_ed::rel_down(ins, smp_i);
+                                edited = true;
+                            }
                             }
                             let sel = self.inst_ed_state.sel_point;
                             macro_rules! act {
@@ -1334,6 +1433,92 @@ impl eframe::App for Ft2App {
                                 p.sync_instr(self.cur_instr, ins);
                             }
                         }
+                    }
+                }
+            }
+            // instrument/sample switcher clicks (C updateInstrumentSwitcher
+            // hit rects: bank buttons, swap, src/dest rows)
+            if pressed {
+                for (i, b) in framework::BANK_BUTTONS.iter().enumerate() {
+                    if lx >= b.x as usize
+                        && lx < (b.x + b.w) as usize
+                        && ly >= b.y as usize
+                        && ly < (b.y + b.h) as usize
+                    {
+                        self.instr_bank_offset = (i as u8) * 8;
+                    }
+                }
+                let b = &framework::SWAP_BANK;
+                if lx >= b.x as usize
+                    && lx < (b.x + b.w) as usize
+                    && ly >= b.y as usize
+                    && ly < (b.y + b.h) as usize
+                {
+                    self.swap_instr_bank();
+                }
+                if ly >= 5 && ly < 92 {
+                    let row = (ly - 5) / 11;
+                    if row < 8 {
+                        if lx >= 424 && lx < 439 {
+                            self.src_instr = (self.instr_bank_offset + row as u8 + 1)
+                                .min(ft2_core::consts::MAX_INST as u8);
+                        } else if lx >= 446 && lx < 585 {
+                            self.cur_instr = (self.instr_bank_offset + row as u8 + 1)
+                                .min(ft2_core::consts::MAX_INST as u8);
+                        }
+                    }
+                }
+                if ly >= 99 && ly < 153 {
+                    let row = (ly - 99) / 11;
+                    if row < 5 {
+                        if lx >= 424 && lx < 439 {
+                            self.src_smp = (self.sample_bank_offset + row as u8)
+                                .min(ft2_core::consts::MAX_SMP_PER_INST as u8 - 1);
+                        } else if lx >= 446 && lx < 561 {
+                            self.cur_smp = (self.sample_bank_offset + row as u8)
+                                .min(ft2_core::consts::MAX_SMP_PER_INST as u8 - 1);
+                        }
+                    }
+                }
+            }
+            // sample list scrollbar (566,112,18,28) drag (C SB_SAMPLE_LIST,
+            // page 5 / end 16, dynamic thumb)
+            if lx >= 566 && lx < 584 && ly >= 112 && ly < 140 {
+                if pressed {
+                    self.dragging_smp_sb = true;
+                }
+                if self.dragging_smp_sb {
+                    let (h, y0) = (28usize, 112usize);
+                    let (end, page) = (16u32, 5u32);
+                    let thumb_h =
+                        ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
+                    let span = h - thumb_h;
+                    if span > 0 && end > page {
+                        let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0)
+                            * (end as f32 - page as f32))
+                            / span as f32)
+                            .round() as i32;
+                        self.sample_bank_offset =
+                            newp.clamp(0, (end - page) as i32) as u8;
+                    }
+                }
+            } else if pressed {
+                self.dragging_smp_sb = false;
+            }
+            // wheel over the switcher (ft2_mouse.c:467/543): up = dec
+            let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll_y != 0.0 && lx >= 421 {
+                if ly <= 93 {
+                    if scroll_y > 0.0 {
+                        self.dec_cur_ins();
+                    } else {
+                        self.inc_cur_ins();
+                    }
+                } else {
+                    if scroll_y > 0.0 {
+                        self.dec_cur_smp();
+                    } else {
+                        self.inc_cur_smp();
                     }
                 }
             }
@@ -1809,6 +1994,8 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             cur_instr: 1,
             src_smp: 0,
             cur_smp: 0,
+            instr_bank_offset: 0,
+            sample_bank_offset: 0,
         }
     } else {
         ChromeState {
@@ -1832,6 +2019,8 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             cur_instr: 1,
             src_smp: 0,
             cur_smp: 0,
+            instr_bank_offset: 0,
+            sample_bank_offset: 0,
         }
     };
     framework::draw_main_chrome(&mut v, &state);
@@ -2001,6 +2190,13 @@ mod btn_tests {
             inst_ed_state: inst_ed::EdState::default(),
             std_presets: inst_ed::STD_PRESETS,
             piano: None,
+            src_instr: 1,
+            src_smp: 0,
+            cur_smp: 0,
+            instr_bank_offset: 0,
+            sample_bank_offset: 0,
+            instr_bank_swapped: false,
+            dragging_smp_sb: false,
             about_shown: false,
             about_state: about::AboutState::new(),
             dragging_pos: false,

@@ -703,6 +703,7 @@ pub fn draw_inst_editor(
     v: &mut Video,
     module: &Module,
     cur_instr: u16,
+    cur_smp: u8,
     sel: [u8; 2],
     active: &[bool; 96],
 ) {
@@ -746,7 +747,7 @@ pub fn draw_inst_editor(
     let ins = module.instruments.get(cur_instr as usize).and_then(|o| o.as_ref());
 
     // scrollbars
-    let smp = ins.and_then(|i| i.samples.first());
+    let smp = ins.and_then(|i| i.samples.get(cur_smp as usize).or_else(|| i.samples.first()));
     let (vol, pan, ftune_pos) = match smp {
         Some(s) => (s.volume as u32, s.panning as u32, (128i32 + s.finetune as i32) as u32),
         None => (0, 0, 128),
@@ -835,14 +836,14 @@ pub fn draw_inst_editor(
 
         // C-4 Hz
         v.fill_rect(472, 299, 56, 8, PAL_DESKTOP);
-        let hz = match i.samples.first() {
+        let hz = match i.samples.get(cur_smp as usize) {
             Some(s) => sample_c4_hz(module, s.relative_note, s.finetune),
             None => 0,
         };
         v.text_out(Font::Font1, 472, 299, PAL_FORGRND, &format!("{}Hz", hz));
 
         // relative note (C drawRelativeNote, sharp spelling: config.ptnAcc 0)
-        let rel = i.samples.first().map_or(0i8, |s| s.relative_note);
+        let rel = i.samples.get(cur_smp as usize).map_or(0i8, |s| s.relative_note);
         let note2 = 48i32 + rel as i32;
         let note_idx = (note2 % 12) as usize;
         let octa = (note2 / 12) as u8 + b'0';
@@ -963,20 +964,20 @@ pub fn field_scroll(cur: u32, end: u32, dir: i32) -> u32 {
 /// C setVolumeScroll/setPanningScroll/setFinetuneScroll/setFadeoutScroll/
 /// setVibSpeedScroll/setVibDepthScroll/setVibSweepScroll, field order
 /// 0..6 = vol, pan, ftune, fadeout, vib speed, vib depth, vib sweep.
-pub fn set_field(ins: &mut ft2_core::data::Instrument, field: usize, pos: u32) {
+pub fn set_field(ins: &mut ft2_core::data::Instrument, field: usize, pos: u32, smp: usize) {
     match field {
         0 => {
-            if let Some(s) = ins.samples.first_mut() {
+            if let Some(s) = ins.samples.get_mut(smp) {
                 s.volume = pos as u8;
             }
         }
         1 => {
-            if let Some(s) = ins.samples.first_mut() {
+            if let Some(s) = ins.samples.get_mut(smp) {
                 s.panning = pos as u8;
             }
         }
         2 => {
-            if let Some(s) = ins.samples.first_mut() {
+            if let Some(s) = ins.samples.get_mut(smp) {
                 s.finetune = (pos as i32 - 128) as i8;
             }
         }
@@ -989,11 +990,11 @@ pub fn set_field(ins: &mut ft2_core::data::Instrument, field: usize, pos: u32) {
 
 /// Current scrollbar position for a field (mirror of updateInstEditor's
 /// setScrollBarPos inputs).
-pub fn field_pos(ins: &ft2_core::data::Instrument, field: usize) -> u32 {
+pub fn field_pos(ins: &ft2_core::data::Instrument, field: usize, smp: usize) -> u32 {
     match field {
-        0 => ins.samples.first().map_or(0, |s| s.volume as u32),
-        1 => ins.samples.first().map_or(0, |s| s.panning as u32),
-        2 => (128i32 + ins.samples.first().map_or(0, |s| s.finetune as i32)) as u32,
+        0 => ins.samples.get(smp).map_or(0, |s| s.volume as u32),
+        1 => ins.samples.get(smp).map_or(0, |s| s.panning as u32),
+        2 => (128i32 + ins.samples.get(smp).map_or(0, |s| s.finetune as i32)) as u32,
         3 => ins.fadeout as u32,
         4 => ins.auto_vib.rate as u32,
         5 => ins.auto_vib.depth as u32,
@@ -1002,8 +1003,8 @@ pub fn field_pos(ins: &ft2_core::data::Instrument, field: usize) -> u32 {
 }
 
 /// C relativeNoteOctUp/OctDown/Up/Down on the current sample.
-pub fn rel_oct_up(ins: &mut ft2_core::data::Instrument) {
-    if let Some(s) = ins.samples.first_mut() {
+pub fn rel_oct_up(ins: &mut ft2_core::data::Instrument, smp: usize) {
+    if let Some(s) = ins.samples.get_mut(smp) {
         if s.relative_note <= 71 - 12 {
             s.relative_note += 12;
         } else {
@@ -1011,8 +1012,8 @@ pub fn rel_oct_up(ins: &mut ft2_core::data::Instrument) {
         }
     }
 }
-pub fn rel_oct_down(ins: &mut ft2_core::data::Instrument) {
-    if let Some(s) = ins.samples.first_mut() {
+pub fn rel_oct_down(ins: &mut ft2_core::data::Instrument, smp: usize) {
+    if let Some(s) = ins.samples.get_mut(smp) {
         if s.relative_note >= -48 + 12 {
             s.relative_note -= 12;
         } else {
@@ -1020,15 +1021,15 @@ pub fn rel_oct_down(ins: &mut ft2_core::data::Instrument) {
         }
     }
 }
-pub fn rel_up(ins: &mut ft2_core::data::Instrument) {
-    if let Some(s) = ins.samples.first_mut() {
+pub fn rel_up(ins: &mut ft2_core::data::Instrument, smp: usize) {
+    if let Some(s) = ins.samples.get_mut(smp) {
         if s.relative_note < 71 {
             s.relative_note += 1;
         }
     }
 }
-pub fn rel_down(ins: &mut ft2_core::data::Instrument) {
-    if let Some(s) = ins.samples.first_mut() {
+pub fn rel_down(ins: &mut ft2_core::data::Instrument, smp: usize) {
+    if let Some(s) = ins.samples.get_mut(smp) {
         if s.relative_note > -48 {
             s.relative_note -= 1;
         }
@@ -1421,7 +1422,7 @@ mod tests {
     fn draws_without_panic_and_marks_pixels() {
         let m = test_module();
         let mut v = Video::new();
-        draw_inst_editor(&mut v, &m, 1, [0, 0], &[false; 96]);
+        draw_inst_editor(&mut v, &m, 1, 0, [0, 0], &[false; 96]);
         // envelope dot at point (0,64): 7+0=7, 64-64=0 +189 => (7,189)
         assert_eq!(v.fb[189 * 632 + 7], PAL_BLCKTXT);
         // checkbox gfx pixel (0,0) of the checked VENV box at (3,175)
@@ -1488,30 +1489,30 @@ mod tests {
         assert_eq!(field_scroll(64, 64, 1), 64);
         assert_eq!(field_scroll(63, 64, 1), 64);
         // setters: vol/pan/ftune on the sample, rest on the instrument
-        set_field(ins, 0, 40);
-        set_field(ins, 1, 200);
-        set_field(ins, 2, 130);
-        set_field(ins, 3, 300);
-        set_field(ins, 4, 12);
+        set_field(ins, 0, 40, 0);
+        set_field(ins, 1, 200, 0);
+        set_field(ins, 2, 130, 0);
+        set_field(ins, 3, 300, 0);
+        set_field(ins, 4, 12, 0);
         assert_eq!(ins.samples[0].volume, 40);
         assert_eq!(ins.samples[0].panning, 200);
         assert_eq!(ins.samples[0].finetune, 2);
         assert_eq!(ins.fadeout, 300);
         assert_eq!(ins.auto_vib.rate, 12);
         // relative note clamps per C (71 / -48 bounds)
-        rel_oct_up(ins);
+        rel_oct_up(ins, 0);
         assert_eq!(ins.samples[0].relative_note, 14);
-        rel_oct_up(ins);
+        rel_oct_up(ins, 0);
         assert_eq!(ins.samples[0].relative_note, 26);
-        rel_oct_up(ins);
+        rel_oct_up(ins, 0);
         assert_eq!(ins.samples[0].relative_note, 38);
-        rel_oct_up(ins);
+        rel_oct_up(ins, 0);
         assert_eq!(ins.samples[0].relative_note, 50);
-        rel_oct_up(ins);
+        rel_oct_up(ins, 0);
         assert_eq!(ins.samples[0].relative_note, 62);
-        rel_oct_up(ins);
+        rel_oct_up(ins, 0);
         assert_eq!(ins.samples[0].relative_note, 71);
-        rel_down(ins);
+        rel_down(ins, 0);
         assert_eq!(ins.samples[0].relative_note, 70);
         // scrollbar press/drag: grab on the track biases by thumbW/2 and the
         // track position maps linearly into the range
