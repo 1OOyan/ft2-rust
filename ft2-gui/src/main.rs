@@ -3205,6 +3205,12 @@ impl eframe::App for Ft2App {
     /// pattern region) uploaded as a nearest-filtered texture, shown 1:1 at
     /// 2x upscale filling the 1264x800 window.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // C allocatePattern (ft2_pattern_ed.c:53): freed pattern slots (Zap)
+        // are re-allocated zero-filled at their current row count on the next
+        // editor update, so the grid never goes blank after a zap
+        if let Some(ep) = self.patt_idx() {
+            self.ensure_pattern(ep);
+        }
         self.poll_player();
         // repaint continuously: while stopped the UI still carries live state
         // (mark selection, envelope line, clocks) that must not go stale
@@ -5352,6 +5358,22 @@ impl Ft2App {
         }
     }
 
+    /// C allocatePattern (ft2_pattern_ed.c:53): a freed pattern slot is
+    /// re-allocated zero-filled at its current row count.
+    fn ensure_pattern(&mut self, ep: usize) {
+        let Some(m) = self.module.as_mut() else { return };
+        if ep < m.patterns.len() && m.patterns[ep].is_none() {
+            let rows = m.pattern_num_rows[ep].max(1) as usize;
+            m.patterns[ep] = Some(ft2_core::data::Pattern {
+                num_rows: rows,
+                notes: vec![
+                    ft2_core::data::PatternNote::default();
+                    rows * ft2_core::consts::MAX_CHANNELS
+                ],
+            });
+        }
+    }
+
     /// C zapSong: reset song fields, zero patterns back to 64 rows.
     fn zap_song(&mut self) {
         if let Some(m) = self.module.as_mut() {
@@ -6424,6 +6446,14 @@ mod btn_tests {
         // C freeAllPatterns: every slot freed
         assert!(m.patterns.iter().all(|o| o.is_none()));
         assert!(m.pattern_num_rows.iter().all(|&r| r == 64));
+        // C allocatePattern re-creates the edited pattern zero-filled on the
+        // next editor update, so the grid never renders blank
+        let mut a2 = a;
+        a2.ensure_pattern(0);
+        let p = a2.module.as_ref().unwrap().patterns[0].as_ref().unwrap();
+        assert_eq!(p.num_rows, 64);
+        assert_eq!(p.notes.len(), 64 * 32);
+        assert!(p.notes.iter().all(|n| n.note == 0 && n.instr == 0));
     }
 
     #[test]
