@@ -33,6 +33,8 @@ pub enum Command {
     SetMute { ch: u8, off: bool },
     /// Overwrite one pattern cell (GUI editor).
     Edit { patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote },
+    /// C playTone from the GUI keyboard record/jam path (ft2_replayer.c:3056).
+    PlayTone { ch: u8, ins: u8, note: u8 },
     /// GUI song-level edits (pos editor nudges, BPM/speed, orders).
     SongEdits {
         orders: Vec<u8>,
@@ -74,6 +76,9 @@ pub struct Player {
     /// Packed playback position (song_pos << 16 | patt_num << 8 | row),
     /// refreshed by the audio callback; 0 when nothing is loaded.
     pos: Arc<AtomicU32>,
+    /// GUI-visible song tick mirror (C song.tick), refreshed by the audio
+    /// callback; used by the keyboard record path for EDx note-delay.
+    tick: Arc<AtomicU32>,
     /// GUI-visible scope buffer (shared with the engine on the audio thread).
     scopes: crate::scope::SharedScopes,
     /// Shared playback-seconds mirror (C song.playbackSeconds) for the clock
@@ -118,6 +123,8 @@ impl Player {
 
         let fr = frames_rendered.clone();
         let pos_c = pos.clone();
+        let tick = Arc::new(AtomicU32::new(0));
+        let tick_c = tick.clone();
         let run_err = running.clone();
         let run_data = running.clone();
         let error_callback = move |e: cpal::Error| {
@@ -238,6 +245,11 @@ impl Player {
                             }
                         }
                     }
+                    Ok(Command::PlayTone { ch, ins, note }) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.play_tone(ch, ins, note);
+                        }
+                    }
                     Ok(Command::ScopeAdvance { dt_ms }) => {
                         if let Some(e) = engine.as_mut() {
                             e.scope_advance_elapsed(dt_ms as f64 / 1000.0);
@@ -276,6 +288,7 @@ impl Player {
                     ((sp as u32) << 16) | ((pn as u32) << 8) | (row as u32),
                     Ordering::Relaxed,
                 );
+                tick_c.store(e.module.song.tick as u32, Ordering::Relaxed);
             }
 
             // 3) map stereo scratch -> device channel layout
@@ -326,6 +339,7 @@ impl Player {
             frames_rendered,
             running,
             pos,
+            tick,
             scopes,
             secs,
             env,
@@ -438,6 +452,17 @@ impl Player {
             return None;
         }
         Some(((p >> 16) as u16, ((p >> 8) & 0xFF) as u8, (p & 0xFF) as u8))
+    }
+
+    /// Current song tick (C song.tick), mirrored from the audio callback.
+    pub fn tick(&self) -> u16 {
+        self.tick.load(Ordering::Relaxed) as u16
+    }
+
+    /// C playTone (jam variant): trigger a live voice on a channel from the
+    /// GUI keyboard record path.
+    pub fn play_tone(&self, ch: u8, ins: u8, note: u8) {
+        let _ = self.cmd_tx.send(Command::PlayTone { ch, ins, note });
     }
 
     pub fn quit(&self) {

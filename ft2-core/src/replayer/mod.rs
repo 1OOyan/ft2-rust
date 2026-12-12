@@ -297,6 +297,68 @@ impl Engine {
     // per-tick volume / pan / auto-vibrato / envelope update
     // ------------------------------------------------------------------
 
+    /// C playTone (ft2_replayer.c:3056), jam variant (vol = -1 -> sample
+    /// volume, midiVibDepth/midiPitch = 0): set the channel note state and
+    /// trigger a live voice outside the pattern data. Used by the GUI
+    /// keyboard record/jam path (recordNote).
+    pub fn play_tone(&mut self, ch_num: u8, ins_num: u8, note: u8) {
+        let ch_idx = ch_num as usize;
+        if ch_idx >= self.channels.len() {
+            return;
+        }
+        // C: instr[insNum] with instr[0] == NULL
+        let ins = match ins_num
+            .checked_sub(1)
+            .and_then(|i| self.module.instruments.get(i as usize))
+            .and_then(|o| o.as_ref())
+        {
+            Some(ins) => ins,
+            None => return,
+        };
+        // FT2 bugfix guard: only play notes that map to a usable sample
+        if note != crate::consts::NOTE_OFF {
+            if note == 0 || note > 96 {
+                return;
+            }
+            let smp = ins.note2sample_lut[(note - 1) as usize] & 0xF;
+            match ins.samples.get(smp as usize) {
+                Some(s) => {
+                    let final_note = note as i16 + s.relative_note as i16;
+                    if s.pcm.is_none()
+                        || s.length <= 0
+                        || final_note <= 0
+                        || final_note >= 120
+                    {
+                        return;
+                    }
+                }
+                None => return,
+            }
+        }
+        {
+            let ch = &mut self.channels[ch_idx];
+            if ins_num != 0 && note != crate::consts::NOTE_OFF {
+                ch.copy_of_instr_and_note =
+                    (ch.copy_of_instr_and_note & 0x00FF) | ((ins_num as u16) << 8);
+                ch.instr_num = ins_num;
+            }
+            ch.copy_of_instr_and_note = (ch.copy_of_instr_and_note & 0xFF00) | (note as u16);
+            ch.efx = 0;
+            ch.efx_data = 0;
+        }
+        self.trigger_note(ch_idx, note, 0, 0);
+        if note != crate::consts::NOTE_OFF {
+            self.reset_volumes(ch_idx);
+            self.trigger_instrument(ch_idx);
+        }
+        {
+            let ch = &mut self.channels[ch_idx];
+            ch.midi_vib_depth = 0;
+            ch.midi_pitch = 0;
+        }
+        self.update_vol_pan_auto_vib(ch_idx);
+    }
+
     pub fn update_vol_pan_auto_vib(&mut self, ch_idx: usize) {
         let instr_num = self.channels[ch_idx].instr_num as usize;
         // Copy the instrument data we need so the module borrow ends here; the

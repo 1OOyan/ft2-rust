@@ -143,6 +143,12 @@ struct Ft2App {
     muted: [bool; 32],
     /// config.multiRecChn (armed channels show the rec symbol)
     rec: [bool; 32],
+    /// editor.keyOnTab (note currently held per channel by the keyboard)
+    key_on: [u8; 32],
+    /// editor.keyOffTime (per-channel key-off order for the multi-rec scan)
+    key_off_time: [u32; 32],
+    /// editor.keyOffNr (monotonic key-off counter)
+    key_off_nr: u32,
     /// editor cursor channel (arrow left/right, click)
     cursor_ch: usize,
     /// editor cursor row (arrow up/down, click)
@@ -332,6 +338,9 @@ impl Ft2App {
                   false, false, false, false, false, false, false, false, false, false,
                   false, false, false, false, false, false, false, false, false, false,
                   false, false],
+            key_on: [0; 32],
+            key_off_time: [0; 32],
+            key_off_nr: 0,
         }
     }
 
@@ -1701,14 +1710,20 @@ impl Ft2App {
     /// Note entry + octave keys at the editor cursor (C ft2_edit.c
     /// testNoteKeys + ft2_keyboard.c F1..F8 octave handling).
     fn note_entry(&mut self, k: egui::Key) {
-        // C gates cell writes on edit mode (playMode == PLAYMODE_EDIT); the
-        // jam-along-while-playing path is out of scope for this GUI slice
-        if !self.edit_mode {
+        // C handleKeys: note keys act on the NOTE cursor slot; record mode
+        // (Rec. sng./Rec. ptn.) records onto the armed channels while
+        // playing, edit mode writes at the cursor (C recordNote)
+        if self.cursor_slot != 0 {
             return;
         }
         if let Some(off) = egui_key_note_offset(k) {
             let note = off as usize + self.cur_octave * 12;
             if (1..=96).contains(&note) {
+                let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
+                    || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+                if recmode {
+                    self.record_note(note as u8);
+                } else if self.edit_mode {
                 let nrows = match self.module.as_ref() {
                     Some(m) => {
                         let sp = m.song.song_pos.max(0) as usize;
@@ -1739,6 +1754,7 @@ impl Ft2App {
                         }
                     }
                 }
+                }
             }
         }
         // F1..F8 set editor.curOctave = 0..7 (C ft2_keyboard.c)
@@ -1755,6 +1771,130 @@ impl Ft2App {
         };
         if let Some(o) = oct {
             self.cur_octave = o;
+        }
+    }
+
+    /// C recordNote recmode slice (ft2_edit.c:336): during Rec. sng./Rec. ptn.
+    /// playback a key press jams a live voice on the selected channel and
+    /// writes the note into the pattern at the playback row. With multiRec
+    /// (config default) the channel is the oldest key-off unmuted armed
+    /// channel without a held note, else the cursor channel; an armed channel
+    /// already holding the same note blocks the press (C's k guard). recQuant
+    /// is off (C default) so a mid-row press gets an EDx note-delay effect.
+    fn record_note(&mut self, note: u8) {
+        let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+        if nch == 0 {
+            return;
+        }
+        let (_song_pos, patt, row) = self.position.unwrap_or((0, 0, 0));
+        let tick = self.player.as_ref().map_or(0u16, |p| p.tick());
+        // C multiRec scan: unmuted + armed + no held note, oldest key-off first
+        let mut c: i8 = -1;
+        if self.config_state.multi_rec {
+            let mut best = u32::MAX;
+            for i in 0..nch {
+                if !self.muted[i]
+                    && self.rec[i]
+                    && self.key_on[i] == 0
+                    && self.key_off_time[i] < best
+                {
+                    c = i as i8;
+                    best = self.key_off_time[i];
+                }
+            }
+        } else {
+            c = self.cursor_ch as i8;
+        }
+        let mut kch: i8 = -1;
+        for i in 0..nch {
+            if self.key_on[i] == note && self.rec[i] {
+                kch = i as i8;
+            }
+        }
+        if c < 0 || kch >= 0 {
+            return;
+        }
+        self.key_on[c as usize] = note;
+        if let Some(p) = self.player.as_ref() {
+            p.play_tone(c as u8, self.cur_instr, note);
+        }
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(patt as usize) {
+                let idx = (row as usize) * ft2_core::consts::MAX_CHANNELS + (c as usize);
+                if idx < p.notes.len() {
+                    p.notes[idx].note = note;
+                    // C recordNote: curInstr > 0 overwrites instr
+                    if self.cur_instr > 0 {
+                        p.notes[idx].instr = self.cur_instr;
+                    }
+                    if tick > 0 {
+                        // C recmode non-quantized: EDx note delay at this tick
+                        p.notes[idx].efx = 0x0E;
+                        p.notes[idx].efx_data = 0xD0 + (tick & 0x0F) as u8;
+                    }
+                    let cell = p.notes[idx];
+                    if let Some(p) = self.player.as_ref() {
+                        p.edit(patt as u16, row as u16, c as u8, cell);
+                    }
+                }
+            }
+        }
+    }
+
+    /// C testNoteKeysRelease -> recordNote(note, 0): clear the held keyboard
+    /// note, record its key-off order, and jam NOTE_OFF on the channel.
+    fn note_release(&mut self, k: egui::Key) {
+        if self.cursor_slot != 0 {
+            return;
+        }
+        let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
+            || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+        if !self.edit_mode && !recmode {
+            return;
+        }
+        if let Some(off) = egui_key_note_offset(k) {
+            let note = off as usize + self.cur_octave * 12;
+            if !(1..=96).contains(&note) {
+                return;
+            }
+            let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+            if nch == 0 {
+                return;
+            }
+            let mut c: i8 = -1;
+            if self.config_state.multi_rec {
+                let mut best = u32::MAX;
+                for i in 0..nch {
+                    if !self.muted[i]
+                        && self.rec[i]
+                        && self.key_on[i] == 0
+                        && self.key_off_time[i] < best
+                    {
+                        c = i as i8;
+                        best = self.key_off_time[i];
+                    }
+                }
+            } else {
+                c = self.cursor_ch as i8;
+            }
+            let mut kch: i8 = -1;
+            for i in 0..nch {
+                if self.key_on[i] == note as u8 && self.rec[i] {
+                    kch = i as i8;
+                }
+            }
+            if kch >= 0 {
+                c = kch;
+            }
+            if c < 0 {
+                return;
+            }
+            self.key_off_nr += 1;
+            self.key_on[c as usize] = 0;
+            self.key_off_time[c as usize] = self.key_off_nr;
+            if let Some(p) = self.player.as_ref() {
+                p.play_tone(c as u8, self.cur_instr, ft2_core::consts::NOTE_OFF);
+            }
         }
     }
 
@@ -3964,6 +4104,14 @@ impl eframe::App for Ft2App {
                 self.note_entry(k);
                 self.digit_entry(k);
             }
+            // C testNoteKeysRelease on key-up (ft2_keyboard.c:99)
+            let released_key = ui.input(|i| i.events.iter().find_map(|e| match e {
+                egui::Event::Key { key, pressed: false, .. } => Some(*key),
+                _ => None,
+            }));
+            if let Some(k) = released_key {
+                self.note_release(k);
+            }
         }
 
         // scope clicks: left toggles mute (clicking a muted channel unmutes
@@ -4790,6 +4938,9 @@ mod btn_tests {
             video: video::Video::new(),
             muted: [false; 32],
             rec: [false; 32],
+            key_on: [0; 32],
+            key_off_time: [0; 32],
+            key_off_nr: 0,
             cursor_ch: 0,
             cursor_row: 0,
             chan_offset: 0,
@@ -4857,6 +5008,72 @@ mod btn_tests {
         a.cursor_row = 0; // note entry advanced the row by edit_row_skip
         a.note_entry(egui::Key::Z); // 0x01 + 5*12 = 61
         assert_eq!(cell0(&a).note, 61);
+    }
+
+    #[test]
+    fn record_note_uses_multi_rec_scan_and_writes_playback_row() {
+        let mut a = app();
+        a.play_mode = 4; // PLAYMODE_RECSONG
+        a.rec[0] = true;
+        a.rec[1] = true;
+        a.key_off_time[0] = 5;
+        a.key_off_time[1] = 2; // C picks the oldest key-off armed channel
+        a.position = Some((0, a.module.as_ref().unwrap().song.orders[0] as u8, 0));
+        a.note_entry(egui::Key::Z); // 0x01 + 4*12 = 49
+        let m = a.module.as_ref().unwrap();
+        let patt = m.song.orders[0] as usize;
+        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+        let cell = p.notes[1]; // row 0, channel 1
+        assert_eq!(cell.note, 49);
+        assert_eq!(cell.instr, 1); // C recordNote: curInstr > 0 overwrites
+        assert_eq!(a.key_on[1], 49);
+    }
+
+    #[test]
+    fn record_note_blocked_when_armed_channel_holds_same_note() {
+        let mut a = app();
+        a.play_mode = 5; // PLAYMODE_RECPATT
+        a.rec[2] = true;
+        a.key_on[2] = 49;
+        a.position = Some((0, a.module.as_ref().unwrap().song.orders[0] as u8, 0));
+        let patt = a.module.as_ref().unwrap().song.orders[0] as usize;
+        let before = {
+            let m = a.module.as_ref().unwrap();
+            let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+            p.notes[2]
+        };
+        a.note_entry(egui::Key::Z);
+        let m = a.module.as_ref().unwrap();
+        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+        // C's k guard: an armed channel already holding the note blocks it
+        assert_eq!(p.notes[2], before);
+        assert_eq!(a.key_on[2], 49);
+    }
+
+    #[test]
+    fn record_note_release_clears_hold_and_orders_keyoff() {
+        let mut a = app();
+        a.play_mode = 4;
+        a.rec[1] = true;
+        a.key_on[1] = 49;
+        a.note_release(egui::Key::Z);
+        assert_eq!(a.key_on[1], 0);
+        assert_eq!(a.key_off_time[1], 1);
+        assert_eq!(a.key_off_nr, 1);
+    }
+
+    #[test]
+    fn record_note_uses_cursor_channel_when_multi_rec_off() {
+        let mut a = app();
+        a.play_mode = 4;
+        a.config_state.multi_rec = false;
+        a.cursor_ch = 3;
+        a.position = Some((0, a.module.as_ref().unwrap().song.orders[0] as u8, 0));
+        a.note_entry(egui::Key::Z);
+        let m = a.module.as_ref().unwrap();
+        let patt = m.song.orders[0] as usize;
+        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+        assert_eq!(p.notes[3].note, 49);
     }
 
     #[test]
