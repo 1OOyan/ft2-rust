@@ -1290,6 +1290,102 @@ pub fn env_mouse_drag(
     changed
 }
 
+/// C config.std* Predef. presets, dumped from loadConfigOrSetDefaults.
+#[derive(Clone, Copy)]
+pub struct StdPreset {
+    pub vol_len: u16, pub vol_sus: u16, pub vol_ls: u16, pub vol_le: u16, pub vol_flags: u16,
+    pub pan_len: u16, pub pan_sus: u16, pub pan_ls: u16, pub pan_le: u16, pub pan_flags: u16,
+    pub fadeout: u16, pub vib_rate: u16, pub vib_depth: u16, pub vib_sweep: u16, pub vib_type: u16,
+    pub vol_points: [(i16, i16); 12],
+    pub pan_points: [(i16, i16); 12],
+}
+pub const STD_PRESETS: [StdPreset; 6] = [
+    StdPreset { vol_len: 6, vol_sus: 2, vol_ls: 3, vol_le: 5, vol_flags: 0,
+        pan_len: 6, pan_sus: 2, pan_ls: 3, pan_le: 5, pan_flags: 0,
+        fadeout: 128, vib_rate: 0, vib_depth: 0, vib_sweep: 0, vib_type: 0,
+        vol_points: [(0, 48), (4, 64), (8, 44), (14, 8), (24, 22), (32, 8), (60, 0), (70, 0), (80, 0), (90, 0), (100, 0), (110, 0)],
+        pan_points: [(0, 32), (10, 40), (30, 24), (50, 32), (60, 32), (70, 32), (80, 32), (90, 32), (100, 32), (110, 32), (120, 32), (130, 32)] },
+    StdPreset { vol_len: 6, vol_sus: 2, vol_ls: 3, vol_le: 5, vol_flags: 7,
+        pan_len: 6, pan_sus: 2, pan_ls: 3, pan_le: 5, pan_flags: 0,
+        fadeout: 128, vib_rate: 0, vib_depth: 0, vib_sweep: 0, vib_type: 0,
+        vol_points: [(0, 48), (4, 64), (8, 44), (14, 8), (24, 22), (32, 8), (60, 0), (70, 0), (80, 0), (90, 0), (100, 0), (110, 0)],
+        pan_points: [(0, 32), (10, 40), (30, 24), (50, 32), (60, 32), (70, 32), (80, 32), (90, 32), (100, 32), (110, 32), (120, 32), (130, 32)] },
+    StdPreset { vol_len: 6, vol_sus: 2, vol_ls: 3, vol_le: 5, vol_flags: 7,
+        pan_len: 6, pan_sus: 2, pan_ls: 3, pan_le: 5, pan_flags: 0,
+        fadeout: 128, vib_rate: 0, vib_depth: 0, vib_sweep: 0, vib_type: 0,
+        vol_points: [(0, 48), (4, 64), (8, 44), (14, 8), (24, 22), (32, 8), (60, 0), (70, 0), (80, 0), (90, 0), (100, 0), (110, 0)],
+        pan_points: [(0, 32), (10, 40), (30, 24), (50, 32), (60, 32), (70, 32), (80, 32), (90, 32), (100, 32), (110, 32), (120, 32), (130, 32)] },
+    StdPreset { vol_len: 6, vol_sus: 2, vol_ls: 3, vol_le: 5, vol_flags: 7,
+        pan_len: 6, pan_sus: 2, pan_ls: 3, pan_le: 5, pan_flags: 0,
+        fadeout: 128, vib_rate: 0, vib_depth: 0, vib_sweep: 0, vib_type: 0,
+        vol_points: [(0, 48), (4, 64), (8, 44), (14, 8), (24, 22), (32, 8), (60, 0), (70, 0), (80, 0), (90, 0), (100, 0), (110, 0)],
+        pan_points: [(0, 32), (10, 40), (30, 24), (50, 32), (60, 32), (70, 32), (80, 32), (90, 32), (100, 32), (110, 32), (120, 32), (130, 32)] },
+    StdPreset { vol_len: 6, vol_sus: 2, vol_ls: 3, vol_le: 5, vol_flags: 7,
+        pan_len: 6, pan_sus: 2, pan_ls: 3, pan_le: 5, pan_flags: 0,
+        fadeout: 128, vib_rate: 0, vib_depth: 0, vib_sweep: 0, vib_type: 0,
+        vol_points: [(0, 48), (4, 64), (8, 44), (14, 8), (24, 22), (32, 8), (60, 0), (70, 0), (80, 0), (90, 0), (100, 0), (110, 0)],
+        pan_points: [(0, 32), (10, 40), (30, 24), (50, 32), (60, 32), (70, 32), (80, 32), (90, 32), (100, 32), (110, 32), (120, 32), (130, 32)] },
+    StdPreset { vol_len: 6, vol_sus: 2, vol_ls: 3, vol_le: 5, vol_flags: 7,
+        pan_len: 6, pan_sus: 2, pan_ls: 3, pan_le: 5, pan_flags: 0,
+        fadeout: 128, vib_rate: 0, vib_depth: 0, vib_sweep: 0, vib_type: 0,
+        vol_points: [(0, 48), (4, 64), (8, 44), (14, 8), (24, 22), (32, 8), (60, 0), (70, 0), (80, 0), (90, 0), (100, 0), (110, 0)],
+        pan_points: [(0, 32), (10, 40), (30, 24), (50, 32), (60, 32), (70, 32), (80, 32), (90, 32), (100, 32), (110, 32), (120, 32), (130, 32)] },
+];
+
+/// C setStdVolEnvelope: apply preset `num` (fadeout + vol env + auto-vib).
+pub fn std_vol_preset(ins: &mut ft2_core::data::Instrument, p: &StdPreset) {
+    ins.fadeout = p.fadeout;
+    ins.vol_env.sustain = p.vol_sus as u8;
+    ins.vol_env.loop_start = p.vol_ls as u8;
+    ins.vol_env.loop_end = p.vol_le as u8;
+    ins.vol_env.length = p.vol_len as u8;
+    ins.vol_env.flags = p.vol_flags as u8;
+    ins.auto_vib.rate = p.vib_rate as u8;
+    ins.auto_vib.depth = p.vib_depth as u8;
+    ins.auto_vib.sweep = p.vib_sweep as u8;
+    ins.auto_vib.typ = p.vib_type as u8;
+    ins.vol_env.points = p.vol_points;
+}
+
+/// C setStdPanEnvelope: apply preset (pan env only).
+pub fn std_pan_preset(ins: &mut ft2_core::data::Instrument, p: &StdPreset) {
+    ins.pan_env.length = p.pan_len as u8;
+    ins.pan_env.sustain = p.pan_sus as u8;
+    ins.pan_env.loop_start = p.pan_ls as u8;
+    ins.pan_env.loop_end = p.pan_le as u8;
+    ins.pan_env.flags = p.pan_flags as u8;
+    ins.pan_env.points = p.pan_points;
+}
+
+/// C setOrStoreVolEnvPreset store branch (right button released).
+pub fn store_vol_preset(p: &mut StdPreset, ins: &ft2_core::data::Instrument) {
+    p.fadeout = ins.fadeout;
+    p.vol_sus = ins.vol_env.sustain as u16;
+    p.vol_ls = ins.vol_env.loop_start as u16;
+    p.vol_le = ins.vol_env.loop_end as u16;
+    p.vol_len = ins.vol_env.length as u16;
+    p.vol_flags = ins.vol_env.flags as u16;
+    p.vib_rate = ins.auto_vib.rate as u16;
+    p.vib_depth = ins.auto_vib.depth as u16;
+    p.vib_sweep = ins.auto_vib.sweep as u16;
+    p.vib_type = ins.auto_vib.typ as u16;
+    p.vol_points = ins.vol_env.points;
+}
+
+/// C setOrStorePanEnvPreset store branch.
+pub fn store_pan_preset(p: &mut StdPreset, ins: &ft2_core::data::Instrument) {
+    p.pan_len = ins.pan_env.length as u16;
+    p.pan_sus = ins.pan_env.sustain as u16;
+    p.pan_ls = ins.pan_env.loop_start as u16;
+    p.pan_le = ins.pan_env.loop_end as u16;
+    p.pan_flags = ins.pan_env.flags as u16;
+    p.vib_rate = ins.auto_vib.rate as u16;
+    p.vib_depth = ins.auto_vib.depth as u16;
+    p.vib_sweep = ins.auto_vib.sweep as u16;
+    p.vib_type = ins.auto_vib.typ as u16;
+    p.pan_points = ins.pan_env.points;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1425,5 +1521,36 @@ mod tests {
         // outside all bars: no grab
         let mut st2 = EdState::default();
         assert!(!sb_press(&mut st2, 100, 100));
+    }
+
+    #[test]
+    fn predef_presets_apply_and_store() {
+        let mut m = test_module();
+        let p0 = STD_PRESETS[0];
+        {
+            let ins = m.instruments[1].as_mut().unwrap();
+            std_vol_preset(ins, &p0);
+            assert_eq!(ins.vol_env.length, p0.vol_len as u8);
+            assert_eq!(ins.vol_env.sustain, p0.vol_sus as u8);
+            assert_eq!(ins.vol_env.loop_start, p0.vol_ls as u8);
+            assert_eq!(ins.vol_env.loop_end, p0.vol_le as u8);
+            assert_eq!(ins.vol_env.flags, p0.vol_flags as u8);
+            assert_eq!(ins.vol_env.points, p0.vol_points);
+            assert_eq!(ins.auto_vib.rate, p0.vib_rate as u8);
+            assert_eq!(ins.fadeout, p0.fadeout);
+            std_pan_preset(ins, &p0);
+            assert_eq!(ins.pan_env.length, p0.pan_len as u8);
+            assert_eq!(ins.pan_env.points, p0.pan_points);
+        }
+        // store branch round-trips the current instrument into a preset
+        let mut stored = STD_PRESETS[3];
+        {
+            let ins = m.instruments[1].as_ref().unwrap();
+            store_vol_preset(&mut stored, ins);
+            assert_eq!(stored.vol_len as u8, ins.vol_env.length);
+            assert_eq!(stored.vol_points, ins.vol_env.points);
+            store_pan_preset(&mut stored, ins);
+            assert_eq!(stored.pan_points, ins.pan_env.points);
+        }
     }
 }

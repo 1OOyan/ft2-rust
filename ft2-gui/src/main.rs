@@ -77,6 +77,9 @@ struct Ft2App {
     inst_ed_shown: bool,
     /// instrument editor GUI state (selected envelope point, drag bookkeeping)
     inst_ed_state: inst_ed::EdState,
+    /// runtime copy of C's config.std* Predef. presets (left-click reads,
+    /// right-click stores)
+    std_presets: [inst_ed::StdPreset; 6],
     /// about screen shown (C ui.aboutScreenShown): replaces the top region
     about_shown: bool,
     /// about-screen starfield state
@@ -135,6 +138,7 @@ impl Ft2App {
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
             inst_ed_shown: std::env::var_os("FT2_INSTED").is_some(),
             inst_ed_state: inst_ed::EdState::default(),
+            std_presets: inst_ed::STD_PRESETS,
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
             about_state: about::AboutState::new(),
             dragging_pos: false,
@@ -1067,6 +1071,8 @@ impl eframe::App for Ft2App {
             if self.inst_ed_shown {
                 let released =
                     ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
+                let right_released =
+                    ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
                 let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
                 let (mx, my) = (lx as i32, ly as i32);
 
@@ -1126,6 +1132,58 @@ impl eframe::App for Ft2App {
                             self.inst_ed_state.drag_env = env;
                             break;
                         }
+                    }
+                }
+
+                // Predef. buttons: left release reads the preset into the
+                // instrument, right release stores it back (C
+                // setOrStoreVolEnvPreset / setOrStorePanEnvPreset)
+                if released || right_released {
+                    let vdef_x = [200i32, 222, 245, 268, 291, 314];
+                    let vdef_w = [23i32, 24, 24, 24, 24, 24];
+                    for i in 0..6usize {
+                        let in_v =
+                            my >= 175 && my < 187 && mx >= vdef_x[i] && mx < vdef_x[i] + vdef_w[i];
+                        let in_p =
+                            my >= 262 && my < 274 && mx >= vdef_x[i] && mx < vdef_x[i] + vdef_w[i];
+                        if !(in_v || in_p) {
+                            continue;
+                        }
+                        let env = if in_v
+                            { 0 }
+                        else
+                            { 1 };
+                        let mut edited = false;
+                        if let Some(m) = self.module.as_mut() {
+                            if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
+                                if right_released {
+                                    if env == 0 {
+                                        inst_ed::store_vol_preset(&mut self.std_presets[i], ins);
+                                    } else {
+                                        inst_ed::store_pan_preset(&mut self.std_presets[i], ins);
+                                    }
+                                } else {
+                                    if env == 0 {
+                                        inst_ed::std_vol_preset(ins, &self.std_presets[i]);
+                                        self.inst_ed_state.sel_point[0] = 0;
+                                    } else {
+                                        inst_ed::std_pan_preset(ins, &self.std_presets[i]);
+                                        self.inst_ed_state.sel_point[1] = 0;
+                                    }
+                                    edited = true;
+                                }
+                            }
+                        }
+                        if edited {
+                            if let (Some(p), Some(m)) =
+                                (self.player.as_ref(), self.module.as_ref())
+                            {
+                                if let Some(ins) = m.instrument(self.cur_instr as usize) {
+                                    p.sync_instr(self.cur_instr, ins);
+                                }
+                            }
+                        }
+                        break;
                     }
                 }
 
@@ -1917,6 +1975,7 @@ mod btn_tests {
             transpose_shown: false,
             inst_ed_shown: false,
             inst_ed_state: inst_ed::EdState::default(),
+            std_presets: inst_ed::STD_PRESETS,
             about_shown: false,
             about_state: about::AboutState::new(),
             dragging_pos: false,
