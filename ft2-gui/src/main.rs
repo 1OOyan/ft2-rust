@@ -761,13 +761,54 @@ impl eframe::App for Ft2App {
                 }
                 None => 64,
             };
-            if keys.2 && self.cursor_row > 0 {
-                self.cursor_row -= 1;
+            // UP/DOWN wrap the row (C rowOneUpWrap/rowOneDownWrap mod numRows);
+            // shift+UP/DOWN inc/dec the current instrument (C incCurIns/decCurIns)
+            let shift = ui.input(|i| i.modifiers.shift);
+            let nrows_us = nrows as usize;
+            if keys.2 && nrows_us > 0 {
+                if shift {
+                    self.cur_instr = (self.cur_instr + 1).min(ft2_core::consts::MAX_INST as u8);
+                } else {
+                    self.cursor_row = ((self.cursor_row as usize + nrows_us - 1) % nrows_us) as u16;
+                }
             }
-            if keys.3 && self.cursor_row + 1 < nrows {
-                self.cursor_row += 1;
+            if keys.3 && nrows_us > 0 {
+                if shift {
+                    self.cur_instr = self.cur_instr.saturating_sub(1).max(1);
+                } else {
+                    self.cursor_row = ((self.cursor_row as usize + 1) % nrows_us) as u16;
+                }
             }
-            if (keys.0 || keys.1 || keys.2 || keys.3) && !self.playing {
+            // PageUp/PageDown/Home/End move the row by C's clamps (ft2_keyboard.c):
+            // playing seeks the live row, stopped moves the cursor
+            let page = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::PageUp),
+                    i.key_pressed(egui::Key::PageDown),
+                    i.key_pressed(egui::Key::Home),
+                    i.key_pressed(egui::Key::End),
+                )
+            });
+            if page.0 || page.1 || page.2 || page.3 {
+                let row = if page.0 {
+                    self.cursor_row.saturating_sub(16)
+                } else if page.1 {
+                    (self.cursor_row as usize + 16).min(nrows_us.saturating_sub(1)) as u16
+                } else if page.2 {
+                    0
+                } else {
+                    nrows_us.saturating_sub(1) as u16
+                };
+                if self.playing {
+                    let sp = self.position.map_or(0, |(p, _, _)| p);
+                    self.seek(sp as i16, row as i16);
+                } else {
+                    self.cursor_row = row;
+                }
+            }
+            if (keys.0 || keys.1 || keys.2 || keys.3 || page.0 || page.1 || page.2 || page.3)
+                && !self.playing
+            {
                 let sp = self.position.map_or(0, |(p, _, _)| p);
                 self.seek(sp as i16, self.cursor_row as i16);
             }
