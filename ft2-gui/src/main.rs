@@ -93,6 +93,8 @@ struct Ft2App {
     dragging_smp_sb: bool,
     /// pattMark (markX1, markX2, markY1, markY2); alt+UP/DOWN extend it
     patt_mark: [i32; 4],
+    /// C playMode (0 idle, 1 edit, 2 song, 3 patt, 4 rec sng, 5 rec patt)
+    play_mode: u8,
     /// help screen shown (C ui.helpScreenShown)
     help_shown: bool,
     help_state: help::HelpState,
@@ -179,6 +181,7 @@ impl Ft2App {
             instr_bank_swapped: false,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
+            play_mode: 0,
             help_shown: std::env::var_os("FT2_HELP").is_some(),
             help_state: {
                 let v = video::Video::new();
@@ -1252,6 +1255,7 @@ impl eframe::App for Ft2App {
             instr_bank_offset: self.instr_bank_offset as u16,
             sample_bank_offset: self.sample_bank_offset as u16,
             held_btn: self.held_btn,
+            play_mode: self.play_mode,
         };
 
         let (notes, num_rows) = match module.patterns.get(edit_pattern) {
@@ -1267,9 +1271,16 @@ impl eframe::App for Ft2App {
         }
         let mut scope_snap = self.scopes.as_ref().map(|s| s.lock().unwrap().clone());
 
+        // C's pattern window follows editor.row, which tracks the song row
+        // only while playing (ft2_pattern_ed.c row sync)
+        let view_row = if self.playing {
+            row as u16
+        } else {
+            self.cursor_row
+        };
         let mut pstate = pattern::PatternState {
             num_channels: song.num_channels,
-            curr_row: row as u16,
+            curr_row: view_row,
             notes,
             num_rows,
             muted: &self.muted,
@@ -1518,13 +1529,18 @@ impl eframe::App for Ft2App {
             }
             // SPACE: edit mode when idle, stop otherwise (C ft2_keyboard.c)
             if ui.input(|i| i.key_pressed(egui::Key::Space)) {
-                if self.playing {
+                // C ft2_keyboard.c:403 SDL_SPACE: from idle enter edit mode;
+                // from any playing/rec mode stop back to idle
+                if self.play_mode as i8 == ft2_core::consts::PLAYMODE_IDLE {
+                    self.play_mode = 1;
+                    self.edit_mode = true;
+                } else {
                     if let Some(p) = self.player.as_ref() {
                         p.stop();
                     }
                     self.playing = false;
-                } else {
-                    self.edit_mode = true;
+                    self.play_mode = 0;
+                    self.edit_mode = false;
                 }
             }
             let nrows = match self.module.as_ref() {
@@ -1603,7 +1619,15 @@ impl eframe::App for Ft2App {
                         let chan_scroll = m.song.num_channels > 8;
                         let upper_y = if chan_scroll { 175.0 } else { 175.0 };
                         let lower_end = if chan_scroll { 383.0 } else { 398.0 };
-                        if lx >= 29.0 && lx < 29.0 + chans_vis as f32 * step && ly >= upper_y && ly < lower_end {
+                        let press_l = ui.input(|i| {
+                            i.pointer.button_pressed(egui::PointerButton::Primary)
+                        });
+                        if press_l
+                            && lx >= 29.0
+                            && lx < 29.0 + chans_vis as f32 * step
+                            && ly >= upper_y
+                            && ly < lower_end
+                        {
                             let curr = self.cursor_row as i32;
                             let row = pattern::row_at_y(ly as usize, curr, chan_scroll);
                             let ch = ((lx - 29.0) / step) as usize;
@@ -2417,6 +2441,8 @@ impl eframe::App for Ft2App {
                             } else {
                                 ft2_core::consts::PLAYMODE_RECPATT
                             };
+                            self.play_mode = mode as u8;
+                            self.edit_mode = false;
                             let row = self.position.map_or(0, |(_, _, r)| r);
                             p.play_mode(mode, row as i16);
                             self.playing = true;
@@ -2429,6 +2455,8 @@ impl eframe::App for Ft2App {
                             } else {
                                 ft2_core::consts::PLAYMODE_PATT
                             };
+                            self.play_mode = mode as u8;
+                            self.edit_mode = false;
                             let row = self.position.map_or(0, |(_, _, r)| r);
                             p.play_mode(mode, row as i16);
                             self.playing = true;
@@ -2476,11 +2504,13 @@ impl eframe::App for Ft2App {
                         self.edit_row_skip = if self.edit_row_skip == 0 { 16 } else { self.edit_row_skip - 1 };
                     }
                     Some("stop") => {
-                        eprintln!("stop dbg fired");
                         if let Some(p) = self.player.as_ref() {
                             p.stop();
                         }
                         self.playing = false;
+                        self.play_mode = 0;
+                        // C syncs editor.row to the song row on stop
+                        self.cursor_row = self.position.map_or(0, |(_, _, r)| r) as u16;
                     }
                     Some("pos_up") | Some("pos_down") => {
                         if let Some(m) = self.module.as_ref() {
@@ -2852,6 +2882,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             instr_bank_offset: 0,
             sample_bank_offset: 0,
             held_btn: None,
+            play_mode: 0,
         }
     } else {
         ChromeState {
@@ -2878,6 +2909,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             instr_bank_offset: 0,
             sample_bank_offset: 0,
             held_btn: None,
+            play_mode: 0,
         }
     };
     framework::draw_main_chrome(&mut v, &state);
@@ -3058,6 +3090,7 @@ mod btn_tests {
             instr_bank_swapped: false,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
+            play_mode: 0,
             help_shown: std::env::var_os("FT2_HELP").is_some(),
             help_state: {
                 let v = video::Video::new();

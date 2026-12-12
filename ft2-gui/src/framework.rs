@@ -155,6 +155,8 @@ pub struct ChromeState<'a> {
     pub sample_bank_offset: u16,
     /// rect of the mouse-held button (C pushbutton pressed state)
     pub held_btn: Option<[u16; 4]>,
+    /// C playMode: the status bar shows "> Editing <" etc. (ft2_video.c:1049)
+    pub play_mode: u8,
 }
 
 /// C `drawFramework` (src/ft2_gui.c:922).
@@ -417,6 +419,23 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     draw_framework(v, 0, 77, 291, 15, true);
     v.text_out_shadow(Font::Font1, 4, 80, PAL_FORGRND, PAL_DSKTOP2, "Global volume");
     v.text_out_fixed(Font::Font1, 87, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.global_vol));
+    // C ft2_video.c:1049: mode text area (101,80,w102): clear a 76px strip
+    // and center the string in the area
+    {
+        let clr_x = 101 + (102 - 76) / 2;
+        v.fill_rect(clr_x, 80, 76, 11, PAL_DESKTOP);
+        let str = match s.play_mode {
+            3 => Some("> Play ptn. <"),
+            1 => Some("> Editing <"),
+            4 => Some("> Rec. sng. <"),
+            5 => Some("> Rec. ptn. <"),
+            _ => None,
+        };
+        if let Some(t) = str {
+            let x = 101 + (102 - crate::video::text_width(Font::Font1, t) as i32) / 2;
+            v.text_out(Font::Font1, x as usize, 80, PAL_FORGRND, t);
+        }
+    }
     v.text_out_shadow(Font::Font1, 204, 80, PAL_FORGRND, PAL_DSKTOP2, "Time");
     v.char_out_shadow(Font::Font1, 250, 80, PAL_FORGRND, PAL_DSKTOP2, b':');
     v.char_out_shadow(Font::Font1, 270, 80, PAL_FORGRND, PAL_DSKTOP2, b':');
