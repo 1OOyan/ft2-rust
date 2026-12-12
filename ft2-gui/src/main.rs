@@ -2836,11 +2836,7 @@ impl eframe::App for Ft2App {
                         ins.mute = !ins.mute;
                     }
                     // arrows scroll the value by 1 (C scrollBarScroll*)
-                    for (by, end, delta) in [
-                        (130i32, 15u32, 1i32),
-                        (144, 127, 1),
-                        (158, 36, 1),
-                    ] {
+                    for (by, end) in [(130i32, 15u32), (144, 127), (158, 36)] {
                         for (bx, d) in [(172i32, -1), (265, 1)] {
                             if pressed
                                 && lx >= bx as usize
