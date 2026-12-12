@@ -699,7 +699,13 @@ fn sample_c4_hz(module: &Module, rel_note: i8, finetune: i8) -> i32 {
 
 /// Draw the instrument editor surface for instrument `cur_instr` (C
 /// editor.curInstr; sample 0 always in v1).
-pub fn draw_inst_editor(v: &mut Video, module: &Module, cur_instr: u16, sel: [u8; 2]) {
+pub fn draw_inst_editor(
+    v: &mut Video,
+    module: &Module,
+    cur_instr: u16,
+    sel: [u8; 2],
+    active: &[bool; 96],
+) {
     // frameworks (C showInstEditor drawFramework calls)
     draw_framework(v, 0, 173, 438, 87, true);
     draw_framework(v, 0, 260, 438, 87, true);
@@ -859,7 +865,7 @@ pub fn draw_inst_editor(v: &mut Video, module: &Module, cur_instr: u16, sel: [u8
     }
 
     // piano (C updateInstEditor -> redrawPiano)
-    draw_piano(v, module, cur_instr, &[false; 96]);
+    draw_piano(v, module, cur_instr, active);
 }
 
 // ---------------------------------------------------------------------------
@@ -1415,7 +1421,7 @@ mod tests {
     fn draws_without_panic_and_marks_pixels() {
         let m = test_module();
         let mut v = Video::new();
-        draw_inst_editor(&mut v, &m, 1, [0, 0]);
+        draw_inst_editor(&mut v, &m, 1, [0, 0], &[false; 96]);
         // envelope dot at point (0,64): 7+0=7, 64-64=0 +189 => (7,189)
         assert_eq!(v.fb[189 * 632 + 7], PAL_BLCKTXT);
         // checkbox gfx pixel (0,0) of the checked VENV box at (3,175)

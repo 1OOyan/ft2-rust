@@ -45,6 +45,11 @@ pub struct Scopes {
 
 pub type SharedScopes = Arc<Mutex<Scopes>>;
 
+/// Per-channel piano snapshot mirrored to the GUI: (instr_num, piano note
+/// with 255 = no key), refreshed by the engine on every replayer tick like
+/// C's chSyncData push (ft2_audio.c:828-850).
+pub type SharedPiano = Arc<Mutex<Vec<(u8, u8)>>>;
+
 impl Scopes {
     pub fn new(num_channels: usize) -> Self {
         Scopes {

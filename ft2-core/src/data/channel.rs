@@ -20,6 +20,9 @@ pub struct Channel {
 
     /// Status flags consumed by the mixer each tick (CS_*/CF_*).
     pub status: u8,
+    /// C tmpStatus: the status copy updateVoices keeps for the sync queues
+    /// (piano/scope gates read this, not the cleared status).
+    pub tmp_status: u8,
 
     // --- note / instrument ---
     pub relative_note: i8,
@@ -119,6 +122,7 @@ impl Channel {
             mute: false,
             semitone_porta_mode: false,
             status: CS_UPDATE_VOL,
+            tmp_status: 0,
             relative_note: 0,
             finetune: 0,
             smp_num: 0,

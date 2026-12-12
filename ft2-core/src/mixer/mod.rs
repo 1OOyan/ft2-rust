@@ -23,6 +23,7 @@ impl Engine {
         let num_channels = self.module.song.num_channels;
         for i in 0..num_channels {
             let status = self.channels[i].status;
+            self.channels[i].tmp_status = status;
             if status == 0 {
                 continue;
             }

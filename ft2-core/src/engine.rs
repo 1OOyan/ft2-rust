@@ -45,6 +45,8 @@ pub struct Engine {
     pub(crate) frequency_mul_factor: u32,
     /// ft2-clone scope thread state (scopes/ft2_scopes.c), shared with the GUI.
     pub scopes: crate::scope::SharedScopes,
+    /// Per-channel piano snapshot mirrored to the GUI (C chSyncData).
+    pub piano_notes: crate::scope::SharedPiano,
     pub(crate) d_scope_delta_mul: f64,
     pub(crate) d_scope_draw_delta_mul: f64,
     pub(crate) frequency_div_factor: u32,
@@ -95,6 +97,7 @@ impl Engine {
             f_audio_normalize_mul: 1.0,
             frequency_mul_factor: 0,
             scopes: std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8))),
+            piano_notes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             d_scope_delta_mul: 0.0,
             d_scope_draw_delta_mul: 0.0,
             frequency_div_factor: 0,
@@ -128,6 +131,40 @@ impl Engine {
     /// Hand the GUI-visible scope buffer to the engine (called on load).
     pub fn attach_scopes(&mut self, scopes: crate::scope::SharedScopes) {
         self.scopes = scopes;
+    }
+
+    pub fn attach_piano(&mut self, piano: crate::scope::SharedPiano) {
+        self.piano_notes = piano;
+    }
+
+    /// C ft2_audio.c:828-850: push per-channel (instr, piano note) after each
+    /// tick; the note gate is songPlaying && CF_UPDATE_PERIOD && !keyOff.
+    fn update_piano_snapshot(&mut self) {
+        let shared = self.piano_notes.clone();
+        let mut v = match shared.lock() {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        v.clear();
+        let linear = self.module.linear_periods;
+        for ch in self.channels.iter().take(self.module.song.num_channels) {
+            let mut note = 255u8;
+            if self.song_playing
+                && (ch.tmp_status & CF_UPDATE_PERIOD) != 0
+                && !ch.key_off
+            {
+                let n = crate::replayer::get_piano_key(
+                    ch.final_period as i32,
+                    ch.finetune,
+                    ch.relative_note,
+                    linear,
+                );
+                if (0..=95).contains(&n) {
+                    note = n as u8;
+                }
+            }
+            v.push((ch.instr_num, note));
+        }
     }
 
     /// Advance the scope state by elapsed seconds at ft2-clone's 64 Hz scope
@@ -389,6 +426,7 @@ impl Engine {
                     }
                     self.tick_replayer();
                     self.update_voices();
+                    self.update_piano_snapshot();
                 }
 
                 self.tick_sample_counter = self.samples_per_tick_int as i32;

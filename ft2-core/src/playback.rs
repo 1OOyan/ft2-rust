@@ -64,6 +64,8 @@ pub struct Player {
     pos: Arc<AtomicU32>,
     /// GUI-visible scope buffer (shared with the engine on the audio thread).
     scopes: crate::scope::SharedScopes,
+    /// GUI-visible per-channel piano snapshot (instr, note).
+    piano: crate::scope::SharedPiano,
 }
 
 impl Player {
@@ -89,6 +91,9 @@ impl Player {
         let scopes: crate::scope::SharedScopes =
             std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8)));
         let cb_scopes = scopes.clone();
+        let piano: crate::scope::SharedPiano =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cb_piano = piano.clone();
 
         let fr = frames_rendered.clone();
         let pos_c = pos.clone();
@@ -114,6 +119,7 @@ impl Player {
                             Ok(module) => {
                                 let eng = engine.get_or_insert_with(|| Engine::new(freq));
                                 eng.attach_scopes(cb_scopes.clone());
+                                eng.attach_piano(cb_piano.clone());
                                 eng.load_module(module);
                             }
                             Err(err) => eprintln!("XM load error: {err}"),
@@ -275,6 +281,7 @@ impl Player {
             running,
             pos,
             scopes,
+            piano,
         })
     }
 
@@ -309,6 +316,11 @@ impl Player {
     /// The shared scope buffer for GUI drawing.
     pub fn scopes(&self) -> crate::scope::SharedScopes {
         self.scopes.clone()
+    }
+
+    /// Per-channel piano snapshot (instr, note) shared with the GUI.
+    pub fn piano(&self) -> crate::scope::SharedPiano {
+        self.piano.clone()
     }
 
     /// Jump the playback head to a song position / row.

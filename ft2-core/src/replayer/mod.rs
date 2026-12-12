@@ -12,6 +12,35 @@ use crate::data::{Envelope, Instrument, PatternNote};
 use crate::engine::Engine;
 use crate::tables::{AMIGA_PERIOD_LUT, LINEAR_PERIOD_LUT};
 
+/// C getPianoKey (ft2_replayer.c:506): note index 0..95 for a channel
+/// period, -1 outside the piano edge (Amiga branch binary-searches the LUT).
+pub fn get_piano_key(period: i32, finetune: i8, relative_note: i8, linear: bool) -> i32 {
+    if linear {
+        let period = (period >> 2) + ((finetune >> 3) as i32);
+        (((10 * 12 * 16) - period) >> 4) - relative_note as i32
+    } else {
+        if period > AMIGA_PERIOD_LUT[0] as i32 {
+            return -1;
+        }
+        let ft = ((finetune >> 3) as i32) + 16;
+        let mut hi_period = 10 * 12 * 16;
+        let mut lo_period = 0i32;
+        for _ in 0..7 {
+            let tmp_period = (((lo_period + hi_period) >> 1) & !15) + ft;
+            let mut look_up = tmp_period - 16;
+            if look_up < 0 {
+                look_up = 0;
+            }
+            if period >= AMIGA_PERIOD_LUT[look_up as usize] as i32 {
+                hi_period = (tmp_period - ft) & !15;
+            } else {
+                lo_period = (tmp_period - ft) & !15;
+            }
+        }
+        (lo_period >> 4) - relative_note as i32
+    }
+}
+
 impl Engine {
     /// Select the active period table (linear XM vs Amiga).
     #[inline]

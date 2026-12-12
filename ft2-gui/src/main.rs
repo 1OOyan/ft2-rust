@@ -77,6 +77,8 @@ struct Ft2App {
     inst_ed_shown: bool,
     /// instrument editor GUI state (selected envelope point, drag bookkeeping)
     inst_ed_state: inst_ed::EdState,
+    /// per-channel piano snapshot from the audio thread
+    piano: Option<ft2_core::scope::SharedPiano>,
     /// runtime copy of C's config.std* Predef. presets (left-click reads,
     /// right-click stores)
     std_presets: [inst_ed::StdPreset; 6],
@@ -139,6 +141,7 @@ impl Ft2App {
             inst_ed_shown: std::env::var_os("FT2_INSTED").is_some(),
             inst_ed_state: inst_ed::EdState::default(),
             std_presets: inst_ed::STD_PRESETS,
+            piano: None,
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
             about_state: about::AboutState::new(),
             dragging_pos: false,
@@ -190,7 +193,12 @@ impl Ft2App {
         self.position = None;
         if let Some(p) = self.player.as_ref() {
             self.scopes = Some(p.scopes());
+            self.piano = Some(p.piano());
             p.load(bytes);
+            if std::env::var_os("FT2_PLAY").is_some() {
+                p.play();
+                self.playing = true;
+            }
         }
     }
 
@@ -796,7 +804,23 @@ impl eframe::App for Ft2App {
             if self.inst_ed_shown {
                 // C showInstEditor hides the pattern editor (scopes included)
                 if let Some(m) = self.module.as_ref() {
-                    inst_ed::draw_inst_editor(&mut self.video, m, self.cur_instr as u16, self.inst_ed_state.sel_point);
+                    let mut active = [false; 96];
+                    if let Some(sh) = self.piano.as_ref() {
+                        if let Ok(v) = sh.lock() {
+                            for &(ins, note) in v.iter() {
+                                if ins == self.cur_instr && (note as usize) < 96 {
+                                    active[note as usize] = true;
+                                }
+                            }
+                        }
+                    }
+                    inst_ed::draw_inst_editor(
+                        &mut self.video,
+                        m,
+                        self.cur_instr as u16,
+                        self.inst_ed_state.sel_point,
+                        &active,
+                    );
                 }
             } else {
                 pattern::draw_pattern_region(&mut self.video, &mut pstate);
@@ -1976,6 +2000,7 @@ mod btn_tests {
             inst_ed_shown: false,
             inst_ed_state: inst_ed::EdState::default(),
             std_presets: inst_ed::STD_PRESETS,
+            piano: None,
             about_shown: false,
             about_state: about::AboutState::new(),
             dragging_pos: false,
