@@ -377,6 +377,8 @@ pub struct PatternState<'a> {
     pub chan_offset: usize,
     /// config.ptnStretch: 11-px rows with C's stretch coord row
     pub stretch: bool,
+    /// ui.extendedPatternEditor: C's extended editor coord table + chrome
+    pub extended: bool,
     /// config.ptnInstrZero: leading-zero instrument digits
     pub show_zeroes: bool,
     /// config.ptnLineLight: every 4th row number dimmer
@@ -804,7 +806,19 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     let (frm_upper_y, frm_lower_y, frm_h, rows_text_upper, mid_text_y, lower_text_y, num_upper, num_lower) =
         // pattCoordTable[stretch][chanScroll][0]: frm = C coords - 1,
         // frm_h = (lowerRowsY - upperRowsY) - 9 (the row band)
-        if chan_scroll && s.stretch {
+        if s.extended && chan_scroll && s.stretch {
+            // pattCoordTable[1][1][1] - 1
+            (70, 237, 158, 75, 229, 240, 14, 13)
+        } else if s.extended && chan_scroll {
+            // pattCoordTable[0][1][1] - 1
+            (70, 235, 156, 73, 227, 237, 19, 18)
+        } else if s.extended && s.stretch {
+            // pattCoordTable[1][0][1] - 1
+            (70, 239, 160, 77, 231, 242, 14, 14)
+        } else if s.extended {
+            // pattCoordTable[0][0][1] - 1
+            (70, 235, 156, 73, 227, 237, 19, 20)
+        } else if chan_scroll && s.stretch {
             (175, 284, 100, 177, 276, 286, 9, 9)
         } else if chan_scroll {
             (175, 284, 100, 177, 276, 286, 12, 12)
@@ -814,10 +828,18 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
             (175, 291, 107, 177, 283, 293, 13, 13)
         };
 
-    v.v_line(0, 174, 225, PAL_DSKTOP1);
-    v.v_line(631, 173, 226, PAL_DSKTOP2);
-    v.v_line(1, 174, 225, PAL_DESKTOP);
-    v.v_line(630, 174, 225, PAL_DESKTOP);
+    if s.extended {
+        // C ft2_pattern_draw.c:84-88 extended framework lines
+        v.v_line(0, 69, 330, PAL_DSKTOP1);
+        v.v_line(631, 68, 331, PAL_DSKTOP2);
+        v.v_line(1, 69, 330, PAL_DESKTOP);
+        v.v_line(630, 69, 330, PAL_DESKTOP);
+    } else {
+        v.v_line(0, 174, 225, PAL_DSKTOP1);
+        v.v_line(631, 173, 226, PAL_DSKTOP2);
+        v.v_line(1, 174, 225, PAL_DESKTOP);
+        v.v_line(630, 174, 225, PAL_DESKTOP);
+    }
     v.h_line(0, 173, 631, PAL_DSKTOP1);
     v.h_line(1, 174, 630, PAL_DESKTOP);
     if !chan_scroll {

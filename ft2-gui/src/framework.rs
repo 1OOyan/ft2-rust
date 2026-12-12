@@ -110,6 +110,34 @@ pub const SAMPLE_LIST_UP: PushButton = pb(566, 99, 18, 13, "\x01");
 pub const SAMPLE_LIST_DOWN: PushButton = pb(566, 140, 18, 13, "\x02");
 pub const SWAP_BANK: PushButton = PushButton { x: 590, y: 144, w: 39, h: 27, cap1: "Swap", cap2: Some("Bank") };
 
+// ------ EXTENDED PATTERN EDITOR widget rects (C updatePatternEditorGUI's
+// extended branch, ft2_pattern_ed.c:489-548) ------
+pub const POSED_POS_DOWN_EXT: PushButton = pb(55, 38, 18, 13, "\x02");
+pub const POSED_PATT_UP_EXT: PushButton = pb(74, 20, 18, 13, "\x01");
+pub const POSED_PATT_DOWN_EXT: PushButton = pb(91, 20, 18, 13, "\x02");
+pub const POSED_DEL_EXT: PushButton = pb(74, 35, 35, 16, "Del.");
+pub const POSED_LEN_UP_EXT: PushButton = pb(180, 3, 18, 13, "\x01");
+pub const POSED_LEN_DOWN_EXT: PushButton = pb(197, 3, 18, 13, "\x02");
+pub const POSED_REP_UP_EXT: PushButton = pb(180, 17, 18, 13, "\x01");
+pub const POSED_REP_DOWN_EXT: PushButton = pb(197, 17, 18, 13, "\x02");
+pub const SWAP_BANK_EXT: PushButton = PushButton { x: 162, y: 35, w: 53, h: 16, cap1: "Swap B.", cap2: None };
+pub const PATT_UP_EXT: PushButton = pb(267, 37, 18, 13, "\x01");
+pub const PATT_DOWN_EXT: PushButton = pb(284, 37, 18, 13, "\x02");
+pub const PTN_LEN_UP_EXT: PushButton = pb(348, 37, 18, 13, "\x01");
+pub const PTN_LEN_DOWN_EXT: PushButton = pb(365, 37, 18, 13, "\x02");
+pub const EXIT_EXT_PATT: PushButton = pb(115, 35, 46, 16, "Exit");
+/// C iSwitchExtX/Y/W: bank buttons in two rows of four across the top
+pub static BANK_BUTTONS_EXT: [PushButton; 8] = [
+    pb(221, 2, 40, 16, "01-08"),
+    pb(262, 2, 40, 16, "09-10"),
+    pb(303, 2, 40, 16, "11-18"),
+    pb(344, 2, 39, 16, "19-20"),
+    pb(221, 19, 40, 16, "21-28"),
+    pb(262, 19, 40, 16, "29-30"),
+    pb(303, 19, 40, 16, "31-38"),
+    pb(344, 19, 39, 16, "39-40"),
+];
+
 /// Instrument bank buttons (01-08 .. 79-80), two columns of eight.
 pub static BANK_BUTTONS: [PushButton; 16] = [
     pb(590, 2, 39, 16, "01-08"),
@@ -540,6 +568,92 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     draw_framework(v, 423, 157, 162, 14, false);
     v.text_out(Font::Font1, 426, 159, PAL_FORGRND, s.song_name);
 }
+/// C patternEditorExtended chrome (ft2_pattern_ed.c:630-680): the extended
+/// editor's own top area replaces the normal chrome.
+pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
+    draw_framework(v, 0, 0, 112, 53, true);
+    draw_framework(v, 112, 0, 106, 33, true);
+    draw_framework(v, 112, 33, 106, 20, true);
+    draw_framework(v, 218, 0, 168, 53, true);
+    draw_framework(v, 2, 2, 51, 20, false);
+    draw_framework(v, 2, 31, 51, 20, false);
+    for b in [
+        &POSED_POS_UP, &POSED_POS_DOWN_EXT, &POSED_INS, &POSED_PATT_UP_EXT,
+        &POSED_PATT_DOWN_EXT, &POSED_DEL_EXT, &POSED_LEN_UP_EXT, &POSED_LEN_DOWN_EXT,
+        &POSED_REP_UP_EXT, &POSED_REP_DOWN_EXT,
+    ] {
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+    }
+    // C: SB_POS_ED height 23 in the extended editor
+    draw_scrollbar_v(v, 55, 15, 18, 23, 5, (s.song_length as u32) + 4, s.song_pos as u32);
+    v.text_out_shadow(Font::Font1, 116, 5, PAL_FORGRND, PAL_DSKTOP2, "Sng.len.");
+    v.text_out_shadow(Font::Font1, 116, 19, PAL_FORGRND, PAL_DSKTOP2, "Repst.");
+    v.hex_out_fg(165, 5, PAL_FORGRND, s.song_length as u32, 2);
+    v.hex_out_fg(165, 19, PAL_FORGRND, s.loop_start as u32, 2);
+    draw_push_button(v, &SWAP_BANK_EXT, btn_is_held(s.held_btn, &SWAP_BANK_EXT));
+    draw_push_button(v, &PATT_UP_EXT, btn_is_held(s.held_btn, &PATT_UP_EXT));
+    draw_push_button(v, &PATT_DOWN_EXT, btn_is_held(s.held_btn, &PATT_DOWN_EXT));
+    draw_push_button(v, &PTN_LEN_UP_EXT, btn_is_held(s.held_btn, &PTN_LEN_UP_EXT));
+    draw_push_button(v, &PTN_LEN_DOWN_EXT, btn_is_held(s.held_btn, &PTN_LEN_DOWN_EXT));
+    draw_push_button(v, &EXIT_EXT_PATT, btn_is_held(s.held_btn, &EXIT_EXT_PATT));
+    v.text_out_shadow(Font::Font1, 222, 39, PAL_FORGRND, PAL_DSKTOP2, "Ptn.");
+    v.text_out_shadow(Font::Font1, 305, 39, PAL_FORGRND, PAL_DSKTOP2, "Ln.");
+    v.hex_out_bg(237, 39, PAL_FORGRND, PAL_DESKTOP, s.edit_pattern as u32, 2);
+    v.hex_out_bg(320, 39, PAL_FORGRND, PAL_DESKTOP, s.patt_len as u32, 3);
+    // menus keep their buttons, drawn over the extended frameworks
+    for b in [
+        &ABOUT, &NIBBLES, &ZAP, &TRIM, &EXTEND_VIEW, &TRANSPOSE, &INST_ED_EXT,
+        &SMP_ED_EXT, &ADV_EDIT, &ADD_CHANNELS, &SUB_CHANNELS,
+    ] {
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+    }
+    for b in [
+        &PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED,
+        &SMP_ED, &CONFIG, &HELP,
+    ] {
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+    }
+    // status row
+    draw_framework(v, 0, 53, 632, 15, true);
+    v.text_out_shadow(Font::Font1, 4, 56, PAL_FORGRND, PAL_DSKTOP2, "Global volume");
+    v.text_out_fixed(Font::Font1, 87, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.global_vol));
+    v.text_out_shadow(Font::Font1, 545, 56, PAL_FORGRND, PAL_DSKTOP2, "Time");
+    v.char_out_shadow(Font::Font1, 591, 56, PAL_FORGRND, PAL_DSKTOP2, b':');
+    v.char_out_shadow(Font::Font1, 611, 56, PAL_FORGRND, PAL_DSKTOP2, b':');
+    v.text_out_fixed(Font::Font1, 576, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_h as u16));
+    v.text_out_fixed(Font::Font1, 596, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_m as u16));
+    v.text_out_fixed(Font::Font1, 616, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_s as u16));
+    // instrument switcher: names in two columns, bank buttons in two rows
+    v.fill_rect(406, 5, 99, 88, PAL_BCKGRND);
+    v.fill_rect(529, 5, 99, 44, PAL_BCKGRND);
+    let ioff = s.instr_bank_offset;
+    if (ioff..=ioff + 8).contains(&s.src_instr) {
+        let y = 5 + ((s.src_instr - ioff - 1) * 11) as usize;
+        if (5..=82).contains(&y) {
+            v.fill_rect(406, y, 99, 10, PAL_BUTTONS);
+        }
+    }
+    if (ioff..=ioff + 8).contains(&s.cur_instr) {
+        let y = 5 + ((s.cur_instr - ioff - 1) * 11) as usize;
+        if (5..=44).contains(&y) {
+            v.fill_rect(529, y, 99, 10, PAL_BUTTONS);
+        }
+    }
+    for i in 0..8 {
+        let (x, y) = if i < 4 {
+            (406, 5 + i * 11)
+        } else {
+            (529, 5 + (i - 4) * 11)
+        };
+        v.hex_out_fg(x, y, PAL_FORGRND, (1 + ioff + i as u16) as u32, 2);
+        v.text_out(Font::Font1, x + 14, y, PAL_FORGRND, s.instr_names[i]);
+    }
+    let bstart = if s.instr_bank_swapped { 8 } else { 0 };
+    for b in BANK_BUTTONS_EXT[bstart..bstart + 8].iter() {
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+    }
+}
+
 /// Every clickable pushbutton in the app, for pressed-state hit-testing.
 pub static ALL_BUTTONS: [&'static PushButton; 166] = [
     &PB_LOGO, &PB_BADGE, &POSED_POS_UP, &POSED_POS_DOWN, &POSED_INS, &POSED_PATT_UP, &POSED_PATT_DOWN, &POSED_DEL, &POSED_LEN_UP,

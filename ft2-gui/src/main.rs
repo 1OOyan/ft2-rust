@@ -164,6 +164,8 @@ struct Ft2App {
     /// C trim screen (ft2_trim.c): flags plus the three size readouts
     /// (-1 = Unknown until Calculate runs)
     trim_shown: bool,
+    /// ui.extendedPatternEditor (C patternEditorExtended)
+    extended: bool,
     /// C wav renderer (ft2_wav_renderer.c)
     wav_shown: bool,
     wav_state: wav::WavState,
@@ -433,6 +435,7 @@ impl Ft2App {
             tool_state: smp_tools::ToolState::default(),
             tool_sb: None,
             trim_shown: false,
+            extended: false,
             wav_shown: false,
             wav_state: wav::WavState::default(),
             trim_flags: trim::TrimFlags::default(),
@@ -3237,6 +3240,18 @@ impl Ft2App {
     /// eight receive clicks; pbSetInstrBankN sets offset (N-1)*8
     fn bank_hit(&mut self, lx: usize, ly: usize) {
         let start = if self.instr_bank_swapped { 8 } else { 0 };
+        if self.extended {
+            for (i, b) in framework::BANK_BUTTONS_EXT.iter().enumerate() {
+                if lx >= b.x as usize
+                    && lx < (b.x + b.w) as usize
+                    && ly >= b.y as usize
+                    && ly < (b.y + b.h) as usize
+                {
+                    self.instr_bank_offset = ((start + i) as u8) * 8;
+                }
+            }
+            return;
+        }
         for (i, b) in framework::BANK_BUTTONS[start..start + 8]
             .iter()
             .enumerate()
@@ -5663,6 +5678,7 @@ impl eframe::App for Ft2App {
             curr_row: view_row,
             notes,
             num_rows,
+            extended: self.extended,
             help: self.help_shown,
             muted: &self.muted,
             rec: &self.rec,
@@ -5745,7 +5761,11 @@ impl eframe::App for Ft2App {
             } else {
                 let mut state = state;
                 state.held_btn = self.held_btn;
-                framework::draw_main_chrome(&mut self.video, &state);
+                if self.extended {
+                    framework::draw_main_chrome_ext(&mut self.video, &state);
+                } else {
+                    framework::draw_main_chrome(&mut self.video, &state);
+                }
             }
             if self.samp_ed_shown {
                 // C: the scope band (0,92,291,81) stays visible while the
@@ -7171,7 +7191,11 @@ impl eframe::App for Ft2App {
             // hit rects: bank buttons, swap, src/dest rows)
             if pressed {
                 self.bank_hit(lx, ly);
-                let b = &framework::SWAP_BANK;
+                let b = if self.extended {
+                    &framework::SWAP_BANK_EXT
+                } else {
+                    &framework::SWAP_BANK
+                };
                 if lx >= b.x as usize
                     && lx < (b.x + b.w) as usize
                     && ly >= b.y as usize
@@ -7182,7 +7206,17 @@ impl eframe::App for Ft2App {
                 if ly >= 5 && ly < 92 {
                     let row = (ly - 5) / 11;
                     if row < 8 {
-                        if lx >= 424 && lx < 439 {
+                        if self.extended {
+                            // C extended switcher: column 1 (src) rows 0-3,
+                            // column 2 (cur) rows 4-7
+                            if lx >= 406 && lx < 505 && row < 4 {
+                                self.src_instr = (self.instr_bank_offset + row as u8 + 1)
+                                    .min(ft2_core::consts::MAX_INST as u8);
+                            } else if lx >= 529 && lx < 628 && row >= 4 {
+                                self.cur_instr = (self.instr_bank_offset + (row - 4) as u8 + 1)
+                                    .min(ft2_core::consts::MAX_INST as u8);
+                            }
+                        } else if lx >= 424 && lx < 439 {
                             self.src_instr = (self.instr_bank_offset + row as u8 + 1)
                                 .min(ft2_core::consts::MAX_INST as u8);
                         } else if lx >= 446 && lx < 585 {
@@ -7308,23 +7342,23 @@ impl eframe::App for Ft2App {
                     ("rec_patt", &framework::REC_PATT),
                     ("stop", &framework::STOP),
                     ("pos_up", &framework::POSED_POS_UP),
-                    ("pos_down", &framework::POSED_POS_DOWN),
+                    ("pos_down", if self.extended { &framework::POSED_POS_DOWN_EXT } else { &framework::POSED_POS_DOWN }),
                     ("ins", &framework::POSED_INS),
-                    ("del", &framework::POSED_DEL),
-                    ("patt_up", &framework::POSED_PATT_UP),
-                    ("patt_down", &framework::POSED_PATT_DOWN),
-                    ("len_up", &framework::POSED_LEN_UP),
-                    ("len_down", &framework::POSED_LEN_DOWN),
-                    ("rep_up", &framework::POSED_REP_UP),
-                    ("rep_down", &framework::POSED_REP_DOWN),
+                    ("del", if self.extended { &framework::POSED_DEL_EXT } else { &framework::POSED_DEL }),
+                    ("patt_up", if self.extended { &framework::POSED_PATT_UP_EXT } else { &framework::POSED_PATT_UP }),
+                    ("patt_down", if self.extended { &framework::POSED_PATT_DOWN_EXT } else { &framework::POSED_PATT_DOWN }),
+                    ("len_up", if self.extended { &framework::POSED_LEN_UP_EXT } else { &framework::POSED_LEN_UP }),
+                    ("len_down", if self.extended { &framework::POSED_LEN_DOWN_EXT } else { &framework::POSED_LEN_DOWN }),
+                    ("rep_up", if self.extended { &framework::POSED_REP_UP_EXT } else { &framework::POSED_REP_UP }),
+                    ("rep_down", if self.extended { &framework::POSED_REP_DOWN_EXT } else { &framework::POSED_REP_DOWN }),
                     ("bpm_up", &framework::BPM_UP),
                     ("bpm_down", &framework::BPM_DOWN),
                     ("speed_up", &framework::SPEED_UP),
                     ("speed_down", &framework::SPEED_DOWN),
-                    ("edit_patt_up", &framework::EDIT_PATT_UP),
-                    ("edit_patt_down", &framework::EDIT_PATT_DOWN),
-                    ("ptn_len_up", &framework::PTN_LEN_UP),
-                    ("ptn_len_down", &framework::PTN_LEN_DOWN),
+                    ("edit_patt_up", if self.extended { &framework::PATT_UP_EXT } else { &framework::EDIT_PATT_UP }),
+                    ("edit_patt_down", if self.extended { &framework::PATT_DOWN_EXT } else { &framework::EDIT_PATT_DOWN }),
+                    ("ptn_len_up", if self.extended { &framework::PTN_LEN_UP_EXT } else { &framework::PTN_LEN_UP }),
+                    ("ptn_len_down", if self.extended { &framework::PTN_LEN_DOWN_EXT } else { &framework::PTN_LEN_DOWN }),
                     ("transps", &framework::TRANSPOSE),
                     ("ie_ext", &framework::INST_ED_EXT),
                     ("se_ext", &framework::SMP_ED_EXT),
@@ -7341,6 +7375,8 @@ impl eframe::App for Ft2App {
                     ("smp_list_up", &framework::SAMPLE_LIST_UP),
                     ("smp_list_down", &framework::SAMPLE_LIST_DOWN),
                     ("trim", &framework::TRIM),
+                    ("extend", &framework::EXTEND_VIEW),
+                    ("ext_exit", &framework::EXIT_EXT_PATT),
                     ("zap", &framework::ZAP),
                     ("expand", &framework::EXPAND_PATT),
                     ("shrink", &framework::SHRINK_PATT),
@@ -7470,6 +7506,23 @@ impl eframe::App for Ft2App {
                         } else if self.sample_bank_offset < end_page {
                             self.sample_bank_offset += 1;
                         }
+                    }
+                    Some("extend") => {
+                        // C patternEditorExtended: hide every top screen
+                        self.extended = true;
+                        self.help_shown = false;
+                        self.about_shown = false;
+                        self.trim_shown = false;
+                        self.wav_shown = false;
+                        self.nibbles_shown = false;
+                        self.transpose_shown = false;
+                        self.inst_ed_shown = false;
+                        self.samp_ed_shown = false;
+                        self.adv_edit_shown = false;
+                        self.disk_op_shown = false;
+                    }
+                    Some("ext_exit") => {
+                        self.extended = false;
                     }
                     Some("trim") => {
                         // C toggleTrimScreen: the scope band hides while open
@@ -8411,7 +8464,11 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             play_mode: 0,
         }
     };
-    framework::draw_main_chrome(&mut v, &state);
+    if std::env::var("FT2_DUMP_EXT").is_ok() {
+        framework::draw_main_chrome_ext(&mut v, &state);
+    } else {
+        framework::draw_main_chrome(&mut v, &state);
+    }
     let (notes, num_rows) = module_owned
         .as_ref()
         .map(|m| {
@@ -8436,6 +8493,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         &mut v,
         &mut pattern::PatternState {
             help: false,
+            extended: std::env::var("FT2_DUMP_EXT").is_ok(),
             num_channels: module_owned.as_ref().map(|m| m.song.num_channels).unwrap_or(8),
             // matches the C reference capture state: argv load auto-plays and
             // the capture was stopped with the pattern cursor at row 2
@@ -8668,6 +8726,7 @@ mod btn_tests {
             sampler: None,
             smp_tool: 0,
             trim_shown: false,
+            extended: false,
             wav_shown: false,
             wav_state: wav::WavState::default(),
             trim_flags: trim::TrimFlags::default(),
@@ -9351,6 +9410,34 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn extended_editor_widgets_match_c_rects() {
+        use framework::*;
+        assert_eq!((POSED_POS_DOWN_EXT.x, POSED_POS_DOWN_EXT.y), (55, 38));
+        assert_eq!((POSED_PATT_UP_EXT.x, POSED_PATT_UP_EXT.y), (74, 20));
+        assert_eq!((POSED_PATT_DOWN_EXT.x, POSED_PATT_DOWN_EXT.y), (91, 20));
+        assert_eq!((POSED_DEL_EXT.x, POSED_DEL_EXT.y), (74, 35));
+        assert_eq!((POSED_LEN_UP_EXT.x, POSED_LEN_UP_EXT.y), (180, 3));
+        assert_eq!((POSED_REP_UP_EXT.x, POSED_REP_UP_EXT.y), (180, 17));
+        assert_eq!(
+            (SWAP_BANK_EXT.x, SWAP_BANK_EXT.y, SWAP_BANK_EXT.w, SWAP_BANK_EXT.h),
+            (162, 35, 53, 16)
+        );
+        assert_eq!((PATT_UP_EXT.x, PATT_UP_EXT.y), (267, 37));
+        assert_eq!((PTN_LEN_UP_EXT.x, PTN_LEN_UP_EXT.y), (348, 37));
+        assert_eq!(
+            (EXIT_EXT_PATT.x, EXIT_EXT_PATT.y, EXIT_EXT_PATT.w, EXIT_EXT_PATT.h),
+            (115, 35, 46, 16)
+        );
+        let mut a = app();
+        a.extended = true;
+        a.instr_bank_swapped = false;
+        a.bank_hit(262 + 5, 2 + 5); // second ext bank button
+        assert_eq!(a.instr_bank_offset, 8);
+        a.bank_hit(344 + 5, 19 + 5); // eighth ext bank button
+        assert_eq!(a.instr_bank_offset, 56);
     }
 
     #[test]
@@ -10064,6 +10151,7 @@ mod btn_tests {
                 &mut v,
                 &mut pattern::PatternState {
                     help,
+                    extended: false,
                     num_channels: module.song.num_channels,
                     curr_row: 0,
                     notes,
