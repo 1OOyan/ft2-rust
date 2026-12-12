@@ -1,0 +1,68 @@
+# ft2-gui parity gap audit vs ft2-clone (C)
+
+Method: every row of C's pushbutton table (ft2_pushbuttons.c, 284 rows), the
+scrollbar/checkbox/radio tables, the keyboard table (ft2_keyboard.c) and the
+mouse handlers were extracted and cross-referenced against the Rust dispatch
+(main.rs hit lists, samp_ed_press, sfx_press, inst_ed block, config_input,
+diskop_button). Statuses: DONE / PARTIAL / DEAD (drawn, no handler) / MISSING.
+
+## 1. Screens and subsystems never ported
+
+| # | Area | C source | Status |
+|---|------|----------|--------|
+| 1 | Extended pattern editor | ft2_pattern_ed.c `patternEditorExtended`, menu button "Extend" at (294,70) | DEAD button (`EXTEND_VIEW` const exists, no dispatch entry) + no extended draw path |
+| 2 | Trim screen | ft2_trim.c (~1100 lines), pbTrimCalc/pbTrimDoTrim + trim fields | MISSING |
+| 3 | Wav. Render screen | ft2_wav_renderer.c, pbWavRender/pbWavExit + freq/amp/song-start/song-end arrow pairs | MISSING |
+| 4 | Extended sample editor operations | 12 buttons (clear copybuf, convert, echo, backwards, conv w, morph, copy ins, copy smp, xchg ins, xchg smp, resample, mix sample) | DRAWN (pattern.rs:673) but DEAD (no dispatch) |
+| 5 | MIDI input subsystem | ft2_midi.c + rtmpidi; instrument MIDI enable, mute computer, transmit channel, program, bender range | MISSING in engine; the instrument-editor extension widgets are drawn (pattern.rs:657) but dead |
+
+## 2. Drawn but not wired (dead controls)
+
+| # | Control | C callback | Location |
+|---|---------|------------|----------|
+| 6 | Sample-list up/down arrows | sampleListScrollUp/Down | (566,99,18,13)/(566,140,18,13); consts SAMPLE_LIST_UP/DOWN exist, no dispatch |
+| 7 | "Extend" menu button | patternEditorExtended | (294,70,59,16) |
+| 8 | 12 extended-sample-editor buttons | see #4 | drawn over the pattern region |
+
+## 3. Partial coverage
+
+| # | Area | Gap detail |
+|---|------|------------|
+| 9 | Disk op. screen | wired: root, parent, refresh, setpath, list up/down, exit. missing: drive 1-8 buttons, Make dir, Rename, Delete, Save (C pbDiskOpDrive1..8/MakeDir/Rename/Delete/Save) |
+| 10 | Save rng. button | C saveRange opens a file-save dialog (ft2_sample_ed.c:1669); port is a no-op (samp_ed_press arm 13) |
+| 11 | Config screen | load/save config buttons (saveConfig2/loadConfig2) not ported ("not ported yet" comment); everything else on the audio/layout/misc pages is wired |
+| 12 | Record mode | C's non-quantized record path writes a note-delay effect (efx 0x0E + tick) into the cell (ft2_edit.c recordNote); port writes plain notes |
+| 13 | Keyboard | numpad bank switcher (KP_ENTER = swap bank, KP_DIVIDE/MULTIPLY/MINUS + Plus-held banks 11-15, C ft2_keyboard.c) not ported; rest of the key table only spot-verified (F1-F8, F9-F12, arrows+mods, nav, digits, note entry, side keys are wired) |
+| 14 | Name text boxes | C's TB_ boxes (sample names x5, song name) support click-to-edit with hex/note testEditKeys entry; port renders names display-only |
+| 15 | Pushbutton hold-repeat | C's per-button preDelay/delayFrames auto-repeat while held is not ported (all buttons fire once per press) — known accepted deviation |
+
+## 4. Verified done (no action)
+
+Main chrome (transport, rec, pos editor, BPM/speed, edit-patt, patt-len,
+transpose screen 32 buttons, add/sub chan, bank switcher + swap, logo/badge
+toggle), instrument editor (fields, scrollbars, env add/del/nudge, predef
+read/store, radios, piano, playback marker), sample editor (waveform zoom in/
+out, range, loop pins, scrollbar, cut/copy/paste/crop, volume modal, effects
+sub-screen incl. x-fade/undo, live sampling with device+rate selection),
+scopes (mute/solo/rec clicks, per-variant cross), help, about, nibbles, zap,
+disk-op navigation, config audio/layout/misc pages, pattern mark drag, block
+transpose, wheel scrolling, clock, playback position line.
+
+## 5. Permanent exclusions (do not re-propose)
+
+- Song order list stays inert: C has no click handling for it anywhere in ft2_mouse.c.
+- Pos/Ins/Ptn/Len/Rep have no textboxes in C (TB_ enum covers only instrument/
+  sample/song-name/diskop/config-dir boxes): display-only plus arrows.
+
+## 6. Suggested fix order (size vs value)
+
+1. Sample-list arrows + Extend button dispatch (small, dead controls)
+2. Disk op. drives/make-dir/rename/delete/save (medium)
+3. Save rng. dialog (medium)
+4. Extended sample editor 12 operations (medium-large)
+5. Trim screen (large)
+6. Wav. Render screen (medium-large)
+7. Extended pattern editor (large)
+8. Numpad bank switcher + remaining key-table verification (medium)
+9. Name textbox editing (medium)
+10. MIDI subsystem (large, engine-level)
