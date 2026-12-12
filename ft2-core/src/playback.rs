@@ -51,10 +51,13 @@ pub enum Command {
     /// C setChannelMute (scopes/ft2_scopes.c:65): channel_off + zeroed
     /// effect/volume state so a muted channel goes silent immediately.
     SetMute { ch: u8, off: bool },
+    /// C midiInControlChange / midiInPitchBendChange: live channel vibrato
+    /// depth and pitch values pushed from the GUI MIDI handler
+    MidiChans { vib: [u16; 32], pitch: [i16; 32] },
     /// Overwrite one pattern cell (GUI editor).
     Edit { patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote },
     /// C playTone from the GUI keyboard record/jam path (ft2_replayer.c:3056).
-    PlayTone { ch: u8, ins: u8, note: u8 },
+    PlayTone { ch: u8, ins: u8, note: u8, vol: i8 },
     /// GUI song-level edits (pos editor nudges, BPM/speed, orders).
     SongEdits {
         orders: Vec<u8>,
@@ -218,6 +221,16 @@ impl Player {
                             e.play_sample(ch, ins, smp, note, offset, length);
                         }
                     }
+                    Ok(Command::MidiChans { vib, pitch }) => {
+                        if let Some(e) = engine.as_mut() {
+                            for k in 0..32 {
+                                if let Some(ch) = e.channels.get_mut(k) {
+                                    ch.midi_vib_depth = vib[k];
+                                    ch.midi_pitch = pitch[k];
+                                }
+                            }
+                        }
+                    }
                     Ok(Command::SetMute { ch, off }) => {
                         if let Some(e) = engine.as_mut() {
                             if let Some(c) = e.channels.get_mut(ch as usize) {
@@ -337,9 +350,9 @@ impl Player {
                             eprintln!("[recdbg] engine None at Edit");
                         }
                     }
-                    Ok(Command::PlayTone { ch, ins, note }) => {
+                    Ok(Command::PlayTone { ch, ins, note, vol }) => {
                         if let Some(e) = engine.as_mut() {
-                            e.play_tone(ch, ins, note);
+                            e.play_tone(ch, ins, note, vol);
                         }
                     }
                     Ok(Command::ScopeAdvance { dt_ms }) => {
@@ -492,6 +505,11 @@ impl Player {
         let _ = self.cmd_tx.send(Command::SetMute { ch, off });
     }
 
+    /// C midiInControlChange / midiInPitchBendChange channel sync
+    pub fn midi_chans(&self, vib: [u16; 32], pitch: [i16; 32]) {
+        let _ = self.cmd_tx.send(Command::MidiChans { vib, pitch });
+    }
+
     pub fn set_gui_selection(&self, instr: u8, smp: u8) {
         if let Ok(mut sc) = self.scopes.lock() {
             sc.gui_cur_instr = instr;
@@ -580,8 +598,8 @@ impl Player {
 
     /// C playTone (jam variant): trigger a live voice on a channel from the
     /// GUI keyboard record path.
-    pub fn play_tone(&self, ch: u8, ins: u8, note: u8) {
-        let _ = self.cmd_tx.send(Command::PlayTone { ch, ins, note });
+    pub fn play_tone(&self, ch: u8, ins: u8, note: u8, vol: i8) {
+        let _ = self.cmd_tx.send(Command::PlayTone { ch, ins, note, vol });
     }
 
     pub fn quit(&self) {

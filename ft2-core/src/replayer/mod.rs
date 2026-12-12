@@ -301,7 +301,7 @@ impl Engine {
     /// volume, midiVibDepth/midiPitch = 0): set the channel note state and
     /// trigger a live voice outside the pattern data. Used by the GUI
     /// keyboard record/jam path (recordNote).
-    pub fn play_tone(&mut self, ch_num: u8, ins_num: u8, note: u8) {
+    pub fn play_tone(&mut self, ch_num: u8, ins_num: u8, note: u8, vol: i8) {
         let ch_idx = ch_num as usize;
         if ch_idx >= self.channels.len() {
             return;
@@ -347,6 +347,14 @@ impl Engine {
         if note != crate::consts::NOTE_OFF {
             self.reset_volumes(ch_idx);
             self.trigger_instrument(ch_idx);
+        }
+        // C playTone: vol -1 = use the sample's volume (jam case), otherwise
+        // the jammed velocity drives the channel volumes directly
+        if vol != -1 {
+            let ch = &mut self.channels[ch_idx];
+            ch.real_vol = vol as u8;
+            ch.out_vol = vol as u8;
+            ch.old_vol = vol as u8;
         }
         {
             let ch = &mut self.channels[ch_idx];

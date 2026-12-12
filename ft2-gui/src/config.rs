@@ -99,6 +99,7 @@ pub struct ConfigState {
     pub quantize: u8,
     pub rec_true_insert: bool,
     pub midi_enable: bool,
+    pub midi_all_chn: bool,
     pub midi_chn: u8,
     pub midi_transp: i8,
     pub midi_transp_on: bool,
@@ -197,20 +198,21 @@ impl Default for ConfigState {
             fullscreen: false,
             stretched: false,
             pixel_filter: false,
-            multi_rec: true,
+            multi_rec: false,
             multi_jazz: true,
-            multi_edit: true,
-            rec_quant: false,
+            multi_edit: false,
+            rec_quant: true,
             ptn_cut_to_buffer: true,
-            rec_keyoff: false,
+            rec_keyoff: true,
             quantize: 16,
             rec_true_insert: false,
             midi_enable: true,
-            midi_chn: 0,
+            midi_all_chn: false,
+            midi_chn: 1,
             midi_transp: 0,
             midi_transp_on: true,
             midi_vel_on: true,
-            midi_at_on: true,
+            midi_at_on: false,
             midi_sens: 100,
             def_mods: String::new(),
             def_instrs: String::new(),
@@ -657,6 +659,7 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState) {
         (212, 107, st.rec_keyoff),
         (212, 159, st.rec_true_insert),
         (412, 93, st.midi_enable),
+        (530, 106, st.midi_all_chn),
         (412, 119, st.midi_transp_on),
         (412, 132, st.midi_vel_on),
         (412, 145, st.midi_at_on),
@@ -727,6 +730,20 @@ fn draw_midi_page(v: &mut Video, st: &ConfigState) {
     v.fill_rect(114, 4, 365, 165, 0);
     if st.midi_devs.is_empty() {
         v.text_out(Font::Font1, 114, 4, PAL_FORGRND, "No MIDI input devices found!");
+        v.text_out(
+            Font::Font1,
+            114,
+            15,
+            PAL_FORGRND,
+            "Either wait a few seconds for MIDI to initialize, or restart the",
+        );
+        v.text_out(
+            Font::Font1,
+            114,
+            26,
+            PAL_FORGRND,
+            "tracker if you recently plugged in a MIDI device.",
+        );
     } else {
         for i in 0..15usize {
             let e = st.midi_scroll as usize + i;

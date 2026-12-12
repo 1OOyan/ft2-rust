@@ -23,6 +23,14 @@ pub const OFF_PTN_SHOW_VOL_COL: usize = 72;
 pub const OFF_PTN_CHN_NUMBERS: usize = 73;
 pub const OFF_PTN_FONT: usize = 76;
 pub const OFF_USER_PAL: usize = 80;
+// MIDI record settings (ft2_config.h:123-127, pal16 = 3 bytes each)
+pub const OFF_REC_MIDI_CHN: usize = 208;
+pub const OFF_REC_MIDI_ALL_CHN: usize = 210;
+pub const OFF_REC_MIDI_TRANS: usize = 211;
+pub const OFF_REC_MIDI_TRANS_VAL: usize = 212;
+pub const OFF_REC_MIDI_VELOCITY: usize = 214;
+pub const OFF_REC_MIDI_AFTER: usize = 215;
+pub const OFF_REC_MIDI_VOL_SENS: usize = 216;
 pub const OFF_ID_FAST_LOGO: usize = 629;
 pub const OFF_ID_TRITON_PROD: usize = 630;
 pub const OFF_CFG_STD_PAL_NUM: usize = 631;
@@ -126,6 +134,16 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     buf[OFF_PTN_SHOW_VOL_COL] = c.show_vol_col as u8;
     buf[OFF_PTN_CHN_NUMBERS] = c.chan_nums as u8;
     buf[OFF_PTN_FONT..OFF_PTN_FONT + 2].copy_from_slice(&(c.font as i16).to_le_bytes());
+    buf[OFF_REC_MIDI_CHN..OFF_REC_MIDI_CHN + 2]
+        .copy_from_slice(&(c.midi_chn as i16).to_le_bytes());
+    buf[OFF_REC_MIDI_ALL_CHN] = c.midi_all_chn as u8;
+    buf[OFF_REC_MIDI_TRANS] = c.midi_transp_on as u8;
+    buf[OFF_REC_MIDI_TRANS_VAL..OFF_REC_MIDI_TRANS_VAL + 2]
+        .copy_from_slice(&(c.midi_transp as i16).to_le_bytes());
+    buf[OFF_REC_MIDI_VELOCITY] = c.midi_vel_on as u8;
+    buf[OFF_REC_MIDI_AFTER] = c.midi_at_on as u8;
+    buf[OFF_REC_MIDI_VOL_SENS..OFF_REC_MIDI_VOL_SENS + 2]
+        .copy_from_slice(&(c.midi_sens as i16).to_le_bytes());
     for i in 0..16 {
         let o = OFF_USER_PAL + i * 3;
         buf[o] = c.user_pal[i][0];
@@ -207,6 +225,13 @@ pub struct LoadedCfg {
     pub audio_freq: u32,
     pub audio_input_freq: u8,
     pub window_flags: u8,
+    pub midi_chn: i16,
+    pub midi_all_chn: u8,
+    pub midi_transp: u8,
+    pub midi_transp_val: i16,
+    pub midi_velocity: u8,
+    pub midi_after: u8,
+    pub midi_vol_sens: i16,
 }
 
 pub fn load_config(bytes: &[u8]) -> Option<LoadedCfg> {
@@ -280,6 +305,13 @@ fn parse_from(buf: &[u8]) -> Option<LoadedCfg> {
         audio_freq: r32(OFF_AUDIO_FREQ),
         audio_input_freq: buf[OFF_AUDIO_INPUT_FREQ],
         window_flags: buf[OFF_WINDOW_FLAGS],
+        midi_chn: r16(OFF_REC_MIDI_CHN),
+        midi_all_chn: buf[OFF_REC_MIDI_ALL_CHN],
+        midi_transp: buf[OFF_REC_MIDI_TRANS],
+        midi_transp_val: r16(OFF_REC_MIDI_TRANS_VAL),
+        midi_velocity: buf[OFF_REC_MIDI_VELOCITY],
+        midi_after: buf[OFF_REC_MIDI_AFTER],
+        midi_vol_sens: r16(OFF_REC_MIDI_VOL_SENS),
     })
 }
 

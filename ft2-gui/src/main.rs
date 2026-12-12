@@ -215,6 +215,19 @@ struct Ft2App {
     rec: [bool; 32],
     /// editor.keyOnTab (note currently held per channel by the keyboard)
     key_on: [u8; 32],
+    /// MIDI input: events queued by the midir callback thread
+    midi_queue: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<[u8; 3]>>>,
+    /// live midir connection (kept alive to keep the port open)
+    midi_conn: Option<
+        midir::MidiInputConnection<
+            std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<[u8; 3]>>>,
+        >,
+    >,
+    /// selected MIDI input device index (C midi.inputDeviceNum)
+    midi_sel: usize,
+    /// GUI mirror of the engine channels' live MIDI vibrato/pitch state
+    midi_vib: [u16; 32],
+    midi_pitch_arr: [i16; 32],
     /// editor.keyOffTime (per-channel key-off order for the multi-rec scan)
     key_off_time: [u32; 32],
     /// editor.keyOffNr (monotonic key-off counter)
@@ -538,6 +551,13 @@ impl Ft2App {
                   false, false, false, false, false, false, false, false, false, false,
                   false, false],
             key_on: [0; 32],
+            midi_queue: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::VecDeque::new(),
+            )),
+            midi_conn: None,
+            midi_sel: 0,
+            midi_vib: [0; 32],
+            midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
             key_off_nr: 0,
             samp_copy: Vec::new(),
@@ -1467,6 +1487,18 @@ impl Ft2App {
         let inrect = |x: i32, y: i32, w: i32, h: i32| {
             lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
         };
+        // C testMidiInputDeviceListMouseDown: clicking a device row selects
+        // and opens that input port
+        if released
+            && self.config_state.screen == config::SCREEN_MIDI
+            && inrect(114, 4, 365, 162)
+        {
+            let idx = self.config_state.midi_scroll as usize + ((ly - 4) / 11);
+            if idx < self.config_state.midi_devs.len() {
+                self.midi_sel = idx;
+                self.midi_open_sel();
+            }
+        }
         if pressed {
             let st = &mut self.nibbles;
             if inrect(4, 105, 61, 11) {
@@ -1808,9 +1840,10 @@ impl Ft2App {
                         break;
                     }
                 }
-                for (i, r) in [(412, 119, 100, 12), (412, 132, 100, 12), (412, 145, 100, 12)].iter().enumerate() {
+                for (i, r) in [(412, 119, 100, 12), (412, 132, 100, 12), (412, 145, 100, 12), (530, 106, 29, 12)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
                         match i {
+                            3 => st.midi_all_chn = !st.midi_all_chn,
                             0 => st.midi_transp_on = !st.midi_transp_on,
                             1 => st.midi_vel_on = !st.midi_vel_on,
                             _ => st.midi_at_on = !st.midi_at_on,
@@ -4083,6 +4116,13 @@ impl Ft2App {
         st.max_chans = l.max_chans.clamp(4, 12) as u8;
         st.file_warn = l.overwrite_warning != 0;
         st.input_rate = l.audio_input_freq.min(2);
+        st.midi_chn = l.midi_chn.clamp(1, 16) as u8;
+        st.midi_all_chn = l.midi_all_chn != 0;
+        st.midi_transp_on = l.midi_transp != 0;
+        st.midi_transp = l.midi_transp_val.clamp(i16::MIN as i8 as i16, 127) as i8;
+        st.midi_vel_on = l.midi_velocity != 0;
+        st.midi_at_on = l.midi_after != 0;
+        st.midi_sens = l.midi_vol_sens.clamp(0, 200) as u16;
         st.out_rate = match l.audio_freq {
             48000 => 1,
             96000 => 2,
@@ -5451,7 +5491,7 @@ impl Ft2App {
         // C: immediate tone unless quantization moved the row backwards
         if row >= base_row {
             if let Some(p) = self.player.as_ref() {
-                p.play_tone(c as u8, self.cur_instr, note);
+                p.play_tone(c as u8, self.cur_instr, note, -1);
             }
         }
         if let Some(m) = self.module.as_mut() {
@@ -5563,6 +5603,19 @@ impl Ft2App {
     /// already holding the same note blocks the press (C's k guard). recQuant
     /// is off (C default) so a mid-row press gets an EDx note-delay effect.
     fn record_note(&mut self, note: u8) {
+        self.record_note_v(note, -1);
+    }
+
+    /// C recordNote (ft2_edit.c:336) with the jam velocity variant used by
+    /// the MIDI input handler (vol -1 = use the sample's volume)
+    fn record_note_v(&mut self, note: u8, vol_in: i8) {
+        let mut vol = vol_in;
+        if note == ft2_core::consts::NOTE_OFF {
+            vol = 0;
+        }
+        let recmode = self.play_mode == 4 || self.play_mode == 5;
+        let multi_edit = self.config_state.multi_edit;
+        let editmode = self.edit_mode;
         let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
         if nch == 0 {
             return;
@@ -5592,24 +5645,38 @@ impl Ft2App {
                 kch = i as i8;
             }
         }
-        if c < 0 || kch >= 0 {
+        if std::env::var_os("FT2_MIDIDBG").is_some() {
+            eprintln!("[recv] note={note} vol={vol} c={c} kch={kch} rec={recmode} me={multi_edit} em={editmode}");
+        }
+        let dbg0 = std::env::var_os("FT2_MIDIDBG").is_some();
+        if c < 0 || (kch >= 0 && (multi_edit || recmode || !editmode)) {
             return;
         }
         self.key_on[c as usize] = note;
         // C: immediate tone unless quantization moved the row backwards
         if row >= base_row {
             if let Some(p) = self.player.as_ref() {
-                p.play_tone(c as u8, self.cur_instr, note);
+                p.play_tone(c as u8, self.cur_instr, note, -1);
             }
+        }
+        if dbg0 {
+            eprintln!("[recv] patt={patt} row={row} c={c}");
         }
         if let Some(m) = self.module.as_mut() {
             if let Some(Some(p)) = m.patterns.get_mut(patt as usize) {
                 let idx = (row as usize) * ft2_core::consts::MAX_CHANNELS + (c as usize);
+                if dbg0 {
+                    eprintln!("[recv] idx={idx} len={}", p.notes.len());
+                }
                 if idx < p.notes.len() {
                     p.notes[idx].note = note;
                     // C recordNote: curInstr > 0 overwrites instr
                     if self.cur_instr > 0 {
                         p.notes[idx].instr = self.cur_instr;
+                    }
+                    // C recordNote: vol >= 0 writes the volume column
+                    if vol >= 0 {
+                        p.notes[idx].vol = 0x10 + vol as u8;
                     }
                     if !self.config_state.rec_quant && tick > 0 {
                         // C recmode non-quantized: EDx note delay at this tick
@@ -5620,6 +5687,202 @@ impl Ft2App {
                     if let Some(p) = self.player.as_ref() {
                         p.edit(patt as u16, row as u16, c as u8, cell);
                     }
+                }
+            }
+        }
+    }
+
+    /// C initMidi device enumeration: fill the config list and open the
+    /// selected port (called once at startup)
+    fn midi_scan(&mut self) {
+        let mut names: Vec<String> = Vec::new();
+        if let Ok(mi) = midir::MidiInput::new("FT2 clone") {
+            for port in mi.ports() {
+                if let Ok(n) = mi.port_name(&port) {
+                    names.push(n);
+                }
+            }
+        }
+        self.config_state.midi_devs = names;
+        if self.midi_sel >= self.config_state.midi_devs.len() {
+            self.midi_sel = 0;
+        }
+        self.midi_open_sel();
+    }
+
+    /// C openMidiInDevice: close the old connection and open the selected
+    /// port; the callback only queues raw messages for the GUI thread
+    fn midi_open_sel(&mut self) {
+        self.midi_conn = None;
+        let idx = self.midi_sel;
+        if idx >= self.config_state.midi_devs.len() {
+            return;
+        }
+        let mi = match midir::MidiInput::new("FT2 clone") {
+            Ok(m) => m,
+            Err(_) => return,
+        };
+        let ports = mi.ports();
+        if idx >= ports.len() {
+            return;
+        }
+        let q = self.midi_queue.clone();
+        self.midi_conn = mi
+            .connect(
+                &ports[idx],
+                "ft2-gui",
+                move |_ts: u64, msg: &[u8], q: &mut std::sync::Arc<
+                    std::sync::Mutex<std::collections::VecDeque<[u8; 3]>>,
+                >| {
+                    if msg.len() >= 2 && msg[0] > 127 && msg[0] < 240 {
+                        let mut e = [0u8; 3];
+                        e[0] = msg[0];
+                        e[1] = msg[1] & 0x7F;
+                        if msg.len() >= 3 {
+                            e[2] = msg[2] & 0x7F;
+                        }
+                        if let Ok(mut qg) = q.lock() {
+                            qg.push_back(e);
+                        }
+                    }
+                },
+                q,
+            )
+            .ok();
+    }
+
+    /// Drain the MIDI queue once per frame (C midiInCallback runs on the
+    /// rtmidi thread and calls the handlers directly; here the GUI thread
+    /// applies the same computations to its own state)
+    fn midi_poll(&mut self) {
+        let evs: Vec<[u8; 3]> = {
+            let mut q = self.midi_queue.lock().unwrap();
+            q.drain(..).collect()
+        };
+        if evs.is_empty() {
+            return;
+        }
+        let mut sync = false;
+        for ev in evs {
+            let st = ev[0];
+            let chn = (st & 0xF) as usize;
+            let valid = self.config_state.midi_all_chn
+                || chn == (self.config_state.midi_chn as usize).saturating_sub(1);
+            if st >= 128 && st <= 143 {
+                self.midi_key_action(ev[1], 0, valid);
+            } else if st >= 144 && st <= 159 {
+                self.midi_key_action(ev[1], ev[2], valid);
+            } else if st >= 176 && st <= 191 {
+                self.midi_cc(ev[1], ev[2], valid, &mut sync);
+            } else if st >= 224 && st <= 239 {
+                self.midi_pitch_bend(ev[1], ev[2], valid, &mut sync);
+            }
+        }
+        if sync {
+            self.sync_midi_chans();
+        }
+    }
+
+    /// C midiInKeyAction (ft2_midi.c:39): velocity scaling, transpose and
+    /// the recordNote call
+    fn midi_key_action(&mut self, note_raw: u8, mv: u8, valid: bool) {
+        let cfg = &self.config_state;
+        let mut vol = (mv as i32 * 64 * cfg.midi_sens as i32) / (127 * 100);
+        if vol > 64 {
+            vol = 64;
+        }
+        // FT2 bugfix: velocity > 0 scaled to zero would kill the note
+        if mv > 0 && vol == 0 {
+            vol = 1;
+        }
+        if mv > 0 && !cfg.midi_vel_on {
+            vol = -1;
+        }
+        let mut m = note_raw as i16 - 11;
+        if cfg.midi_transp_on {
+            m += cfg.midi_transp as i16;
+        }
+        if std::env::var_os("FT2_MIDIDBG").is_some() {
+            eprintln!("[midi] raw={note_raw} mv={mv} vol={vol} m={m} valid={valid}");
+        }
+        if (mv == 0 || vol != 0) && m > 0 && m < 96 && valid {
+            self.record_note_v(m as u8, vol as i8);
+        }
+    }
+
+    /// C midiInControlChange (ft2_midi.c:59): modulation wheel vibrato
+    fn midi_cc(&mut self, d1: u8, d2: u8, valid: bool, sync: &mut bool) {
+        if d1 != 1 {
+            return;
+        }
+        let vib = (d2 as u16) << 6;
+        if valid {
+            let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+            for i in 0..nch.min(32) {
+                if self.midi_vib[i] != 0 || self.key_on[i] != 0 {
+                    self.midi_vib[i] = vib;
+                }
+            }
+        }
+        let vib_depth = ((vib >> 9) & 0x0F) as u8;
+        if vib_depth > 0 && valid {
+            self.record_midi_effect(0x04, 0xA0 | vib_depth);
+        }
+        *sync = true;
+    }
+
+    /// C midiInPitchBendChange (ft2_midi.c:79)
+    fn midi_pitch_bend(&mut self, d1: u8, d2: u8, valid: bool, sync: &mut bool) {
+        let pitch = ((((d2 as i16) << 7) | d1 as i16) - 8192) >> 6;
+        if valid {
+            let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+            for i in 0..nch.min(32) {
+                if self.midi_pitch_arr[i] != 0 || self.key_on[i] != 0 {
+                    self.midi_pitch_arr[i] = pitch;
+                }
+            }
+        }
+        *sync = true;
+    }
+
+    fn sync_midi_chans(&mut self) {
+        if let Some(p) = self.player.as_ref() {
+            p.midi_chans(self.midi_vib, self.midi_pitch_arr);
+        }
+    }
+
+    /// C recordMIDIEffect (ft2_midi.c:223): rec mode only
+    fn record_midi_effect(&mut self, efx: u8, efx_data: u8) {
+        if !(self.play_mode == 4 || self.play_mode == 5) {
+            return;
+        }
+        let (_sp, patt, row, _tick) = self.evaluate_stamp();
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(patt as usize) {
+                let nch = m.song.num_channels;
+                if self.config_state.multi_rec {
+                    for i in 0..nch.min(32) {
+                        if self.rec[i] && !self.muted[i] {
+                            let idx = (row as usize) * ft2_core::consts::MAX_CHANNELS + i;
+                            if idx < p.notes.len() && p.notes[idx].efx == 0 {
+                                p.notes[idx].efx = efx;
+                                p.notes[idx].efx_data = efx_data;
+                            }
+                        }
+                    }
+                } else {
+                    let idx =
+                        (row as usize) * ft2_core::consts::MAX_CHANNELS + (self.cursor_ch as usize);
+                    if idx < p.notes.len() {
+                        p.notes[idx].efx = efx;
+                        p.notes[idx].efx_data = efx_data;
+                    }
+                }
+                let cell = p.notes
+                    .get((row as usize) * ft2_core::consts::MAX_CHANNELS + (self.cursor_ch as usize))
+                    .copied();
+                if let (Some(cell), Some(p)) = (cell, self.player.as_ref()) {
+                    p.edit(patt as u16, row as u16, self.cursor_ch as u8, cell);
                 }
             }
         }
@@ -5711,7 +5974,7 @@ impl Ft2App {
         }
         self.key_on[c as usize] = note;
         if let Some(p) = self.player.as_ref() {
-            p.play_tone(c as u8, self.cur_instr, note);
+            p.play_tone(c as u8, self.cur_instr, note, -1);
         }
     }
 
@@ -5772,7 +6035,7 @@ impl Ft2App {
             self.key_on[c as usize] = 0;
             self.key_off_time[c as usize] = self.key_off_nr;
             if let Some(p) = self.player.as_ref() {
-                p.play_tone(c as u8, self.cur_instr, ft2_core::consts::NOTE_OFF);
+                p.play_tone(c as u8, self.cur_instr, ft2_core::consts::NOTE_OFF, -1);
             }
         }
     }
@@ -6080,6 +6343,7 @@ impl eframe::App for Ft2App {
             self.ensure_pattern(ep);
         }
         self.poll_player();
+        self.midi_poll();
         // repaint continuously: while stopped the UI still carries live state
         // (mark selection, envelope line, clocks) that must not go stale
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
@@ -9243,6 +9507,8 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             let mut app = Ft2App::new(cc);
+            // C initMidi enumerates the input devices once at startup
+            app.midi_scan();
             if let Some(path) = initial.as_deref() {
                 app.path = path.to_string();
                 app.open_file(path);
@@ -9333,6 +9599,13 @@ mod btn_tests {
             muted: [false; 32],
             rec: [false; 32],
             key_on: [0; 32],
+            midi_queue: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::VecDeque::new(),
+            )),
+            midi_conn: None,
+            midi_sel: 0,
+            midi_vib: [0; 32],
+            midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
             key_off_nr: 0,
             samp_copy: Vec::new(),
@@ -9436,6 +9709,8 @@ mod btn_tests {
     fn note_entry_writes_cell_and_octave_keys_set_cur_octave() {
         let mut a = app();
         a.edit_mode = true;
+        // quantization off: this test covers cell writing and octave keys
+        a.config_state.rec_quant = false;
         // C config default: multiEdit off -> the cursor channel is used
         a.config_state.multi_edit = false;
         a.note_entry(egui::Key::Z); // 0x01 + octave 4*12 = 49
@@ -9451,6 +9726,8 @@ mod btn_tests {
     fn record_note_uses_multi_rec_scan_and_writes_playback_row() {
         let mut a = app();
         a.play_mode = 4; // PLAYMODE_RECSONG
+        a.config_state.rec_quant = false;
+        a.config_state.multi_rec = true;
         a.rec[0] = true;
         a.rec[1] = true;
         a.key_off_time[0] = 5;
@@ -9502,6 +9779,7 @@ mod btn_tests {
     #[test]
     fn record_note_uses_cursor_channel_when_multi_rec_off() {
         let mut a = app();
+        a.config_state.rec_quant = false;
         a.play_mode = 4;
         a.config_state.multi_rec = false;
         a.cursor_ch = 3;
@@ -9863,6 +10141,7 @@ mod btn_tests {
     #[test]
     fn note_off_key_writes_note_off_per_c() {
         let mut a = app();
+        a.config_state.rec_quant = false;
         a.edit_mode = true;
         a.config_state.multi_edit = false;
         a.cursor_slot = 0;
@@ -10092,6 +10371,59 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn midi_key_action_matches_c_computations() {
+        let mut a = app();
+        a.play_mode = 1;
+        a.config_state.rec_quant = false;
+        a.edit_mode = true;
+        a.cursor_ch = 0;
+        // C midiInKeyAction: vol = (100*64*100)/(127*100) = 50
+        {
+            let mut q = a.midi_queue.lock().unwrap();
+            q.push_back([0x90, 60, 100]);
+        }
+        a.midi_poll();
+        let cell = {
+            let m = a.module.as_ref().unwrap();
+            let p = m.patterns.get(m.song.orders[0] as usize).unwrap().as_ref().unwrap();
+            p.notes[0]
+        };
+        assert_eq!(cell.note, 49); // 60 - 11
+        assert_eq!(cell.vol, 0x10 + 50);
+        assert_eq!(a.key_on[0], 49);
+        // transpose shifts the note
+        a.config_state.midi_transp_on = true;
+        a.config_state.midi_transp = 12;
+        {
+            let mut q = a.midi_queue.lock().unwrap();
+            q.push_back([0x90, 60, 100]);
+        }
+        a.midi_poll();
+        // channel 1 is not armed/selected: cursor channel is 0 but multi_rec
+        // is off so c = cursor_ch = 0 again; cell rewritten with transposed note
+        let cell = {
+            let m = a.module.as_ref().unwrap();
+            let p = m.patterns.get(m.song.orders[0] as usize).unwrap().as_ref().unwrap();
+            p.notes[0]
+        };
+        assert_eq!(cell.note, 61);
+        // modulation wheel sets vibrato on held channels
+        {
+            let mut q = a.midi_queue.lock().unwrap();
+            q.push_back([0xB0, 1, 64]);
+        }
+        a.midi_poll();
+        assert_eq!(a.midi_vib[0], 64u16 << 6);
+        // C midiInPitchBendChange: ((127<<7)|0)-8192 = 8064 >> 6 = 126
+        {
+            let mut q = a.midi_queue.lock().unwrap();
+            q.push_back([0xE0, 0, 127]);
+        }
+        a.midi_poll();
+        assert_eq!(a.midi_pitch_arr[0], 126);
     }
 
     #[test]
@@ -11147,6 +11479,7 @@ mod btn_tests {
     #[test]
     fn edit_note_during_playback_writes_playback_row() {
         let mut a = app();
+        a.config_state.rec_quant = false;
         a.edit_mode = true;
         a.config_state.multi_edit = false;
         a.playing = true;
