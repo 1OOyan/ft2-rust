@@ -5,6 +5,9 @@
 
 use crate::framework::{draw_framework, draw_push_button, PushButton};
 use crate::gfxdata::{NIBBLES_LOGO_H, NIBBLES_LOGO_W, NIBBLES_LOGO_PIXELS};
+
+/// C FONT8_WIDTH: the 80-px row stride of the font8 glyph sheet
+const FONT8_ROW_STRIDE: usize = 80;
 use crate::video::{
     Video, Font, PAL_BLCKTXT, PAL_BCKGRND, PAL_BUTTON1, PAL_BUTTON2, PAL_DESKTOP, PAL_FORGRND,
 };
@@ -335,10 +338,20 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState) {
         }
     }
     // the food digit (C drawNibblesFoodNumber via font8)
+    // C drawNibblesFoodNumber indexes bmp.font8 by the DIGIT (number *
+    // FONT8_CHAR_W within the 80-px-wide row), not by an ASCII code
     let xs = (152 + st.number_x * 8) as usize;
     let ys = (7 + st.number_y * 7) as usize;
-    let ch = b'0' + st.number as u8;
-    v.char_out(Font::Font8, xs + 2, ys + 1, PAL_FORGRND, ch);
+    // C FONT8_CHAR_W = 5, FONT8_CHAR_H = 7
+    let glyph = st.number.clamp(0, 9) as usize * 5;
+    for gy in 0..7usize {
+        for gx in 0..5usize {
+            let idx = crate::gfxdata::FONT8_PIXELS[gy * FONT8_ROW_STRIDE + glyph + gx];
+            if idx != 127 {
+                v.px(xs + 2 + gx, ys + 1 + gy, idx);
+            }
+        }
+    }
     let _ = (PAL_BLCKTXT, PAL_BUTTON1);
 }
 
@@ -383,5 +396,29 @@ fn blit_checkbox(v: &mut Video, x: usize, y: usize, checked: bool) {
                 v.px(x + px, y + py, idx);
             }
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn play_update_draw_does_not_panic() {
+        let mut st = NibblesState::default();
+        new_game(&mut st);
+        for i in 0..2000 {
+            game_update(&mut st, 1.0 / 60.0);
+            if i % 7 == 0 {
+                let mut v = Video::new();
+                draw_nibbles(&mut v, &st);
+            }
+        }
+        // force the wrap + collision paths
+        st.wrap = true;
+        for _ in 0..2000 {
+            game_update(&mut st, 1.0 / 60.0);
+        }
+        let mut v = Video::new();
+        draw_nibbles(&mut v, &st);
     }
 }
