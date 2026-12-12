@@ -23,6 +23,7 @@ mod samp_ed;
 mod smp_tools;
 mod smpfx;
 mod trim;
+mod wav;
 mod diskop;
 mod config;
 mod nibbles;
@@ -163,6 +164,9 @@ struct Ft2App {
     /// C trim screen (ft2_trim.c): flags plus the three size readouts
     /// (-1 = Unknown until Calculate runs)
     trim_shown: bool,
+    /// C wav renderer (ft2_wav_renderer.c)
+    wav_shown: bool,
+    wav_state: wav::WavState,
     trim_flags: trim::TrimFlags,
     trim_sizes: [i64; 3],
     tool_state: smp_tools::ToolState,
@@ -296,6 +300,8 @@ enum SysAction {
     ExtOp(u8),
     /// C trim confirmation: yes runs the wipe pipeline
     TrimRun,
+    /// C wav-render overwrite confirmation: yes renders into the file
+    WavRender(Box<wav::WavState>, std::path::PathBuf),
     None,
 }
 
@@ -427,6 +433,8 @@ impl Ft2App {
             tool_state: smp_tools::ToolState::default(),
             tool_sb: None,
             trim_shown: false,
+            wav_shown: false,
+            wav_state: wav::WavState::default(),
             trim_flags: trim::TrimFlags::default(),
             trim_sizes: [-1, -1, -1],
             sfx_state: smpfx::SfxState::default(),
@@ -1971,6 +1979,20 @@ impl Ft2App {
     /// (ft2_xm_saver.c / ft2_it_saver.c) are not ported; the sample saver
     /// writes a WAV like C's saveSample.
     fn diskop_save(&mut self) {
+        // C: saving a module in WAV mode leaves the disk-op screen for the
+        // wav renderer
+        let wav_mode = self
+            .disk_op_state
+            .as_ref()
+            .map(|st| st.item == 0 && st.save_as == 2)
+            .unwrap_or(false);
+        if wav_mode {
+            self.disk_op_shown = false;
+            self.wav_shown = true;
+            let len = self.module.as_ref().map(|m| m.song.song_length).unwrap_or(1);
+            self.wav_state.reset(len);
+            return;
+        }
         let name = self
             .disk_op_state
             .as_ref()
@@ -3615,6 +3637,109 @@ impl Ft2App {
                 }
             }
             _ => self.smpfx_shown = false,
+        }
+    }
+
+    /// C wav-renderer widgets: arrows, radios, checkbox, Export/Exit
+    fn wav_click(&mut self, lx: usize, ly: usize) {
+        let inrect = |x: u16, y: u16, w: u16, h: u16| {
+            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+        };
+        let len = self.module.as_ref().map(|m| m.song.song_length).unwrap_or(1);
+        if inrect(3, 111, 53, 43) {
+            self.wav_export();
+        } else if inrect(3, 155, 53, 16) {
+            self.wav_shown = false;
+        } else if inrect(253, 114, 18, 13) {
+            self.wav_state.freq_up();
+        } else if inrect(270, 114, 18, 13) {
+            self.wav_state.freq_down();
+        } else if inrect(253, 128, 18, 13) {
+            self.wav_state.amp_up();
+        } else if inrect(270, 128, 18, 13) {
+            self.wav_state.amp_down();
+        } else if inrect(138, 142, 18, 13) {
+            self.wav_state.start_up(len);
+        } else if inrect(155, 142, 18, 13) {
+            self.wav_state.start_down();
+        } else if inrect(253, 142, 18, 13) {
+            self.wav_state.end_up(len);
+        } else if inrect(270, 142, 18, 13) {
+            self.wav_state.end_down();
+        } else if inrect(130, 95, 52, 11) {
+            self.wav_state.bit_depth = 16;
+        } else if inrect(195, 95, 93, 11) {
+            self.wav_state.bit_depth = 32;
+        } else if inrect(62, 157, 159, 12) {
+            self.wav_state.individual = !self.wav_state.individual;
+        }
+    }
+
+    /// C wavRender: clamp the range, resolve the filename, confirm the
+    /// overwrite and render offline into the file
+    fn wav_export(&mut self) {
+        let len = self.module.as_ref().map(|m| m.song.song_length).unwrap_or(1);
+        self.wav_state.clamp_range(len);
+        let base = self
+            .disk_op_state
+            .as_ref()
+            .map(|st| (st.cur_path.clone(), st.filename.clone()))
+            .unwrap_or_else(|| {
+                (
+                    std::env::current_dir().unwrap_or_default(),
+                    String::new(),
+                )
+            });
+        let name = if base.1.is_empty() {
+            "render.wav".to_string()
+        } else {
+            let stem = match base.1.rfind('.') {
+                Some(dot) if !base.1[..dot].contains('/') => &base.1[..dot],
+                _ => &base.1,
+            };
+            format!("{stem}.wav")
+        };
+        let path = base.0.join(name);
+        if path.exists() {
+            let msg = format!("Overwrite file \"{}\"?", path.display());
+            self.open_sysreq(
+                vec!["Yes", "No"],
+                SysAction::WavRender(Box::new(self.wav_state.clone()), path),
+                "System request",
+                &msg,
+            );
+            return;
+        }
+        self.wav_write(path);
+    }
+
+    fn wav_write(&mut self, path: std::path::PathBuf) {
+        let Some(m) = self.module.as_ref() else { return };
+        if let Some(p) = self.player.as_ref() {
+            p.pause(true); // C pauseAudio around the render
+        }
+        match wav::render_offline(m, &self.wav_state) {
+            Ok(bytes) => {
+                if std::fs::write(&path, bytes).is_err() {
+                    self.open_sysreq(
+                        vec!["OK"],
+                        SysAction::None,
+                        "System message",
+                        "General I/O error while writing to WAV (is the file in use)?",
+                    );
+                }
+            }
+            Err(()) => {
+                self.open_sysreq(
+                    vec!["OK"],
+                    SysAction::None,
+                    "System message",
+                    "General I/O error while writing to WAV (is the file in use)?",
+                );
+            }
+        }
+        if let Some(p) = self.player.as_ref() {
+            p.pause(false);
         }
     }
 
@@ -5626,7 +5751,7 @@ impl eframe::App for Ft2App {
                 // C: the scope band (0,92,291,81) stays visible while the
                 // sample editor is open; only the pattern grid is replaced
                 // (C handleRedrawing skips it entirely under the help panel)
-                if !self.help_shown && !self.trim_shown {
+                if !self.help_shown && !self.trim_shown && !self.wav_shown {
                     pattern::draw_scopes_region(&mut self.video, &mut pstate);
                 }
                 if let Some(m) = self.module.as_ref() {
@@ -5703,7 +5828,7 @@ impl eframe::App for Ft2App {
                 // C showInstEditor hides the pattern editor; the scope band
                 // stays (only the Ext editors hide it); C handleRedrawing
                 // skips it under the help panel
-                if !self.help_shown && !self.trim_shown {
+                if !self.help_shown && !self.trim_shown && !self.wav_shown {
                     pattern::draw_scopes_region(&mut self.video, &mut pstate);
                 }
                 if let Some(m) = self.module.as_ref() {
@@ -5772,6 +5897,10 @@ impl eframe::App for Ft2App {
             }
         }
 
+        // C drawWavRenderer paints over the scope band region
+        if self.wav_shown {
+            wav::draw_wav(&mut self.video, &self.wav_state);
+        }
         // C drawTrimScreen paints over the scope band region
         if self.trim_shown {
             crate::framework::draw_framework(&mut self.video, 0, 92, 136, 81, true);
@@ -6347,6 +6476,11 @@ impl eframe::App for Ft2App {
                     0 | 4 | 6 | 7 | 8 | 9 => {}
                     _ => self.samp_ext_op(op),
                 }
+            }
+            if self.wav_shown && pressed {
+                self.wav_click(lx, ly);
+                lx = usize::MAX;
+                ly = usize::MAX;
             }
             if self.trim_shown && pressed {
                 let inrect = |x: i32, y: i32, w: i32, h: i32| {
@@ -7615,6 +7749,15 @@ impl Ft2App {
                     self.trim_run_now();
                 }
             }
+            SysAction::WavRender(st, path) => {
+                if choice == 1 {
+                    let saved = self.wav_state.clone();
+                    self.wav_state = (**st).clone();
+                    let path = path.clone();
+                    self.wav_write(path);
+                    self.wav_state = saved;
+                }
+            }
             SysAction::ExtOp(op) => {
                 if choice == 1 {
                     if let Some(len) = self
@@ -8525,6 +8668,8 @@ mod btn_tests {
             sampler: None,
             smp_tool: 0,
             trim_shown: false,
+            wav_shown: false,
+            wav_state: wav::WavState::default(),
             trim_flags: trim::TrimFlags::default(),
             trim_sizes: [-1, -1, -1],
             tool_state: smp_tools::ToolState::default(),
@@ -9206,6 +9351,62 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn wav_renderer_state_and_offline_render_match_c() {
+        let mut st = wav::WavState::default();
+        st.reset(10);
+        assert_eq!((st.start, st.stop), (0, 9));
+        st.freq_up();
+        st.freq_up();
+        assert_eq!(st.freq, 96000); // 44100 -> 48000 -> 96000
+        for _ in 0..20 {
+            st.freq_down();
+        }
+        assert_eq!(st.freq, 8000);
+        for _ in 0..40 {
+            st.amp_up();
+        }
+        assert_eq!(st.amp, 32);
+        for _ in 0..40 {
+            st.amp_down();
+        }
+        assert_eq!(st.amp, 1);
+        st.start_up(10);
+        st.start_up(10);
+        st.start_up(10);
+        assert_eq!(st.start, 3);
+        for _ in 0..20 {
+            st.start_up(10); // clamped at songLength-1
+        }
+        assert_eq!(st.start, 9);
+        st.start_down();
+        st.end_up(10);
+        assert_eq!(st.stop, 9);
+        // offline render of one tick produces a valid 16-bit WAV
+        let a = app();
+        let m = a.module.as_ref().unwrap();
+        let mut st = wav::WavState::default();
+        st.reset(10);
+        st.stop = 0;
+        let bytes = wav::render_offline(m, &st).unwrap();
+        assert_eq!(&bytes[0..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
+        assert!(bytes.len() > 44);
+        let _ = m;
+    }
+
+    #[test]
+    fn diskop_wav_save_mode_enters_renderer_per_c() {
+        let mut a = app();
+        a.disk_op_state = Some(diskop::DiskOpState::new(std::env::temp_dir()));
+        a.disk_op_state.as_mut().unwrap().item = 0;
+        a.disk_op_state.as_mut().unwrap().save_as = 2;
+        a.diskop_save();
+        assert!(!a.disk_op_shown);
+        assert!(a.wav_shown);
+        assert_eq!(a.wav_state.start, 0);
     }
 
     #[test]
