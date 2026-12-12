@@ -1,0 +1,167 @@
+//! Per-channel scope state, ported from ft2-clone's scopes/ft2_scopes.c.
+//!
+//! C keeps a global `scope[MAX_CHANNELS]` array of `scope_t` mirrors that the
+//! scope thread advances at SCOPE_HZ (64 Hz) and the draw routines read while
+//! plotting one raw PCM point per pixel column (the unlined variants; the
+//! default specialFlags leave LINED_SCOPES clear). The draw loop writes its
+//! wrap/active state back through the same struct, so the position persists
+//! across frames — this port mirrors that by handing the GUI a mutable view
+//! under the same lock the audio thread uses.
+
+use crate::data::SamplePcm;
+use std::sync::{Arc, Mutex};
+
+pub const SCOPE_FRAC_BITS: u32 = 32;
+pub const SCOPE_HZ: f64 = 64.0;
+/// ft2-clone ft2_replayer.c:448
+pub const FT2_MID_C_RATE: f64 = 8363.0;
+
+#[derive(Clone, Debug, Default)]
+pub struct ScopeCh {
+    pub active: bool,
+    pub volume: u32,
+    pub sample16: bool,
+    pub loop_type: u8,
+    pub has_loop: bool,
+    pub backwards: bool,
+    pub position: i64,
+    pub position_frac: u64,
+    pub delta: i64,
+    pub draw_delta: i64,
+    pub sample_end: i64,
+    pub loop_start: i64,
+    pub loop_length: i64,
+    pub loop_end: i64,
+    pub pcm: Option<Arc<SamplePcm>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Scopes {
+    pub ch: Vec<ScopeCh>,
+    pub num_channels: usize,
+    /// elapsed-time accumulator for the 64 Hz scope thread
+    pub acc: f64,
+}
+
+pub type SharedScopes = Arc<Mutex<Scopes>>;
+
+impl Scopes {
+    pub fn new(num_channels: usize) -> Self {
+        Scopes {
+            ch: (0..32).map(|_| ScopeCh::default()).collect(),
+            num_channels,
+            acc: 0.0,
+        }
+    }
+}
+
+/// One 64 Hz scope-thread update for a channel (C updateScopes body).
+pub fn advance_one(s: &mut ScopeCh) {
+    if !s.active {
+        return;
+    }
+    s.position_frac = s.position_frac.wrapping_add(s.delta as u64);
+    s.position += (s.position_frac >> SCOPE_FRAC_BITS) as i64;
+    s.position_frac &= (1u64 << SCOPE_FRAC_BITS) - 1;
+
+    if s.position >= s.sample_end {
+        if s.loop_type == 2 {
+            // LOOP_PINGPONG
+            if s.loop_length >= 2 {
+                let overflow = s.position - s.sample_end;
+                let cycles = overflow / s.loop_length;
+                let phase = overflow % s.loop_length;
+                s.position = s.loop_start + phase;
+                if cycles & 1 == 0 {
+                    s.backwards = !s.backwards;
+                }
+            } else {
+                s.position = s.loop_start;
+            }
+            s.has_loop = true;
+        } else if s.loop_type == 1 {
+            // LOOP_FORWARD
+            if s.loop_length >= 2 {
+                s.position = s.loop_start + (s.position - s.sample_end) % s.loop_length;
+            } else {
+                s.position = s.loop_start;
+            }
+            s.has_loop = true;
+        } else {
+            s.active = false;
+        }
+    }
+}
+
+/// Draw one scope window: returns the per-column pixel Y offsets relative to
+/// the scope centre line (C's `lineY - sample`), mutating the wrap state
+/// exactly like C's SCOPE_HANDLE_POS_* macros inside the draw loop.
+pub fn draw_points(s: &mut ScopeCh, width: usize) -> Vec<i32> {
+    let mut out = Vec::with_capacity(width);
+    if !s.active || s.volume == 0 {
+        return out;
+    }
+    let f_volume = s.volume as f32 * (36.0 / 2.0) / 32768.0;
+    let mut position = s.position;
+    let mut position_frac = s.position_frac;
+    let mut backwards = s.backwards;
+    for _ in 0..width {
+        let actual = if backwards {
+            (s.sample_end - 1) - (position - s.loop_start)
+        } else {
+            position
+        };
+        let f_sample = match raw_point_raw(s, actual) {
+            Some(v) if s.sample16 => v as f32 * (1.0 / 32768.0),
+            Some(v) => v as f32 * (1.0 / 128.0),
+            None => 0.0,
+        };
+        let sample = (f_sample * f_volume).floor() as i32;
+        out.push(-sample);
+        // SCOPE_UPDATE_READPOS
+        position_frac = position_frac.wrapping_add(s.draw_delta as u64);
+        position += (position_frac >> SCOPE_FRAC_BITS) as i64;
+        position_frac &= (1u64 << SCOPE_FRAC_BITS) - 1;
+        // SCOPE_HANDLE_POS_* (write-back state lives in the caller's copy)
+        if position >= s.sample_end {
+            match s.loop_type {
+                2 => {
+                    if s.loop_length >= 2 {
+                        let overflow = position - s.sample_end;
+                        let cycles = overflow / s.loop_length;
+                        let phase = overflow % s.loop_length;
+                        position = s.loop_start + phase;
+                        if cycles & 1 == 0 {
+                            backwards = !backwards;
+                        }
+                    } else {
+                        position = s.loop_start;
+                    }
+                    s.has_loop = true;
+                }
+                1 => {
+                    if s.loop_length >= 2 {
+                        position = s.loop_start + (position - s.sample_end) % s.loop_length;
+                    } else {
+                        position = s.loop_start;
+                    }
+                    s.has_loop = true;
+                }
+                _ => {
+                    s.active = false;
+                    position = s.sample_end;
+                }
+            }
+        }
+    }
+    s.position = position;
+    s.position_frac = position_frac;
+    s.backwards = backwards;
+    out
+}
+
+fn raw_point_raw(s: &ScopeCh, pos: i64) -> Option<i32> {
+    let pcm = s.pcm.as_ref()?;
+    let idx = crate::consts::SMP_LEFT_PAD as i64 + pos;
+    pcm.at(idx)
+}

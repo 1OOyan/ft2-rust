@@ -49,6 +49,68 @@ impl Engine {
                 let pos = self.channels[i].smp_start_pos;
                 self.voice_trigger(i, pos);
             }
+
+            // scope state mirrors (C updateScopeState): volume from the
+            // channel final volume, deltas from the channel period
+            if status & CS_UPDATE_VOL != 0 || status & CF_UPDATE_PERIOD != 0 {
+                if let Ok(mut sc) = self.scopes.lock() {
+                    if i < sc.ch.len() {
+                        if status & CS_UPDATE_VOL != 0 {
+                            sc.ch[i].volume =
+                                (self.channels[i].f_final_vol * 32768.0 + 0.5) as u32;
+                        }
+                        if status & CF_UPDATE_PERIOD != 0 {
+                            let ft2 =
+                                self.period2ft2_delta(self.channels[i].final_period as u32) as f64;
+                            sc.ch[i].delta = (ft2 * self.d_scope_delta_mul + 0.5) as i64;
+                            sc.ch[i].draw_delta =
+                                (ft2 * self.d_scope_draw_delta_mul + 0.5) as i64;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// C scopeTrigger: copy sample geometry + play offset into the scope
+    /// mirror; illegal params or overflowed offset deactivate the scope.
+    fn scope_trigger(
+        &mut self,
+        ch_idx: usize,
+        scope_data: &(Option<std::sync::Arc<crate::data::SamplePcm>>, u8, i32, i32, i32),
+        position: i32,
+    ) {
+        let (pcm, flags, length, loop_start, loop_length) = scope_data;
+        if let Some(mut sc) = self.scopes.lock().ok() {
+            if ch_idx >= sc.ch.len() {
+                return;
+            }
+            let chs = &mut sc.ch[ch_idx];
+            if pcm.is_none() || *length < 1 {
+                chs.active = false;
+                return;
+            }
+            let mut loop_type = flags & 3;
+            if *loop_length < 1 {
+                loop_type = 0;
+            }
+            let loop_end = loop_start + loop_length;
+            chs.pcm = pcm.clone();
+            chs.sample16 = flags & crate::consts::SAMPLE_16BIT != 0;
+            chs.loop_type = loop_type;
+            chs.has_loop = false;
+            chs.backwards = false;
+            chs.sample_end = if loop_type == 0 { *length as i64 } else { loop_end as i64 };
+            chs.loop_start = *loop_start as i64;
+            chs.loop_length = *loop_length as i64;
+            chs.loop_end = loop_end as i64;
+            chs.position = position as i64;
+            chs.position_frac = 0;
+            if chs.position >= chs.sample_end {
+                chs.active = false;
+                return;
+            }
+            chs.active = true;
         }
     }
 
@@ -107,6 +169,22 @@ impl Engine {
     fn voice_trigger(&mut self, ch_idx: usize, position: i32) {
         let instr_num = self.channels[ch_idx].instr_num as usize;
         let smp_num = self.channels[ch_idx].smp_num as usize;
+        // scope trigger data extracted before the mutable scope write
+        let scope_data = self
+            .module
+            .instrument(instr_num)
+            .and_then(|ins| ins.samples.get(smp_num))
+            .map(|s| (s.pcm.clone(), s.flags, s.length, s.loop_start, s.loop_length));
+        match &scope_data {
+            Some(d) => self.scope_trigger(ch_idx, d, position),
+            None => {
+                if let Ok(mut sc) = self.scopes.lock() {
+                    if ch_idx < sc.ch.len() {
+                        sc.ch[ch_idx].active = false;
+                    }
+                }
+            }
+        }
 
         let pcm = match self.module.instrument(instr_num).and_then(|ins| ins.samples.get(smp_num)) {
             Some(s) => match &s.pcm {

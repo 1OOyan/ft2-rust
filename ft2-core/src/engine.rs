@@ -43,6 +43,10 @@ pub struct Engine {
 
     // --- replayer-derived vars (calc_replayer_vars) ---
     pub(crate) frequency_mul_factor: u32,
+    /// ft2-clone scope thread state (scopes/ft2_scopes.c), shared with the GUI.
+    pub scopes: crate::scope::SharedScopes,
+    pub(crate) d_scope_delta_mul: f64,
+    pub(crate) d_scope_draw_delta_mul: f64,
     pub(crate) frequency_div_factor: u32,
     pub(crate) delta_mul: f64,
     pub(crate) log_tab: Vec<u32>,
@@ -90,6 +94,9 @@ impl Engine {
             bit_depth_32: true,
             f_audio_normalize_mul: 1.0,
             frequency_mul_factor: 0,
+            scopes: std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8))),
+            d_scope_delta_mul: 0.0,
+            d_scope_draw_delta_mul: 0.0,
             frequency_div_factor: 0,
             delta_mul: 1.0,
             log_tab: Vec::new(),
@@ -118,7 +125,34 @@ impl Engine {
     }
 
     /// Load a module (replaces the current one) and reset playback state.
+    /// Hand the GUI-visible scope buffer to the engine (called on load).
+    pub fn attach_scopes(&mut self, scopes: crate::scope::SharedScopes) {
+        self.scopes = scopes;
+    }
+
+    /// Advance the scope state by elapsed seconds at ft2-clone's 64 Hz scope
+    /// thread rate (C updateScopes driven by hpc_SetDurationInHz(SCOPE_HZ)).
+    pub fn scope_advance_elapsed(&mut self, dt: f64) {
+        if let Ok(mut sc) = self.scopes.lock() {
+            sc.acc += dt;
+            let step = 1.0 / crate::scope::SCOPE_HZ;
+            while sc.acc >= step {
+                sc.acc -= step;
+                for i in 0..sc.ch.len() {
+                    crate::scope::advance_one(&mut sc.ch[i]);
+                }
+            }
+        }
+    }
+
     pub fn load_module(&mut self, module: Module) {
+        // scope buffer follows the loaded module's channel count
+        if let Ok(mut sc) = self.scopes.lock() {
+            sc.ch.clear();
+            sc.ch.extend((0..32).map(|_| crate::scope::ScopeCh::default()));
+            sc.num_channels = module.song.num_channels;
+            sc.acc = 0.0;
+        }
         self.module = module;
         self.play_mode = PLAYMODE_IDLE;
         self.song_playing = false;
@@ -197,6 +231,10 @@ impl Engine {
             (FT2_MIX_FRAC_SCALE * FT2_MID_C_AMIGA_PERIOD / d_ref_freq * FT2_MID_C_RATE).round()
                 as u32;
         self.delta_mul = ((MIXER_FRAC_SCALE as f64 / FT2_MIX_FRAC_SCALE) * d_ref_freq) / audio_freq_f;
+        // scope deltas (ft2_replayer.c:465-466): position advance at SCOPE_HZ,
+        // per-column draw step at FT2_MID_C_RATE/2
+        self.d_scope_delta_mul = d_ref_freq / 64.0;
+        self.d_scope_draw_delta_mul = d_ref_freq / (FT2_MID_C_RATE / 2.0);
 
         let d_quick_vol_ramp_samples =
             reference_ft2_audio_freq as f64 / (reference_ft2_audio_freq / 200) as f64;

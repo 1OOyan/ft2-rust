@@ -22,6 +22,27 @@ pub enum SamplePcm {
 }
 
 impl SamplePcm {
+    /// Raw sample at a padded buffer index (scope draws read raw points like
+    /// C's SCOPE_GET_SMP macros); out of range reads 0.
+    pub fn at(&self, idx: i64) -> Option<i32> {
+        match self {
+            SamplePcm::I8(b) => {
+                if idx < 0 || idx as usize >= b.len() {
+                    None
+                } else {
+                    Some(b[idx as usize] as i32)
+                }
+            }
+            SamplePcm::I16(b) => {
+                if idx < 0 || idx as usize >= b.len() {
+                    None
+                } else {
+                    Some(b[idx as usize] as i32)
+                }
+            }
+        }
+    }
+
     /// Allocate an empty (zero-length) padded buffer.
     pub fn empty(is_16bit: bool) -> Self {
         if is_16bit {

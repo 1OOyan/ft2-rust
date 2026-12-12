@@ -339,6 +339,9 @@ pub struct PatternState<'a> {
     pub cursor_ch: usize,
     /// ui.channelOffset: first visible channel column (channel scrollbar).
     pub chan_offset: usize,
+    /// Shared scope state (None in dump mode): active scopes plot their raw
+    /// PCM window instead of the flat line.
+    pub scopes: Option<&'a mut ft2_core::scope::Scopes>,
 }
 
 /// Channel column step (chanWidth + 1) for click/key hit-testing.
@@ -380,7 +383,7 @@ pub fn scope_rects(num_channels: usize) -> Vec<(usize, usize, usize, usize)> {
 }
 
 /// Scopes region + pattern structure + cell content.
-pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
+pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     if std::env::var_os("FT2_NOPATTERN").is_some() {
         return;
     }
@@ -416,9 +419,27 @@ pub fn draw_pattern_region(v: &mut Video, s: &PatternState) {
                 xoffs += len + 3;
                 continue;
             }
-            // stopped playback: inactive scope = black box + flat PATTEXT line
+            // scope window: active scopes plot the raw PCM window (C's
+            // unlined draw routines), inactive ones a flat PATTEXT line
             v.fill_rect(xoffs, yoff, len, SCOPE_HEIGHT, PAL_BCKGRND);
-            v.h_line(xoffs, liney, len, PAL_PATTEXT);
+            let mut drew_wave = false;
+            if let Some(sc) = s.scopes.as_deref_mut() {
+                if let Some(chs) = sc.ch.get_mut(i) {
+                    let pts = ft2_core::scope::draw_points(chs, len);
+                    if !pts.is_empty() {
+                        for (x, dy) in pts.iter().enumerate() {
+                            let y = liney as i32 + *dy;
+                            if y >= yoff as i32 && y < (yoff + SCOPE_HEIGHT) as i32 {
+                                v.px(xoffs + x, y as usize, PAL_PATTEXT);
+                            }
+                        }
+                        drew_wave = true;
+                    }
+                }
+            }
+            if !drew_wave {
+                v.h_line(xoffs, liney, len, PAL_PATTEXT);
+            }
             draw_scope_number(v, xoffs, yoff, i as u8);
             // rec. symbol: C blits bmp.scopeRec only for channels armed in
             // config.multiRecChn; the captured config arms channels 1-4

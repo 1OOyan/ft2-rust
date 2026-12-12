@@ -42,6 +42,9 @@ pub enum Command {
     },
     /// GUI pattern edits (length nudges, expand/shrink): whole-pattern replace.
     PatternEdit { patt: u16, num_rows: i16, notes: Vec<crate::data::PatternNote> },
+    /// Advance the scope state by one GUI frame's elapsed time (64 Hz scope
+    /// thread equivalent).
+    ScopeAdvance { dt_ms: u32 },
     /// Ask the playback loop to wind down.
     Quit,
 }
@@ -57,6 +60,8 @@ pub struct Player {
     /// Packed playback position (song_pos << 16 | patt_num << 8 | row),
     /// refreshed by the audio callback; 0 when nothing is loaded.
     pos: Arc<AtomicU32>,
+    /// GUI-visible scope buffer (shared with the engine on the audio thread).
+    scopes: crate::scope::SharedScopes,
 }
 
 impl Player {
@@ -78,6 +83,10 @@ impl Player {
         let frames_rendered = Arc::new(AtomicU64::new(0));
         let running = Arc::new(AtomicBool::new(true));
         let pos = Arc::new(AtomicU32::new(0));
+
+        let scopes: crate::scope::SharedScopes =
+            std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8)));
+        let cb_scopes = scopes.clone();
 
         let fr = frames_rendered.clone();
         let pos_c = pos.clone();
@@ -101,6 +110,7 @@ impl Player {
                         match load_module_auto(&bytes) {
                             Ok(module) => {
                                 let eng = engine.get_or_insert_with(|| Engine::new(freq));
+                                eng.attach_scopes(cb_scopes.clone());
                                 eng.load_module(module);
                             }
                             Err(err) => eprintln!("XM load error: {err}"),
@@ -164,6 +174,11 @@ impl Player {
                                     p.notes[idx] = cell;
                                 }
                             }
+                        }
+                    }
+                    Ok(Command::ScopeAdvance { dt_ms }) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.scope_advance_elapsed(dt_ms as f64 / 1000.0);
                         }
                     }
                     Ok(Command::Quit) => {
@@ -249,6 +264,7 @@ impl Player {
             frames_rendered,
             running,
             pos,
+            scopes,
         })
     }
 
@@ -271,6 +287,18 @@ impl Player {
     /// Stop playback; the loaded module stays loaded.
     pub fn stop(&self) {
         let _ = self.cmd_tx.send(Command::Stop);
+    }
+
+    /// Advance the scope state by one GUI frame (C's 64 Hz scope thread).
+    pub fn scope_advance(&self, dt_secs: f64) {
+        let _ = self
+            .cmd_tx
+            .send(Command::ScopeAdvance { dt_ms: (dt_secs * 1000.0) as u32 });
+    }
+
+    /// The shared scope buffer for GUI drawing.
+    pub fn scopes(&self) -> crate::scope::SharedScopes {
+        self.scopes.clone()
     }
 
     /// Jump the playback head to a song position / row.

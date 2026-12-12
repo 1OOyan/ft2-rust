@@ -80,6 +80,10 @@ struct Ft2App {
     chan_offset: usize,
     /// editor.curOctave (F1..F8 set 0..7); note keys add cur_octave*12
     cur_octave: usize,
+    /// GUI-visible scope buffer shared with the audio thread
+    scopes: Option<ft2_core::scope::SharedScopes>,
+    /// last frame timestamp for the 64 Hz scope advance
+    last_frame: std::time::Instant,
     /// cursor.object (C ft2_replayer.h): NOTE/INST1/INST2/VOL1/VOL2/EFX0/1/2;
     /// arrows step slots, TAB steps channels (C cursorLeft/Right/Tab*)
     cursor_slot: usize,
@@ -113,6 +117,8 @@ impl Ft2App {
             edit_mode: false,
             edit_row_skip: 1,
             cur_instr: 1,
+            scopes: None,
+            last_frame: std::time::Instant::now(),
             dragging_pos: false,
             rec: [true, true, true, true, true, false, false, false, false, false,
                   false, false, false, false, false, false, false, false, false, false,
@@ -161,6 +167,7 @@ impl Ft2App {
         self.playing = false;
         self.position = None;
         if let Some(p) = self.player.as_ref() {
+            self.scopes = Some(p.scopes());
             p.load(bytes);
         }
     }
@@ -628,7 +635,16 @@ impl eframe::App for Ft2App {
             Some(Some(p)) => (&p.notes[..], p.num_rows),
             _ => (&[][..], 64),
         };
-        let pstate = pattern::PatternState {
+        // 64 Hz scope thread advance (C updateScopes via hpc at SCOPE_HZ)
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(self.last_frame).as_secs_f64();
+        self.last_frame = now;
+        if let Some(p) = self.player.as_ref() {
+            p.scope_advance(dt);
+        }
+        let mut scope_snap = self.scopes.as_ref().map(|s| s.lock().unwrap().clone());
+
+        let mut pstate = pattern::PatternState {
             num_channels: song.num_channels,
             curr_row: row as u16,
             notes,
@@ -637,11 +653,25 @@ impl eframe::App for Ft2App {
             rec: &self.rec,
             cursor_ch: self.cursor_ch,
             chan_offset: self.chan_offset,
+            scopes: scope_snap.as_mut(),
         };
 
         self.video.fb.fill(video::PAL_BCKGRND);
         framework::draw_main_chrome(&mut self.video, &state);
-        pattern::draw_pattern_region(&mut self.video, &pstate);
+        pattern::draw_pattern_region(&mut self.video, &mut pstate);
+
+        // write the draw loop's wrap state back (C mutates scope[] in place)
+        if let (Some(shared), Some(snap)) = (self.scopes.as_ref(), scope_snap.as_mut()) {
+            if let Ok(mut sc) = shared.lock() {
+                for i in 0..sc.ch.len().min(snap.ch.len()) {
+                    sc.ch[i].position = snap.ch[i].position;
+                    sc.ch[i].position_frac = snap.ch[i].position_frac;
+                    sc.ch[i].backwards = snap.ch[i].backwards;
+                    sc.ch[i].has_loop = snap.ch[i].has_loop;
+                    sc.ch[i].active = snap.ch[i].active;
+                }
+            }
+        }
 
         let rgb = self.video.to_rgb();
         let tex_opts = egui::TextureOptions {
@@ -1352,7 +1382,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
     dump_rec[3] = true;
     pattern::draw_pattern_region(
         &mut v,
-        &pattern::PatternState {
+        &mut pattern::PatternState {
             num_channels: module_owned.as_ref().map(|m| m.song.num_channels).unwrap_or(8),
             // matches the C reference capture state: argv load auto-plays and
             // the capture was stopped with the pattern cursor at row 2
@@ -1363,6 +1393,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             rec: &dump_rec,
             cursor_ch: std::env::var("FT2_DUMP_CURSOR").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             chan_offset: 0,
+            scopes: None,
         },
     );
 
@@ -1486,6 +1517,8 @@ mod btn_tests {
             edit_mode: false,
             edit_row_skip: 1,
             cur_instr: 1,
+            scopes: None,
+            last_frame: std::time::Instant::now(),
             dragging_pos: false,
         }
     }

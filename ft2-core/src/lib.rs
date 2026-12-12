@@ -29,6 +29,7 @@ pub mod mixer;
 #[cfg(feature = "playback")]
 pub mod playback;
 pub mod replayer;
+pub mod scope;
 pub mod tables;
 
 pub use engine::Engine;

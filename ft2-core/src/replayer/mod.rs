@@ -28,7 +28,7 @@ impl Engine {
     // ------------------------------------------------------------------
 
     /// FT2 delta (16.16 fixed point at the reference FT2 rate).
-    fn period2ft2_delta(&self, period: u32) -> i32 {
+    pub fn period2ft2_delta(&self, period: u32) -> i32 {
         let period = period & 0xFFFF;
         if period == 0 {
             return 0; // a period of 0 results in 0Hz in FT2
