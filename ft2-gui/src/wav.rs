@@ -129,6 +129,17 @@ fn wav_header(freq: u32, bits: u8, data_len: u32) -> Vec<u8> {
 /// fresh engine at the render rate and capture the mix until the stop
 /// position (or speed 0), writing 16-bit PCM or 32-bit float
 pub fn render_offline(module: &Module, st: &WavState) -> Result<Vec<u8>, ()> {
+    render_offline_inner(module, st, None)
+}
+
+/// C renderWavIndividualTracksThread: the same offline render with every
+/// channel except `only` muted via dontRenderThisChannel (and all channels
+/// unmuted first, like C's oldMutes pass)
+pub fn render_offline_channel(module: &Module, st: &WavState, only: usize) -> Result<Vec<u8>, ()> {
+    render_offline_inner(module, st, Some(only))
+}
+
+fn render_offline_inner(module: &Module, st: &WavState, only: Option<usize>) -> Result<Vec<u8>, ()> {
     let mut eng = ft2_core::engine::Engine::new(st.freq);
     let mut m = module.clone();
     // C dump_Init sets the live song's global volume to 64 for the render
@@ -138,6 +149,18 @@ pub fn render_offline(module: &Module, st: &WavState) -> Result<Vec<u8>, ()> {
     eng.set_song_pos(st.start as i16, 0, true);
     eng.start_playing(ft2_core::consts::PLAYMODE_SONG, 0);
     eng.stop_voices();
+    // C sets dontRenderThisChannel after the per-channel reset
+    for k in 0..ft2_core::consts::MAX_CHANNELS {
+        if let Some(ch) = eng.channels.get_mut(k) {
+            if only.is_some() {
+                ch.channel_off = false;
+            }
+            ch.dont_render_this_channel = match only {
+                Some(j) => k != j,
+                None => false,
+            };
+        }
+    }
 
     let mut left: Vec<f32> = Vec::new();
     let mut right: Vec<f32> = Vec::new();

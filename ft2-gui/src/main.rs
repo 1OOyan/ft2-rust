@@ -4145,10 +4145,15 @@ impl Ft2App {
     }
 
     /// C wavRender: clamp the range, resolve the filename, confirm the
-    /// overwrite and render offline into the file
+    /// overwrite and render offline into the file; the individual-tracks
+    /// mode writes one file per channel (C renderWavIndividualTracksThread)
     fn wav_export(&mut self) {
         let len = self.module.as_ref().map(|m| m.song.song_length).unwrap_or(1);
         self.wav_state.clamp_range(len);
+        if self.wav_state.individual {
+            self.wav_export_individual();
+            return;
+        }
         let base = self
             .disk_op_state
             .as_ref()
@@ -4180,6 +4185,66 @@ impl Ft2App {
             return;
         }
         self.wav_write(path);
+    }
+
+    /// C individual-tracks export: "%s (ch %02d of %02d).wav" per channel
+    fn wav_export_individual(&mut self) {
+        let base = self
+            .disk_op_state
+            .as_ref()
+            .map(|st| (st.cur_path.clone(), st.filename.clone()))
+            .unwrap_or_else(|| {
+                (
+                    std::env::current_dir().unwrap_or_default(),
+                    String::new(),
+                )
+            });
+        let stem = if base.1.is_empty() {
+            "render".to_string()
+        } else {
+            match base.1.rfind('.') {
+                Some(dot) if !base.1[..dot].contains('/') => base.1[..dot].to_string(),
+                _ => base.1.clone(),
+            }
+        };
+        let nch = self
+            .module
+            .as_ref()
+            .map(|m| m.song.num_channels)
+            .unwrap_or(2);
+        if let Some(p) = self.player.as_ref() {
+            p.pause(true);
+        }
+        let mut err = false;
+        if let Some(m) = self.module.as_ref() {
+            for j in 0..nch {
+                if err {
+                    break;
+                }
+                let path = base.0.join(format!("{stem} (ch {:02} of {:02}).wav", j + 1, nch));
+                match wav::render_offline_channel(m, &self.wav_state, j) {
+                    Ok(bytes) => {
+                        if std::fs::write(&path, bytes).is_err() {
+                            err = true;
+                        }
+                    }
+                    Err(()) => err = true,
+                }
+            }
+        } else {
+            err = true;
+        }
+        if let Some(p) = self.player.as_ref() {
+            p.pause(false);
+        }
+        if err {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "General I/O error while writing to WAV (is the file in use)?",
+            );
+        }
     }
 
     fn wav_write(&mut self, path: std::path::PathBuf) {
@@ -10027,6 +10092,25 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn individual_track_render_isolates_one_channel_per_c() {
+        let a = app();
+        let m = a.module.as_ref().unwrap();
+        let mut st = wav::WavState::default();
+        st.reset(10);
+        st.stop = 0;
+        let full = wav::render_offline(m, &st).unwrap();
+        let c0 = wav::render_offline_channel(m, &st, 0).unwrap();
+        let c1 = wav::render_offline_channel(m, &st, 1).unwrap();
+        // same length (same tick range), different content
+        assert_eq!(full.len(), c0.len());
+        assert_eq!(full.len(), c1.len());
+        assert!(c0 != c1, "per-channel renders must differ");
+        // a channel with no notes in the range renders silence
+        let c5 = wav::render_offline_channel(m, &st, 5).unwrap();
+        assert!(c5.len() > 44);
     }
 
     #[test]
