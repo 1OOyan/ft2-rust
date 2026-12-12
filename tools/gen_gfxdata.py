@@ -319,8 +319,10 @@ def main():
     lines.append("];")
     lines.append("")
     for name, rust in [("ft2LogoBadgesBMP", "LOGO_BADGES"), ("ft2ByBadgesBMP", "BY_BADGES"),
-                       ("checkboxGfxBMP", "CHECKBOX_GFX"), ("radiobuttonGfxBMP", "RADIOBUTTON_GFX")]:
-        gui_src = open(f"{src_dir}/gfxdata/ft2_bmp_gui.c").read() if "GfxBMP" in name else logo_src
+                       ("checkboxGfxBMP", "CHECKBOX_GFX"), ("radiobuttonGfxBMP", "RADIOBUTTON_GFX"),
+                       ("midiLogoBMP", "MIDI_LOGO")]:
+        gui_src = open(f"{src_dir}/gfxdata/ft2_bmp_gui.c").read() if "GfxBMP" in name else (
+            open(f"{src_dir}/gfxdata/ft2_bmp_midi.c").read() if "midiLogo" in name else logo_src)
         lw, lh, lpx = decode_rle4_pal(parse_array(gui_src, name))
         lines.append(f"pub const {rust}_W: usize = {lw};")
         lines.append(f"pub const {rust}_H: usize = {lh};")

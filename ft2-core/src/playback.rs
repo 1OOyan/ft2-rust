@@ -50,6 +50,15 @@ pub enum Command {
     /// Advance the scope state by one GUI frame's elapsed time (64 Hz scope
     /// thread equivalent).
     ScopeAdvance { dt_ms: u32 },
+    /// Config screen values (C config struct -> engine setters).
+    Config {
+        interp: u8,
+        amp: u8,
+        master_vol: u16,
+        bit_depth32: bool,
+        vol_ramp: bool,
+        precise_bpm: bool,
+    },
     /// Ask the playback loop to wind down.
     Quit,
 }
@@ -208,6 +217,14 @@ impl Player {
                             if (idx as usize) < e.module.instruments.len() {
                                 e.module.instruments[idx as usize] = Some(*ins);
                             }
+                        }
+                    }
+                    Ok(Command::Config { interp, amp, master_vol, bit_depth32, vol_ramp, precise_bpm }) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.set_interpolation(interp);
+                            e.set_audio_amp(amp, master_vol, bit_depth32);
+                            e.set_volume_ramping(vol_ramp);
+                            e.precise_bpm = precise_bpm;
                         }
                     }
                     Ok(Command::Edit { patt, row, ch, cell }) => {
@@ -405,6 +422,11 @@ impl Player {
     }
 
     /// Replace one pattern on the audio thread (length nudges, expand/shrink).
+    /// Push config-screen values to the engine on the audio thread.
+    pub fn config_apply(&self, interp: u8, amp: u8, master_vol: u16, bit_depth32: bool, vol_ramp: bool, precise_bpm: bool) {
+        let _ = self.cmd_tx.send(Command::Config { interp, amp, master_vol, bit_depth32, vol_ramp, precise_bpm });
+    }
+
     pub fn pattern_edit(&self, patt: u16, num_rows: i16, notes: Vec<crate::data::PatternNote>) {
         let _ = self.cmd_tx.send(Command::PatternEdit { patt, num_rows, notes });
     }

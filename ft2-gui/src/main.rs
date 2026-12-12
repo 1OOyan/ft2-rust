@@ -21,6 +21,7 @@ mod help_data;
 mod inst_ed;
 mod samp_ed;
 mod diskop;
+mod config;
 mod pattern;
 mod video;
 
@@ -135,6 +136,10 @@ struct Ft2App {
     disk_op_state: Option<diskop::DiskOpState>,
     dp_held: Option<[u16; 4]>,
     dp_last: Option<(std::time::Instant, i32)>,
+    /// Config screen state (C config struct)
+    config_shown: bool,
+    config_state: config::ConfigState,
+    cfg_held: Option<[u16; 4]>,
     /// GUI-visible scope buffer shared with the audio thread
     scopes: Option<ft2_core::scope::SharedScopes>,
     /// last frame timestamp for the 64 Hz scope advance
@@ -172,7 +177,7 @@ impl Ft2App {
             edit_mode: false,
             edit_row_skip: 1,
             cur_instr: 1,
-            disk_op_shown: std::env::var_os("FT2_DISKOP").is_some(),
+    disk_op_shown: std::env::var_os("FT2_DISKOP").is_some(),
             disk_op_state: std::env::var_os("FT2_DISKOP").is_some().then(|| {
                 diskop::DiskOpState::new(
                     std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/tmp/xmtest")),
@@ -180,6 +185,9 @@ impl Ft2App {
             }),
             dp_held: None,
             dp_last: None,
+            config_shown: std::env::var_os("FT2_CONFIG").is_some(),
+            config_state: config::ConfigState::default(),
+            cfg_held: None,
             scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
@@ -623,6 +631,259 @@ impl Ft2App {
             }
         }
         self.sync_pattern(ep);
+    }
+
+    /// Config screen input (C testConfigScreen widget tables).
+    fn config_input(&mut self, lx: usize, ly: usize, pressed: bool, released: bool) {
+        let inrect = |x: i32, y: i32, w: i32, h: i32| {
+            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+        };
+        if pressed {
+            // screen selector radios
+            let scr = [(5, 18, 48), (5, 34, 57), (5, 50, 97)];
+            for (i, r) in scr.iter().enumerate() {
+                if inrect(r.0, r.1, r.2, 11) {
+                    self.config_state.screen = i as u8;
+                    break;
+                }
+            }
+            let st = &mut self.config_state;
+            // audio page radios / checkboxes
+            for (i, r) in [(390, 2, 104), (390, 16, 104), (390, 30, 99)].iter().enumerate() {
+                if inrect(r.0, r.1, r.2, 12) { st.latency = i as u8; break; }
+            }
+            if inrect(390, 59, 51, 12) { st.bit_depth32 = false; }
+            if inrect(453, 59, 51, 12) { st.bit_depth32 = true; }
+            for i in 0..6u8 {
+                if inrect(390, 75 + i as i32 * 14, 100, 12) { st.interp = i; break; }
+            }
+            for (i, r) in [(523, 16, 65), (523, 30, 65), (523, 44, 65)].iter().enumerate() {
+                if inrect(r.0, r.1, r.2, 12) { st.out_rate = i as u8; break; }
+            }
+            for (i, r) in [(180, 156, 60), (251, 156, 60), (322, 156, 60)].iter().enumerate() {
+                if inrect(r.0, r.1, r.2, 12) { st.input_rate = i as u8; break; }
+            }
+            if inrect(523, 74, 49, 12) { st.freq_slides = 0; }
+            if inrect(523, 88, 107, 12) { st.freq_slides = 1; }
+            if inrect(3, 91, 77, 12) { st.autosave = !st.autosave; }
+            if inrect(389, 158, 121, 12) { st.precise_bpm = !st.precise_bpm; }
+            if inrect(522, 158, 106, 12) { st.vol_ramp = !st.vol_ramp; }
+            // input rate radios
+            for (i, r) in [(180, 156, 60), (251, 156, 60), (322, 156, 60)].iter().enumerate() {
+                if inrect(r.0, r.1, r.2, 12) { st.input_rate = i as u8; break; }
+            }
+            // audio device list arrows + rescan + row selects
+            if inrect(365, 16, 18, 13) { st.dev_out_scroll = (st.dev_out_scroll - 1).max(0); }
+            if inrect(365, 72, 18, 13) {
+                let max = (st.dev_out.len().saturating_sub(6)) as i32;
+                st.dev_out_scroll = (st.dev_out_scroll + 1).min(max);
+            }
+            if inrect(365, 103, 18, 13) { st.dev_in_scroll = (st.dev_in_scroll - 1).max(0); }
+            if inrect(365, 137, 18, 13) {
+                let max = (st.dev_in.len().saturating_sub(4)) as i32;
+                st.dev_in_scroll = (st.dev_in_scroll + 1).min(max);
+            }
+            if inrect(326, 2, 57, 13) {
+                let (o, i2, m) = config::enumerate_devices();
+                st.dev_out = o;
+                st.dev_in = i2;
+                st.midi_devs = m;
+                st.dev_out_scroll = 0;
+                st.dev_in_scroll = 0;
+            }
+            if lx >= 114 && lx < 361 && ly >= 18 && ly < 84 {
+                let row = (ly - 18) / 11;
+                let e = st.dev_out_scroll + row as i32;
+                if (0..st.dev_out.len() as i32).contains(&e) { st.dev_out_sel = e; }
+            }
+            if lx >= 114 && lx < 361 && ly >= 105 && ly < 149 {
+                let row = (ly - 105) / 11;
+                let e = st.dev_in_scroll + row as i32;
+                if (0..st.dev_in.len() as i32).contains(&e) { st.dev_in_sel = e; }
+            }
+            // amp / master vol arrows (C configAmpUp/Down, configMasterVolUp/Down)
+            if inrect(522, 117, 21, 13) { st.amp = st.amp.saturating_sub(1); }
+            if inrect(608, 117, 21, 13) { st.amp = (st.amp + 1).min(31); }
+            if inrect(522, 143, 21, 13) { st.master_vol = st.master_vol.saturating_sub(8); }
+            if inrect(608, 143, 21, 13) { st.master_vol = (st.master_vol + 8).min(256); }
+            // MIDI input page list arrows
+            if inrect(483, 2, 18, 13) { st.midi_scroll = (st.midi_scroll - 1).max(0); }
+            if inrect(483, 158, 18, 13) {
+                let max = (st.midi_devs.len().saturating_sub(15)) as i32;
+                st.midi_scroll = (st.midi_scroll + 1).min(max);
+            }
+            // Layout page widgets (C ft2_checkboxes.c / ft2_radiobuttons.c)
+            if st.screen == config::SCREEN_LAYOUT {
+                for (i, r) in [
+                    (113, 14, 108, 12),
+                    (113, 27, 117, 12),
+                    (113, 40, 81, 12),
+                    (113, 53, 92, 12),
+                    (113, 66, 81, 12),
+                    (113, 79, 128, 12),
+                    (113, 92, 126, 12),
+                    (255, 14, 136, 12),
+                ].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) {
+                        match i {
+                            0 => st.patt_stretch = !st.patt_stretch,
+                            1 => st.hex_lines = !st.hex_lines,
+                            2 => st.accidental = !st.accidental,
+                            3 => st.show_zeroes = !st.show_zeroes,
+                            4 => st.framework = !st.framework,
+                            5 => st.line_colors = !st.line_colors,
+                            6 => st.chan_nums = !st.chan_nums,
+                            _ => st.show_vol_col = !st.show_vol_col,
+                        }
+                        break;
+                    }
+                }
+                for (i, r) in [
+                    (115, 120, 41, 11),
+                    (178, 120, 41, 11),
+                    (115, 134, 47, 11),
+                    (178, 134, 55, 11),
+                ].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) { st.mouse = i as u8; break; }
+                }
+                if inrect(115, 159, 51, 11) { st.mouse_busy = 0; }
+                if inrect(178, 159, 45, 11) { st.mouse_busy = 1; }
+                for (i, r) in [(305, 145, 38, 11), (346, 145, 46, 11)].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) { st.scope = i as u8; break; }
+                }
+                for (i, r) in [
+                    (257, 42, 78, 11),
+                    (257, 56, 78, 11),
+                    (257, 70, 78, 11),
+                    (257, 84, 85, 11),
+                ].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) {
+                        st.max_chans = [4, 6, 8, 12][i];
+                        break;
+                    }
+                }
+                for (i, r) in [
+                    (257, 114, 62, 11),
+                    (323, 114, 68, 11),
+                    (257, 129, 54, 11),
+                    (323, 129, 40, 11),
+                ].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) { st.font = i as u8; break; }
+                }
+                for i in 0..6u8 {
+                    if inrect(399, 2 + i as i32 * 14, 90, 11) { st.pal_entries = i; break; }
+                }
+                if inrect(399, 89, 50, 11) { st.pal_preset = 0; }
+                if inrect(512, 89, 81, 11) { st.pal_preset = 1; }
+            }
+            // Misc page widgets + nudge arrows (C ft2_config.c testConfigScreen)
+            if st.screen == config::SCREEN_MISC {
+                if inrect(115, 15, 48, 11) { st.dir_sort = 0; }
+                if inrect(115, 29, 48, 11) { st.dir_sort = 1; }
+                for (i, r) in [
+                    (212, 2, 150, 12),
+                    (212, 15, 153, 12),
+                    (212, 28, 159, 12),
+                    (212, 41, 150, 12),
+                    (212, 68, 150, 12),
+                    (212, 81, 150, 12),
+                    (212, 94, 150, 12),
+                    (212, 107, 150, 12),
+                    (212, 159, 190, 12),
+                    (412, 93, 100, 12),
+                ].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) {
+                        match i {
+                            0 => st.samp_cut = !st.samp_cut,
+                            1 => st.patt_cut = !st.patt_cut,
+                            2 => st.kill_voices = !st.kill_voices,
+                            3 => st.file_warn = !st.file_warn,
+                            4 => st.multi_rec = !st.multi_rec,
+                            5 => st.multi_jazz = !st.multi_jazz,
+                            6 => st.multi_edit = !st.multi_edit,
+                            7 => st.rec_keyoff = !st.rec_keyoff,
+                            8 => st.rec_true_insert = !st.rec_true_insert,
+                            _ => st.midi_enable = !st.midi_enable,
+                        }
+                        break;
+                    }
+                }
+                for (i, r) in [(412, 119, 100, 12), (412, 132, 100, 12), (412, 145, 100, 12)].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) {
+                        match i {
+                            0 => st.midi_transp_on = !st.midi_transp_on,
+                            1 => st.midi_vel_on = !st.midi_vel_on,
+                            _ => st.midi_at_on = !st.midi_at_on,
+                        }
+                        break;
+                    }
+                }
+                for (i, r) in [
+                    (115, 58, 48, 11),
+                    (115, 72, 48, 11),
+                    (157, 72, 48, 11),
+                    (115, 86, 48, 11),
+                    (157, 86, 48, 11),
+                ].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) { st.window_size = i as u8; break; }
+                }
+                for (i, r) in [
+                    (114, 115, 100, 12),
+                    (114, 128, 100, 12),
+                    (114, 141, 100, 12),
+                    (114, 154, 100, 12),
+                ].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) {
+                        match i {
+                            0 => st.vsync = !st.vsync,
+                            1 => st.fullscreen = !st.fullscreen,
+                            2 => st.stretched = !st.stretched,
+                            _ => st.pixel_filter = !st.pixel_filter,
+                        }
+                        break;
+                    }
+                }
+                // C configQuantizeUp/Down: doubling / halving with clamps
+                if inrect(370, 120, 18, 13) { if st.quantize <= 8 { st.quantize *= 2; } }
+                if inrect(387, 120, 18, 13) { if st.quantize > 1 { st.quantize /= 2; } }
+                // C configMIDIChnUp/Down: ((c-1)&15)+1 wrap in 1..16
+                if inrect(594, 106, 18, 13) { st.midi_chn = ((st.midi_chn & 15) % 15) + 1; }
+                if inrect(611, 106, 18, 13) { st.midi_chn = ((st.midi_chn + 14) & 15) + 1; }
+                if inrect(594, 120, 18, 13) { st.midi_transp = (st.midi_transp + 1).min(12); }
+                if inrect(611, 120, 18, 13) { st.midi_transp = (st.midi_transp - 1).max(-12); }
+                if inrect(556, 158, 22, 13) { st.midi_sens = st.midi_sens.saturating_sub(10); }
+                if inrect(607, 158, 22, 13) { st.midi_sens = (st.midi_sens + 10).min(200); }
+            }
+            // buttons
+            let btns: [(&str, [u16; 4]); 4] = [
+                ("reset", [3, 104, 104, 16]),
+                ("load", [3, 121, 104, 16]),
+                ("save", [3, 138, 104, 16]),
+                ("exit", [3, 155, 104, 16]),
+            ];
+            for (name, r) in btns {
+                if inrect(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32) {
+                    self.cfg_held = Some(r);
+                    match name {
+                        "reset" => {
+                            let screen = st.screen;
+                            *st = config::ConfigState::default();
+                            st.screen = screen;
+                        }
+                        "exit" => {
+                            self.config_shown = false;
+                            self.cfg_held = None;
+                        }
+                        // load/save config files: not ported yet
+                        _ => {}
+                    }
+                    break;
+                }
+            }
+        }
+        if released {
+            self.cfg_held = None;
+        }
     }
 
     /// Disk Op screen input (C testDiskOpScreen): buttons act on press,
@@ -1612,6 +1873,14 @@ impl eframe::App for Ft2App {
         }
         let mut scope_snap = self.scopes.as_ref().map(|s| s.lock().unwrap().clone());
 
+        // config screen values follow the GUI state every frame
+        if self.config_shown {
+            if let Some(p) = self.player.as_ref() {
+                let st = &self.config_state;
+                p.config_apply(st.interp, st.amp, st.master_vol, st.bit_depth32, st.vol_ramp, st.precise_bpm);
+            }
+        }
+
         // Instrument/sample editor edits (envelope points, loop pins, loop
         // flags) live in the GUI's module copy; the audio thread runs its own
         // engine copy, so push the edited instrument over every frame the
@@ -1773,6 +2042,10 @@ impl eframe::App for Ft2App {
                     if let Some(st) = &self.disk_op_state {
                         diskop::draw_diskop(&mut self.video, st);
                     }
+                }
+                if self.config_shown {
+                    self.config_state.held = self.cfg_held;
+                    config::draw_config(&mut self.video, &self.config_state);
                 }
             }
         }
@@ -2101,6 +2374,11 @@ impl eframe::App for Ft2App {
             let (lx, ly) = (local.x as usize, local.y as usize);
             // the Disk Op screen consumes input over its 632x173 region
             let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
+            let cfg_swallowed = self.config_shown && ly < 173;
+            if cfg_swallowed {
+                self.config_input(lx, ly, pressed, released_primary);
+            }
+            let swallowed = dp_swallowed || cfg_swallowed;
             // C scrollbars/drag gates: only a held primary button drives them
             let held_primary =
                 ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
@@ -2109,7 +2387,7 @@ impl eframe::App for Ft2App {
             }
             // C pushbutton pressed state: remember the held button's rect so
             // the draw passes pressed=true, clear on release
-            if pressed && !dp_swallowed {
+            if pressed && !swallowed {
                 self.held_btn = framework::ALL_BUTTONS
                     .iter()
                     .find(|b| {
@@ -2119,7 +2397,7 @@ impl eframe::App for Ft2App {
                             && ly < (b.y + b.h) as usize
                     })
                     .map(|b| [b.x, b.y, b.w, b.h]);
-            } else if released_primary && !dp_swallowed {
+            } else if released_primary && !swallowed {
                 self.held_btn = None;
             }
             // help screen controls
@@ -2794,9 +3072,10 @@ impl eframe::App for Ft2App {
                     self.transpose_notes(mode, add, all_ins);
                 }
             }
-            if pressed && !dp_swallowed {
+            if pressed && !swallowed {
                 let hit = [
                     ("disk_op", &framework::DISK_OP),
+                    ("config", &framework::CONFIG),
                     ("play_song", &framework::PLAY_SONG),
                     ("play_patt", &framework::PLAY_PATT),
                     ("rec_sng", &framework::REC_SONG),
@@ -2911,6 +3190,16 @@ impl eframe::App for Ft2App {
                     Some("rowadd_down") => {
                         self.edit_row_skip = if self.edit_row_skip == 0 { 16 } else { self.edit_row_skip - 1 };
                     }
+                    Some("config") => {
+                        self.config_shown = !self.config_shown;
+                        self.cfg_held = None;
+                        if self.config_shown {
+                            let (o, i2, m) = config::enumerate_devices();
+                            self.config_state.dev_out = o;
+                            self.config_state.dev_in = i2;
+                            self.config_state.midi_devs = m;
+                        }
+                    }
                     Some("disk_op") => {
                         if self.disk_op_shown {
                             self.disk_op_shown = false;
@@ -2963,7 +3252,9 @@ impl eframe::App for Ft2App {
         }
 
         // scope clicks: left toggles mute (clicking a muted channel unmutes
-        // and arms rec), right solos the channel (C channelMode)
+        // and arms rec), right solos the channel (C channelMode); top
+        // screens (config / disk op) consume input over their band
+        if !self.config_shown && !self.disk_op_shown {
         if let Some(nch) = self.module.as_ref().map(|m| m.song.num_channels) {
             let rects = pattern::scope_rects(nch);
             if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
@@ -3021,6 +3312,7 @@ impl eframe::App for Ft2App {
                     }
                 }
             }
+        }
         }
     }
 }
@@ -3482,6 +3774,9 @@ mod btn_tests {
         let m = ft2_core::loader::load_module_auto(&std::fs::read("/tmp/xmtest/camelmag.xm").unwrap()).unwrap();
         Ft2App {
             player: None,
+            config_shown: false,
+            config_state: config::ConfigState::default(),
+            cfg_held: None,
             disk_op_shown: false,
             disk_op_state: None,
             dp_held: None,

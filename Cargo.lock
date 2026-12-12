@@ -1261,6 +1261,7 @@ dependencies = [
 name = "ft2-gui"
 version = "0.1.0"
 dependencies = [
+ "cpal",
  "eframe",
  "ft2-core",
 ]

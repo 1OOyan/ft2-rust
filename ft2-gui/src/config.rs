@@ -1,0 +1,650 @@
+//! Config screen pixel port of ft2-clone's ft2_config.c showConfigScreen
+//! (left panel + Audio page this increment; Layout page chrome; the device
+//! lists, amp/master-vol arrows and their scrollbars are not ported yet).
+
+use crate::framework::{draw_framework, draw_push_button, PushButton};
+use crate::gfxdata::{CHECKBOX_GFX_H, CHECKBOX_GFX_PIXELS, CHECKBOX_GFX_W, RADIOBUTTON_GFX_H, RADIOBUTTON_GFX_PIXELS, RADIOBUTTON_GFX_W};
+use crate::video::{Video, Font, PAL_DESKTOP, PAL_FORGRND};
+
+pub const SCREEN_AUDIO: u8 = 0;
+pub const SCREEN_LAYOUT: u8 = 1;
+pub const SCREEN_MISC: u8 = 2;
+pub const SCREEN_MIDI: u8 = 3;
+
+pub struct ConfigState {
+    pub screen: u8,
+    /// C config.boostLevel 1..=31
+    pub amp: u8,
+    /// C config.masterVol 0..=256
+    pub master_vol: u16,
+    /// C config.cfgAudioInterp: 0 none, 1 linear, 2 quadratic, 3 cubic, 4 sinc8, 5 sinc16
+    pub interp: u8,
+    /// C config.cfgAudioBitDepth: 16 / 32(float)
+    pub bit_depth32: bool,
+    /// C config.cfgAudioOutputFreq index: 0 44100, 1 48000, 2 96000
+    pub out_rate: u8,
+    /// C config.cfgAudioInputFreq index
+    pub input_rate: u8,
+    /// C config.cfgFreqSlides: 0 amiga, 1 linear
+    pub freq_slides: u8,
+    /// C config.cfgAudioBufferSize index: 0 small, 1 medium, 2 big latency
+    pub latency: u8,
+    pub precise_bpm: bool,
+    pub vol_ramp: bool,
+    pub autosave: bool,
+    // --- Layout page (C config pattern-layout fields) ---
+    pub patt_stretch: bool,
+    pub hex_lines: bool,
+    pub show_zeroes: bool,
+    pub framework: bool,
+    pub line_colors: bool,
+    pub chan_nums: bool,
+    pub show_vol_col: bool,
+    /// C config.maxVisibleChannels: 4/6/8/12
+    pub max_chans: u8,
+    /// C config.ptnFont: 0 capitals, 1 lower, 2 future, 3 bold
+    pub font: u8,
+    /// C config.scopeStyle: 0 FT2, 1 lined
+    pub scope: u8,
+    pub mouse: u8,
+    pub mouse_busy: u8,
+    pub pal_entries: u8,
+    pub pal_preset: u8,
+    // --- Misc page ---
+    pub dir_sort: u8,
+    pub samp_cut: bool,
+    pub patt_cut: bool,
+    pub kill_voices: bool,
+    pub file_warn: bool,
+    pub window_size: u8,
+    pub vsync: bool,
+    pub fullscreen: bool,
+    pub stretched: bool,
+    pub pixel_filter: bool,
+    pub multi_rec: bool,
+    pub multi_jazz: bool,
+    pub multi_edit: bool,
+    pub rec_keyoff: bool,
+    pub quantize: u8,
+    pub rec_true_insert: bool,
+    pub midi_enable: bool,
+    pub midi_chn: u8,
+    pub midi_transp: i8,
+    pub midi_transp_on: bool,
+    pub midi_vel_on: bool,
+    pub midi_at_on: bool,
+    pub midi_sens: u16,
+    pub def_mods: String,
+    pub def_instrs: String,
+    pub def_samps: String,
+    pub def_patts: String,
+    pub def_tracks: String,
+    pub accidental: bool,
+    // --- audio device lists (C audio.outputDeviceNames etc.) ---
+    pub dev_out: Vec<String>,
+    pub dev_out_sel: i32,
+    pub dev_out_scroll: i32,
+    pub dev_in: Vec<String>,
+    pub dev_in_sel: i32,
+    pub dev_in_scroll: i32,
+    pub midi_devs: Vec<String>,
+    pub midi_scroll: i32,
+    /// rect of the held button (C pushbutton pressed state)
+    pub held: Option<[u16; 4]>,
+}
+
+/// C enumAudioDevices via cpal (the engine plays through the cpal default).
+pub fn enumerate_devices() -> (Vec<String>, Vec<String>, Vec<String>) {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    // cpal 0.18 exposes device identity via DeviceTrait::id (Display), not a
+    // human-readable name; list the id strings
+    let mut out = Vec::new();
+    if let Ok(devs) = host.output_devices() {
+        for d in devs {
+            if let Ok(id) = d.id() {
+                out.push(format!("{id}"));
+            }
+        }
+    }
+    let mut inp = Vec::new();
+    if let Ok(devs) = host.input_devices() {
+        for d in devs {
+            if let Ok(id) = d.id() {
+                inp.push(format!("{id}"));
+            }
+        }
+    }
+    (out, inp, Vec::new())
+}
+
+impl Default for ConfigState {
+    fn default() -> Self {
+        ConfigState {
+            screen: SCREEN_AUDIO,
+            amp: 10,
+            master_vol: 256,
+            interp: 1,
+            bit_depth32: true,
+            out_rate: 0,
+            input_rate: 1,
+            freq_slides: 1,
+            latency: 1,
+            precise_bpm: false,
+            vol_ramp: true,
+            autosave: false,
+            patt_stretch: false,
+            hex_lines: true,
+            show_zeroes: false,
+            framework: true,
+            line_colors: true,
+            chan_nums: true,
+            show_vol_col: true,
+            max_chans: 8,
+            font: 0,
+            scope: 0,
+            mouse: 0,
+            mouse_busy: 0,
+            pal_entries: 0,
+            pal_preset: 0,
+            dir_sort: 0,
+            samp_cut: true,
+            patt_cut: true,
+            kill_voices: true,
+            file_warn: true,
+            window_size: 0,
+            vsync: false,
+            fullscreen: false,
+            stretched: false,
+            pixel_filter: false,
+            multi_rec: true,
+            multi_jazz: true,
+            multi_edit: true,
+            rec_keyoff: false,
+            quantize: 8,
+            rec_true_insert: false,
+            midi_enable: true,
+            midi_chn: 0,
+            midi_transp: 0,
+            midi_transp_on: true,
+            midi_vel_on: true,
+            midi_at_on: true,
+            midi_sens: 100,
+            def_mods: String::new(),
+            def_instrs: String::new(),
+            def_samps: String::new(),
+            def_patts: String::new(),
+            def_tracks: String::new(),
+            accidental: false,
+            dev_out: Vec::new(),
+            dev_out_sel: -1,
+            dev_out_scroll: 0,
+            dev_in: Vec::new(),
+            dev_in_sel: -1,
+            dev_in_scroll: 0,
+            midi_devs: Vec::new(),
+            midi_scroll: 0,
+            held: None,
+        }
+    }
+}
+
+const B_RESET: PushButton = PushButton { x: 3, y: 104, w: 104, h: 16, cap1: "Reset config", cap2: None };
+const B_LOAD: PushButton = PushButton { x: 3, y: 121, w: 104, h: 16, cap1: "Load config", cap2: None };
+const B_SAVE: PushButton = PushButton { x: 3, y: 138, w: 104, h: 16, cap1: "Save config", cap2: None };
+const B_EXIT: PushButton = PushButton { x: 3, y: 155, w: 104, h: 16, cap1: "Exit", cap2: None };
+
+/// C drawConfigScreen: left panel + the selected page.
+pub fn draw_config(v: &mut Video, st: &ConfigState) {
+    draw_framework(v, 0, 0, 110, 173, true);
+
+    v.text_out_shadow(Font::Font1, 4, 4, PAL_FORGRND, PAL_DESKTOP, "Configuration:");
+    let screens = ["Audio", "Layout", "Miscellaneous", "MIDI input"];
+    let sy = [18, 34, 50, 66];
+    for (i, label) in screens.iter().enumerate() {
+        blit_radio(v, 5, sy[i], st.screen as usize == i);
+        v.text_out_shadow(Font::Font1, 21, sy[i] + 1, PAL_FORGRND, PAL_DESKTOP, label);
+    }
+
+    blit_checkbox(v, 3, 91, st.autosave);
+    v.text_out_shadow(Font::Font1, 20, 93, PAL_FORGRND, PAL_DESKTOP, "Auto save");
+
+    let held = st.held;
+    let hb = |r: Option<[u16; 4]>, b: &PushButton| -> bool {
+        match r {
+            Some([x, y, w, h]) => x == b.x && y == b.y && w == b.w && h == b.h,
+            None => false,
+        }
+    };
+    for b in [&B_RESET, &B_LOAD, &B_SAVE, &B_EXIT] {
+        draw_push_button(v, b, hb(held, b));
+    }
+
+    match st.screen {
+        SCREEN_LAYOUT => draw_layout_page(v, st),
+        SCREEN_MISC => draw_misc_page(v, st),
+        SCREEN_MIDI => draw_midi_page(v, st),
+        _ => draw_audio_page(v, st),
+    }
+}
+
+/// C showConfigScreen CONFIG_SCREEN_AUDIO branch.
+fn draw_audio_page(v: &mut Video, st: &ConfigState) {
+    draw_framework(v, 110, 0, 276, 87, true);
+    draw_framework(v, 110, 87, 276, 86, true);
+    draw_framework(v, 386, 0, 133, 44, true);
+    draw_framework(v, 386, 44, 133, 29, true);
+    draw_framework(v, 386, 73, 133, 100, true);
+    draw_framework(v, 519, 0, 113, 58, true);
+    draw_framework(v, 519, 102, 113, 71, true);
+    draw_framework(v, 519, 58, 113, 44, true);
+    // AUDIO_SELECTORS_BOX_WIDTH 247 (ft2_audioselector.h)
+    draw_framework(v, 112, 16, 251, 69, false);
+    draw_framework(v, 112, 103, 251, 47, false);
+
+    v.text_out_shadow(Font::Font1, 114, 4, PAL_FORGRND, PAL_DESKTOP, "Audio output devices:");
+    v.text_out_shadow(Font::Font1, 114, 91, PAL_FORGRND, PAL_DESKTOP, "Audio input devices (sampling):");
+    v.text_out_shadow(Font::Font1, 114, 157, PAL_FORGRND, PAL_DESKTOP, "Input rate:");
+    v.text_out_shadow(Font::Font1, 194, 157, PAL_FORGRND, PAL_DESKTOP, "44.1kHz");
+    v.text_out_shadow(Font::Font1, 265, 157, PAL_FORGRND, PAL_DESKTOP, "48.0kHz");
+    v.text_out_shadow(Font::Font1, 336, 157, PAL_FORGRND, PAL_DESKTOP, "96.0kHz");
+
+    // latency radios
+    let lat = ["Smaller latency", "Medium latency", "Bigger latency"];
+    let lat_y = [2, 16, 30];
+    for (i, l) in lat.iter().enumerate() {
+        blit_radio(v, 390, lat_y[i], st.latency as usize == i);
+        v.text_out_shadow(Font::Font1, 405, lat_y[i] + 1, PAL_FORGRND, PAL_DESKTOP, l);
+    }
+
+    // bit depth radios
+    blit_radio(v, 390, 59, st.bit_depth32 == false);
+    v.text_out_shadow(Font::Font1, 405, 60, PAL_FORGRND, PAL_DESKTOP, "16-bit");
+    blit_radio(v, 453, 59, st.bit_depth32);
+    v.text_out_shadow(Font::Font1, 468, 60, PAL_FORGRND, PAL_DESKTOP, "32-bit");
+
+    // interpolation radios
+    let itp = [
+        "No interpolation",
+        "Linear (FT2)",
+        "Quadratic spline",
+        "Cubic spline",
+        "Sinc (8 point)",
+        "Sinc (16 point)",
+    ];
+    for (i, l) in itp.iter().enumerate() {
+        blit_radio(v, 390, 75 + i as usize * 14, st.interp as usize == i);
+        v.text_out_shadow(Font::Font1, 406, 76 + i as usize * 14, PAL_FORGRND, PAL_DESKTOP, l);
+    }
+    blit_checkbox(v, 389, 158, st.precise_bpm);
+    v.text_out_shadow(Font::Font1, 389 + 16, 160, PAL_FORGRND, PAL_DESKTOP, "More precise BPM");
+
+    // output rate radios
+    let rates = ["44100Hz", "48000Hz", "96000Hz"];
+    for (i, l) in rates.iter().enumerate() {
+        blit_radio(v, 523, 16 + i as usize * 14, st.out_rate as usize == i);
+        v.text_out_shadow(Font::Font1, 538, 17 + i as usize * 14, PAL_FORGRND, PAL_DESKTOP, l);
+    }
+
+    // frequency slides radios
+    blit_radio(v, 523, 74, st.freq_slides == 0);
+    v.text_out_shadow(Font::Font1, 538, 75, PAL_FORGRND, PAL_DESKTOP, "Amiga");
+    blit_radio(v, 523, 88, st.freq_slides == 1);
+    v.text_out_shadow(Font::Font1, 538, 89, PAL_FORGRND, PAL_DESKTOP, "Linear (default)");
+
+    // amplification + master volume readouts (C configDrawAmp/configDrawMasterVol)
+    v.text_out_shadow(Font::Font1, 523, 105, PAL_FORGRND, PAL_DESKTOP, "Amplification:");
+    v.char_out_shadow(Font::Font1, 621, 105, PAL_FORGRND, PAL_DESKTOP, b'x');
+    v.text_out_fixed(Font::Font1, 607, 105, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", st.amp));
+    v.text_out_shadow(Font::Font1, 523, 133, PAL_FORGRND, PAL_DESKTOP, "Master vol.:");
+    v.fill_rect(607, 133, 20, 8, PAL_DESKTOP);
+    v.text_out_fixed(Font::Font1, 607, 133, PAL_FORGRND, PAL_DESKTOP, &format!("{:3}", st.master_vol));
+
+    blit_checkbox(v, 522, 158, st.vol_ramp);
+    v.text_out_shadow(Font::Font1, 538, 160, PAL_FORGRND, PAL_DESKTOP, "Volume ramping");
+
+    // C: Re-scan button + device list arrows + dynamic scrollbars
+    draw_push_button(v, &PushButton { x: 326, y: 2, w: 57, h: 13, cap1: "Re-scan", cap2: None }, false);
+    for (x, y, cap) in [
+        (365, 16, "\x01"),
+        (365, 72, "\x02"),
+        (365, 103, "\x01"),
+        (365, 137, "\x02"),
+    ] {
+        draw_push_button(v, &PushButton { x, y, w: 18, h: 13, cap1: cap, cap2: None }, false);
+    }
+    // device lists (C drawAudioOutputList/drawAudioInputList): 6 + 4 rows of
+    // 11px, selection = PAL_BOXSLCT band, names clipped to the box
+    v.fill_rect(114, 18, 247, 66, 0);
+    if st.dev_out.is_empty() {
+        v.text_out(Font::Font1, 114, 18, PAL_FORGRND, "No audio output devices found!");
+    } else {
+        for i in 0..6usize {
+            let e = st.dev_out_scroll as usize + i;
+            if e >= st.dev_out.len() {
+                break;
+            }
+            let y = 18 + i * 11;
+            if st.dev_out_sel as usize == e {
+                v.fill_rect(114, y, 247, 10, crate::video::PAL_BOXSLCT);
+            }
+            let name = st.dev_out[e].chars().take(38).collect::<String>();
+            v.text_out(Font::Font1, 114, y, PAL_FORGRND, &name);
+        }
+    }
+    v.fill_rect(114, 105, 247, 44, 0);
+    if st.dev_in.is_empty() {
+        v.text_out(Font::Font1, 114, 105, PAL_FORGRND, "No audio input devices found!");
+    } else {
+        for i in 0..4usize {
+            let e = st.dev_in_scroll as usize + i;
+            if e >= st.dev_in.len() {
+                break;
+            }
+            let y = 105 + i * 11;
+            if st.dev_in_sel as usize == e {
+                v.fill_rect(114, y, 247, 10, crate::video::PAL_BOXSLCT);
+            }
+            let name = st.dev_in[e].chars().take(38).collect::<String>();
+            v.text_out(Font::Font1, 114, y, PAL_FORGRND, &name);
+        }
+    }
+    crate::framework::draw_scrollbar_v(v, 365, 29, 18, 43, 6, st.dev_out.len().max(1) as u32, st.dev_out_scroll.max(0) as u32);
+    crate::framework::draw_scrollbar_v(v, 365, 116, 18, 21, 4, st.dev_in.len().max(1) as u32, st.dev_in_scroll.max(0) as u32);
+    // input rate radios (C RB_GROUP_CONFIG_AUDIO_INPUT_FREQ)
+    for i in 0..3usize {
+        blit_radio(v, [180, 251, 322][i], 156, st.input_rate as usize == i);
+    }
+    // amp + master volume horizontal scrollbars (fixed thumb)
+    draw_hscroll(v, 543, 117, 65, 13, st.amp as i32, 1, 31);
+    draw_hscroll(v, 543, 143, 65, 13, st.master_vol as i32, 0, 256);
+    // amp/master-vol arrows
+    for (x, y, cap) in [
+        (522, 117, "\x03"),
+        (608, 117, "\x04"),
+        (522, 143, "\x03"),
+        (608, 143, "\x04"),
+    ] {
+        draw_push_button(v, &PushButton { x, y, w: 21, h: 13, cap1: cap, cap2: None }, false);
+    }
+}
+
+/// C horizontal dynamic/fixed scrollbar thumb for the amp/master-vol dials.
+fn draw_hscroll(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, end: i32, max: i32) {
+    v.fill_rect(x, y, w, h, 0);
+    let thumb_w = if h == 13 { w / 3 } else { w / 3 };
+    let span = (w - thumb_w) as i32;
+    let tx = if span > 0 && max > 0 {
+        x as i32 + (pos * span / max).clamp(0, span)
+    } else {
+        x as i32
+    };
+    v.fill_rect(tx as usize, y + 1, thumb_w, h - 2, crate::video::PAL_PATTEXT);
+    let _ = end;
+}
+
+/// C showConfigScreen CONFIG_SCREEN_LAYOUT branch (chrome + labels; the
+/// layout widgets are not wired yet).
+fn draw_layout_page(v: &mut Video, st: &ConfigState) {
+    draw_framework(v, 110, 0, 142, 106, true);
+    draw_framework(v, 252, 0, 142, 98, true);
+    draw_framework(v, 394, 0, 238, 86, true);
+    draw_framework(v, 110, 106, 142, 67, true);
+    draw_framework(v, 252, 98, 142, 45, true);
+    draw_framework(v, 394, 86, 238, 87, true);
+    draw_framework(v, 252, 143, 142, 30, true);
+
+    v.text_out_shadow(Font::Font1, 114, 109, PAL_FORGRND, PAL_DESKTOP, "Mouse shape:");
+    v.text_out_shadow(Font::Font1, 130, 121, PAL_FORGRND, PAL_DESKTOP, "Nice");
+    v.text_out_shadow(Font::Font1, 194, 121, PAL_FORGRND, PAL_DESKTOP, "Ugly");
+    v.text_out_shadow(Font::Font1, 130, 135, PAL_FORGRND, PAL_DESKTOP, "Awful");
+    v.text_out_shadow(Font::Font1, 194, 135, PAL_FORGRND, PAL_DESKTOP, "Usable");
+    v.text_out_shadow(Font::Font1, 114, 148, PAL_FORGRND, PAL_DESKTOP, "Mouse busy shape:");
+    v.text_out_shadow(Font::Font1, 130, 160, PAL_FORGRND, PAL_DESKTOP, "Vogue");
+    v.text_out_shadow(Font::Font1, 194, 160, PAL_FORGRND, PAL_DESKTOP, "Mr. H");
+    v.text_out_shadow(Font::Font1, 114, 3, PAL_FORGRND, PAL_DESKTOP, "Pattern layout:");
+    v.text_out_shadow(Font::Font1, 130, 16, PAL_FORGRND, PAL_DESKTOP, "Pattern stretch");
+    v.text_out_shadow(Font::Font1, 130, 29, PAL_FORGRND, PAL_DESKTOP, "Hex line numbers");
+    v.text_out_shadow(Font::Font1, 130, 42, PAL_FORGRND, PAL_DESKTOP, "Accidential");
+    v.text_out_shadow(Font::Font1, 130, 55, PAL_FORGRND, PAL_DESKTOP, "Show zeroes");
+    v.text_out_shadow(Font::Font1, 130, 68, PAL_FORGRND, PAL_DESKTOP, "Framework");
+    v.text_out_shadow(Font::Font1, 130, 81, PAL_FORGRND, PAL_DESKTOP, "Line number colors");
+    v.text_out_shadow(Font::Font1, 130, 94, PAL_FORGRND, PAL_DESKTOP, "Channel numbering");
+    v.text_out_shadow(Font::Font1, 256, 3, PAL_FORGRND, PAL_DESKTOP, "Pattern modes:");
+    v.text_out_shadow(Font::Font1, 271, 16, PAL_FORGRND, PAL_DESKTOP, "Show volume column");
+    v.text_out_shadow(Font::Font1, 256, 30, PAL_FORGRND, PAL_DESKTOP, "Maximum visible chn.:");
+    v.text_out_shadow(Font::Font1, 272, 43, PAL_FORGRND, PAL_DESKTOP, "4 channels");
+    v.text_out_shadow(Font::Font1, 272, 57, PAL_FORGRND, PAL_DESKTOP, "6 channels");
+    v.text_out_shadow(Font::Font1, 272, 71, PAL_FORGRND, PAL_DESKTOP, "8 channels");
+    v.text_out_shadow(Font::Font1, 272, 85, PAL_FORGRND, PAL_DESKTOP, "12 channels");
+    v.text_out_shadow(Font::Font1, 257, 101, PAL_FORGRND, PAL_DESKTOP, "Pattern font:");
+    v.text_out_shadow(Font::Font1, 272, 115, PAL_FORGRND, PAL_DESKTOP, "Capitals");
+    v.text_out_shadow(Font::Font1, 338, 114, PAL_FORGRND, PAL_DESKTOP, "Lower-c.");
+    v.text_out_shadow(Font::Font1, 272, 130, PAL_FORGRND, PAL_DESKTOP, "Future");
+    v.text_out_shadow(Font::Font1, 338, 129, PAL_FORGRND, PAL_DESKTOP, "Bold");
+    v.text_out_shadow(Font::Font1, 256, 146, PAL_FORGRND, PAL_DESKTOP, "Scopes:");
+    v.text_out_shadow(Font::Font1, 319, 146, PAL_FORGRND, PAL_DESKTOP, "FT2");
+    v.text_out_shadow(Font::Font1, 360, 146, PAL_FORGRND, PAL_DESKTOP, "Lined");
+
+    layout_widgets(v, st);
+}
+
+/// C showConfigScreen CONFIG_SCREEN_LAYOUT widgets (checkboxes/radios from
+/// the ft2_checkboxes.c / ft2_radiobuttons.c tables).
+fn layout_widgets(v: &mut Video, st: &ConfigState) {
+    let checks = [
+        (113, 14, st.patt_stretch),
+        (113, 27, st.hex_lines),
+        (113, 53, st.show_zeroes),
+        (113, 66, st.framework),
+        (113, 79, st.line_colors),
+        (113, 92, st.chan_nums),
+        (255, 14, st.show_vol_col),
+        (237, 108, st.mouse == 3),
+    ];
+    for (x, y, on) in checks {
+        blit_checkbox(v, x, y, on);
+    }
+    // accidental checkbox has no label column match; keep table order
+    blit_checkbox(v, 113, 40, false);
+    let radios = [
+        (115, 120, st.mouse == 0),
+        (178, 120, st.mouse == 1),
+        (115, 134, st.mouse == 2),
+        (178, 134, st.mouse == 3),
+        (115, 159, st.mouse_busy == 0),
+        (178, 159, st.mouse_busy == 1),
+        (305, 145, st.scope == 0),
+        (346, 145, st.scope == 1),
+        (257, 42, st.max_chans == 4),
+        (257, 56, st.max_chans == 6),
+        (257, 70, st.max_chans == 8),
+        (257, 84, st.max_chans == 12),
+        (257, 114, st.font == 0),
+        (323, 114, st.font == 1),
+        (257, 129, st.font == 2),
+        (323, 129, st.font == 3),
+    ];
+    for (x, y, on) in radios {
+        blit_radio(v, x, y, on);
+    }
+    // palette entry colors + presets (C RB_GROUP_CONFIG_PAL_ENTRIES/PRESET)
+    for (i, on) in [0, 1, 2, 3, 4, 5].iter().enumerate() {
+        blit_radio(v, 399, 2 + i * 14, st.pal_entries as usize == *on);
+    }
+}
+
+/// C showConfigScreen CONFIG_SCREEN_MISCELLANEOUS branch.
+fn draw_misc_page(v: &mut Video, st: &ConfigState) {
+    draw_framework(v, 110, 0, 99, 43, true);
+    draw_framework(v, 209, 0, 199, 55, true);
+    draw_framework(v, 408, 0, 224, 91, true);
+    draw_framework(v, 110, 43, 99, 57, true);
+    draw_framework(v, 209, 55, 199, 102, true);
+    draw_framework(v, 408, 91, 224, 82, true);
+    draw_framework(v, 110, 100, 99, 73, true);
+    draw_framework(v, 209, 157, 199, 16, true);
+    for y in [15, 30, 45, 60, 75] {
+        draw_framework(v, 485, y, 145, 14, false);
+    }
+
+    v.text_out_shadow(Font::Font1, 114, 3, PAL_FORGRND, PAL_DESKTOP, "Dir. sorting pri.:");
+    v.text_out_shadow(Font::Font1, 130, 16, PAL_FORGRND, PAL_DESKTOP, "Extension");
+    v.text_out_shadow(Font::Font1, 130, 30, PAL_FORGRND, PAL_DESKTOP, "Filename");
+    v.text_out_shadow(Font::Font1, 228, 4, PAL_FORGRND, PAL_DESKTOP, "Sample \"cut to buffer\"");
+    v.text_out_shadow(Font::Font1, 228, 17, PAL_FORGRND, PAL_DESKTOP, "Pattern \"cut to buffer\"");
+    v.text_out_shadow(Font::Font1, 228, 30, PAL_FORGRND, PAL_DESKTOP, "Kill voices at music stop");
+    v.text_out_shadow(Font::Font1, 228, 43, PAL_FORGRND, PAL_DESKTOP, "File-overwrite warning");
+    v.text_out_shadow(Font::Font1, 464, 3, PAL_FORGRND, PAL_DESKTOP, "Default directories:");
+    v.text_out_shadow(Font::Font1, 413, 17, PAL_FORGRND, PAL_DESKTOP, "Modules");
+    v.text_out_shadow(Font::Font1, 413, 32, PAL_FORGRND, PAL_DESKTOP, "Instruments");
+    v.text_out_shadow(Font::Font1, 413, 47, PAL_FORGRND, PAL_DESKTOP, "Samples");
+    v.text_out_shadow(Font::Font1, 413, 62, PAL_FORGRND, PAL_DESKTOP, "Patterns");
+    v.text_out_shadow(Font::Font1, 413, 77, PAL_FORGRND, PAL_DESKTOP, "Tracks");
+    v.text_out_shadow(Font::Font1, 114, 46, PAL_FORGRND, PAL_DESKTOP, "Window size:");
+    v.text_out_shadow(Font::Font1, 130, 59, PAL_FORGRND, PAL_DESKTOP, "Auto fit");
+    v.text_out_shadow(Font::Font1, 130, 73, PAL_FORGRND, PAL_DESKTOP, "1x");
+    v.text_out_shadow(Font::Font1, 172, 73, PAL_FORGRND, PAL_DESKTOP, "3x");
+    v.text_out_shadow(Font::Font1, 130, 87, PAL_FORGRND, PAL_DESKTOP, "2x");
+    v.text_out_shadow(Font::Font1, 172, 87, PAL_FORGRND, PAL_DESKTOP, "4x");
+    v.text_out_shadow(Font::Font1, 114, 103, PAL_FORGRND, PAL_DESKTOP, "Video settings:");
+    v.text_out_shadow(Font::Font1, 130, 117, PAL_FORGRND, PAL_DESKTOP, "VSync off");
+    v.text_out_shadow(Font::Font1, 130, 130, PAL_FORGRND, PAL_DESKTOP, "Fullscreen");
+    v.text_out_shadow(Font::Font1, 130, 143, PAL_FORGRND, PAL_DESKTOP, "Stretched");
+    v.text_out_shadow(Font::Font1, 130, 156, PAL_FORGRND, PAL_DESKTOP, "Pixel filter");
+    v.text_out_shadow(Font::Font1, 213, 57, PAL_FORGRND, PAL_DESKTOP, "Rec./Edit/Play:");
+    v.text_out_shadow(Font::Font1, 228, 70, PAL_FORGRND, PAL_DESKTOP, "Multichannel record");
+    v.text_out_shadow(Font::Font1, 228, 83, PAL_FORGRND, PAL_DESKTOP, "Multichannel \"key jazz\"");
+    v.text_out_shadow(Font::Font1, 228, 96, PAL_FORGRND, PAL_DESKTOP, "Multichannel edit");
+    v.text_out_shadow(Font::Font1, 228, 109, PAL_FORGRND, PAL_DESKTOP, "Record key-off notes");
+    v.text_out_shadow(Font::Font1, 228, 122, PAL_FORGRND, PAL_DESKTOP, "Quantization");
+    v.text_out_shadow(Font::Font1, 338, 122, PAL_FORGRND, PAL_DESKTOP, "1/");
+    v.text_out_shadow(Font::Font1, 228, 135, PAL_FORGRND, PAL_DESKTOP, "Change pattern length when");
+    v.text_out_shadow(Font::Font1, 228, 146, PAL_FORGRND, PAL_DESKTOP, "inserting/deleting line.");
+    v.text_out_shadow(Font::Font1, 228, 161, PAL_FORGRND, PAL_DESKTOP, "Original FT2 pattern layout");
+    v.text_out_shadow(Font::Font1, 428, 95, PAL_FORGRND, PAL_DESKTOP, "Enable MIDI");
+    v.text_out_shadow(Font::Font1, 412, 108, PAL_FORGRND, PAL_DESKTOP, "Record MIDI chn.");
+    v.char_out_shadow(Font::Font1, 523, 108, PAL_FORGRND, PAL_DESKTOP, b'(');
+    v.text_out_shadow(Font::Font1, 546, 108, PAL_FORGRND, PAL_DESKTOP, "all )");
+    v.text_out_shadow(Font::Font1, 428, 121, PAL_FORGRND, PAL_DESKTOP, "Record transpose");
+    v.text_out_shadow(Font::Font1, 428, 134, PAL_FORGRND, PAL_DESKTOP, "Record velocity");
+    v.text_out_shadow(Font::Font1, 428, 147, PAL_FORGRND, PAL_DESKTOP, "Record aftertouch");
+    v.text_out_shadow(Font::Font1, 412, 160, PAL_FORGRND, PAL_DESKTOP, "Vel./A.t. senstvty.");
+    v.char_out_shadow(Font::Font1, 547, 160, PAL_FORGRND, PAL_DESKTOP, b'%');
+
+    // radios + checkboxes (sprite rects per the C tables)
+    blit_radio(v, 115, 15, st.dir_sort == 0);
+    blit_radio(v, 115, 29, st.dir_sort == 1);
+    for (x, y, on) in [
+        (212, 2, st.samp_cut),
+        (212, 15, st.patt_cut),
+        (212, 28, st.kill_voices),
+        (212, 41, st.file_warn),
+        (212, 68, st.multi_rec),
+        (212, 81, st.multi_jazz),
+        (212, 94, st.multi_edit),
+        (212, 107, st.rec_keyoff),
+        (212, 159, st.rec_true_insert),
+        (412, 93, st.midi_enable),
+        (412, 119, st.midi_transp_on),
+        (412, 132, st.midi_vel_on),
+        (412, 145, st.midi_at_on),
+        (114, 115, !st.vsync),
+        (114, 128, st.fullscreen),
+        (114, 141, st.stretched),
+        (114, 154, st.pixel_filter),
+    ] {
+        blit_checkbox(v, x, y, on);
+    }
+    for (x, y, on) in [
+        (115, 58, st.window_size == 0),
+        (115, 72, st.window_size == 1),
+        (157, 72, st.window_size == 3),
+        (115, 86, st.window_size == 2),
+        (157, 86, st.window_size == 4),
+    ] {
+        blit_radio(v, x, y, on);
+    }
+    // value readouts (C drawQuantValue/drawMIDIChanValue/drawMIDITransp/drawMIDISens)
+    v.text_out_fixed(Font::Font1, 354, 122, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", st.quantize));
+    v.text_out_fixed(Font::Font1, 578, 109, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", st.midi_chn));
+    v.fill_rect(571, 123, 20, 8, PAL_DESKTOP);
+    v.text_out_fixed(Font::Font1, 571, 123, PAL_FORGRND, PAL_DESKTOP, &format!("{:+03}", st.midi_transp));
+    v.text_out_fixed(Font::Font1, 525, 160, PAL_FORGRND, PAL_DESKTOP, &format!("{}", st.midi_sens));
+    // default directory textboxes
+    let dirs = [&st.def_mods, &st.def_instrs, &st.def_samps, &st.def_patts, &st.def_tracks];
+    for (i, d) in dirs.iter().enumerate() {
+        v.text_out(Font::Font1, 487, 17 + i * 15, PAL_FORGRND, d);
+    }
+    // nudge arrows
+    for (x, y, cap) in [
+        (370, 120, "\x01"),
+        (387, 120, "\x02"),
+        (594, 106, "\x01"),
+        (611, 106, "\x02"),
+        (594, 120, "\x01"),
+        (611, 120, "\x02"),
+        (556, 158, "\x03"),
+        (607, 158, "\x04"),
+    ] {
+        draw_push_button(v, &PushButton { x, y, w: if x >= 556 { 22 } else { 18 }, h: 13, cap1: cap, cap2: None }, false);
+    }
+}
+
+/// C showConfigScreen CONFIG_SCREEN_MIDI_INPUT branch (HAS_MIDI build).
+fn draw_midi_page(v: &mut Video, st: &ConfigState) {
+    draw_framework(v, 110, 0, 394, 173, true);
+    draw_framework(v, 112, 2, 369, 169, false);
+    draw_framework(v, 504, 0, 128, 173, true);
+    v.text_out_shadow(Font::Font1, 528, 112, PAL_FORGRND, PAL_DESKTOP, "Input Devices");
+    // C blitFast(517, 51, bmp.midiLogo, 103, 55)
+    for py in 0..crate::gfxdata::MIDI_LOGO_H {
+        for px in 0..crate::gfxdata::MIDI_LOGO_W {
+            let idx = crate::gfxdata::MIDI_LOGO_PIXELS[py * crate::gfxdata::MIDI_LOGO_W + px];
+            if idx != 127 {
+                v.px(517 + px, 51 + py, idx);
+            }
+        }
+    }
+    for (x, y, cap) in [(483, 2, "\x01"), (483, 158, "\x02")] {
+        draw_push_button(v, &PushButton { x, y, w: 18, h: 13, cap1: cap, cap2: None }, false);
+    }
+    v.fill_rect(114, 4, 365, 165, 0);
+    if st.midi_devs.is_empty() {
+        v.text_out(Font::Font1, 114, 4, PAL_FORGRND, "No MIDI input devices found!");
+    } else {
+        for i in 0..15usize {
+            let e = st.midi_scroll as usize + i;
+            if e >= st.midi_devs.len() {
+                break;
+            }
+            v.text_out(Font::Font1, 114, 4 + i * 11, PAL_FORGRND, &st.midi_devs[e]);
+        }
+    }
+}
+
+fn blit_radio(v: &mut Video, x: usize, y: usize, checked: bool) {
+    let fh = RADIOBUTTON_GFX_H / 3;
+    let frame = if checked { 1 } else { 0 };
+    for py in 0..fh {
+        for px in 0..RADIOBUTTON_GFX_W {
+            let idx = RADIOBUTTON_GFX_PIXELS[frame * RADIOBUTTON_GFX_W * fh + py * RADIOBUTTON_GFX_W + px];
+            if idx != 127 {
+                v.px(x + px, y + py, idx);
+            }
+        }
+    }
+}
+
+fn blit_checkbox(v: &mut Video, x: usize, y: usize, checked: bool) {
+    let frame = if checked { 2 } else { 0 };
+    let fh = CHECKBOX_GFX_H / 8;
+    for py in 0..fh {
+        for px in 0..CHECKBOX_GFX_W {
+            let idx = CHECKBOX_GFX_PIXELS[frame * CHECKBOX_GFX_W * fh + py * CHECKBOX_GFX_W + px];
+            if idx != 127 {
+                v.px(x + px, y + py, idx);
+            }
+        }
+    }
+}

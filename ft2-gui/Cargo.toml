@@ -10,5 +10,6 @@ name = "ft2-gui"
 path = "src/main.rs"
 
 [dependencies]
+cpal = "0.18.2"
 eframe = "0.38"
 ft2-core = { path = "../ft2-core", features = ["playback"] }
