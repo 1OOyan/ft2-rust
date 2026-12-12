@@ -37,6 +37,8 @@ pub const POSED_REP_UP: PushButton = pb(74, 62, 18, 13, "\x01");
 pub const POSED_REP_DOWN: PushButton = pb(91, 62, 18, 13, "\x02");
 
 // ------ SONG/PATTERN ------
+pub const ADD_CHAN: PushButton = pb(294, 155, 30, 16, "Add");
+pub const SUB_CHAN: PushButton = pb(323, 155, 30, 16, "Sub");
 pub const ADD_ROW_UP: PushButton = pb(168, 62, 18, 13, "\x01");
 pub const ADD_ROW_DOWN: PushButton = pb(185, 62, 18, 13, "\x02");
 pub const EDIT_PATT_UP: PushButton = pb(253, 34, 18, 13, "\x01");

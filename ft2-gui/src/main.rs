@@ -424,6 +424,25 @@ impl Ft2App {
         }
     }
 
+    /// Add/Sub channels buttons (C pbAddChan/pbSubChan): +/-2 channels with
+    /// C's bounds (add stops above 30, sub stops below 4), synced to engine.
+    fn song_nudge_chan_add(&mut self, add: bool) {
+        if let Some(m) = self.module.as_mut() {
+            if add {
+                if m.song.num_channels <= 30 {
+                    m.song.num_channels += 2;
+                }
+            } else if m.song.num_channels >= 4 {
+                m.song.num_channels -= 2;
+            }
+        }
+        if let Some(m) = self.module.as_ref() {
+            if let Some(p) = self.player.as_ref() {
+                p.song_edits(m);
+            }
+        }
+    }
+
     /// Hex-digit slot entry (C ft2_edit.c testEditKeys + key2HexTab):
     /// digits 0-9 / a-f fill the slot the cursor sits on.
     fn digit_entry(&mut self, k: egui::Key) {
@@ -855,6 +874,8 @@ impl eframe::App for Ft2App {
                     ("edit_patt_down", &framework::EDIT_PATT_DOWN),
                     ("ptn_len_up", &framework::PTN_LEN_UP),
                     ("ptn_len_down", &framework::PTN_LEN_DOWN),
+                    ("add_chan", &framework::ADD_CHAN),
+                    ("sub_chan", &framework::SUB_CHAN),
                     ("rowadd_up", &framework::ADD_ROW_UP),
                     ("rowadd_down", &framework::ADD_ROW_DOWN),
                     ("expand", &framework::EXPAND_PATT),
@@ -880,6 +901,9 @@ impl eframe::App for Ft2App {
                             p.play_mode(mode, row as i16);
                             self.playing = true;
                         }
+                    }
+                    Some("add_chan") | Some("sub_chan") => {
+                        self.song_nudge_chan_add(hit == Some("add_chan"));
                     }
                     Some("rowadd_up") => {
                         self.edit_row_skip = if self.edit_row_skip == 16 { 0 } else { self.edit_row_skip + 1 };
@@ -1448,6 +1472,25 @@ mod btn_tests {
         assert_eq!(egui_key_note_offset(egui::Key::Equals), Some(0x1F));
         assert_eq!(egui_key_note_offset(egui::Key::Space), None);
         assert_eq!(egui_key_note_offset(egui::Key::A), None);
+    }
+
+    #[test]
+    fn add_sub_chan_bounds_match_c() {
+        let mut a = app();
+        let n0 = a.module.as_ref().unwrap().song.num_channels;
+        a.song_nudge_chan_add(true);
+        assert_eq!(a.module.as_ref().unwrap().song.num_channels, n0 + 2);
+        a.song_nudge_chan_add(false);
+        a.song_nudge_chan_add(false);
+        assert_eq!(a.module.as_ref().unwrap().song.num_channels, n0 - 2);
+        // C guards: add stops above 30, sub stops below 4
+        let mut b = app();
+        b.module.as_mut().unwrap().song.num_channels = 32;
+        b.song_nudge_chan_add(true);
+        assert_eq!(b.module.as_ref().unwrap().song.num_channels, 32);
+        b.module.as_mut().unwrap().song.num_channels = 2;
+        b.song_nudge_chan_add(false);
+        assert_eq!(b.module.as_ref().unwrap().song.num_channels, 2);
     }
 
     #[test]

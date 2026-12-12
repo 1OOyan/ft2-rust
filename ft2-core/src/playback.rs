@@ -38,6 +38,7 @@ pub enum Command {
         bpm: u16,
         speed: u16,
         initial_speed: u16,
+        num_channels: usize,
     },
     /// GUI pattern edits (length nudges, expand/shrink): whole-pattern replace.
     PatternEdit { patt: u16, num_rows: i16, notes: Vec<crate::data::PatternNote> },
@@ -127,6 +128,7 @@ impl Player {
                         bpm,
                         speed,
                         initial_speed,
+                        num_channels,
                     }) => {
                         if let Some(e) = engine.as_mut() {
                             if let Ok(o) = orders.try_into() {
@@ -137,6 +139,7 @@ impl Player {
                             e.module.song.bpm = bpm;
                             e.module.song.speed = speed;
                             e.module.song.initial_speed = initial_speed;
+                            e.module.song.num_channels = num_channels;
                             e.set_mixer_bpm(bpm);
                         }
                     }
@@ -289,6 +292,7 @@ impl Player {
             bpm: m.song.bpm,
             speed: m.song.speed,
             initial_speed: m.song.initial_speed,
+            num_channels: m.song.num_channels,
         });
     }
 
