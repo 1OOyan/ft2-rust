@@ -196,6 +196,8 @@ struct Ft2App {
     nib_over_pending: bool,
     /// C loadConfigOrSetDefaults at startup
     cfg_startup_done: bool,
+    /// C okBoxThreadSafe queue: MOD-save warnings shown one by one
+    warn_queue: Vec<(&'static str, &'static str)>,
     dragging_help_sb: bool,
     /// C handlePatternDataMouseDown: left drag marks a block (pattMark)
     dragging_mark: bool,
@@ -524,6 +526,7 @@ impl Ft2App {
             nib_was_playing: false,
             nib_over_pending: false,
             cfg_startup_done: false,
+            warn_queue: Vec::new(),
             dragging_help_sb: false,
             dragging_mark: false,
             mark_anchor: (0, 0),
@@ -2214,6 +2217,31 @@ impl Ft2App {
                                 "Error saving module: general I/O error!",
                             );
                         }
+                    }
+                } else if save_as == 0 {
+                    // C saveMOD: fatal pattern-length error aborts, the rest
+                    // are deferred warning boxes shown after the write
+                    if let Some(m) = self.module.as_ref() {
+                        let (bytes, warns, err) = ft2_core::saver::save_mod(m);
+                        if let Some(e) = err {
+                            self.open_sysreq(
+                                vec!["OK"],
+                                SysAction::None,
+                                "System message",
+                                e,
+                            );
+                        } else if std::fs::write(&path, bytes).is_err() {
+                            self.open_sysreq(
+                                vec!["OK"],
+                                SysAction::None,
+                                "System message",
+                                "Error saving module: general I/O error!",
+                            );
+                        }
+                        for w in warns {
+                            self.warn_queue.push(("System message", w));
+                        }
+                        self.drain_warns();
                     }
                 }
             }
@@ -3953,6 +3981,16 @@ impl Ft2App {
         }
         self.text_set(kind, idx, &chars.into_iter().collect::<String>());
         self.text_edit = Some(TextEdit { kind, idx, caret });
+    }
+
+    /// Show the next deferred MOD-save warning box
+    fn drain_warns(&mut self) {
+        if self.sysreq.is_none() {
+            if let Some((h, t)) = self.warn_queue.first().cloned() {
+                self.warn_queue.remove(0);
+                self.open_sysreq(vec!["OK"], SysAction::None, h, t);
+            }
+        }
     }
 
     /// C windowFlags from the window/vsync/fullscreen settings
@@ -8297,6 +8335,8 @@ impl Ft2App {
                     }
                 }
             }
+            // deferred MOD-save warning boxes follow each closed box
+            self.drain_warns();
         }
         if released {
             self.sys_held = None;
@@ -9317,6 +9357,7 @@ mod btn_tests {
             nib_was_playing: false,
             nib_over_pending: false,
             cfg_startup_done: false,
+            warn_queue: Vec::new(),
             dragging_help_sb: false,
             dragging_mark: false,
             mark_anchor: (0, 0),
@@ -9986,6 +10027,40 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn save_mod_roundtrips_through_the_loader() {
+        let a = app();
+        let m = a.module.as_ref().unwrap();
+        let (bytes, warns, err) = ft2_core::saver::save_mod(m);
+        assert!(err.is_none(), "unexpected fatal: {err:?}");
+        // header: name + 31 sample headers + po/ps + orders + ID
+        assert!(bytes.len() > 1084);
+        let back = ft2_core::loader::load_module_auto(&bytes).unwrap();
+        assert_eq!(back.song.song_length, m.song.song_length);
+        assert_eq!(back.song.num_channels, m.song.num_channels);
+        // MOD carries no BPM/speed field; the loader applies FT2 defaults
+        assert_eq!(&back.song.orders[..m.song.song_length as usize], &m.song.orders[..m.song.song_length as usize]);
+        // pattern 0 cells survive the period round-trip
+        let p0 = m.pattern(0).unwrap();
+        let q0 = back.pattern(0).unwrap();
+        for row in 0..p0.num_rows.min(8) {
+            for ch in 0..m.song.num_channels.min(4) {
+                let (a, b) = (p0.get(row, ch), q0.get(row, ch));
+                assert_eq!(b.instr, a.instr, "row {row} ch {ch} instr");
+                if a.note >= 10 {
+                    assert_eq!(b.note, a.note, "row {row} ch {ch} note");
+                }
+            }
+        }
+        // the first sample of instrument 1 keeps its word length
+        if let (Some(i), Some(j)) = (m.instrument(1), back.instrument(1)) {
+            if let (Some(x), Some(y)) = (i.samples.first(), j.samples.first()) {
+                assert_eq!(y.length, x.length >> 1 << 1);
+            }
+        }
+        let _ = warns;
     }
 
     #[test]

@@ -260,6 +260,310 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
     f
 }
 
+/// C modIDs (ft2_module_saver.c:21)
+const MOD_IDS: [&str; 32] = [
+    "1CHN", "2CHN", "3CHN", "4CHN", "5CHN", "6CHN", "7CHN", "8CHN", "9CHN", "10CH",
+    "11CH", "12CH", "13CH", "14CH", "15CH", "16CH", "17CH", "18CH", "19CH", "20CH",
+    "21CH", "22CH", "23CH", "24CH", "25CH", "26CH", "27CH", "28CH", "29CH", "30CH",
+    "31CH", "32CH",
+];
+
+/// C getRealUsedSamples (ft2_replayer.c:227): up to the last sample with data
+fn real_used_samples(ins: Option<&crate::data::Instrument>) -> usize {
+    let Some(ins) = ins else { return 0 };
+    let mut i = ins.samples.len().min(16);
+    while i > 0 {
+        if ins.samples[i - 1].pcm.is_some() {
+            break;
+        }
+        i -= 1;
+    }
+    i
+}
+
+/// C saveMOD (ft2_module_saver.c:285): returns the file bytes, C's deferred
+/// warning boxes and a fatal error message (None when the save proceeds)
+pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>) {
+    let mut warnings: Vec<&'static str> = Vec::new();
+
+    let mut song_length = m.song.song_length;
+    if song_length > 128 {
+        song_length = 128;
+        warnings.push("Warning: Song length is above 128!");
+    }
+
+    // C: number of patterns referenced by the first 128 orders
+    let mut num_patterns = 0usize;
+    for i in 0..song_length as usize {
+        if m.song.orders[i] as usize > num_patterns {
+            num_patterns = m.song.orders[i] as usize;
+        }
+    }
+    num_patterns += 1;
+    if num_patterns > 100 {
+        num_patterns = 100;
+        warnings.push("Warning: Song has more than 100 patterns!");
+    }
+
+    for i in 32..=128 {
+        if real_used_samples(m.instrument(i)) > 0 {
+            warnings.push("Warning: Song has more than 31 instruments!");
+            break;
+        }
+    }
+
+    let mut test = false;
+    let mut test2 = false;
+    for i in 1..=31 {
+        if let Some(ins) = m.instrument(i) {
+            if let Some(s) = ins.samples.first() {
+                if s.length > 131070 {
+                    test = true;
+                } else if s.length > 65534 {
+                    test2 = true;
+                }
+            }
+        }
+    }
+    if test {
+        warnings.push("Warning: Song has sample lengths that are too long for the MOD format!");
+    } else if test2 {
+        warnings.push("Warning: Song has sample lengths above 65534! Not all MOD players support this.");
+    }
+
+    test = false;
+    for i in 1..=31 {
+        if let Some(ins) = m.instrument(i) {
+            let j = real_used_samples(Some(ins));
+            if j > 1 {
+                test = true;
+                break;
+            }
+            if j == 1 {
+                if let Some(s) = ins.samples.first() {
+                    let loop_type = crate::consts::get_loop_type(s.flags);
+                    if ins.fadeout != 0
+                        || ins.vol_env.flags != 0
+                        || ins.pan_env.flags != 0
+                        || ins.auto_vib.rate > 0
+                        || loop_type == crate::consts::LOOP_PINGPONG
+                        || s.relative_note != 0
+                        || ins.midi_on
+                    {
+                        test = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if test {
+        warnings.push("Warning: Song is using XM instrument features!");
+    }
+
+    let mut too_long = false;
+    let mut too_many_instr = false;
+    let mut incompat_efx = false;
+    let mut note_underflow = false;
+    for i in 0..num_patterns {
+        let Some(p) = m.pattern(i) else { continue };
+        let rows = m.pattern_num_rows[i].max(0) as usize;
+        if rows < 64 {
+            return (
+                Vec::new(),
+                warnings,
+                Some("Error: Pattern lengths can't be below 64! Module wasn't saved."),
+            );
+        }
+        if rows > 64 {
+            too_long = true;
+        }
+        for row in 0..64 {
+            for ch in 0..m.song.num_channels {
+                let pn = p.get(row, ch);
+                if pn.instr > 31 {
+                    too_many_instr = true;
+                }
+                if pn.efx > 0xF || pn.vol != 0 {
+                    incompat_efx = true;
+                }
+                if pn.note > 0 && pn.note < 10 {
+                    note_underflow = true;
+                }
+            }
+        }
+    }
+    if too_long {
+        warnings.push("Warning: Song has pattern lengths above 64!");
+    }
+    if too_many_instr {
+        warnings.push("Warning: Patterns have instrument numbers above 31!");
+    }
+    if incompat_efx {
+        warnings.push("Warning: Patterns have incompatible effects!");
+    }
+    if note_underflow {
+        warnings.push("Warning: Patterns have notes below A-0!");
+    }
+
+    let mut f: Vec<u8> = Vec::new();
+    // ---- header ----
+    let name = m.song.name.iter().take(20).position(|&c| c == 0).unwrap_or(20);
+    f.extend_from_slice(&m.song.name[..name]);
+    f.extend(std::iter::repeat(0u8).take(20 - name));
+    for i in 1..=31 {
+        let ins = m.instrument(i);
+        let n = ins.map(|i| &i.name[..]);
+        // C pads absent names with 22 zero bytes
+        let nl = n
+            .map(|n| n.iter().take(22).position(|&c| c == 0).unwrap_or(22))
+            .unwrap_or(0);
+        if let Some(n) = n {
+            f.extend_from_slice(&n[..nl]);
+        }
+        f.extend(std::iter::repeat(0u8).take(22 - nl));
+        let mut length: u16 = 0;
+        let mut finetune = 0u8;
+        let mut volume = 0u8;
+        let mut loop_start: u16 = 0;
+        let mut loop_length: u16 = 0;
+        if let (Some(ins), Some(s)) = (ins, ins.and_then(|i| i.samples.first())) {
+            let _ = ins;
+            let mut len = (s.length >> 1).min(u16::MAX as i32) as u16;
+            let mut ls = s.loop_start >> 1;
+            let mut ll = s.loop_length >> 1;
+            let loop_type = crate::consts::get_loop_type(s.flags);
+            if loop_type == crate::consts::LOOP_DISABLED {
+                ls = 0;
+                ll = 1;
+            } else {
+                if ll == 0 {
+                    ll = 1;
+                }
+                if ls as i32 + ll as i32 > len as i32 {
+                    ls = 0;
+                    ll = 1;
+                }
+            }
+            length = len;
+            finetune = (s.finetune as u8) >> 4; // C FINETUNE_XM2MOD
+            volume = s.volume;
+            loop_start = ls as u16;
+            loop_length = ll as u16;
+        }
+        f.extend_from_slice(&length.to_be_bytes());
+        f.push(finetune);
+        f.push(volume);
+        f.extend_from_slice(&loop_start.to_be_bytes());
+        f.extend_from_slice(&loop_length.to_be_bytes());
+    }
+    f.push(song_length as u8);
+    let mut loop_start = m.song.song_loop_start as u8;
+    if loop_start >= song_length as u8 {
+        loop_start = 0;
+    }
+    f.push(loop_start);
+    f.extend_from_slice(&m.song.orders[..128]);
+    let id = if m.song.num_channels == 4 {
+        if num_patterns > 64 {
+            "M!K!"
+        } else {
+            "M.K."
+        }
+    } else {
+        MOD_IDS[(m.song.num_channels - 1).min(31)]
+    };
+    f.extend_from_slice(id.as_bytes());
+
+    // ---- pattern data ----
+    let chans = m.song.num_channels;
+    for i in 0..num_patterns {
+        for row in 0..64 {
+            for ch in 0..chans {
+                let (inst, note, efx, vol, efx_data) = match m.pattern(i) {
+                    Some(p) => {
+                        let pn = p.get(row, ch);
+                        (pn.instr, pn.note, pn.efx, pn.vol, pn.efx_data)
+                    }
+                    None => (0, 0, 0, 0, 0),
+                };
+                let inst = if inst > 31 { 0 } else { inst };
+                let mut note = note;
+                if note == 97 {
+                    note = 0; // C: NOTE_OFF becomes no note
+                }
+                if note > 0 && note < 10 {
+                    note = 10; // clamp below A-0
+                }
+                if note == 0 {
+                    f.push(inst & 0xF0);
+                    f.push(0);
+                } else {
+                    let p = crate::tables::MOD_PERIODS[(note - 1) as usize];
+                    f.push((inst & 0xF0) | ((p >> 8) & 0x0F) as u8);
+                    f.push((p & 0xFF) as u8);
+                }
+                if efx > 0x0F {
+                    f.push((inst & 0x0F) << 4);
+                    f.push(0);
+                } else {
+                    f.push(((inst & 0x0F) << 4) | (efx & 0x0F));
+                    f.push(efx_data);
+                }
+                let _ = vol;
+            }
+        }
+    }
+
+    // ---- sample data (first sample of each of the 31 instruments) ----
+    for i in 1..=31 {
+        let Some(ins) = m.instrument(i) else { continue };
+        if real_used_samples(Some(ins)) == 0 {
+            continue;
+        }
+        let Some(s) = ins.samples.first() else { continue };
+        if s.pcm.is_none() || s.length <= 0 {
+            continue;
+        }
+        let mut len = (s.length >> 1).min(u16::MAX as i32) as u16;
+        let loop_type = crate::consts::get_loop_type(s.flags);
+        let mut ls = s.loop_start >> 1;
+        let mut ll = s.loop_length >> 1;
+        if loop_type == crate::consts::LOOP_DISABLED {
+            ls = 0;
+            ll = 1;
+        } else {
+            if ll == 0 {
+                ll = 1;
+            }
+            if ls as i32 + ll as i32 > len as i32 {
+                ls = 0;
+                ll = 1;
+            }
+        }
+        len = len; // (kept for clarity)
+        let _ = (ls, ll);
+        let sample_bytes = len as usize * 2;
+        let pcm = s.pcm.as_ref().unwrap();
+        if pcm.is_16bit() {
+            let src = pcm.as_i16();
+            let start = crate::consts::SMP_LEFT_PAD;
+            for j in 0..sample_bytes {
+                let v = src.get(start + j).copied().unwrap_or(0);
+                f.push((v >> 8) as u8);
+            }
+        } else {
+            let src = pcm.as_i8();
+            let start = crate::consts::SMP_LEFT_PAD;
+            for j in 0..sample_bytes {
+                f.push(src.get(start + j).copied().unwrap_or(0) as u8);
+            }
+        }
+    }
+
+    (f, warnings, None)
+}
+
 /// Convenience for the GUI: save through a file, C's error path included
 pub fn save_xm_file(m: &Module, prog_name: &str, path: &std::path::Path) -> std::io::Result<()> {
     std::fs::write(path, save_xm(m, prog_name))
