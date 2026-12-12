@@ -83,6 +83,11 @@ struct Ft2App {
     adv_edit_shown: bool,
     /// C ui.instEditorExtShown (I.E.Ext. button)
     inst_ext_shown: bool,
+    /// C adv edit masking checkboxes (ui mask state)
+    adv_mask_enable: bool,
+    adv_copy_mask: [bool; 5],
+    adv_paste_mask: [bool; 5],
+    adv_transp_mask: [bool; 5],
     /// instrument editor screen shown (C ui.instEditorShown)
     inst_ed_shown: bool,
     /// instrument editor GUI state (selected envelope point, drag bookkeeping)
@@ -172,6 +177,15 @@ struct Ft2App {
     /// C ft2_sysreqs.c okBox modal (Zap / Shrink confirmations)
     sysreq: Option<SysReq>,
     sys_held: Option<[u16; 4]>,
+}
+
+/// C remapTrack/Pattern/Song/Block target ranges (ft2_edit.c).
+#[derive(Clone, Copy, PartialEq)]
+enum RemapRange {
+    Track,
+    Pattern,
+    Song,
+    Block,
 }
 
 /// C ft2_sysreqs.c okBox modal: buttons, action and centered chrome.
@@ -265,6 +279,10 @@ impl Ft2App {
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
             adv_edit_shown: false,
             inst_ext_shown: false,
+            adv_mask_enable: false,
+            adv_copy_mask: [false; 5],
+            adv_paste_mask: [false; 5],
+            adv_transp_mask: [false; 5],
             inst_ed_shown: std::env::var_os("FT2_INSTED").is_some(),
             inst_ed_state: inst_ed::EdState::default(),
             std_presets: inst_ed::STD_PRESETS,
@@ -2190,6 +2208,45 @@ impl eframe::App for Ft2App {
             transpose: self.transpose_shown,
             adv_edit: self.adv_edit_shown,
             inst_ext: self.inst_ext_shown,
+            ie_midi_on: self
+                .module
+                .as_ref()
+                .and_then(|m| m.instruments.get(self.cur_instr as usize))
+                .and_then(|i| i.as_ref())
+                .map(|i| i.midi_on)
+                .unwrap_or(false),
+            ie_mute: self
+                .module
+                .as_ref()
+                .and_then(|m| m.instruments.get(self.cur_instr as usize))
+                .and_then(|i| i.as_ref())
+                .map(|i| i.mute)
+                .unwrap_or(false),
+            ie_ch: self
+                .module
+                .as_ref()
+                .and_then(|m| m.instruments.get(self.cur_instr as usize))
+                .and_then(|i| i.as_ref())
+                .map(|i| i.midi_channel as u32)
+                .unwrap_or(0),
+            ie_prg: self
+                .module
+                .as_ref()
+                .and_then(|m| m.instruments.get(self.cur_instr as usize))
+                .and_then(|i| i.as_ref())
+                .map(|i| i.midi_program as u32)
+                .unwrap_or(0),
+            ie_bend: self
+                .module
+                .as_ref()
+                .and_then(|m| m.instruments.get(self.cur_instr as usize))
+                .and_then(|i| i.as_ref())
+                .map(|i| i.midi_bend as u32)
+                .unwrap_or(0),
+            adv_mask_enable: self.adv_mask_enable,
+            adv_copy_mask: self.adv_copy_mask,
+            adv_paste_mask: self.adv_paste_mask,
+            adv_transp_mask: self.adv_transp_mask,
             about: self.about_shown,
         };
 
@@ -2726,6 +2783,109 @@ impl eframe::App for Ft2App {
             if released_primary {
                 self.held_btn = None;
                 self.sys_held = None;
+            }
+            // C advanced edit widgets: remap buttons + masking checkboxes
+            if self.adv_edit_shown {
+                let inrect = |x: i32, y: i32, w: i32, h: i32| {
+                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+                };
+                if pressed {
+                    if inrect(113, 94, 105, 12) {
+                        self.adv_mask_enable = !self.adv_mask_enable;
+                    }
+                    for row in 0..5 {
+                        let y = 107 + row as i32 * 13;
+                        if inrect(237, y, 13, 12) {
+                            self.adv_copy_mask[row] = !self.adv_copy_mask[row];
+                        }
+                        if inrect(256, y, 13, 12) {
+                            self.adv_paste_mask[row] = !self.adv_paste_mask[row];
+                        }
+                        if inrect(275, y, 13, 12) {
+                            self.adv_transp_mask[row] = !self.adv_transp_mask[row];
+                        }
+                    }
+                    // C remapTrack/Pattern/Song/Block (ft2_edit.c)
+                    if inrect(3, 138, 51, 16) {
+                        self.remap_range(RemapRange::Track);
+                    } else if inrect(55, 138, 52, 16) {
+                        self.remap_range(RemapRange::Pattern);
+                    } else if inrect(3, 155, 51, 16) {
+                        self.remap_range(RemapRange::Song);
+                    } else if inrect(55, 155, 52, 16) {
+                        self.remap_range(RemapRange::Block);
+                    }
+                }
+            }
+            // C instrument editor extension widgets (checkboxes, arrow
+            // buttons, MIDI scrollbars at C's table rects)
+            if self.inst_ext_shown {
+                let inrect = |x: i32, y: i32, w: i32, h: i32| {
+                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+                };
+                if let Some(ins) = self
+                    .module
+                    .as_mut()
+                    .and_then(|m| m.instruments.get_mut(self.cur_instr as usize))
+                    .and_then(|i| i.as_mut())
+                {
+                    if pressed && inrect(3, 112, 148, 12) {
+                        ins.midi_on = !ins.midi_on;
+                    }
+                    if pressed && inrect(172, 112, 103, 12) {
+                        ins.mute = !ins.mute;
+                    }
+                    // arrows scroll the value by 1 (C scrollBarScroll*)
+                    for (by, end, delta) in [
+                        (130i32, 15u32, 1i32),
+                        (144, 127, 1),
+                        (158, 36, 1),
+                    ] {
+                        for (bx, d) in [(172i32, -1), (265, 1)] {
+                            if pressed
+                                && lx >= bx as usize
+                                && lx < (bx + 23) as usize
+                                && ly >= by as usize
+                                && ly < (by + 13) as usize
+                            {
+                                match by {
+                                    130 => {
+                                        ins.midi_channel =
+                                            (ins.midi_channel as i32 + d).clamp(0, end as i32) as u8;
+                                    }
+                                    144 => ins.midi_program =
+                                        (ins.midi_program as i32 + d).clamp(0, end as i32) as i16,
+                                    _ => ins.midi_bend =
+                                        (ins.midi_bend as i32 + d).clamp(0, end as i32) as i16,
+                                }
+                            }
+                        }
+                    }
+                    // scrollbar drag sets the value proportionally
+                    let sb = [
+                        (130i32, 15u32),
+                        (144, 127),
+                        (158, 36),
+                    ];
+                    for (k, (sy, end)) in sb.iter().enumerate() {
+                        if lx >= 195 && lx < 265 && ly >= *sy as usize && ly < (*sy + 13) as usize {
+                            // invert C's fixed-thumb placement: 5-px thumb
+                            // over the 70-px track, page 1
+                            let pos = if *end > 1 {
+                                let t =
+                                    ((lx as i32 - 195 - 2) * (*end as i32 - 1) / 65).max(0);
+                                t.min(*end as i32 - 1) as u32
+                            } else {
+                                0
+                            };
+                            match k {
+                                0 => ins.midi_channel = pos.min(15) as u8,
+                                1 => ins.midi_program = pos.min(127) as i16,
+                                _ => ins.midi_bend = pos.min(36) as i16,
+                            }
+                        }
+                    }
+                }
             }
             // C instrument-switcher bank buttons (ft2_pushbuttons.c
             // pbSetInstrBank1..8): swap the list bank offset
@@ -3770,6 +3930,66 @@ impl Ft2App {
         }
     }
 
+    /// C remapInstrXY over the chosen range: src -> dst instrument swap.
+    fn remap_range(&mut self, kind: RemapRange) {
+        let (src, dst) = (self.src_instr, self.cur_instr);
+        if src == dst {
+            return;
+        }
+        let mk = self.patt_mark;
+        let cursor_ch = self.cursor_ch;
+        let edit_idx = self.edit_pattern_idx().unwrap_or(0);
+        let pats: Vec<usize> = {
+            let Some(m) = self.module.as_ref() else { return };
+            match kind {
+            RemapRange::Song => m
+                .song
+                .orders
+                .iter()
+                .take(m.song.song_length.max(0) as usize)
+                .map(|o| *o as usize)
+                .filter(|o| *o < m.patterns.len())
+                .collect(),
+            RemapRange::Block => {
+                if mk[2] == mk[3] {
+                    vec![edit_idx]
+                } else {
+                    (mk[0] as usize..=mk[1] as usize).collect()
+                }
+            }
+            _ => vec![edit_idx],
+        }
+        };
+        let Some(m) = self.module.as_mut() else { return };
+        let nch = m.song.num_channels as usize;
+        for pi in pats {
+            let Some(Some(p)) = m.patterns.get_mut(pi) else { continue };
+            let rows = p.num_rows;
+            for row in 0..rows {
+                for ch in 0..nch {
+                    let idx = row * 32 + ch;
+                    if idx >= p.notes.len() {
+                        break;
+                    }
+                    let in_range = match kind {
+                        RemapRange::Track => ch == cursor_ch,
+                        RemapRange::Block => {
+                            mk[2] != mk[3]
+                                && row >= mk[2] as usize
+                                && row <= mk[3] as usize
+                                && ch >= mk[0] as usize
+                                && ch <= mk[1] as usize
+                        }
+                        _ => true,
+                    };
+                    if in_range && p.notes[idx].instr == src {
+                        p.notes[idx].instr = dst;
+                    }
+                }
+            }
+        }
+    }
+
     fn edit_pattern_idx(&self) -> Option<usize> {
         let m = self.module.as_ref()?;
         let len = (m.song.song_length as usize).max(1);
@@ -4267,6 +4487,15 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             transpose: false,
             adv_edit: false,
             inst_ext: false,
+            ie_midi_on: false,
+            ie_mute: false,
+            ie_ch: 0,
+            ie_prg: 0,
+            ie_bend: 0,
+            adv_mask_enable: false,
+            adv_copy_mask: [false; 5],
+            adv_paste_mask: [false; 5],
+            adv_transp_mask: [false; 5],
             about: false,
         },
     );
@@ -4407,6 +4636,12 @@ mod btn_tests {
             scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: false,
+            adv_edit_shown: false,
+            inst_ext_shown: false,
+            adv_mask_enable: false,
+            adv_copy_mask: [false; 5],
+            adv_paste_mask: [false; 5],
+            adv_transp_mask: [false; 5],
             inst_ed_shown: false,
             inst_ed_state: inst_ed::EdState::default(),
             std_presets: inst_ed::STD_PRESETS,

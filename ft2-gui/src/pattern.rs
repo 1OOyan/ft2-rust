@@ -400,6 +400,17 @@ pub struct PatternState<'a> {
     pub adv_edit: bool,
     /// C ui.instEditorExtShown: instrument editor extension chrome
     pub inst_ext: bool,
+    /// current instrument's MIDI state for the extension chrome
+    pub ie_midi_on: bool,
+    pub ie_mute: bool,
+    pub ie_ch: u32,
+    pub ie_prg: u32,
+    pub ie_bend: u32,
+    /// C adv edit masking checkbox states
+    pub adv_mask_enable: bool,
+    pub adv_copy_mask: [bool; 5],
+    pub adv_paste_mask: [bool; 5],
+    pub adv_transp_mask: [bool; 5],
     /// C ui.aboutScreenShown: the about screen replaces the top region
     /// (scopes included), drawn by main.
     pub about: bool,
@@ -525,6 +536,53 @@ pub fn scope_rects(num_channels: usize) -> Vec<(usize, usize, usize, usize)> {
 /// Scopes region only (C drawScopes + drawScopeFramework): stays visible
 /// while the instrument/sample editors are open (C only hides it in the Ext
 /// editors and the transpose screen).
+fn blit_checkbox(v: &mut Video, x: usize, y: usize, on: bool) {
+    use crate::gfxdata::{CHECKBOX_GFX_H, CHECKBOX_GFX_PIXELS, CHECKBOX_GFX_W};
+    let frame = if on { 2 } else { 0 };
+    let fh = CHECKBOX_GFX_H / 8;
+    for py in 0..fh {
+        for px in 0..CHECKBOX_GFX_W {
+            let idx = CHECKBOX_GFX_PIXELS[frame * CHECKBOX_GFX_W * fh + py * CHECKBOX_GFX_W + px];
+            if idx != 127 {
+                v.px(x + px, y + py, idx);
+            }
+        }
+    }
+}
+
+/// C ft2_checkboxes.c / ft2_scrollbars.c / ft2_pushbuttons.c extension rows:
+/// two checkboxes, three horizontal fixed-thumb scrollbars and six arrow
+/// buttons at C's table rects.
+fn ie_ext_widgets(v: &mut Video, s: &PatternState) {
+    blit_checkbox(v, 3, 112, s.ie_midi_on);
+    blit_checkbox(v, 172, 112, s.ie_mute);
+    crate::framework::draw_scrollbar_h(v, 195, 130, 70, 13, s.ie_ch, 1, 15);
+    crate::framework::draw_scrollbar_h(v, 195, 144, 70, 13, s.ie_prg, 1, 127);
+    crate::framework::draw_scrollbar_h(v, 195, 158, 70, 13, s.ie_bend, 1, 36);
+    for (i, (bx, by, cap)) in [
+        (172usize, 130usize, "\x03"),
+        (265, 130, "\x04"),
+        (172, 144, "\x03"),
+        (265, 144, "\x04"),
+        (172, 158, "\x03"),
+        (265, 158, "\x04"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let b = crate::framework::PushButton {
+            x: *bx as u16,
+            y: *by as u16,
+            w: 23,
+            h: 13,
+            cap1: cap,
+            cap2: None,
+        };
+        crate::framework::draw_push_button(v, &b, false);
+        let _ = i;
+    }
+}
+
 pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
     // ---- scopes (drawScopes / drawScopeFramework) ----
     if s.transpose {
@@ -568,6 +626,22 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
         shadow_text(v, 239, 95, "C");
         shadow_text(v, 258, 95, "P");
         shadow_text(v, 277, 95, "T");
+        // C showPushButton(PB_REMAP_*) + setAdvEditCheckBoxes
+        for b in [
+            crate::framework::PushButton { x: 3, y: 138, w: 51, h: 16, cap1: "Track", cap2: None },
+            crate::framework::PushButton { x: 55, y: 138, w: 52, h: 16, cap1: "Pattern", cap2: None },
+            crate::framework::PushButton { x: 3, y: 155, w: 51, h: 16, cap1: "Song", cap2: None },
+            crate::framework::PushButton { x: 55, y: 155, w: 52, h: 16, cap1: "Block", cap2: None },
+        ] {
+            crate::framework::draw_push_button(v, &b, false);
+        }
+        blit_checkbox(v, 113, 94, s.adv_mask_enable);
+        for row in 0..5 {
+            let y = 107 + row * 13;
+            blit_checkbox(v, 237, y, s.adv_copy_mask[row]);
+            blit_checkbox(v, 256, y, s.adv_paste_mask[row]);
+            blit_checkbox(v, 275, y, s.adv_transp_mask[row]);
+        }
         return;
     }
     if s.inst_ext {
@@ -581,6 +655,8 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
         shadow_text(v, 4, 132, "MIDI transmit channel");
         shadow_text(v, 4, 146, "MIDI program");
         shadow_text(v, 4, 160, "Bender range (halftones)");
+        // C showCheckBox / showScrollBar / showPushButton of the extension
+        ie_ext_widgets(v, s);
         return;
     }
     if s.about {
