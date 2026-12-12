@@ -2711,8 +2711,13 @@ impl eframe::App for Ft2App {
                             && ly < (b.y + b.h) as usize
                     })
                     .map(|b| [b.x, b.y, b.w, b.h]);
-            } else if released_primary && !swallowed {
+            }
+            // release always clears pressed feedback: C clears it regardless
+            // of which screen swallowed the press (the zap modal used to
+            // leave the button stuck in its pressed frame)
+            if released_primary {
                 self.held_btn = None;
+                self.sys_held = None;
             }
             // C instrument-switcher bank buttons (ft2_pushbuttons.c
             // pbSetInstrBank1..8): swap the list bank offset
