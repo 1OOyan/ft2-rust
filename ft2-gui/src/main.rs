@@ -105,7 +105,6 @@ struct Ft2App {
     samp_ed_last: (u16, u8),
     dragging_chan: bool,
     dragging_help_sb: bool,
-    tick: u64,
     /// C handlePatternDataMouseDown: left drag marks a block (pattMark)
     dragging_mark: bool,
     mark_anchor: (i32, i32),
@@ -191,7 +190,6 @@ impl Ft2App {
             samp_ed_last: (0, 0),
             dragging_chan: false,
             dragging_help_sb: false,
-            tick: 0,
             dragging_mark: false,
             mark_anchor: (0, 0),
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
@@ -1145,11 +1143,6 @@ impl Ft2App {
         }
     }
 
-    fn frame_tick(&mut self) -> u64 {
-        self.tick += 1;
-        self.tick
-    }
-
     fn poll_player(&mut self) {
         if let Some(p) = self.player.as_ref() {
             if !p.is_running() && self.playing {
@@ -1174,16 +1167,10 @@ impl eframe::App for Ft2App {
     /// 2x upscale filling the 1264x800 window.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_player();
-        if self.playing {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
-        }
+        // repaint continuously: while stopped the UI still carries live state
+        // (mark selection, envelope line, clocks) that must not go stale
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
 
-        if std::env::var_os("FT2_DBG_MARK2").is_some() && self.frame_tick() % 30 == 0 {
-            eprintln!(
-                "mark2 dbg mark={:?} playing={} pos={:?}",
-                self.patt_mark, self.playing, self.position
-            );
-        }
         let Some(module) = self.module.as_ref() else {
             ui.centered_and_justified(|ui| {
                 ui.label("No module loaded. Launch as: ft2-gui song.xm");
@@ -1617,7 +1604,7 @@ impl eframe::App for Ft2App {
                         let upper_y = if chan_scroll { 175.0 } else { 175.0 };
                         let lower_end = if chan_scroll { 383.0 } else { 398.0 };
                         if lx >= 29.0 && lx < 29.0 + chans_vis as f32 * step && ly >= upper_y && ly < lower_end {
-                            let curr = self.position.map_or(0, |(_, _, r)| r as i32);
+                            let curr = self.cursor_row as i32;
                             let row = pattern::row_at_y(ly as usize, curr, chan_scroll);
                             let ch = ((lx - 29.0) / step) as usize;
                             if ch < chans_vis {
@@ -1661,7 +1648,7 @@ impl eframe::App for Ft2App {
                         self.dragging_mark = false;
                     } else if pressed_l && in_data {
                         self.dragging_mark = true;
-                        let curr = self.position.map_or(0, |(_, _, r)| r as i32);
+                        let curr = self.cursor_row as i32;
                         let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
                         let ch = ((dlx - 29.0) / step) as i32;
                         self.mark_anchor = (ch.clamp(0, nch - 1), row.clamp(0, 1023));
