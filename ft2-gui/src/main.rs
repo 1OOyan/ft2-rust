@@ -2101,6 +2101,9 @@ impl eframe::App for Ft2App {
             let (lx, ly) = (local.x as usize, local.y as usize);
             // the Disk Op screen consumes input over its 632x173 region
             let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
+            // C scrollbars/drag gates: only a held primary button drives them
+            let held_primary =
+                ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
             if dp_swallowed {
                 self.diskop_input(ui, lx, ly, pressed, released_primary);
             }
@@ -2230,7 +2233,7 @@ impl eframe::App for Ft2App {
                     if pressed {
                         self.samp_ed_state.dragging_sb = true;
                     }
-                    if self.samp_ed_state.dragging_sb {
+                    if held_primary && self.samp_ed_state.dragging_sb {
                         if let Some(m) = self.module.as_ref() {
                             let len = m
                                 .instruments
@@ -2266,8 +2269,6 @@ impl eframe::App for Ft2App {
                 // band at [pinPos, pinPos+16], right pin in my>318)
                 // C ft2_sample_ed.c:3193: while the button is not held every
                 // pin/range drag state resets, so a released drag stops dead
-                let held_primary =
-                    ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
                 if !held_primary {
                     self.samp_ed_state.dragging_pin_l = false;
                     self.samp_ed_state.dragging_pin_r = false;
@@ -2351,15 +2352,17 @@ impl eframe::App for Ft2App {
                 }
             }
             // channel scrollbar (28,385,576,13): drag scrolls the channel
-            // window (C handleScrollBarsWhileMouseDown gates on mouse-down)
+            // window (C handleScrollBarsWhileMouseDown gates on mouse-down:
+            // the scroller must never track an unheld mouse)
+            if !held_primary {
+                self.dragging_chan = false;
+            }
             if lx >= 28 && lx < 604 && ly >= 385 && ly < 398 {
                 if pressed {
                     self.dragging_chan = true;
                 }
-            } else if pressed {
-                self.dragging_chan = false;
             }
-            if self.dragging_chan && lx >= 28 && lx < 604 && ly >= 385 && ly < 398 {
+            if held_primary && self.dragging_chan && lx >= 28 && lx < 604 && ly >= 385 && ly < 398 {
                 if let Some(m) = self.module.as_ref() {
                     let end = m.song.num_channels as u32;
                     let page = 8u32;
