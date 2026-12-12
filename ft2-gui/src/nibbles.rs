@@ -239,17 +239,80 @@ pub fn game_update(st: &mut NibblesState, dt: f64) {
         if st.ticks % SPEEDS[st.speed as usize] != 0 {
             continue;
         }
-        move_player(st, 0);
-        if st.num_players == 1 {
-            move_player(st, 1);
+        move_tick(st);
+    }
+}
+
+/// C moveNibblesPlayers: one move tick for BOTH players in C's order: buffers,
+/// move both heads, the collision block (P1 invalid -> dec(1,0), P2 invalid ->
+/// dec(0,1), heads equal -> dec(1,1), all NoMove skipping eat/growth), then
+/// eating, decay, growth, head dots, number/level.
+fn move_tick(st: &mut NibblesState) {
+    apply_buf(st, 0);
+    if st.num_players == 1 {
+        apply_buf(st, 1);
+    }
+    shift_move(st, 0);
+    if st.num_players == 1 {
+        shift_move(st, 1);
+    }
+    let inv1 = invalid(st, st.p1[0].0, st.p1[0].1, st.p1_dir);
+    if st.num_players == 1 {
+        let inv2 = invalid(st, st.p2[0].0, st.p2[0].1, st.p2_dir);
+        if inv1 {
+            dec_lives(st, 1, 0);
+            return;
+        }
+        if inv2 {
+            dec_lives(st, 0, 1);
+            return;
+        }
+        if st.p1[0] == st.p2[0] {
+            dec_lives(st, 1, 1);
+            return;
+        }
+    } else if inv1 {
+        dec_lives(st, 1, 0);
+        return;
+    }
+    // eating (C: NI_Screen >= 16, pays (i&15)*999*(level+1))
+    let mut j = 0;
+    if st.number_live && st.p1[0] == (st.number_x, st.number_y) {
+        st.p1_score += (st.number & 15) * 999 * (st.level + 1);
+        st.number_live = false;
+        st.p1_no_clear = st.p1.len() as i32 >> 1;
+        j = 1;
+    }
+    if st.num_players == 1
+        && st.number_live
+        && st.p2[0] == (st.number_x, st.number_y)
+    {
+        st.p2_score += (st.number & 15) * 999 * (st.level + 1);
+        st.number_live = false;
+        st.p2_no_clear = st.p2.len() as i32 >> 1;
+        j = 1;
+    }
+    // C: score decays 17 per move, clamped at 0
+    st.p1_score = (st.p1_score - 17).max(0);
+    if st.num_players == 1 {
+        st.p2_score = (st.p2_score - 17).max(0);
+    }
+    // growth (C skips growth entirely in surround mode)
+    grow(st, 0);
+    if st.num_players == 1 {
+        grow(st, 1);
+    }
+    if j == 1 && !st.surround {
+        if st.number == 9 {
+            new_level(st);
+        } else {
+            gen_number(st);
         }
     }
 }
 
-/// C moveNibblesPlayers per-player part: direction from the buffer, wall /
-/// body / opponent collision, food, score decay and growth.
-fn move_player(st: &mut NibblesState, p: usize) {
-    // direction buffer pop (C nibblesGetBuffer, no immediate reversal)
+/// C nibblesGetBuffer with the reversal gate.
+fn apply_buf(st: &mut NibblesState, p: usize) {
     let queue = if p == 0 { &mut st.p1_queue } else { &mut st.p2_queue };
     if let Some(&d) = queue.first() {
         let cur = if p == 0 { st.p1_dir } else { st.p2_dir };
@@ -262,12 +325,14 @@ fn move_player(st: &mut NibblesState, p: usize) {
         }
         queue.remove(0);
     }
+}
+
+/// C: memmove the body, step the head, then the unconditional uint8
+/// overflow clamps (255 -> 50 / 22); wrap mode mods all four edges.
+fn shift_move(st: &mut NibblesState, p: usize) {
     let dir = if p == 0 { st.p1_dir } else { st.p2_dir };
-    let (hx, hy) = match (p, st.p1.len(), st.p2.len()) {
-        (0, _, _) => (st.p1[0].0, st.p1[0].1),
-        (1, _, _) => (st.p2[0].0, st.p2[0].1),
-        _ => unreachable!(),
-    };
+    let body = if p == 0 { &mut st.p1 } else { &mut st.p2 };
+    let (hx, hy) = body[0];
     let mut nx = hx;
     let mut ny = hy;
     match dir {
@@ -276,84 +341,47 @@ fn move_player(st: &mut NibblesState, p: usize) {
         2 => nx -= 1,
         _ => ny += 1,
     }
-    // walls (C nibblesInvalid) unless wrap
-    if !st.wrap {
-        let out = match dir {
-            0 => nx >= GRID_W,
-            2 => nx < 0,
-            1 => ny < 0,
-            _ => ny >= GRID_H,
-        };
-        if out {
-            die(st, p);
-            return;
-        }
-    } else {
+    if st.wrap {
         nx = nx.rem_euclid(GRID_W);
         ny = ny.rem_euclid(GRID_H);
-    }
-    // wall collision (C nibblesInvalid: NI_Screen values 1..15)
-    if st.walls[(ny * GRID_W + nx) as usize] != 0 {
-        die(st, p);
-        return;
-    }
-    // body / opponent collision (C stores bodies in NI_Screen 1..15)
-    let hit_self = (if p == 0 { &st.p1 } else { &st.p2 })
-        .iter()
-        .any(|&(a, b)| a == nx && b == ny);
-    let hit_other = st.num_players == 1
-        && (if p == 0 { &st.p2 } else { &st.p1 })
-            .iter()
-            .any(|&(a, b)| a == nx && b == ny);
-    let head_to_head = st.num_players == 1
-        && st.p1[0].0 == st.p2[0].0
-        && st.p1[0].1 == st.p2[0].1
-        && false;
-    let _ = head_to_head;
-    if hit_self || hit_other {
-        die(st, p);
-        return;
-    }
-    // eat the number (C: NI_Screen >= 16, score pays (i&15)*999*(level+1))
-    let mut ate = false;
-    if st.number_live && nx == st.number_x && ny == st.number_y {
-        let pay = (st.number & 15) * 999 * (st.level + 1);
-        if p == 0 {
-            st.p1_score += pay;
-            st.p1_no_clear = st.p1.len() as i32 >> 1;
-        } else {
-            st.p2_score += pay;
-            st.p2_no_clear = st.p2.len() as i32 >> 1;
-        }
-        st.number_live = false;
-        ate = true;
-    }
-    // C: score decays 17 per move, clamped at 0
-    if p == 0 {
-        st.p1_score = (st.p1_score - 17).max(0);
     } else {
-        st.p2_score = (st.p2_score - 17).max(0);
-    }
-    // growth (C skips growth entirely in surround mode)
-    let body = if p == 0 { &mut st.p1 } else { &mut st.p2 };
-    if !st.surround {
-        let no_clear = if p == 0 { &mut st.p1_no_clear } else { &mut st.p2_no_clear };
-        let len = body.len() as i32;
-        if *no_clear > 0 && len < 255 {
-            *no_clear -= 1;
-        } else {
-            body.pop();
+        if nx < 0 {
+            nx = 50;
+        }
+        if ny < 0 {
+            ny = 22;
         }
     }
     body.insert(0, (nx, ny));
-    if ate {
-        // C: the 9th number finishes the level (only outside surround)
-        if !st.surround && st.number == 9 {
-            new_level(st);
-        } else if !st.surround {
-            gen_number(st);
+}
+
+/// C growth: NoClear countdown keeps the tail, else the tail cell clears.
+fn grow(st: &mut NibblesState, p: usize) {
+    if st.surround {
+        return;
+    }
+    let body = if p == 0 { &mut st.p1 } else { &mut st.p2 };
+    let nc = if p == 0 { &mut st.p1_no_clear } else { &mut st.p2_no_clear };
+    if *nc > 0 && body.len() < 255 {
+        *nc -= 1;
+    } else {
+        body.pop();
+    }
+}
+
+/// C nibblesInvalid: edges when wrap is off, then NI_Screen 1..15 (walls;
+/// bodies are not stored in NI_Screen, so C has no self-collision).
+fn invalid(st: &NibblesState, x: i32, y: i32, d: i32) -> bool {
+    if !st.wrap {
+        if (x == 0 && d == 0) || (x == 50 && d == 2) || (y == 0 && d == 3) || (y == 22 && d == 1) {
+            return true;
         }
     }
+    if x < 0 || x >= GRID_W || y < 0 || y >= GRID_H {
+        return true;
+    }
+    let v = st.walls[(y * GRID_W + x) as usize];
+    (1..=15).contains(&v)
 }
 
 /// C nibblesNewLevel: level bonus, lives +1 (max 99), number reset.
@@ -375,29 +403,12 @@ fn new_level(st: &mut NibblesState) {
     gen_number(st);
 }
 
-/// C nibblesDecLives: lose one life; at zero the game ends.
-fn die(st: &mut NibblesState, p: usize) {
-    if p == 0 {
-        st.p1_lives -= 1;
-        if st.p1_lives <= 0 {
-            st.playing = false;
-            return;
-        }
-        st.p1 = vec![st.p1_start; 5];
-        st.p1_queue.clear();
-        st.p1_no_clear = 0;
-    } else {
-        st.p2_lives -= 1;
-        if st.p2_lives <= 0 {
-            st.playing = false;
-            return;
-        }
-        st.p2 = vec![st.p2_start; 5];
-        st.p2_queue.clear();
-        st.p2_no_clear = 0;
-    }
-    if !st.surround && !st.number_live {
-        gen_number(st);
+/// C nibblesDecLives: lives drop with no reposition; at zero the game ends.
+fn dec_lives(st: &mut NibblesState, l1: i32, l2: i32) {
+    st.p1_lives -= l1;
+    st.p2_lives -= l2;
+    if st.p1_lives <= 0 || st.p2_lives <= 0 {
+        st.playing = false;
     }
 }
 
@@ -636,6 +647,26 @@ mod tests {
         }
         assert_eq!(st.level, 1, "the 9th number finishes the level");
         assert_eq!(st.number, 1, "the new level starts its numbers at 1");
+    }
+
+    #[test]
+    fn death_bleeds_lives_without_reposition() {
+        let mut st = NibblesState::default();
+        new_game(&mut st);
+        // C moves first, then the edge check: at y==0 facing up the head
+        // clamps to 22 and is invalid, bleeding a life per move tick with
+        // no reposition; three lives run out at the top edge.
+        for _ in 0..3000 {
+            if !st.playing {
+                break;
+            }
+            st.p1_queue.clear();
+            st.p1_queue.push(1);
+            game_update(&mut st, 1.0 / 60.0);
+        }
+        assert!(!st.playing, "three lives must run out at the edge");
+        assert_eq!(st.p1_lives, 0);
+        assert_eq!(st.p1[0].1, 22, "C leaves the head on the fatal clamped cell");
     }
 
     #[test]
