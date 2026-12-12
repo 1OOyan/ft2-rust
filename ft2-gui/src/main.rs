@@ -68,6 +68,8 @@ struct Ft2App {
     position: Option<(u16, u8, u8)>,
     selected: Option<(usize, usize, usize)>,
     video: video::Video,
+    /// transpose screen shown (C ui.transposeShown): replaces the scope region
+    transpose_shown: bool,
     /// editor.channelMuted (scope click toggles)
     muted: [bool; 32],
     /// config.multiRecChn (armed channels show the rec symbol)
@@ -119,6 +121,7 @@ impl Ft2App {
             cur_instr: 1,
             scopes: None,
             last_frame: std::time::Instant::now(),
+            transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
             dragging_pos: false,
             rec: [true, true, true, true, true, false, false, false, false, false,
                   false, false, false, false, false, false, false, false, false, false,
@@ -431,6 +434,111 @@ impl Ft2App {
         }
     }
 
+    /// Transpose screen action (C doTranspose, ft2_edit.c): shift notes in the
+    /// given scope by +/-1 or +/-12 semitones, filtered by the current
+    /// instrument unless all-instruments; notes outside 1..=96 erase to 0
+    /// (u8 wrap handles underflow). The overflowing-notes okBox confirm is
+    /// skipped headless, and block mode is a no-op (no pattern marks in this
+    /// GUI), matching C's mark guards. Touched patterns sync to the engine.
+    fn transpose_notes(&mut self, mode: u8, add: i8, all_ins: bool) {
+        if mode == 3 {
+            return; // block: C returns on empty mark range
+        }
+        let touched: Vec<usize> = {
+            let Some(m) = self.module.as_mut() else { return };
+            let num_ch = m.song.num_channels;
+            let cur_instr = self.cur_instr;
+            let mut touched = Vec::new();
+            let shift = |p: &mut ft2_core::data::PatternNote| {
+                if (1..=96).contains(&p.note) && (all_ins || p.instr == cur_instr) {
+                    p.note = p.note.wrapping_add(add as i16 as u8);
+                    if p.note > 96 {
+                        p.note = 0;
+                    }
+                }
+            };
+            match mode {
+                0 => {
+                    // track: cursor channel column, every row of the pattern
+                    let sp = m.song.song_pos.max(0) as usize;
+                    let patt = m.song.orders[sp] as usize;
+                    if let Some(Some(p)) = m.patterns.get_mut(patt) {
+                        let ch = self.cursor_ch;
+                        let mut idx = ch;
+                        for _ in 0..p.num_rows {
+                            if idx < p.notes.len() {
+                                let before = p.notes[idx].note;
+                                shift(&mut p.notes[idx]);
+                                if p.notes[idx].note != before {
+                                    touched.push(patt);
+                                }
+                            }
+                            idx += ft2_core::consts::MAX_CHANNELS;
+                        }
+                    }
+                }
+                1 => {
+                    // pattern: every channel, every row
+                    let sp = m.song.song_pos.max(0) as usize;
+                    let patt = m.song.orders[sp] as usize;
+                    if let Some(Some(p)) = m.patterns.get_mut(patt) {
+                        let mut changed = false;
+                        for row in 0..p.num_rows {
+                            for ch in 0..num_ch {
+                                let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
+                                if idx < p.notes.len() {
+                                    let before = p.notes[idx].note;
+                                    shift(&mut p.notes[idx]);
+                                    if p.notes[idx].note != before {
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                        if changed {
+                            touched.push(patt);
+                        }
+                    }
+                }
+                _ => {
+                    // song: every non-empty pattern
+                    for patt in 0..m.patterns.len() {
+                        if let Some(Some(p)) = m.patterns.get_mut(patt) {
+                            let mut changed = false;
+                            for row in 0..p.num_rows {
+                                for ch in 0..num_ch {
+                                    let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
+                                    if idx < p.notes.len() {
+                                        let before = p.notes[idx].note;
+                                        shift(&mut p.notes[idx]);
+                                        if p.notes[idx].note != before {
+                                            changed = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if changed {
+                                touched.push(patt);
+                            }
+                        }
+                    }
+                }
+            }
+            touched.sort_unstable();
+            touched.dedup();
+            touched
+        };
+        for patt in touched {
+            if let Some(m) = self.module.as_ref() {
+                if let Some(Some(p)) = m.patterns.get(patt) {
+                    if let Some(pl) = self.player.as_ref() {
+                        pl.pattern_edit(patt as u16, p.num_rows as i16, p.notes.clone());
+                    }
+                }
+            }
+        }
+    }
+
     /// Add/Sub channels buttons (C pbAddChan/pbSubChan): +/-2 channels with
     /// C's bounds (add stops above 30, sub stops below 4), synced to engine.
     fn song_nudge_chan_add(&mut self, add: bool) {
@@ -654,6 +762,7 @@ impl eframe::App for Ft2App {
             cursor_ch: self.cursor_ch,
             chan_offset: self.chan_offset,
             scopes: scope_snap.as_mut(),
+            transpose: self.transpose_shown,
         };
 
         self.video.fb.fill(video::PAL_BCKGRND);
@@ -922,6 +1031,38 @@ impl eframe::App for Ft2App {
                     }
                 }
             }
+            if pressed && self.transpose_shown {
+                // transpose screen buttons take the click while the screen is up
+                let tr = framework::TRANSP_BUTTONS
+                    .iter()
+                    .enumerate()
+                    .find(|(_, b)| {
+                        lx >= b.x as usize
+                            && lx < b.x as usize + b.w as usize
+                            && ly >= b.y as usize
+                            && ly < b.y as usize + b.h as usize
+                    })
+                    .map(|(idx, _)| {
+                        let row = idx / 8;
+                        let all_ins = idx / 4 % 2 == 1;
+                        let step = idx % 4;
+                        (row, all_ins, step)
+                    });
+                if let Some((row, all_ins, step)) = tr {
+                    let mode = match row {
+                        0 => 0u8, // track
+                        1 => 1,   // pattern
+                        _ => 2,   // song (block is a no-op without marks)
+                    };
+                    let add = match step {
+                        0 => 1i8,
+                        1 => -1,
+                        2 => 12,
+                        _ => -12,
+                    };
+                    self.transpose_notes(mode, add, all_ins);
+                }
+            }
             if pressed {
                 let hit = [
                     ("play_song", &framework::PLAY_SONG),
@@ -945,6 +1086,7 @@ impl eframe::App for Ft2App {
                     ("edit_patt_down", &framework::EDIT_PATT_DOWN),
                     ("ptn_len_up", &framework::PTN_LEN_UP),
                     ("ptn_len_down", &framework::PTN_LEN_DOWN),
+                    ("transps", &framework::TRANSPS_MENU),
                     ("add_chan", &framework::ADD_CHAN),
                     ("sub_chan", &framework::SUB_CHAN),
                     ("rowadd_up", &framework::ADD_ROW_UP),
@@ -972,6 +1114,9 @@ impl eframe::App for Ft2App {
                             p.play_mode(mode, row as i16);
                             self.playing = true;
                         }
+                    }
+                    Some("transps") => {
+                        self.transpose_shown = !self.transpose_shown;
                     }
                     Some("add_chan") | Some("sub_chan") => {
                         self.song_nudge_chan_add(hit == Some("add_chan"));
@@ -1394,6 +1539,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             cursor_ch: std::env::var("FT2_DUMP_CURSOR").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             chan_offset: 0,
             scopes: None,
+            transpose: false,
         },
     );
 
@@ -1519,6 +1665,7 @@ mod btn_tests {
             cur_instr: 1,
             scopes: None,
             last_frame: std::time::Instant::now(),
+            transpose_shown: false,
             dragging_pos: false,
         }
     }
@@ -1565,6 +1712,40 @@ mod btn_tests {
         b.module.as_mut().unwrap().song.num_channels = 2;
         b.song_nudge_chan_add(false);
         assert_eq!(b.module.as_ref().unwrap().song.num_channels, 2);
+    }
+
+    #[test]
+    fn transpose_track_shifts_cursor_column_notes() {
+        let mut a = app();
+        a.transpose_shown = true;
+        // put a known note in the cursor channel column, row 0
+        {
+            let m = a.module.as_mut().unwrap();
+            let patt = m.song.orders[0] as usize;
+            let p = m.patterns.get_mut(patt).unwrap().as_mut().unwrap();
+            p.notes[0].note = 60;
+            p.notes[0].instr = a.cur_instr;
+        }
+        a.transpose_notes(0, 12, true); // track, +12, all instruments
+        let m = a.module.as_ref().unwrap();
+        let patt = m.song.orders[0] as usize;
+        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+        assert_eq!(p.notes[0].note, 72);
+        // underflow: note 1 with -12 erases to 0 (C's u8 wrap guard)
+        {
+            let m = a.module.as_mut().unwrap();
+            let p = m.patterns.get_mut(patt).unwrap().as_mut().unwrap();
+            p.notes[0].note = 1;
+        }
+        a.transpose_notes(0, -12, true);
+        let m = a.module.as_ref().unwrap();
+        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+        assert_eq!(p.notes[0].note, 0);
+        // block mode is a no-op (no marks)
+        a.transpose_notes(3, 12, true);
+        let m = a.module.as_ref().unwrap();
+        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+        assert_eq!(p.notes[0].note, 0);
     }
 
     #[test]

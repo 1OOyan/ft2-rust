@@ -342,6 +342,17 @@ pub struct PatternState<'a> {
     /// Shared scope state (None in dump mode): active scopes plot their raw
     /// PCM window instead of the flat line.
     pub scopes: Option<&'a mut ft2_core::scope::Scopes>,
+    /// C ui.transposeShown: the transpose screen replaces the scope region.
+    pub transpose: bool,
+}
+
+/// C textOutShadow with font1 (charOutShadow).
+fn shadow_text(v: &mut Video, x: usize, y: usize, text: &str) {
+    let mut cx = x;
+    for chr in text.bytes() {
+        v.char_out_shadow(Font::Font1, cx, y, PAL_FORGRND, PAL_DSKTOP2, chr);
+        cx += crate::gfxdata::FONT1_WIDTHS[(chr & 0x7F) as usize] as usize;
+    }
 }
 
 /// Channel column step (chanWidth + 1) for click/key hit-testing.
@@ -388,6 +399,27 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
         return;
     }
     // ---- scopes (drawScopes / drawScopeFramework) ----
+    if s.transpose {
+        // transpose screen (C drawTranspose / showTranspose): scopes hidden,
+        // six framework boxes + labels + the 32 transpose buttons instead
+        draw_framework(v, 0, 92, 53, 16, true);
+        draw_framework(v, 53, 92, 119, 16, true);
+        draw_framework(v, 172, 92, 119, 16, true);
+        draw_framework(v, 0, 108, 53, 65, true);
+        draw_framework(v, 53, 108, 119, 65, true);
+        draw_framework(v, 172, 108, 119, 65, true);
+        shadow_text(v, 4, 95, "Transp.");
+        shadow_text(v, 58, 95, "Current instrument");
+        shadow_text(v, 188, 95, "All instruments");
+        shadow_text(v, 4, 114, "Track");
+        shadow_text(v, 4, 129, "Pattern");
+        shadow_text(v, 4, 144, "Song");
+        shadow_text(v, 4, 159, "Block");
+        for b in &crate::framework::TRANSP_BUTTONS {
+            crate::framework::draw_push_button(v, b, false);
+        }
+        return;
+    }
     draw_framework(v, 0, 92, 291, 81, true);
     // C's drawScopes uses song.numChannels directly (not the clamped
     // visible-channel count), so >16-channel modules get 11 scopes per row.

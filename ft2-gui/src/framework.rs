@@ -37,6 +37,19 @@ pub const POSED_REP_UP: PushButton = pb(74, 62, 18, 13, "\x01");
 pub const POSED_REP_DOWN: PushButton = pb(91, 62, 18, 13, "\x02");
 
 // ------ SONG/PATTERN ------
+pub const TRANSPS_MENU: PushButton = pb(294, 70, 59, 16, "Transps.");
+/// Transpose screen buttons (ft2_pushbuttons.c TRANSPOSE table): four scope
+/// rows (track/pattern/song/block) x cur-ins/all-ins x up/dn/12up/12dn.
+pub const TRANSP_BUTTONS: [PushButton; 32] = [
+    pb(56, 110, 21, 16, "up"), pb(76, 110, 21, 16, "dn"), pb(98, 110, 36, 16, "12up"), pb(133, 110, 36, 16, "12dn"),
+    pb(175, 110, 21, 16, "up"), pb(195, 110, 21, 16, "dn"), pb(217, 110, 36, 16, "12up"), pb(252, 110, 36, 16, "12dn"),
+    pb(56, 125, 21, 16, "up"), pb(76, 125, 21, 16, "dn"), pb(98, 125, 36, 16, "12up"), pb(133, 125, 36, 16, "12dn"),
+    pb(175, 125, 21, 16, "up"), pb(195, 125, 21, 16, "dn"), pb(217, 125, 36, 16, "12up"), pb(252, 125, 36, 16, "12dn"),
+    pb(56, 140, 21, 16, "up"), pb(76, 140, 21, 16, "dn"), pb(98, 140, 36, 16, "12up"), pb(133, 140, 36, 16, "12dn"),
+    pb(175, 140, 21, 16, "up"), pb(195, 140, 21, 16, "dn"), pb(217, 140, 36, 16, "12up"), pb(252, 140, 36, 16, "12dn"),
+    pb(56, 155, 21, 16, "up"), pb(76, 155, 21, 16, "dn"), pb(98, 155, 36, 16, "12up"), pb(133, 155, 36, 16, "12dn"),
+    pb(175, 155, 21, 16, "up"), pb(195, 155, 21, 16, "dn"), pb(217, 155, 36, 16, "12up"), pb(252, 155, 36, 16, "12dn"),
+];
 pub const ADD_CHAN: PushButton = pb(294, 155, 30, 16, "Add");
 pub const SUB_CHAN: PushButton = pb(323, 155, 30, 16, "Sub");
 pub const ADD_ROW_UP: PushButton = pb(168, 62, 18, 13, "\x01");
