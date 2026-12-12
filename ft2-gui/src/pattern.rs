@@ -569,6 +569,12 @@ fn ie_ext_widgets(v: &mut Video, s: &PatternState) {
     crate::framework::draw_scrollbar_h(v, 195, 130, 70, 13, s.ie_ch, 1, 15);
     crate::framework::draw_scrollbar_h(v, 195, 144, 70, 13, s.ie_prg, 1, 127);
     crate::framework::draw_scrollbar_h(v, 195, 158, 70, 13, s.ie_bend, 1, 36);
+    // C drawMIDICh/Prg/Bend readouts: dec2 at (156,132), dec3 at (149,146),
+    // dec2 at (156,160)
+    use crate::video::{Font, PAL_DESKTOP, PAL_FORGRND};
+    v.text_out_fixed(Font::Font1, 156, 132, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", s.ie_ch + 1));
+    v.text_out_fixed(Font::Font1, 149, 146, PAL_FORGRND, PAL_DESKTOP, &format!("{:03}", s.ie_prg));
+    v.text_out_fixed(Font::Font1, 156, 160, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", s.ie_bend));
     for (i, (bx, by, cap)) in [
         (172usize, 130usize, "\x03"),
         (265, 130, "\x04"),

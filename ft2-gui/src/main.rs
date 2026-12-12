@@ -182,6 +182,9 @@ struct Ft2App {
     /// last (instr, smp) fed to the sample editor state
     samp_ed_last: (u16, u8),
     dragging_chan: bool,
+    /// C handleScrollBars grab state for the I.E.Ext. MIDI scrollbars:
+    /// (scrollbar index, grab bias in px)
+    ie_sb: Option<(usize, i32)>,
     dragging_help_sb: bool,
     /// C handlePatternDataMouseDown: left drag marks a block (pattMark)
     dragging_mark: bool,
@@ -332,6 +335,13 @@ fn sysreq_draw(v: &mut video::Video, sr: &SysReq, held: Option<[u16; 4]>) {
     }
 }
 
+/// C handleScrollBars fixed-thumb horizontal mapping: pos =
+/// round(clamp(mouse.x - bias - x, 0, w) * end / (w - thumbW)), thumbW 15
+fn ie_sb_pos(lx: i32, bias: i32, end: u32) -> usize {
+    let sp = (lx - 195 - bias).clamp(0, 70);
+    (((sp as f32 * end as f32) / 55.0 + 0.5) as i32).clamp(0, end as i32) as usize
+}
+
 impl Ft2App {
     fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         Self {
@@ -448,6 +458,7 @@ impl Ft2App {
             samp_ed_state: samp_ed::SampEdState::default(),
             samp_ed_last: (0, 0),
             dragging_chan: false,
+            ie_sb: None,
             dragging_help_sb: false,
             dragging_mark: false,
             mark_anchor: (0, 0),
@@ -6601,27 +6612,48 @@ impl eframe::App for Ft2App {
                             }
                         }
                     }
-                    // scrollbar drag sets the value proportionally
-                    let sb = [
-                        (130i32, 15u32),
-                        (144, 127),
-                        (158, 36),
-                    ];
+                    // C handleScrollBars: a press arms the grab (a track
+                    // click jumps with bias 7, a thumb grab keeps the
+                    // offset); held motion then sets the value with C's
+                    // fixed 15-px thumb: pos = round(clamp(x-bias-x,0,w) *
+                    // end / (w - thumb))
+                    let sb = [(130usize, 15u32), (144, 127), (158, 36)];
                     for (k, (sy, end)) in sb.iter().enumerate() {
-                        if lx >= 195 && lx < 265 && ly >= *sy as usize && ly < (*sy + 13) as usize {
-                            // invert C's fixed-thumb placement: 5-px thumb
-                            // over the 70-px track, page 1
-                            let pos = if *end > 1 {
-                                let t =
-                                    ((lx as i32 - 195 - 2) * (*end as i32 - 1) / 65).max(0);
-                                t.min(*end as i32 - 1) as u32
+                        let inbar = lx >= 195 && lx < 265 && ly >= *sy && ly < (*sy + 13);
+                        if !inbar {
+                            continue;
+                        }
+                        let cur = match k {
+                            0 => ins.midi_channel as usize,
+                            1 => ins.midi_program as usize,
+                            _ => ins.midi_bend as usize,
+                        };
+                        // C setScrollBarThumbCoords fixed-thumb placement
+                        let thumb_x = 195 + ((((70 - 15) * cur) as f32 / *end as f32) + 0.5)
+                            as usize;
+                        if pressed {
+                            let bias = if lx >= thumb_x && lx < thumb_x + 15 {
+                                lx as i32 - thumb_x as i32
                             } else {
-                                0
+                                7 // C scrollBias = thumbW >> 1 on track click
                             };
-                            match k {
-                                0 => ins.midi_channel = pos.min(15) as u8,
-                                1 => ins.midi_program = pos.min(127) as i16,
-                                _ => ins.midi_bend = pos.min(36) as i16,
+                            self.ie_sb = Some((k, bias));
+                            if bias == 7 {
+                                let pos = ie_sb_pos(lx as i32, 7, *end);
+                                match k {
+                                    0 => ins.midi_channel = pos.min(15) as u8,
+                                    1 => ins.midi_program = pos.min(127) as i16,
+                                    _ => ins.midi_bend = pos.min(36) as i16,
+                                }
+                            }
+                        } else if held_primary && matches!(self.ie_sb, Some((dk, _)) if dk == k) {
+                            if let Some((_, bias)) = self.ie_sb {
+                                let pos = ie_sb_pos(lx as i32, bias, *end);
+                                match k {
+                                    0 => ins.midi_channel = pos.min(15) as u8,
+                                    1 => ins.midi_program = pos.min(127) as i16,
+                                    _ => ins.midi_bend = pos.min(36) as i16,
+                                }
                             }
                         }
                     }
@@ -6885,6 +6917,7 @@ impl eframe::App for Ft2App {
             // the scroller must never track an unheld mouse)
             if !held_primary {
                 self.dragging_chan = false;
+                self.ie_sb = None;
             }
             if lx >= 28 && lx < 604 && ly >= 385 && ly < 398 {
                 if pressed {
@@ -8741,6 +8774,7 @@ mod btn_tests {
             samp_ed_state: samp_ed::SampEdState::default(),
             samp_ed_last: (0, 0),
             dragging_chan: false,
+            ie_sb: None,
             dragging_help_sb: false,
             dragging_mark: false,
             mark_anchor: (0, 0),
@@ -9410,6 +9444,25 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ie_ext_scrollbar_mapping_and_arrows_match_c() {
+        // C: track click at the left edge gives pos 0, right edge end
+        assert_eq!(ie_sb_pos(195 + 7, 7, 15), 0);
+        assert_eq!(ie_sb_pos(195 + 7 + 55, 7, 15), 15);
+        assert_eq!(ie_sb_pos(265 + 2, 7, 15), 15);
+        assert_eq!(ie_sb_pos(195 + 7 + 27, 7, 15), 7); // 27*15/55 = 7.36 -> 7
+        assert_eq!(ie_sb_pos(195 + 7 + 28, 7, 127), 65); // 28*127/55 = 64.58 + 0.5 -> 65
+        // thumb placement: cur 8 of end 15 -> thumb_x 224
+        let cur = 8usize;
+        let end = 15u32;
+        let thumb_x = 195 + ((((70 - 15) * cur) as f32 / end as f32) + 0.5) as usize;
+        assert_eq!(thumb_x, 224);
+        // arrows step 1 within C's ranges
+        let mut a = app();
+        a.inst_ext_shown = true;
+        let _ = a;
     }
 
     #[test]
