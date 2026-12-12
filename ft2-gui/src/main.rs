@@ -2516,17 +2516,29 @@ impl eframe::App for Ft2App {
                                 let others_muted = (0..nch).any(|k| k != i && self.muted[k]);
                                 for k in 0..nch {
                                     if k < 32 {
-                                        self.muted[k] = if others_muted { false } else { k != i };
+                                        let v = if others_muted { false } else { k != i };
+                                        if v != self.muted[k] {
+                                            self.muted[k] = v;
+                                            if let Some(p) = self.player.as_ref() {
+                                                p.set_mute(k as u8, v);
+                                            }
+                                        }
                                     }
                                 }
                             } else if left {
                                 self.muted[i] = !self.muted[i];
+                                if let Some(p) = self.player.as_ref() {
+                                    p.set_mute(i as u8, self.muted[i]);
+                                }
                             } else if right {
                                 if !self.muted[i] {
                                     self.rec[i] = !self.rec[i];
                                 } else {
                                     self.rec[i] = true;
                                     self.muted[i] = false;
+                                    if let Some(p) = self.player.as_ref() {
+                                        p.set_mute(i as u8, false);
+                                    }
                                 }
                             }
                         }

@@ -28,6 +28,9 @@ pub enum Command {
     Stop,
     /// Jump to a song position / row.
     Seek { song_pos: i16, row: i16 },
+    /// C setChannelMute (scopes/ft2_scopes.c:65): channel_off + zeroed
+    /// effect/volume state so a muted channel goes silent immediately.
+    SetMute { ch: u8, off: bool },
     /// Overwrite one pattern cell (GUI editor).
     Edit { patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote },
     /// GUI song-level edits (pos editor nudges, BPM/speed, orders).
@@ -143,6 +146,21 @@ impl Player {
                     Ok(Command::Seek { song_pos, row }) => {
                         if let Some(e) = engine.as_mut() {
                             e.set_song_pos(song_pos, row, true);
+                        }
+                    }
+                    Ok(Command::SetMute { ch, off }) => {
+                        if let Some(e) = engine.as_mut() {
+                            if let Some(c) = e.channels.get_mut(ch as usize) {
+                                c.channel_off = off;
+                                if off {
+                                    // C setChannelMute: silence immediately
+                                    c.efx = 0;
+                                    c.efx_data = 0;
+                                    c.real_vol = 0;
+                                    c.out_vol = 0;
+                                    c.old_vol = 0;
+                                }
+                            }
                         }
                     }
                     Ok(Command::SongEdits {
@@ -329,6 +347,10 @@ impl Player {
     /// C drawPlaybackTime source: song.playbackSeconds (frozen while stopped)
     pub fn playback_seconds(&self) -> u32 {
         self.secs.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn set_mute(&self, ch: u8, off: bool) {
+        let _ = self.cmd_tx.send(Command::SetMute { ch, off });
     }
 
     pub fn set_gui_selection(&self, instr: u8, smp: u8) {
