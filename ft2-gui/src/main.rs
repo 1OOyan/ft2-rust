@@ -355,6 +355,9 @@ struct TextEdit {
     caret: usize,
 }
 
+/// C PROG_NAME_STR (ft2_header.h)
+const PROG_NAME: &str = "Fasttracker II clone";
+
 /// C text-buffer edits on the char list: insert at the caret (maxc cap)
 fn text_insert(buf: &mut Vec<char>, caret: &mut usize, c: char, maxc: usize) {
     if buf.len() >= maxc {
@@ -2172,8 +2175,28 @@ impl Ft2App {
                 }
                 let _ = name;
             }
+            0 => {
+                // C saveXM when the module save mode is XM
+                let save_as = self
+                    .disk_op_state
+                    .as_ref()
+                    .map(|st| st.save_as)
+                    .unwrap_or(1);
+                if save_as == 1 {
+                    if let Some(m) = self.module.as_ref() {
+                        if ft2_core::saver::save_xm_file(m, PROG_NAME, &path).is_err() {
+                            self.open_sysreq(
+                                vec!["OK"],
+                                SysAction::None,
+                                "System message",
+                                "Error saving module: general I/O error!",
+                            );
+                        }
+                    }
+                }
+            }
             _ => {
-                // module/instrument/pattern/track savers not ported
+                // MOD/instrument/pattern/track savers not ported
             }
         }
     }
@@ -9800,6 +9823,57 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn save_xm_roundtrips_through_the_loader() {
+        let a = app();
+        let m = a.module.as_ref().unwrap();
+        let bytes = ft2_core::saver::save_xm(m, PROG_NAME);
+        let back = ft2_core::loader::load_module_auto(&bytes).unwrap();
+        // song header fields
+        assert_eq!(back.song.song_length, m.song.song_length);
+        assert_eq!(back.song.song_loop_start, m.song.song_loop_start);
+        assert_eq!(back.song.num_channels, m.song.num_channels);
+        assert_eq!(back.song.speed, m.song.speed);
+        assert_eq!(back.song.bpm, m.song.bpm);
+        assert_eq!(back.song.orders, m.song.orders);
+        // pattern 0 content
+        let p0 = m.pattern(0).unwrap();
+        let q0 = back.pattern(0).unwrap();
+        assert_eq!(q0.num_rows, p0.num_rows);
+        for row in 0..p0.num_rows.min(8) {
+            for ch in 0..m.song.num_channels.min(8) {
+                assert_eq!(
+                    (q0.get(row, ch).note, q0.get(row, ch).instr, q0.get(row, ch).vol, q0.get(row, ch).efx, q0.get(row, ch).efx_data),
+                    (p0.get(row, ch).note, p0.get(row, ch).instr, p0.get(row, ch).vol, p0.get(row, ch).efx, p0.get(row, ch).efx_data),
+                    "row {row} ch {ch}"
+                );
+            }
+        }
+        // instrument 1: name, samples, one sample's pcm
+        let i1 = m.instrument(1).unwrap();
+        let j1 = back.instrument(1).unwrap();
+        assert_eq!(j1.name, i1.name);
+        assert_eq!(j1.samples.len(), i1.samples.len());
+        assert_eq!(j1.vol_env.points, i1.vol_env.points);
+        assert_eq!(j1.vol_env.length, i1.vol_env.length);
+        if let (Some(s), Some(t)) = (i1.samples.first(), j1.samples.first()) {
+            assert_eq!(t.length, s.length);
+            assert_eq!(t.loop_start, s.loop_start);
+            assert_eq!(t.loop_length, s.loop_length);
+            assert_eq!(t.volume, s.volume);
+            assert_eq!(t.flags & 0x10, s.flags & 0x10);
+            for i in 0..(s.length as usize).min(64) {
+                assert_eq!(
+                    t.pcm.as_ref().unwrap().at(i as i64),
+                    s.pcm.as_ref().unwrap().at(i as i64),
+                    "idx {i} len {} flags {:02x}",
+                    s.length,
+                    s.flags
+                );
+            }
+        }
     }
 
     #[test]

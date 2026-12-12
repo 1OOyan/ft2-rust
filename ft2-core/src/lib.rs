@@ -30,6 +30,7 @@ pub mod mixer;
 pub mod playback;
 
 #[cfg(feature = "playback")]
+pub mod saver;
 pub mod sampling;
 pub mod replayer;
 pub mod scope;
