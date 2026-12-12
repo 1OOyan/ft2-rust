@@ -429,7 +429,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
         let mut loop_length: u16 = 0;
         if let (Some(ins), Some(s)) = (ins, ins.and_then(|i| i.samples.first())) {
             let _ = ins;
-            let mut len = (s.length >> 1).min(u16::MAX as i32) as u16;
+            let len = (s.length >> 1).min(u16::MAX as i32) as u16;
             let mut ls = s.loop_start >> 1;
             let mut ll = s.loop_length >> 1;
             let loop_type = crate::consts::get_loop_type(s.flags);
@@ -525,7 +525,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
         if s.pcm.is_none() || s.length <= 0 {
             continue;
         }
-        let mut len = (s.length >> 1).min(u16::MAX as i32) as u16;
+        let len = (s.length >> 1).min(u16::MAX as i32) as u16;
         let loop_type = crate::consts::get_loop_type(s.flags);
         let mut ls = s.loop_start >> 1;
         let mut ll = s.loop_length >> 1;
@@ -541,7 +541,6 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
                 ll = 1;
             }
         }
-        len = len; // (kept for clarity)
         let _ = (ls, ll);
         let sample_bytes = len as usize * 2;
         let pcm = s.pcm.as_ref().unwrap();
