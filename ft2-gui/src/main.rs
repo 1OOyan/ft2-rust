@@ -26,6 +26,7 @@ mod trim;
 mod wav;
 mod diskop;
 mod config;
+mod config_io;
 mod nibbles;
 mod pattern;
 mod video;
@@ -193,6 +194,8 @@ struct Ft2App {
     nib_was_playing: bool,
     /// game-over box raised on the next frame (the module borrow blocks it)
     nib_over_pending: bool,
+    /// C loadConfigOrSetDefaults at startup
+    cfg_startup_done: bool,
     dragging_help_sb: bool,
     /// C handlePatternDataMouseDown: left drag marks a block (pattMark)
     dragging_mark: bool,
@@ -319,6 +322,8 @@ enum SysAction {
     NibblesOver,
     /// C nibblesExit confirmation: yes leaves the screen
     NibblesQuit,
+    /// C resetConfig confirmation: yes resets to the default template
+    CfgReset,
     None,
 }
 
@@ -518,6 +523,7 @@ impl Ft2App {
             high_scores: nibbles::default_scores(),
             nib_was_playing: false,
             nib_over_pending: false,
+            cfg_startup_done: false,
             dragging_help_sb: false,
             dragging_mark: false,
             mark_anchor: (0, 0),
@@ -1553,6 +1559,22 @@ impl Ft2App {
             lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
         };
         if pressed {
+            // C config screen left-column buttons (ft2_pushbuttons.c:333-336);
+            // their rects do not overlap any page widget
+            if inrect(3, 104, 104, 16) {
+                self.open_sysreq(
+                    vec!["Yes", "No"],
+                    SysAction::CfgReset,
+                    "System request",
+                    "Are you sure you want to reset your FT2 configuration?",
+                );
+            } else if inrect(3, 121, 104, 16) {
+                self.config_load();
+            } else if inrect(3, 138, 104, 16) {
+                self.config_save();
+            } else if inrect(3, 155, 104, 16) {
+                self.config_shown = false;
+            }
             // screen selector radios
             let scr = [(5, 18, 48), (5, 34, 57), (5, 50, 97), (5, 66, 72)];
             for (i, r) in scr.iter().enumerate() {
@@ -3933,6 +3955,121 @@ impl Ft2App {
         self.text_edit = Some(TextEdit { kind, idx, caret });
     }
 
+    /// C windowFlags from the window/vsync/fullscreen settings
+    fn window_flags(&self) -> u8 {
+        let c = &self.config_state;
+        let mut f = 1u8 << c.window_size.min(4);
+        if !c.vsync {
+            f |= config_io::FORCE_VSYNC_OFF;
+        }
+        if c.fullscreen {
+            f |= config_io::START_IN_FULLSCR;
+        }
+        f
+    }
+
+    /// C loadConfig2: read FT2.CFG and apply it over the live state
+    fn config_load(&mut self) {
+        let read = config_io::config_path().and_then(|p| std::fs::read(p).ok());
+        match read.and_then(|b| config_io::load_config(&b)) {
+            Some(l) => self.config_apply_loaded(&l),
+            None => {
+                self.open_sysreq(
+                    vec!["OK"],
+                    SysAction::None,
+                    "System message",
+                    "Error opening config file for reading!",
+                );
+            }
+        }
+    }
+
+    /// C saveConfig2: write the obfuscated config to the config path
+    fn config_save(&mut self) {
+        let Some(path) = config_io::config_path() else {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "General I/O error during config saving! Is the file in use?",
+            );
+            return;
+        };
+        let bytes = config_io::save_config(config_io::SavedCfg {
+            cfg: &self.config_state,
+            high: &self.high_scores,
+            logo: self.logo_type,
+            badge: self.badge_type,
+            ni_players: self.nibbles.num_players as i16,
+            ni_speed: self.nibbles.speed as i16,
+            ni_surround: self.nibbles.surround,
+            ni_grid: self.nibbles.grid,
+            ni_wrap: self.nibbles.wrap,
+            window_flags: self.window_flags(),
+        });
+        if std::fs::write(&path, bytes).is_err() {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "General I/O error during config saving! Is the file in use?",
+            );
+        }
+    }
+
+    /// Apply a loaded config over the live GUI state
+    fn config_apply_loaded(&mut self, l: &config_io::LoadedCfg) {
+        let st = &mut self.config_state;
+        st.master_vol = l.master_vol.max(0) as u16;
+        st.interp = l.interp.min(5);
+        st.software_mouse = l.special_flags2 & config_io::HARDWARE_MOUSE == 0;
+        st.custom_pointer = l.special_flags2 & config_io::USE_OS_MOUSE_POINTER == 0;
+        st.precise_bpm = l.special_flags2 & config_io::PRECISE_BPM != 0;
+        st.stretched = l.special_flags2 & config_io::STRETCH_IMAGE != 0;
+        st.vol_ramp = l.special_flags & config_io::NO_VOLRAMP_FLAG == 0;
+        st.bit_depth32 = l.special_flags & config_io::BITDEPTH_32 != 0;
+        st.patt_stretch = l.ptn_stretch != 0;
+        st.hex_lines = l.ptn_hex != 0;
+        st.show_zeroes = l.ptn_instr_zero != 0;
+        st.framework = l.ptn_frmwrk != 0;
+        st.line_colors = l.ptn_line_light != 0;
+        st.show_vol_col = l.ptn_show_vol_col != 0;
+        st.chan_nums = l.ptn_chn_numbers != 0;
+        st.font = l.ptn_font.clamp(0, 255) as u8;
+        st.user_pal = l.user_pal;
+        st.active_pal = l.std_pal.clamp(0, 11) as usize;
+        st.autosave = l.autosave != 0;
+        st.mouse = l.mouse_type.clamp(0, 3) as u8;
+        st.mouse_busy = l.mouse_anim_type.clamp(0, 1) as u8;
+        st.amp = l.boost_level.clamp(1, 31) as u8;
+        st.max_chans = l.max_chans.clamp(4, 12) as u8;
+        st.file_warn = l.overwrite_warning != 0;
+        st.input_rate = l.audio_input_freq.min(2);
+        st.out_rate = match l.audio_freq {
+            48000 => 1,
+            96000 => 2,
+            _ => 0,
+        };
+        let mut ws = 0u8;
+        for i in 0..5u8 {
+            if l.window_flags & (1 << i) != 0 {
+                ws = i;
+                break;
+            }
+        }
+        st.window_size = ws;
+        st.vsync = l.window_flags & config_io::FORCE_VSYNC_OFF == 0;
+        st.fullscreen = l.window_flags & config_io::START_IN_FULLSCR != 0;
+        self.logo_type = l.logo;
+        self.badge_type = l.badge;
+        self.high_scores = l.high.clone();
+        self.nibbles.num_players = l.ni_players.clamp(0, 1) as u8;
+        self.nibbles.speed = l.ni_speed.clamp(0, 3) as u8;
+        self.nibbles.surround = l.ni_surround != 0;
+        self.nibbles.grid = l.ni_grid != 0;
+        self.nibbles.wrap = l.ni_wrap != 0;
+    }
+
     /// C wav-renderer widgets: arrows, radios, checkbox, Export/Exit
     fn wav_click(&mut self, lx: usize, ly: usize) {
         let inrect = |x: u16, y: u16, w: u16, h: u16| {
@@ -5843,6 +5980,17 @@ impl eframe::App for Ft2App {
         // (mark selection, envelope line, clocks) that must not go stale
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
 
+        // C loadConfigOrSetDefaults: pick up FT2.CFG once at startup
+        if !self.cfg_startup_done {
+            self.cfg_startup_done = true;
+            if let Some(p) = config_io::config_path() {
+                if let Ok(bytes) = std::fs::read(&p) {
+                    if let Some(l) = config_io::load_config(&bytes) {
+                        self.config_apply_loaded(&l);
+                    }
+                }
+            }
+        }
         // C game-over box raised here, outside the module borrow
         if self.nib_over_pending {
             self.nib_over_pending = false;
@@ -8210,6 +8358,19 @@ impl Ft2App {
                     self.nibbles_shown = false;
                 }
             }
+            SysAction::CfgReset => {
+                if choice == 1 {
+                    let scr = self.config_state.screen;
+                    self.config_state = crate::config::ConfigState::default();
+                    self.config_state.screen = scr;
+                    self.high_scores = nibbles::default_scores();
+                    if let Some(l) = config_io::load_config_plain(&config_io::DEFAULT_CFG) {
+                        self.config_apply_loaded(&l);
+                        self.config_state.screen = scr;
+                    }
+                    self.config_save();
+                }
+            }
             SysAction::WavRender(st, path) => {
                 if choice == 1 {
                     let saved = self.wav_state.clone();
@@ -9154,6 +9315,7 @@ mod btn_tests {
             high_scores: nibbles::default_scores(),
             nib_was_playing: false,
             nib_over_pending: false,
+            cfg_startup_done: false,
             dragging_help_sb: false,
             dragging_mark: false,
             mark_anchor: (0, 0),
@@ -9823,6 +9985,53 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn config_save_load_roundtrips_per_c_layout() {
+        let mut a = app();
+        a.config_state.master_vol = 128;
+        a.config_state.amp = 20;
+        a.config_state.interp = 3;
+        a.config_state.patt_stretch = true;
+        a.config_state.hex_lines = false;
+        a.config_state.max_chans = 12;
+        a.config_state.active_pal = 3;
+        a.high_scores = nibbles::default_scores();
+        a.high_scores[0] = nibbles::HighScore {
+            name: "AAA".into(),
+            score: 1234,
+            level: 2,
+        };
+        let bytes = config_io::save_config(config_io::SavedCfg {
+            cfg: &a.config_state,
+            high: &a.high_scores,
+            logo: a.logo_type,
+            badge: a.badge_type,
+            ni_players: a.nibbles.num_players as i16,
+            ni_speed: a.nibbles.speed as i16,
+            ni_surround: a.nibbles.surround,
+            ni_grid: a.nibbles.grid,
+            ni_wrap: a.nibbles.wrap,
+            window_flags: a.window_flags(),
+        });
+        assert_eq!(bytes.len(), config_io::CONFIG_FILE_SIZE);
+        let l = config_io::load_config(&bytes).unwrap();
+        assert!(l.checksum_ok);
+        assert_eq!(l.master_vol, 128);
+        assert_eq!(l.boost_level, 20);
+        assert_eq!(l.interp, 3);
+        assert_eq!(l.ptn_stretch, 1);
+        assert_eq!(l.ptn_hex, 0);
+        assert_eq!(l.max_chans, 12);
+        assert_eq!(l.std_pal, 3);
+        assert_eq!(l.high[0].name, "AAA");
+        assert_eq!(l.high[0].score, 1234);
+        assert_eq!(l.high[0].level, 2);
+        // the plaintext template parses and its defaults land in range
+        let d = config_io::load_config_plain(&config_io::DEFAULT_CFG).unwrap();
+        assert_eq!(d.master_vol, 256);
+        assert_eq!(d.boost_level, 10);
     }
 
     #[test]
