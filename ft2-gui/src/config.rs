@@ -89,7 +89,10 @@ pub struct ConfigState {
     pub multi_rec: bool,
     pub multi_jazz: bool,
     pub multi_edit: bool,
+    /// config.recQuant: record quantization on/off (C checkbox)
+    pub rec_quant: bool,
     pub rec_keyoff: bool,
+    /// config.recQuantRes: 1/2/4/8 tick grid, 16 = row quantization
     pub quantize: u8,
     pub rec_true_insert: bool,
     pub midi_enable: bool,
@@ -189,8 +192,9 @@ impl Default for ConfigState {
             multi_rec: true,
             multi_jazz: true,
             multi_edit: true,
+            rec_quant: false,
             rec_keyoff: false,
-            quantize: 8,
+            quantize: 16,
             rec_true_insert: false,
             midi_enable: true,
             midi_chn: 0,

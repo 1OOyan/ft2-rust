@@ -68,6 +68,10 @@ fn cell_text(n: &PatternNote) -> String {
     s
 }
 
+/// C tickArr (ft2_edit.c:36): recQuantRes 1/2/4/8 map to these tick grids;
+/// 16 means row quantization (handled separately).
+const TICK_ARR: [i32; 16] = [16, 8, 0, 4, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1];
+
 /// C smpCopyBuff side state: copied samples normalized to 16-bit semantics
 /// plus the meta saved when a whole sample was copied (C smpCopySample).
 #[derive(Clone, Copy, Default)]
@@ -2620,6 +2624,140 @@ impl Ft2App {
 
     /// Note entry + octave keys at the editor cursor (C ft2_edit.c
     /// testNoteKeys + ft2_keyboard.c F1..F8 octave handling).
+    /// C evaluateTimeStamp base position: the editor position (cursor row
+    /// and edited pattern when stopped, playback row when playing).
+    fn edit_base_row(&self) -> i32 {
+        if self.playing {
+            self.position.map_or(0, |(_, _, r)| r as i32)
+        } else {
+            self.cursor_row as i32
+        }
+    }
+
+    /// C evaluateTimeStamp (ft2_edit.c:276): quantize the record position
+    /// per config.recQuant / recQuantRes; returns (songPos, pattern, row,
+    /// tick) with the tick delay C writes as EDx when quantization is off.
+    fn evaluate_stamp(&self) -> (i32, i32, i32, i32) {
+        let (sp, patt, prow) = self.position.unwrap_or((0, 0, 0));
+        let base_row = self.edit_base_row();
+        let base_patt = if self.playing {
+            patt as i32
+        } else {
+            self.patt_idx().unwrap_or(0) as i32
+        };
+        let base_sp = if self.playing {
+            sp as i32
+        } else {
+            self.module
+                .as_ref()
+                .map_or(0, |m| m.song.song_pos.max(0) as i32)
+        };
+        let speed = self
+            .module
+            .as_ref()
+            .map_or(1, |m| m.song.speed.max(1)) as i32;
+        let tick = self.player.as_ref().map_or(0u16, |p| p.tick()) as i32;
+        let mut out_tick = (speed - tick).clamp(0, speed - 1);
+        if out_tick > 15 {
+            out_tick = 15;
+        }
+        let mut out_row = base_row;
+        if self.config_state.rec_quant {
+            if self.config_state.quantize >= 16 {
+                // C: half-row rounding via tick overflow into the next row
+                out_tick += (speed >> 1) + 1;
+            } else {
+                let idx = (self.config_state.quantize as usize).saturating_sub(1).min(15);
+                let r = TICK_ARR[idx];
+                if r > 1 {
+                    let p = out_row & (r - 1);
+                    if p < (r >> 1) {
+                        out_row -= p;
+                    } else {
+                        out_row = out_row + r - p;
+                    }
+                }
+                out_tick = 0;
+            }
+        }
+        if out_tick > speed {
+            out_tick -= speed;
+            out_row += 1;
+        }
+        let _ = prow;
+        (base_sp, base_patt, out_row, out_tick)
+    }
+
+    /// C recordNote editmode slice (ft2_edit.c:369): a live voice on the
+    /// selected channel (multiEdit scan or cursor), the cell written at the
+    /// quantized row, and the cursor advanced by editRowSkip.
+    fn edit_note(&mut self, note: u8) {
+        let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+        if nch == 0 {
+            return;
+        }
+        let mut c: i8 = -1;
+        if self.config_state.multi_edit {
+            let mut best = u32::MAX;
+            for i in 0..nch {
+                if !self.muted[i]
+                    && self.rec[i]
+                    && self.key_on[i] == 0
+                    && self.key_off_time[i] < best
+                {
+                    c = i as i8;
+                    best = self.key_off_time[i];
+                }
+            }
+        } else {
+            c = self.cursor_ch as i8;
+        }
+        let mut kch: i8 = -1;
+        for i in 0..nch {
+            if self.key_on[i] == note && self.rec[i] {
+                kch = i as i8;
+            }
+        }
+        // C guard: k >= 0 && (multiEdit || recmode || !editmode)
+        if c < 0 || (kch >= 0 && self.config_state.multi_edit) {
+            return;
+        }
+        let base_row = self.edit_base_row();
+        let (_sp, patt, row, _tick) = self.evaluate_stamp();
+        self.key_on[c as usize] = note;
+        // C: immediate tone unless quantization moved the row backwards
+        if row >= base_row {
+            if let Some(p) = self.player.as_ref() {
+                p.play_tone(c as u8, self.cur_instr, note);
+            }
+        }
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(patt as usize) {
+                let idx = (row as usize) * ft2_core::consts::MAX_CHANNELS + (c as usize);
+                if idx < p.notes.len() {
+                    p.notes[idx].note = note;
+                    if self.cur_instr > 0 {
+                        p.notes[idx].instr = self.cur_instr;
+                    }
+                    let cell = p.notes[idx];
+                    if let Some(p) = self.player.as_ref() {
+                        p.edit(patt as u16, row as u16, c as u8, cell);
+                    }
+                }
+            }
+        }
+        // C editmode: cursor advance by editRowSkip mod numRows
+        let nrows = self
+            .module
+            .as_ref()
+            .map(|m| {
+                let ep = self.patt_idx().unwrap_or(0);
+                m.pattern_num_rows[ep].max(1) as usize
+            })
+            .unwrap_or(64);
+        self.cursor_row = ((self.cursor_row as usize + self.edit_row_skip) % nrows) as u16;
+    }
+
     fn note_entry(&mut self, k: egui::Key) {
         // C handleKeys: note keys act on the NOTE cursor slot; record mode
         // (Rec. sng./Rec. ptn.) records onto the armed channels while
@@ -2635,36 +2773,7 @@ impl Ft2App {
                 if recmode {
                     self.record_note(note as u8);
                 } else if self.edit_mode {
-                let nrows = match self.module.as_ref() {
-                    Some(m) => {
-                        let sp = m.song.song_pos.max(0) as usize;
-                        let patt = m.song.orders[sp] as usize;
-                        m.pattern_num_rows[patt].max(1) as usize
-                    }
-                    None => 64,
-                };
-                if let Some(m) = self.module.as_mut() {
-                    let sp = m.song.song_pos.max(0) as usize;
-                    let patt = m.song.orders[sp] as usize;
-                    let (row, ch) = (self.cursor_row as usize, self.cursor_ch);
-                    if let Some(Some(p)) = m.patterns.get_mut(patt) {
-                        let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
-                        if idx < p.notes.len() {
-                            p.notes[idx].note = note as u8;
-                            // C recordNote: curInstr > 0 overwrites instr
-                            if self.cur_instr > 0 {
-                                p.notes[idx].instr = self.cur_instr;
-                            }
-                            let cell = p.notes[idx];
-                            // C recordNote edit mode: row += editRowSkip, mod numRows
-                            self.cursor_row =
-                                ((self.cursor_row as usize + self.edit_row_skip) % nrows) as u16;
-                            if let Some(p) = self.player.as_ref() {
-                                p.edit(patt as u16, row as u16, ch as u8, cell);
-                            }
-                        }
-                    }
-                }
+                    self.edit_note(note as u8);
                 } else {
                     // C recordNote jam slice (ft2_edit.c:404): outside edit/
                     // record modes a key press only jams a live voice on the
@@ -2702,8 +2811,8 @@ impl Ft2App {
         if nch == 0 {
             return;
         }
-        let (_song_pos, patt, row) = self.position.unwrap_or((0, 0, 0));
-        let tick = self.player.as_ref().map_or(0u16, |p| p.tick());
+        let base_row = self.edit_base_row();
+        let (_sp, patt, row, tick) = self.evaluate_stamp();
         // C multiRec scan: unmuted + armed + no held note, oldest key-off first
         let mut c: i8 = -1;
         if self.config_state.multi_rec {
@@ -2731,8 +2840,11 @@ impl Ft2App {
             return;
         }
         self.key_on[c as usize] = note;
-        if let Some(p) = self.player.as_ref() {
-            p.play_tone(c as u8, self.cur_instr, note);
+        // C: immediate tone unless quantization moved the row backwards
+        if row >= base_row {
+            if let Some(p) = self.player.as_ref() {
+                p.play_tone(c as u8, self.cur_instr, note);
+            }
         }
         if let Some(m) = self.module.as_mut() {
             if let Some(Some(p)) = m.patterns.get_mut(patt as usize) {
@@ -2743,7 +2855,7 @@ impl Ft2App {
                     if self.cur_instr > 0 {
                         p.notes[idx].instr = self.cur_instr;
                     }
-                    if tick > 0 {
+                    if !self.config_state.rec_quant && tick > 0 {
                         // C recmode non-quantized: EDx note delay at this tick
                         p.notes[idx].efx = 0x0E;
                         p.notes[idx].efx_data = 0xD0 + (tick & 0x0F) as u8;
@@ -6082,6 +6194,8 @@ mod btn_tests {
     fn note_entry_writes_cell_and_octave_keys_set_cur_octave() {
         let mut a = app();
         a.edit_mode = true;
+        // C config default: multiEdit off -> the cursor channel is used
+        a.config_state.multi_edit = false;
         a.note_entry(egui::Key::Z); // 0x01 + octave 4*12 = 49
         assert_eq!(cell0(&a).note, 49);
         a.note_entry(egui::Key::F6);
@@ -6479,6 +6593,32 @@ mod btn_tests {
         assert_eq!(rects[11].0, 3); // x offset resets per row
         // row widths come from SCOPE_LENS[10]
         assert_eq!(rects[0].2, crate::pattern::SCOPE_LENS[10][0] as usize);
+    }
+
+    #[test]
+    fn evaluate_stamp_quantizes_per_c_tick_arr() {
+        let mut a = app();
+        // C recQuantRes 4 -> tickArr[3] = 4: row rounds to the 4-row grid
+        a.config_state.rec_quant = true;
+        a.config_state.quantize = 4;
+        a.cursor_row = 6;
+        let (_, _, row, tick) = a.evaluate_stamp();
+        // p = 6 & 3 = 2, r>>1 = 2 -> p < 2 false -> row = 6 + 4 - 2 = 8
+        assert_eq!(row, 8);
+        assert_eq!(tick, 0);
+        // C recQuantRes 16: half-row rounding via tick overflow
+        a.config_state.quantize = 16;
+        a.cursor_row = 3;
+        let (_, _, row2, tick2) = a.evaluate_stamp();
+        // speed 4: out_tick = clamp(4,0,3) = 3 + (4>>1)+1 = 6 > 4 -> row+1
+        assert_eq!(row2, 4);
+        assert_eq!(tick2, 2);
+        // quantization off: row unchanged, tick delay kept for EDx
+        a.config_state.rec_quant = false;
+        a.cursor_row = 5;
+        let (_, _, row3, tick3) = a.evaluate_stamp();
+        assert_eq!(row3, 5);
+        assert!(tick3 > 0);
     }
 
     #[test]
