@@ -315,7 +315,9 @@ pub struct PatternState<'a> {
     /// pattMark (markX1, markX2, markY1, markY2); markY1 == markY2 = no mark
     pub mark: [i32; 4],
     /// rect of the mouse-held button (transpose screen buttons)
-    pub held_btn: Option<[u16; 4]>, 
+    pub held_btn: Option<[u16; 4]>,
+    /// C cursor.object (0=note .. 7=efx data): the writeCursor box follows it
+    pub cursor_slot: usize, 
     /// Shared scope state (None in dump mode): active scopes plot their raw
     /// PCM window instead of the flat line.
     pub scopes: Option<&'a mut ft2_core::scope::Scopes>,
@@ -686,17 +688,29 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
         }
     }
 
-    // cursor block (C writeCursor): inverts the palette (idx ^ 4) of a 9-row
-    // block; C pins its row to editor.ptnCursorY = lowerRowsY - 9 (the band)
-    // and takes the column from cursor.ch, so the block tracks the cursor
-    // channel at the band row.
+    // cursor block (C writeCursor, ft2_pattern_draw.c:180): inverts the
+    // palette (idx ^ 4) over a 9-row box whose x/width come from
+    // pattCursorXTab/WTab indexed by (vol column, columns visible, object)
+    // and whose column offset is (cursor.ch - channelOffset)*chanWidth.
     let cx_vis = s.cursor_ch.saturating_sub(s.chan_offset);
     if cx_vis < chans_vis {
-        let cx = 29 + cx_vis * step + 3;
-        for y in 0..9usize {
-            for x in 0..24usize {
-                let i = (band_y as usize + y) * SCREEN_W + cx + x;
-                v.fb[i] ^= 4;
+        // columnModeTab[8-1] = 2 ("8 columns visible"); vol column shown
+        const CURSOR_X8: [u16; 8] = [32, 60, 64, 72, 76, 84, 88, 92];
+        const CURSOR_W8: [u16; 8] = [24, 4, 4, 4, 4, 4, 4, 4];
+        let slot = s.cursor_slot.min(7);
+        let wx = CURSOR_X8[slot] as i32;
+        let ww = CURSOR_W8[slot] as i32;
+        let cx = wx + cx_vis as i32 * step as i32;
+        if ww > 0 {
+            for y in 0..9usize {
+                for x in 0..ww as usize {
+                    let px = cx + x as i32;
+                    if px < 0 || px >= 632 {
+                        continue;
+                    }
+                    let i = (band_y as usize + y) * SCREEN_W + px as usize;
+                    v.fb[i] ^= 4;
+                }
             }
         }
     }
