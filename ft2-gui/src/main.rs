@@ -3577,8 +3577,8 @@ impl Ft2App {
     /// given scope by +/-1 or +/-12 semitones, filtered by the current
     /// instrument unless all-instruments; notes outside 1..=96 erase to 0
     /// (u8 wrap handles underflow). The overflowing-notes okBox confirm is
-    /// skipped headless, and block mode is a no-op (no pattern marks in this
-    /// GUI), matching C's mark guards. Touched patterns sync to the engine.
+    /// skipped headless; block mode works over the pattern mark (alt+arrow
+    /// keys), with C's mark guards. Touched patterns sync to the engine.
     fn transpose_notes(&mut self, mode: u8, add: i8, all_ins: bool) {
         if mode == 3 {
             // C TRANSP_BLOCK (ft2_edit.c:1088): mark range, empty mark no-ops
@@ -7342,6 +7342,34 @@ mod btn_tests {
         a.patt_mark = [0, 0, 0, 0];
         a.check_modified_key(egui::Key::F3, false, false, true);
         assert_eq!(cell(&a, 7, 0, 1).note, 55);
+    }
+
+    #[test]
+    fn f1_f2_modifier_keys_transpose_per_c_scopes() {
+        let mut a = app();
+        // track scope: shift+F2 shifts the cursor channel column up
+        fill_col(&mut a, 7, 0, 2, 60);
+        a.cursor_ch = 0;
+        a.check_modified_key(egui::Key::F2, true, false, false);
+        assert_eq!(cell(&a, 7, 0, 0).note, 61);
+        a.check_modified_key(egui::Key::F1, true, false, false);
+        assert_eq!(cell(&a, 7, 0, 0).note, 60);
+        // pattern scope: ctrl+F2 shifts every channel of the pattern
+        fill_col(&mut a, 7, 1, 2, 50);
+        a.check_modified_key(egui::Key::F2, false, true, false);
+        assert_eq!(cell(&a, 7, 0, 1).note, 51);
+        // block scope: alt+F2 shifts the marked range only
+        a.patt_mark = [1, 2, 4, 6];
+        {
+            let m = a.module.as_mut().unwrap();
+            let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
+            p.notes[4 * 32 + 1] = PatternNote { note: 40, instr: 1, ..Default::default() };
+            p.notes[5 * 32 + 1] = PatternNote { note: 42, instr: 1, ..Default::default() };
+        }
+        a.check_modified_key(egui::Key::F2, false, false, true);
+        assert_eq!(cell(&a, 7, 4, 1).note, 41);
+        assert_eq!(cell(&a, 7, 5, 1).note, 43);
+        assert_eq!(cell(&a, 7, 3, 1).note, 0);
     }
 
     #[test]
