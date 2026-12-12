@@ -14,7 +14,9 @@
 //! Levels' wall sprites and the high-score table are not ported.
 
 use crate::framework::{draw_framework, draw_push_button, PushButton};
-use crate::gfxdata::{NIBBLES_LOGO_H, NIBBLES_LOGO_W, NIBBLES_LOGO_PIXELS};
+use crate::gfxdata::{
+    NIBBLES_LOGO_H, NIBBLES_LOGO_W, NIBBLES_LOGO_PIXELS, NIBBLES_STAGES_W, NIBBLES_STAGES_PIXELS,
+};
 use crate::video::{
     Video, Font, PAL_BCKGRND, PAL_BUTTON1, PAL_BUTTON2, PAL_DESKTOP, PAL_FORGRND,
 };
@@ -60,6 +62,10 @@ pub struct NibblesState {
     /// C NI_P1NoClear / NI_P2NoClear growth counters
     pub p1_no_clear: i32,
     pub p2_no_clear: i32,
+    /// C NI_Screen wall layer from the stage sprite (0 = free)
+    pub walls: Vec<u8>,
+    pub p1_start: (i32, i32),
+    pub p2_start: (i32, i32),
     /// 60 Hz tick accumulator for the move cadence
     pub acc: f64,
     pub ticks: i32,
@@ -93,6 +99,9 @@ impl Default for NibblesState {
             level: 0,
             p1_no_clear: 0,
             p2_no_clear: 0,
+            walls: Vec::new(),
+            p1_start: (5, 11),
+            p2_start: (45, 11),
             acc: 0.0,
             ticks: 0,
             held: None,
@@ -109,16 +118,7 @@ const B_EXIT: PushButton = PushButton { x: 568, y: 155, w: 61, h: 16, cap1: "Exi
 /// exists only in two-player mode.
 pub fn new_game(st: &mut NibblesState) {
     st.playing = true;
-    st.p1 = vec![(5, 11), (4, 11), (3, 11)];
-    if st.num_players == 1 {
-        st.p2 = vec![(45, 11), (46, 11), (47, 11)];
-    } else {
-        st.p2.clear();
-    }
-    st.p1_dir = 0;
-    st.p2_dir = 2;
-    st.p1_queue.clear();
-    st.p2_queue.clear();
+    create_level(st, st.level);
     st.p1_lives = 3;
     st.p2_lives = 3;
     st.p1_score = 0;
@@ -133,6 +133,50 @@ pub fn new_game(st: &mut NibblesState) {
     if !st.surround {
         gen_number(st);
     }
+}
+
+/// C nibblesGetLevel + nibblesCreateLevel: copy the 51x23 stage window from
+/// the sprite sheet, markers 3/1 become the P1/P2 starts (cleared), every
+/// other non-zero cell stays a wall, initial directions come from the stage
+/// pixels left of the window, bodies seed collapsed at length 5.
+fn create_level(st: &mut NibblesState, level: i32) {
+    let level = level.clamp(0, 29);
+    let read_x = 1 + 53 * (level % 10);
+    let read_y = 1 + 25 * (level / 10);
+    let dir_x = 53 * (level % 10);
+    let dir_y = 25 * (level / 10);
+    st.walls = vec![0u8; (GRID_W * GRID_H) as usize];
+    let mut p1_start = (0, 0);
+    let mut p2_start = (0, 0);
+    for y in 0..GRID_H {
+        for x in 0..GRID_W {
+            let v = NIBBLES_STAGES_PIXELS
+                [((read_y + y) as usize) * NIBBLES_STAGES_W + (read_x + x) as usize];
+            if v == 3 {
+                p1_start = (x, y);
+            } else if v == 1 {
+                p2_start = (x, y);
+            } else {
+                st.walls[(y * GRID_W + x) as usize] = v;
+            }
+        }
+    }
+    st.p1_start = p1_start;
+    st.p2_start = p2_start;
+    st.p1 = vec![p1_start; 5];
+    if st.num_players == 1 {
+        st.p2 = vec![p2_start; 5];
+    } else {
+        st.p2.clear();
+    }
+    st.p1_dir =
+        NIBBLES_STAGES_PIXELS[(dir_y as usize) * NIBBLES_STAGES_W + dir_x as usize + 1] as i32;
+    st.p2_dir = NIBBLES_STAGES_PIXELS[(dir_y as usize) * NIBBLES_STAGES_W + dir_x as usize] as i32;
+    st.p1_no_clear = 0;
+    st.p2_no_clear = 0;
+    st.p1_queue.clear();
+    st.p2_queue.clear();
+    st.number = 0;
 }
 
 /// C nibblesGenNewNumber: sequential counter, random free cell with the
@@ -165,6 +209,11 @@ fn rand_i32() -> i32 {
 }
 
 fn occupied(st: &NibblesState, x: i32, y: i32) -> bool {
+    if x >= 0 && y >= 0 && x < GRID_W && y < GRID_H
+        && st.walls[(y * GRID_W + x) as usize] != 0
+    {
+        return true;
+    }
     st.p1.iter().any(|&(a, b)| a == x && b == y)
         || (st.num_players == 1 && st.p2.iter().any(|&(a, b)| a == x && b == y))
         || (st.number_live && st.number_x == x && st.number_y == y)
@@ -243,6 +292,11 @@ fn move_player(st: &mut NibblesState, p: usize) {
         nx = nx.rem_euclid(GRID_W);
         ny = ny.rem_euclid(GRID_H);
     }
+    // wall collision (C nibblesInvalid: NI_Screen values 1..15)
+    if st.walls[(ny * GRID_W + nx) as usize] != 0 {
+        die(st, p);
+        return;
+    }
     // body / opponent collision (C stores bodies in NI_Screen 1..15)
     let hit_self = (if p == 0 { &st.p1 } else { &st.p2 })
         .iter()
@@ -309,6 +363,7 @@ fn new_level(st: &mut NibblesState) {
         st.p2_score += 0x10000;
     }
     st.level += 1;
+    create_level(st, st.level);
     if st.p1_lives < 99 {
         st.p1_lives += 1;
     }
@@ -328,8 +383,7 @@ fn die(st: &mut NibblesState, p: usize) {
             st.playing = false;
             return;
         }
-        st.p1 = vec![(5, 11), (4, 11), (3, 11)];
-        st.p1_dir = 0;
+        st.p1 = vec![st.p1_start; 5];
         st.p1_queue.clear();
         st.p1_no_clear = 0;
     } else {
@@ -338,8 +392,7 @@ fn die(st: &mut NibblesState, p: usize) {
             st.playing = false;
             return;
         }
-        st.p2 = vec![(45, 11), (46, 11), (47, 11)];
-        st.p2_dir = 2;
+        st.p2 = vec![st.p2_start; 5];
         st.p2_queue.clear();
         st.p2_no_clear = 0;
     }
@@ -420,9 +473,6 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState) {
     for y in 0..GRID_H {
         for x in 0..GRID_W {
             let c = cell_color(st, x, y);
-            if c == 0 {
-                continue;
-            }
             let xs = (152 + x * 8) as usize;
             let ys = (7 + y * 7) as usize;
             if st.grid {
@@ -452,21 +502,15 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState) {
 
 /// C NI_Screen values: 6 = P1 head, 5 = P2 head (move path), 1..15 bodies.
 fn cell_color(st: &NibblesState, x: i32, y: i32) -> u8 {
-    if st.p1.iter().position(|&(a, b)| a == x && b == y) == Some(0) {
+    // C redrawNibblesScreen paints NI_Screen values: snake trails keep the
+    // head color (6 = P1, 5 = P2), walls keep their stage palette value.
+    if st.p1.iter().any(|&(a, b)| a == x && b == y) {
         return 6;
     }
-    if st.p1.iter().any(|&(a, b)| a == x && b == y) {
-        return 1;
+    if st.num_players == 1 && st.p2.iter().any(|&(a, b)| a == x && b == y) {
+        return 5;
     }
-    if st.num_players == 1 {
-        if st.p2.iter().position(|&(a, b)| a == x && b == y) == Some(0) {
-            return 5;
-        }
-        if st.p2.iter().any(|&(a, b)| a == x && b == y) {
-            return 1;
-        }
-    }
-    0
+    st.walls[(y * GRID_W + x) as usize]
 }
 
 fn blit_radio(v: &mut Video, x: usize, y: usize, checked: bool) {
@@ -540,23 +584,72 @@ mod tests {
     fn numbers_are_sequential() {
         let mut st = NibblesState::default();
         new_game(&mut st);
-        let first = st.number;
-        assert_eq!(first, 1, "first number is 1, not random");
-        // eat it: steer the snake onto the number cell via the queue
-        for _ in 0..4000 {
-            if st.number_live {
-                // walk P1 toward the number by queueing directions
-                let (hx, hy) = st.p1[0];
-                if hx != st.number_x {
-                    st.p1_queue.clear();
-                    st.p1_queue.push(if hx < st.number_x { 0 } else { 2 });
-                } else if hy != st.number_y {
-                    st.p1_queue.clear();
-                    st.p1_queue.push(if hy < st.number_y { 3 } else { 1 });
+        assert_eq!(st.number, 1, "first number is 1, not random");
+        // place each number on a free cell next to the head and eat it;
+        // the counter must run 1..9 and the 9th must finish the level
+        for expected in 1..=9i32 {
+            assert_eq!(st.number, expected);
+            let (hx, hy) = st.p1[0];
+            let cur = st.p1_dir;
+            let spot = [(0, hx + 1, hy), (2, hx - 1, hy), (3, hx, hy + 1), (1, hx, hy - 1)]
+                .into_iter()
+                // C's buffer gate rejects the reversal of the current dir
+                .filter(|&(d, _, _)| (d + 2) % 4 != cur)
+                .find(|&(_, x, y)| {
+                    x >= 0 && y >= 0 && x < GRID_W && y < GRID_H
+                        && st.walls[(y * GRID_W + x) as usize] == 0
+                        && !st.p1.iter().any(|&(a, b)| a == x && b == y)
+                })
+                .map(|(_, x, y)| (x, y));
+            let (nx, ny) = spot.expect("free neighbor for the number");
+            st.number_x = nx;
+            st.number_y = ny;
+            st.number_live = true;
+            let n0 = st.number;
+            for _ in 0..200 {
+                // eating regenerates the next number, so watch the counter
+                if st.number != n0 {
+                    break;
                 }
+                // steer one step toward the number
+                let (hx, hy) = st.p1[0];
+                let d = if hx < nx {
+                    0
+                } else if hx > nx {
+                    2
+                } else if hy < ny {
+                    3
+                } else {
+                    1
+                };
+                st.p1_queue.clear();
+                st.p1_queue.push(d);
+                game_update(&mut st, 1.0 / 60.0);
             }
-            game_update(&mut st, 1.0 / 60.0);
+            if expected == 9 {
+                // eating the 9th finishes the level: counter resets to 1
+                assert_eq!(st.level, 1);
+                assert_eq!(st.number, 1);
+            } else {
+                assert_eq!(st.number, n0 + 1, "number {} was not eaten", expected);
+            }
         }
-        assert!(st.number >= 2, "numbers increment in order: {}", st.number);
+        assert_eq!(st.level, 1, "the 9th number finishes the level");
+        assert_eq!(st.number, 1, "the new level starts its numbers at 1");
+    }
+
+    #[test]
+    fn level_layouts_come_from_the_stage_sheet() {
+        let mut st = NibblesState::default();
+        new_game(&mut st);
+        // level 0 is an open maze: only the two start markers, no wall cells
+        assert!(!st.walls.iter().any(|&v| v != 0), "level 0 is open in C");
+        assert_ne!(st.p1_start, st.p2_start, "markers seed distinct starts");
+        assert_eq!(st.p1.len(), 5, "C seeds the bodies at length 5");
+        assert_eq!(st.p1[0], st.p1_start);
+        // level 1 has a real wall layout (different stage window)
+        st.level = 1;
+        create_level(&mut st, 1);
+        assert!(st.walls.iter().filter(|&&v| v != 0).count() >= 20);
     }
 }
