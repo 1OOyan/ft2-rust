@@ -97,6 +97,9 @@ struct Ft2App {
     patt_mark: [i32; 4],
     /// C playMode (0 idle, 1 edit, 2 song, 3 patt, 4 rec sng, 5 rec patt)
     play_mode: u8,
+    /// C config.id_FastLogo / id_TritonProd: logo + badge sprite variants
+    logo_type: u8,
+    badge_type: u8,
     /// help screen shown (C ui.helpScreenShown)
     help_shown: bool,
     help_state: help::HelpState,
@@ -140,6 +143,8 @@ struct Ft2App {
     config_shown: bool,
     config_state: config::ConfigState,
     cfg_held: Option<[u16; 4]>,
+    /// config scrollbar being dragged (0 out, 1 in, 2 amp, 3 master vol)
+    cfg_sb: Option<u8>,
     /// GUI-visible scope buffer shared with the audio thread
     scopes: Option<ft2_core::scope::SharedScopes>,
     /// last frame timestamp for the 64 Hz scope advance
@@ -197,6 +202,7 @@ impl Ft2App {
                 st
             },
             cfg_held: None,
+            cfg_sb: None,
             scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
@@ -213,6 +219,8 @@ impl Ft2App {
             dragging_smp_sb: false,
             patt_mark: [0; 4],
             play_mode: 0,
+            logo_type: 0,
+            badge_type: 0,
             help_shown: std::env::var_os("FT2_HELP").is_some(),
             help_state: {
                 let v = video::Video::new();
@@ -643,13 +651,13 @@ impl Ft2App {
     }
 
     /// Config screen input (C testConfigScreen widget tables).
-    fn config_input(&mut self, lx: usize, ly: usize, pressed: bool, released: bool) {
+    fn config_input(&mut self, ui: &egui::Ui, lx: usize, ly: usize, pressed: bool, released: bool) {
         let inrect = |x: i32, y: i32, w: i32, h: i32| {
             lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
         };
         if pressed {
             // screen selector radios
-            let scr = [(5, 18, 48), (5, 34, 57), (5, 50, 97)];
+            let scr = [(5, 18, 48), (5, 34, 57), (5, 50, 97), (5, 66, 72)];
             for (i, r) in scr.iter().enumerate() {
                 if inrect(r.0, r.1, r.2, 11) {
                     self.config_state.screen = i as u8;
@@ -715,6 +723,31 @@ impl Ft2App {
             if inrect(608, 117, 21, 13) { st.amp = (st.amp + 1).min(31); }
             if inrect(522, 143, 21, 13) { st.master_vol = st.master_vol.saturating_sub(8); }
             if inrect(608, 143, 21, 13) { st.master_vol = (st.master_vol + 8).min(256); }
+            // C scrollbars: press grabs the thumb/track, drag follows the
+            // mouse until release (handleScrollBarsWhileMouseDown)
+            if inrect(365, 29, 18, 43) { self.cfg_sb = Some(0); }
+            if inrect(365, 116, 18, 21) { self.cfg_sb = Some(1); }
+            if inrect(543, 117, 65, 13) { self.cfg_sb = Some(2); }
+            if inrect(543, 143, 65, 13) { self.cfg_sb = Some(3); }
+            // held feedback for the audio/midi page buttons
+            for r in [
+                [326u16, 2, 57, 13],
+                [365, 16, 18, 13],
+                [365, 72, 18, 13],
+                [365, 103, 18, 13],
+                [365, 137, 18, 13],
+                [522, 117, 21, 13],
+                [608, 117, 21, 13],
+                [522, 143, 21, 13],
+                [608, 143, 21, 13],
+                [483, 2, 18, 13],
+                [483, 158, 18, 13],
+            ] {
+                if inrect(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32) {
+                    self.cfg_held = Some(r);
+                    break;
+                }
+            }
             // MIDI input page list arrows
             if inrect(483, 2, 18, 13) { st.midi_scroll = (st.midi_scroll - 1).max(0); }
             if inrect(483, 158, 18, 13) {
@@ -892,6 +925,57 @@ impl Ft2App {
         }
         if released {
             self.cfg_held = None;
+            self.cfg_sb = None;
+        }
+        // drag the grabbed config scrollbar (C handleScrollBarsWhileMouseDown:
+        // the thumb follows the mouse only while the button is held)
+        let held_primary = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+        let st = &mut self.config_state;
+        if held_primary {
+            if let Some(id) = self.cfg_sb {
+                match id {
+                    0 => {
+                        let end = st.dev_out.len() as i32;
+                        let page = 6i32;
+                        if end > page {
+                            let thumb = (((43.0 / end as f32) * page as f32).round() as i32).max(5);
+                            let span = 43 - thumb;
+                            if span > 0 {
+                                let pos = ((ly as i32 - 29 - thumb / 2) * (end - page)) / span;
+                                st.dev_out_scroll = pos.clamp(0, end - page);
+                            }
+                        }
+                    }
+                    1 => {
+                        let end = st.dev_in.len() as i32;
+                        let page = 4i32;
+                        if end > page {
+                            let thumb = (((21.0 / end as f32) * page as f32).round() as i32).max(5);
+                            let span = 21 - thumb;
+                            if span > 0 {
+                                let pos = ((ly as i32 - 116 - thumb / 2) * (end - page)) / span;
+                                st.dev_in_scroll = pos.clamp(0, end - page);
+                            }
+                        }
+                    }
+                    2 => {
+                        let thumb = 65 / 3;
+                        let span = (65 - thumb) as i32;
+                        if span > 0 {
+                            let v = ((lx as i32 - 543 - thumb / 2) * 30) / span;
+                            st.amp = (v + 1).clamp(1, 31) as u8;
+                        }
+                    }
+                    _ => {
+                        let thumb = 65 / 3;
+                        let span = (65 - thumb) as i32;
+                        if span > 0 {
+                            let v = ((lx as i32 - 543 - thumb / 2) * 256) / span;
+                            st.master_vol = v.clamp(0, 256) as u16;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1867,6 +1951,8 @@ impl eframe::App for Ft2App {
             sample_bank_offset: self.sample_bank_offset as u16,
             held_btn: self.held_btn,
             play_mode: self.play_mode,
+            logo_type: self.logo_type,
+            badge_type: self.badge_type,
         };
 
         let (notes, num_rows) = match module.patterns.get(edit_pattern) {
@@ -1884,6 +1970,12 @@ impl eframe::App for Ft2App {
 
         // config screen values follow the GUI state every frame
         if self.config_shown {
+            // C setPalette(palTable[cfg_StdPalNum]) on config change: the
+            // theme preset swaps the whole GUI palette
+            let want = self.config_state.pal_preset as usize;
+            if self.video.palette != crate::video::default_palette(want) {
+                self.video.palette = crate::video::default_palette(want);
+            }
             if let Some(p) = self.player.as_ref() {
                 let st = &self.config_state;
                 p.config_apply(st.interp, st.amp, st.master_vol, st.bit_depth32, st.vol_ramp, st.precise_bpm);
@@ -2385,7 +2477,7 @@ impl eframe::App for Ft2App {
             let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
             let cfg_swallowed = self.config_shown && ly < 173;
             if cfg_swallowed {
-                self.config_input(lx, ly, pressed, released_primary);
+                self.config_input(ui, lx, ly, pressed, released_primary);
             }
             let swallowed = dp_swallowed || cfg_swallowed;
             // C scrollbars/drag gates: only a held primary button drives them
@@ -3084,6 +3176,8 @@ impl eframe::App for Ft2App {
             if pressed && !swallowed {
                 let hit = [
                     ("disk_op", &framework::DISK_OP),
+                    ("logo", &framework::PB_LOGO),
+                    ("badge", &framework::PB_BADGE),
                     ("config", &framework::CONFIG),
                     ("play_song", &framework::PLAY_SONG),
                     ("play_patt", &framework::PLAY_PATT),
@@ -3209,7 +3303,16 @@ impl eframe::App for Ft2App {
                             self.config_state.midi_devs = m;
                         }
                     }
-                    Some("disk_op") => {
+                    // C pbToggleLogo / pbToggleBadge: the FT2 logo and the "by" badge
+            // are bitmapFlag buttons; clicking swaps sprite variant (two
+            // panel states: unpressed/pressed frames per variant)
+            Some("logo") => {
+                self.logo_type ^= 1;
+            }
+            Some("badge") => {
+                self.badge_type ^= 1;
+            }
+            Some("disk_op") => {
                         if self.disk_op_shown {
                             self.disk_op_shown = false;
                             self.dp_held = None;
@@ -3590,6 +3693,8 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             orders,
             bpm: song.bpm,
             speed: song.speed,
+            logo_type: 0,
+            badge_type: 0,
             row_skip: 1,
             edit_pattern: edit_pattern as u16,
             patt_len: module.pattern_num_rows[edit_pattern] as u16,
@@ -3611,6 +3716,8 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         }
     } else {
         ChromeState {
+            logo_type: 0,
+            badge_type: 0,
             song_pos: 8,
             song_length: 20,
             loop_start: 0,
@@ -3786,6 +3893,7 @@ mod btn_tests {
             config_shown: false,
             config_state: config::ConfigState::default(),
             cfg_held: None,
+            cfg_sb: None,
             disk_op_shown: false,
             disk_op_state: None,
             dp_held: None,

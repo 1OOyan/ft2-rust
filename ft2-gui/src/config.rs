@@ -304,14 +304,28 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
     v.text_out_shadow(Font::Font1, 538, 160, PAL_FORGRND, PAL_DESKTOP, "Volume ramping");
 
     // C: Re-scan button + device list arrows + dynamic scrollbars
-    draw_push_button(v, &PushButton { x: 326, y: 2, w: 57, h: 13, cap1: "Re-scan", cap2: None }, false);
+    let hb = |r: [u16; 4]| -> bool {
+        match st.held {
+            Some([x, y, w, h]) => x == r[0] && y == r[1] && w == r[2] && h == r[3],
+            None => false,
+        }
+    };
+    draw_push_button(
+        v,
+        &PushButton { x: 326, y: 2, w: 57, h: 13, cap1: "Re-scan", cap2: None },
+        hb([326, 2, 57, 13]),
+    );
     for (x, y, cap) in [
         (365, 16, "\x01"),
         (365, 72, "\x02"),
         (365, 103, "\x01"),
         (365, 137, "\x02"),
     ] {
-        draw_push_button(v, &PushButton { x, y, w: 18, h: 13, cap1: cap, cap2: None }, false);
+        draw_push_button(
+            v,
+            &PushButton { x, y, w: 18, h: 13, cap1: cap, cap2: None },
+            hb([x as u16, y as u16, 18, 13]),
+        );
     }
     // device lists (C drawAudioOutputList/drawAudioInputList): 6 + 4 rows of
     // 11px, selection = PAL_BOXSLCT band, names clipped to the box
@@ -365,7 +379,11 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
         (522, 143, "\x03"),
         (608, 143, "\x04"),
     ] {
-        draw_push_button(v, &PushButton { x, y, w: 21, h: 13, cap1: cap, cap2: None }, false);
+        draw_push_button(
+            v,
+            &PushButton { x, y, w: 21, h: 13, cap1: cap, cap2: None },
+            hb([x as u16, y as u16, 21, 13]),
+        );
     }
 }
 
@@ -469,9 +487,24 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
         blit_radio(v, x, y, on);
     }
     // palette entry colors + presets (C RB_GROUP_CONFIG_PAL_ENTRIES/PRESET)
-    for (i, on) in [0, 1, 2, 3, 4, 5].iter().enumerate() {
-        blit_radio(v, 399, 2 + i * 14, st.pal_entries as usize == *on);
+    let pal_labels = ["Pattern text", "Block mark", "Text on block", "Mouse", "Desktop", "Buttons"];
+    for (i, l) in pal_labels.iter().enumerate() {
+        blit_radio(v, 399, 2 + i * 14, st.pal_entries as usize == i);
+        v.text_out_shadow(Font::Font1, 414, 3 + i * 14, PAL_FORGRND, PAL_DESKTOP, l);
     }
+    // C's 12 built-in theme presets (showPaletteEditor presets)
+    let presets = [
+        "Arctic", "LiTHe dark", "Aurora Borealis", "Rose", "Blues", "Dark mode",
+        "Gold", "Violent", "Heavy Metal", "Why colors?", "Jungle", "User defined",
+    ];
+    for i in 0..12usize {
+        let x = if i % 2 == 0 { 399 } else { 512 };
+        let y = 89 + (i / 2) * 14;
+        blit_radio(v, x, y, st.pal_preset as usize == i);
+        let lx = if i % 2 == 0 { 414 } else { 528 };
+        v.text_out_shadow(Font::Font1, lx, 90 + (i / 2) * 14, PAL_FORGRND, PAL_DESKTOP, presets[i]);
+    }
+    v.text_out_shadow(Font::Font1, 272, 160, PAL_FORGRND, PAL_DESKTOP, "Software mouse");
 }
 
 /// C showConfigScreen CONFIG_SCREEN_MISCELLANEOUS branch.
@@ -607,7 +640,11 @@ fn draw_midi_page(v: &mut Video, st: &ConfigState) {
         }
     }
     for (x, y, cap) in [(483, 2, "\x01"), (483, 158, "\x02")] {
-        draw_push_button(v, &PushButton { x, y, w: 18, h: 13, cap1: cap, cap2: None }, false);
+        let held = match st.held {
+            Some([hx, hy, hw, hh]) => hx == x as u16 && hy == y as u16 && hw == 18 && hh == 13,
+            None => false,
+        };
+        draw_push_button(v, &PushButton { x, y, w: 18, h: 13, cap1: cap, cap2: None }, held);
     }
     v.fill_rect(114, 4, 365, 165, 0);
     if st.midi_devs.is_empty() {

@@ -41,6 +41,10 @@ pub const TRANSPS_MENU: PushButton = pb(294, 70, 59, 16, "Transps.");
 pub const INST_ED_MENU: PushButton = pb(359, 104, 59, 16, "Instr. Ed.");
 pub const ABOUT_MENU: PushButton = pb(294, 2, 59, 16, "About");
 pub const EXIT_ABOUT: PushButton = pb(4, 153, 59, 16, "Exit");
+// C PB_LOGO / PB_BADGE: bitmapFlag buttons; two sprite frames per variant
+// (unpressed = type*2, pressed = type*2+1), toggled by pbToggleLogo/pbToggleBadge
+pub const PB_LOGO: PushButton = pb(112, 0, 154, 32, "");
+pub const PB_BADGE: PushButton = pb(266, 0, 25, 32, "");
 /// Transpose screen buttons (ft2_pushbuttons.c TRANSPOSE table): four scope
 /// rows (track/pattern/song/block) x cur-ins/all-ins x up/dn/12up/12dn.
 pub static TRANSP_BUTTONS: [PushButton; 32] = [
@@ -157,6 +161,9 @@ pub struct ChromeState<'a> {
     pub held_btn: Option<[u16; 4]>,
     /// C playMode: the status bar shows "> Editing <" etc. (ft2_video.c:1049)
     pub play_mode: u8,
+    /// C config.id_FastLogo / id_TritonProd logo+badge variants
+    pub logo_type: u8,
+    pub badge_type: u8,
 }
 
 /// C `drawFramework` (src/ft2_gui.c:922).
@@ -347,14 +354,14 @@ fn draw_pos_ed_nums(v: &mut Video, s: &ChromeState) {
 
 /// The FT2 logo + "by" badge sprite blits (C `drawPushButton` bitmapFlag
 /// path via `blitFast`: plain palette-index copies, no colorkey).
-pub fn draw_logo_area(v: &mut Video, logo_type: u8, badge_type: u8) {
-    let lbase = (logo_type as usize) * 2 * 32 * LOGO_BADGES_W;
+pub fn draw_logo_area(v: &mut Video, logo_type: u8, badge_type: u8, held_logo: bool, held_badge: bool) {
+    let lbase = ((logo_type as usize) * 2 + held_logo as usize) * 32 * LOGO_BADGES_W;
     for y in 0..32usize {
         for x in 0..LOGO_BADGES_W {
             v.px(112 + x, y, LOGO_BADGES_PIXELS[lbase + y * LOGO_BADGES_W + x]);
         }
     }
-    let bbase = (badge_type as usize) * 2 * 32 * BY_BADGES_W;
+    let bbase = ((badge_type as usize) * 2 + held_badge as usize) * 32 * BY_BADGES_W;
     for y in 0..32usize {
         for x in 0..BY_BADGES_W {
             v.px(266 + x, y, BY_BADGES_PIXELS[bbase + y * BY_BADGES_W + x]);
@@ -384,7 +391,13 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     v.hex_out_bg(59, 64, PAL_FORGRND, PAL_DESKTOP, s.loop_start as u32, 2);
 
     // logo + badge
-    draw_logo_area(v, 0, 0);
+    draw_logo_area(
+        v,
+        s.logo_type,
+        s.badge_type,
+        btn_is_held(s.held_btn, &PB_LOGO),
+        btn_is_held(s.held_btn, &PB_BADGE),
+    );
 
     // left menu
     draw_framework(v, 291, 0, 65, 173, true);
@@ -523,8 +536,8 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     v.text_out(Font::Font1, 426, 159, PAL_FORGRND, s.song_name);
 }
 /// Every clickable pushbutton in the app, for pressed-state hit-testing.
-pub static ALL_BUTTONS: [&'static PushButton; 157] = [
-    &POSED_POS_UP, &POSED_POS_DOWN, &POSED_INS, &POSED_PATT_UP, &POSED_PATT_DOWN, &POSED_DEL, &POSED_LEN_UP,
+pub static ALL_BUTTONS: [&'static PushButton; 159] = [
+    &PB_LOGO, &PB_BADGE, &POSED_POS_UP, &POSED_POS_DOWN, &POSED_INS, &POSED_PATT_UP, &POSED_PATT_DOWN, &POSED_DEL, &POSED_LEN_UP,
     &POSED_LEN_DOWN, &POSED_REP_UP, &POSED_REP_DOWN, &TRANSPS_MENU, &INST_ED_MENU, &ABOUT_MENU, &EXIT_ABOUT,
     &ADD_CHAN, &SUB_CHAN, &ADD_ROW_UP, &ADD_ROW_DOWN, &EDIT_PATT_UP, &EDIT_PATT_DOWN, &PTN_LEN_UP,
     &PTN_LEN_DOWN, &EXPAND_PATT, &SHRINK_PATT, &BPM_UP, &BPM_DOWN, &SPEED_UP, &SPEED_DOWN, &ADD_UP,
