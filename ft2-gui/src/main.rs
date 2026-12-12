@@ -20,6 +20,7 @@ mod help;
 mod help_data;
 mod inst_ed;
 mod samp_ed;
+mod smpfx;
 mod diskop;
 mod config;
 mod nibbles;
@@ -147,6 +148,10 @@ struct Ft2App {
     samp_ed_shown: bool,
     /// C modal sample-volume box (ft2_sample_ed_features.c)
     vol_box_shown: bool,
+    /// C sample-effects sub-screen (ft2_smpfx.c)
+    smpfx_shown: bool,
+    sfx_state: smpfx::SfxState,
+    sfx_input: Option<smpfx::SfxInput>,
     vol_start: f64,
     vol_end: f64,
     vol_drag: Option<(u8, i32)>,
@@ -385,6 +390,9 @@ impl Ft2App {
             sys_held: None,
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
             vol_box_shown: false,
+            smpfx_shown: false,
+            sfx_state: smpfx::SfxState::default(),
+            sfx_input: None,
             vol_start: 100.0,
             vol_end: 100.0,
             vol_drag: None,
@@ -968,7 +976,10 @@ impl Ft2App {
                     self.vol_box_shown = true;
                 }
             }
-            19 => {} // C pbEffects: effects sub-screen not ported
+            19 => {
+                // C pbEffects: swap the button band for the effects screen
+                self.smpfx_shown = true;
+            }
             21 => self.samp_clear(),
             22 => self.samp_minimize(),
             23 => self.samp_loop_nudge(true, false),
@@ -2969,6 +2980,314 @@ impl Ft2App {
         }
     }
 
+    /// C pbSfx button band + normalization checkbox clicks
+    fn sfx_click(&mut self, lx: usize, ly: usize, pressed: bool) {
+        if !pressed {
+            return;
+        }
+        let inrect = |x: u16, y: u16, w: u16, h: u16| {
+            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+        };
+        for (i, b) in smpfx::SFX_BUTTONS.iter().enumerate() {
+            if inrect(b.x, b.y, b.w, b.h) {
+                self.sfx_press(i);
+                return;
+            }
+        }
+        let (cx, cy, cw, ch) = smpfx::SFX_NORM_CB;
+        if inrect(cx, cy, cw, ch) {
+            self.sfx_state.normalization = !self.sfx_state.normalization;
+        }
+    }
+
+    fn sfx_press(&mut self, i: usize) {
+        match i {
+            0 => self.sfx_state.cycles = (self.sfx_state.cycles + 1).min(256),
+            1 => self.sfx_state.cycles = self.sfx_state.cycles.saturating_sub(1).max(1),
+            2 | 3 | 4 | 5 => {
+                let kind = i - 2;
+                let (prompt, min, max, even) = match kind {
+                    0 => ("Enter new waveform length (3..9999):", 3, 9999, false),
+                    1 => ("Enter new waveform length (3..9999):", 3, 9999, false),
+                    2 => ("Enter new waveform length (6..9999):", 6, 9999, false),
+                    _ => ("Enter new waveform length (2..9999, even):", 2, 9999, true),
+                };
+                self.sfx_input = Some(smpfx::SfxInput {
+                    prompt,
+                    buf: self.sfx_state.wave_len.to_string(),
+                    action: kind as u8,
+                    min,
+                    max,
+                    even,
+                });
+            }
+            6 => self.sfx_state.resonance = (self.sfx_state.resonance + 1).min(smpfx::RESONANCE_RANGE),
+            7 => self.sfx_state.resonance = self.sfx_state.resonance.saturating_sub(1),
+            8 | 9 => {
+                let lp = i == 8;
+                self.sfx_input = Some(smpfx::SfxInput {
+                    prompt: if lp {
+                        "Enter low-pass filter cutoff (in Hz):"
+                    } else {
+                        "Enter high-pass filter cutoff (in Hz):"
+                    },
+                    buf: if lp {
+                        self.sfx_state.lp_cutoff.to_string()
+                    } else {
+                        self.sfx_state.hp_cutoff.to_string()
+                    },
+                    action: if lp { 4 } else { 5 },
+                    min: 1,
+                    max: 99999,
+                    even: false,
+                });
+            }
+            10 => self.sfx_op(|s, lin| smpfx::sub_bass(s, lin), true),
+            11 => {
+                let norm = self.sfx_state.normalization;
+                let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
+                self.sfx_op(move |s, lin| smpfx::shelf(s, lin, false, 1.0, norm, rx1, rx2), true);
+            }
+            12 => self.sfx_op(|s, lin| smpfx::sub_treble(s, lin), true),
+            13 => {
+                let norm = self.sfx_state.normalization;
+                let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
+                self.sfx_op(move |s, lin| smpfx::shelf(s, lin, true, -1.0, norm, rx1, rx2), true);
+            }
+            14 => {
+                self.sfx_input = Some(smpfx::SfxInput {
+                    prompt: "Change sample amplitude (in percentage, 0..999):",
+                    buf: self.sfx_state.amp.to_string(),
+                    action: 6,
+                    min: 0,
+                    max: 999,
+                    even: false,
+                });
+            }
+            15 => {
+                // C pbSfxUndo: restore only when the backup matches the
+                // currently displayed sample
+                let ok = self
+                    .sfx_state
+                    .undo
+                    .as_ref()
+                    .map(|u| u.instr == self.cur_instr && u.smp == self.cur_smp)
+                    .unwrap_or(false);
+                if ok {
+                    if let Some(m) = self.module.as_mut() {
+                        if let Some(s) = m
+                            .instruments
+                            .get_mut(self.cur_instr as usize)
+                            .and_then(|o| o.as_mut())
+                            .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
+                        {
+                            let u = self.sfx_state.undo.clone().unwrap();
+                            smpfx::restore_undo(s, &u);
+                        }
+                    }
+                    if !self.sfx_state.undo.as_ref().map(|u| u.keep_mark).unwrap_or(false) {
+                        self.samp_ed_state.rx1 = 0;
+                        self.samp_ed_state.rx2 = 0;
+                    }
+                    self.sfx_state.undo = None;
+                    self.sync_cur_instrument();
+                    self.refresh_samp_ed_state();
+                }
+            }
+            16 => {
+                let res = self.module.as_mut().and_then(|m| {
+                    m.instruments
+                        .get_mut(self.cur_instr as usize)
+                        .and_then(|o| o.as_mut())
+                        .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
+                        .map(|s| smpfx::xfade(s, self.samp_ed_state.rx1, self.samp_ed_state.rx2))
+                });
+                match res {
+                    Some(Err(msg)) => {
+                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
+                    }
+                    Some(Ok(())) => {
+                        self.sync_cur_instrument();
+                        self.refresh_samp_ed_state();
+                    }
+                    None => {}
+                }
+            }
+            _ => self.smpfx_shown = false,
+        }
+    }
+
+    fn refresh_samp_ed_state(&mut self) {
+        if let Some(m) = self.module.as_ref() {
+            let s = m
+                .instruments
+                .get(self.cur_instr as usize)
+                .and_then(|o| o.as_ref())
+                .and_then(|i| i.samples.get(self.cur_smp as usize));
+            self.samp_ed_state.on_sample_change(s);
+        }
+    }
+
+    fn sync_cur_instrument(&mut self) {
+        if let (Some(pl), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+            if let Some(ins) = m.instruments.get(self.cur_instr as usize).and_then(|o| o.as_ref()) {
+                pl.sync_instr(self.cur_instr, ins);
+            }
+        }
+    }
+
+    /// C filter/shelf ops: snapshot for undo, apply, sync the engine
+    fn sfx_op(&mut self, op: impl FnOnce(&mut ft2_core::data::Sample, bool), keep_mark: bool) {
+        let linear = self.module.as_ref().map(|m| m.linear_periods).unwrap_or(true);
+        if let Some(m) = self.module.as_mut() {
+            if let Some(s) = m
+                .instruments
+                .get_mut(self.cur_instr as usize)
+                .and_then(|o| o.as_mut())
+                .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
+            {
+                if s.length <= 0 {
+                    return;
+                }
+                self.sfx_state.undo = Some(smpfx::fill_undo(s, self.cur_instr, self.cur_smp, keep_mark));
+                if !keep_mark {
+                    self.samp_ed_state.rx1 = 0;
+                    self.samp_ed_state.rx2 = 0;
+                }
+                op(s, linear);
+            }
+        }
+        self.sync_cur_instrument();
+        self.refresh_samp_ed_state();
+    }
+
+    /// C inputBox keys: digits type, Enter confirms, Backspace edits, Esc cancels
+    fn sfx_input_key(&mut self, k: egui::Key) {
+        let digit = match k {
+            egui::Key::Num0 => Some('0'),
+            egui::Key::Num1 => Some('1'),
+            egui::Key::Num2 => Some('2'),
+            egui::Key::Num3 => Some('3'),
+            egui::Key::Num4 => Some('4'),
+            egui::Key::Num5 => Some('5'),
+            egui::Key::Num6 => Some('6'),
+            egui::Key::Num7 => Some('7'),
+            egui::Key::Num8 => Some('8'),
+            egui::Key::Num9 => Some('9'),
+            _ => None,
+        };
+        if let Some(c) = digit {
+            if let Some(inp) = self.sfx_input.as_mut() {
+                if inp.buf.len() < 5 {
+                    inp.buf.push(c);
+                }
+            }
+            return;
+        }
+        if k == egui::Key::Backspace {
+            if let Some(inp) = self.sfx_input.as_mut() {
+                inp.buf.pop();
+            }
+            return;
+        }
+        if k == egui::Key::Escape {
+            self.sfx_input = None;
+            return;
+        }
+        if k == egui::Key::Enter {
+            self.sfx_input_confirm();
+        }
+    }
+
+    /// C inputBox Enter: range checks with okBox messages, then the op
+    fn sfx_input_confirm(&mut self) {
+        let Some(inp) = self.sfx_input.take() else { return };
+        if inp.buf.is_empty() {
+            return;
+        }
+        let v: i32 = inp.buf.parse().unwrap_or(0);
+        if v < inp.min || v > inp.max || (inp.even && v % 2 != 0) {
+            let msg = if inp.action <= 3 {
+                if inp.even {
+                    "Illegal length! Length must be an even number (2, 4, 6, 8, ...)"
+                } else if inp.action == 2 {
+                    "Illegal length! Allowed range is 6..9999"
+                } else {
+                    "Illegal length! Allowed range is 3..9999"
+                }
+            } else if inp.action <= 5 {
+                "Illegal range! Allowed range is 1..99999"
+            } else {
+                "Illegal range! Allowed range is 0..999"
+            };
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
+            return;
+        }
+        match inp.action {
+            0..=3 => {
+                self.sfx_state.wave_len = v;
+                let cycles = self.sfx_state.cycles;
+                let kind = inp.action as u8;
+                let len = v as usize;
+                if let Some(m) = self.module.as_mut() {
+                    if let Some(s) = m
+                        .instruments
+                        .get_mut(self.cur_instr as usize)
+                        .and_then(|o| o.as_mut())
+                        .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
+                    {
+                        self.sfx_state.undo =
+                            Some(smpfx::fill_undo(s, self.cur_instr, self.cur_smp, false));
+                        self.samp_ed_state.rx1 = 0;
+                        self.samp_ed_state.rx2 = 0;
+                        smpfx::setup_new_sample(s, len * cycles as usize);
+                        let data = smpfx::wave_sample(kind, len, cycles);
+                        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&data)));
+                    }
+                }
+                self.sync_cur_instrument();
+                self.refresh_samp_ed_state();
+            }
+            4 => {
+                self.sfx_state.lp_cutoff = v;
+                let (res, rx1, rx2, norm) = (
+                    self.sfx_state.resonance,
+                    self.samp_ed_state.rx1,
+                    self.samp_ed_state.rx2,
+                    self.sfx_state.normalization,
+                );
+                self.sfx_op(
+                    move |s, lin| {
+                        let mut f = smpfx::setup_lp(s, lin, v as f64, res, false);
+                        smpfx::apply_reso_filter(s, &mut f, rx1, rx2, norm);
+                    },
+                    true,
+                );
+            }
+            5 => {
+                self.sfx_state.hp_cutoff = v;
+                let (res, rx1, rx2, norm) = (
+                    self.sfx_state.resonance,
+                    self.samp_ed_state.rx1,
+                    self.samp_ed_state.rx2,
+                    self.sfx_state.normalization,
+                );
+                self.sfx_op(
+                    move |s, lin| {
+                        let mut f = smpfx::setup_hp(s, lin, v as f64, res, false);
+                        smpfx::apply_reso_filter(s, &mut f, rx1, rx2, norm);
+                    },
+                    true,
+                );
+            }
+            _ => {
+                self.sfx_state.amp = v;
+                let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
+                self.sfx_op(move |s, _lin| smpfx::set_amp(s, v, rx1, rx2), true);
+            }
+        }
+    }
+
     /// C modal volume box input: buttons fire on press like the rest of the
     /// GUI, arrows step the percentages, scrollbars set them with C's snap
     fn vol_box_input(&mut self, lx: usize, ly: usize, pressed: bool, held_primary: bool) {
@@ -4355,7 +4674,12 @@ impl eframe::App for Ft2App {
                     // C writeSample: old_* track the last drawn view
                     self.samp_ed_state.old_view_size = self.samp_ed_state.view_size;
                     self.samp_ed_state.old_smp_scr_pos = self.samp_ed_state.scr_pos;
-                    if self.vol_box_shown {
+                    if self.smpfx_shown {
+                        smpfx::draw_smpfx(&mut self.video, &self.sfx_state, self.held_btn);
+                        if let Some(inp) = self.sfx_input.as_ref() {
+                            smpfx::draw_sfx_input(&mut self.video, inp);
+                        }
+                    } else if self.vol_box_shown {
                         samp_ed::draw_vol_box(
                             &mut self.video,
                             self.vol_start,
@@ -5154,7 +5478,9 @@ impl eframe::App for Ft2App {
             }
             // sample editor interactions (C showSampleEditor mouse handlers)
             if self.samp_ed_shown && !self.help_shown && !self.about_shown {
-                if self.vol_box_shown {
+                if self.smpfx_shown {
+                    self.sfx_click(lx, ly, pressed);
+                } else if self.vol_box_shown {
                     self.vol_box_input(lx, ly, pressed, held_primary);
                 } else {
                 let inrect = |x: i32, y: i32, w: i32, h: i32| {
@@ -6020,7 +6346,9 @@ impl eframe::App for Ft2App {
                 let right = |side: egui::Key, pk: Option<egui::Key>| {
                     k == side || pk == Some(side)
                 };
-                if right(egui::Key::ControlRight, pk) {
+                if self.sfx_input.is_some() {
+                    self.sfx_input_key(k);
+                } else if right(egui::Key::ControlRight, pk) {
                     // C SDLK_RCTRL transport (extended to start/stop)
                     self.toggle_transport();
                 } else if self.side_transport_key(k, pk, mods.ctrl) {
@@ -7021,6 +7349,9 @@ mod btn_tests {
             sys_held: None,
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
             vol_box_shown: false,
+            smpfx_shown: false,
+            sfx_state: smpfx::SfxState::default(),
+            sfx_input: None,
             vol_start: 100.0,
             vol_end: 100.0,
             vol_drag: None,
@@ -7498,6 +7829,97 @@ mod btn_tests {
             p.notes[row1 as usize * 32 + a.cursor_ch].note
         };
         assert_eq!(second, ft2_core::consts::NOTE_OFF);
+    }
+
+    #[test]
+    fn sfx_state_clamps_and_waveforms_per_c() {
+        let mut a = app();
+        for _ in 0..300 {
+            a.sfx_press(0);
+        }
+        assert_eq!(a.sfx_state.cycles, 256);
+        for _ in 0..300 {
+            a.sfx_press(6);
+        }
+        assert_eq!(a.sfx_state.resonance, smpfx::RESONANCE_RANGE);
+        for _ in 0..300 {
+            a.sfx_press(7);
+        }
+        assert_eq!(a.sfx_state.resonance, 0);
+        // triangle over one 4-sample cycle
+        assert_eq!(smpfx::wave_sample(0, 4, 1), vec![0, 32767, 0, -32767]);
+        // square flips every half wave
+        assert_eq!(
+            smpfx::wave_sample(3, 4, 1),
+            vec![32767, 32767, -32767, -32767]
+        );
+    }
+
+    #[test]
+    fn sfx_amp_undo_and_hp_filter_per_c() {
+        let mut a = app();
+        let mut smp = ft2_core::data::Sample::new_empty();
+        smp.length = 4;
+        smp.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
+            &[1000, 1000, 1000, 1000],
+        )));
+        smp.flags = ft2_core::consts::LOOP_DISABLED;
+        // amplitude 50% via the fixed-point scale
+        smpfx::set_amp(&mut smp, 50, 0, 4);
+        let buf = smp.pcm.as_ref().unwrap().as_i16();
+        let pad = ft2_core::consts::SMP_LEFT_PAD;
+        assert_eq!(buf[pad], 500);
+        // undo restores the backup
+        let undo = smpfx::fill_undo(&smp, 1, 0, true);
+        smpfx::set_amp(&mut smp, 200, 0, 4);
+        smpfx::restore_undo(&mut smp, &undo);
+        let buf = smp.pcm.as_ref().unwrap().as_i16();
+        assert_eq!(buf[pad], 500);
+        // high-pass blocks DC
+        let mut smp2 = ft2_core::data::Sample::new_empty();
+        smp2.length = 64;
+        smp2.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
+            &vec![1000i16; 64],
+        )));
+        let linear = a.module.as_ref().map(|m| m.linear_periods).unwrap_or(true);
+        let mut f = smpfx::setup_hp(&smp2, linear, 0.27, 0, true);
+        smpfx::apply_reso_filter(&mut smp2, &mut f, 0, 64, false);
+        let buf = smp2.pcm.as_ref().unwrap().as_i16();
+        assert!(buf[pad + 63].abs() < 50);
+        // x-fade refuses an unlooped sample
+        assert!(smpfx::xfade(&mut smp2, 0, 8).is_err());
+    }
+
+    #[test]
+    fn sfx_input_dialog_builds_wave_sample() {
+        let mut a = app();
+        a.sfx_press(2); // Triangle opens the length input
+        assert!(a.sfx_input.is_some());
+        // C inputBox prefills the current value; the user replaces it
+        a.sfx_input.as_mut().unwrap().buf.clear();
+        for k in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num8] {
+            a.sfx_input_key(k);
+        }
+        a.sfx_input_key(egui::Key::Enter);
+        assert!(a.sfx_input.is_none());
+        assert_eq!(a.sfx_state.wave_len, 128);
+        let m = a.module.as_ref().unwrap();
+        let s = m
+            .instruments
+            .get(a.cur_instr as usize)
+            .and_then(|o| o.as_ref())
+            .and_then(|i| i.samples.get(a.cur_smp as usize))
+            .unwrap();
+        assert_eq!(s.length, 128);
+        assert!(s.pcm.as_ref().unwrap().is_16bit());
+        // out-of-range length shows the system message instead
+        a.sfx_press(2);
+        a.sfx_input.as_mut().unwrap().buf.clear();
+        for k in [egui::Key::Num1, egui::Key::Num0, egui::Key::Num0, egui::Key::Num0, egui::Key::Num0] {
+            a.sfx_input_key(k);
+        }
+        a.sfx_input_key(egui::Key::Enter);
+        assert!(a.sysreq.is_some());
     }
 
     #[test]

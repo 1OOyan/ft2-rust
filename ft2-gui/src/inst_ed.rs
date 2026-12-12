@@ -634,7 +634,7 @@ fn draw_scrollbar_h(v: &mut Video, x: usize, y: usize, w: usize, h: usize, end: 
 // Checkbox / radio blits
 // ---------------------------------------------------------------------------
 
-fn draw_checkbox(v: &mut Video, x: usize, y: usize, checked: bool) {
+pub fn draw_checkbox(v: &mut Video, x: usize, y: usize, checked: bool) {
     let base = if checked { 2 } else { 0 };
     for row in 0..CHECKBOX_H {
         for col in 0..CHECKBOX_W {
