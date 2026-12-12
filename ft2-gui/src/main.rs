@@ -5799,16 +5799,41 @@ impl eframe::App for Ft2App {
         // note entry at the cursor (C ft2_edit.c testNoteKeys via the USB
         // scancode->note table in ft2_keyboard.c; F1..F8 pick the octave)
         {
+            if std::env::var_os("FT2_KEYTRACE").is_some() {
+                let n = ui.input(|i| i.events.len());
+                if n > 0 {
+                    let kinds: Vec<String> = ui.input(|i| {
+                        i.events
+                            .iter()
+                            .map(|e| format!("{e:?}"))
+                            .collect()
+                    });
+                    eprintln!("[keydbg] frame events={n}: {kinds:?}");
+                }
+            }
             let pressed_key = ui.input(|i| i.events.iter().find_map(|e| match e {
-                egui::Event::Key { key, pressed: true, .. } => Some(*key),
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    physical_key,
+                    ..
+                } => Some((*key, *physical_key)),
                 _ => None,
             }));
             let mods = ui.input(|i| i.modifiers);
-            if let Some(k) = pressed_key {
-                if k == egui::Key::ControlRight {
+            if let Some((k, pk)) = pressed_key {
+                if std::env::var_os("FT2_KEYTRACE").is_some() {
+                    eprintln!("[keydbg] key={k:?} phys={pk:?} shift={} ctrl={} alt={}", mods.shift, mods.ctrl, mods.alt);
+                }
+                // side info may arrive on the logical key or on the physical
+                // one depending on the platform keymap path
+                let right = |side: egui::Key, pk: Option<egui::Key>| {
+                    k == side || pk == Some(side)
+                };
+                if right(egui::Key::ControlRight, pk) {
                     // C SDLK_RCTRL transport (extended to start/stop)
                     self.toggle_transport();
-                } else if self.side_transport_key(k, mods.ctrl) {
+                } else if self.side_transport_key(k, pk, mods.ctrl) {
                     // C side-key transports consumed the event
                 } else if mods.shift || mods.ctrl || mods.alt {
                     // C checkModifiedKeys (ft2_keyboard.c:703) consumes the
@@ -6101,11 +6126,12 @@ impl Ft2App {
     /// guard. Returns true when the key was consumed. egui-winit drops
     /// AltGraph keycodes, so right Alt only arrives as AltRight on layouts
     /// where winit reports it side-aware.
-    fn side_transport_key(&mut self, k: egui::Key, ctrl_held: bool) -> bool {
-        if k == egui::Key::AltRight && !ctrl_held {
+    fn side_transport_key(&mut self, k: egui::Key, pk: Option<egui::Key>, ctrl_held: bool) -> bool {
+        let right = |side: egui::Key| k == side || pk == Some(side);
+        if right(egui::Key::AltRight) && !ctrl_held {
             self.start_transport_mode(ft2_core::consts::PLAYMODE_PATT, 0);
             true
-        } else if k == egui::Key::ShiftRight {
+        } else if right(egui::Key::ShiftRight) {
             self.start_transport_mode(ft2_core::consts::PLAYMODE_RECPATT, 0);
             true
         } else {
@@ -7203,18 +7229,18 @@ mod btn_tests {
         }
         a.edit_mode = true;
         // right Alt: pattern playback loops the pattern
-        assert!(a.side_transport_key(egui::Key::AltRight, false));
+        assert!(a.side_transport_key(egui::Key::AltRight, None, false));
         assert_eq!(a.play_mode as i8, ft2_core::consts::PLAYMODE_PATT as i8);
         assert!(a.playing);
         assert!(a.edit_mode);
         // right Shift: record pattern, edit mode off like the rec buttons
-        assert!(a.side_transport_key(egui::Key::ShiftRight, false));
+        assert!(a.side_transport_key(egui::Key::ShiftRight, None, false));
         assert_eq!(a.play_mode as i8, ft2_core::consts::PLAYMODE_RECPATT as i8);
         assert!(!a.edit_mode);
         // C's RALT guard: left ctrl held suppresses the pattern play
         a.edit_mode = true;
         a.playing = false;
-        assert!(!a.side_transport_key(egui::Key::AltRight, true));
+        assert!(!a.side_transport_key(egui::Key::AltRight, None, true));
         assert!(!a.playing);
     }
 
