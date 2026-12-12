@@ -1,21 +1,34 @@
-//! Nibbles game port of ft2-clone's ft2_nibbles.c: setup screen chrome
-//! (frameworks, player/difficulty radios, surround/grid/wrap checkboxes,
-//! Play/Help/Highs/Exit buttons, logo) plus a playable snake on C's 51x23
-//! grid. Levels and high scores are not ported (deviation).
+//! Nibbles game port of ft2-clone's ft2_nibbles.c: setup chrome plus the
+//! game loop transcribed from moveNibblesPlayers / nibblesGenNewNumber /
+//! nibblesNewLevel / nibblesDecLives.
+//!
+//! C semantics kept verbatim:
+//!  - NI_NumPlayers: 0 = one player (no second snake at all), 1 = two
+//!  - food numbers are SEQUENTIAL (NI_Number++ per generation, reset per
+//!    level), placed on a random free cell with C's suitability check
+//!  - eating the 9th number finishes the level (bonus + lives +1)
+//!  - score decays 17 per move, clamped at 0; eating pays
+//!    (number & 15) * 999 * (level + 1)
+//!  - growth via NoClear = len >> 1 after eating, skipped in surround mode
+//!  - direction buffer holds 8 entries (nibblesAddBuffer)
+//! Levels' wall sprites and the high-score table are not ported.
 
 use crate::framework::{draw_framework, draw_push_button, PushButton};
 use crate::gfxdata::{NIBBLES_LOGO_H, NIBBLES_LOGO_W, NIBBLES_LOGO_PIXELS};
-
-/// C FONT8_WIDTH: the 80-px row stride of the font8 glyph sheet
-const FONT8_ROW_STRIDE: usize = 80;
 use crate::video::{
-    Video, Font, PAL_BLCKTXT, PAL_BCKGRND, PAL_BUTTON1, PAL_BUTTON2, PAL_DESKTOP, PAL_FORGRND,
+    Video, Font, PAL_BCKGRND, PAL_BUTTON1, PAL_BUTTON2, PAL_DESKTOP, PAL_FORGRND,
 };
 
 pub const GRID_W: i32 = 51;
 pub const GRID_H: i32 = 23;
 /// C NI_Speeds[4]: 60 Hz ticks per snake step
 const SPEEDS: [i32; 4] = [12, 8, 6, 4];
+/// C nibblesBuffer length cap
+const BUF_MAX: usize = 8;
+/// C FONT8_WIDTH row stride / FONT8_CHAR_W / FONT8_CHAR_H
+const FONT8_ROW_STRIDE: usize = 80;
+const FONT8_CHAR_W: usize = 5;
+const FONT8_CHAR_H: usize = 7;
 
 pub struct NibblesState {
     pub playing: bool,
@@ -26,20 +39,27 @@ pub struct NibblesState {
     pub wrap: bool,
     /// C config.NI_Speed index
     pub speed: u8,
-    /// snake bodies, head first, in grid coords
+    /// snake bodies, head first, in grid coords (p2 empty in one-player)
     pub p1: Vec<(i32, i32)>,
     pub p2: Vec<(i32, i32)>,
     pub p1_dir: i32,
     pub p2_dir: i32,
     pub p1_queue: Vec<i32>,
     pub p2_queue: Vec<i32>,
-    pub p1_lives: u16,
-    pub p2_lives: u16,
+    pub p1_lives: i32,
+    pub p2_lives: i32,
     pub p1_score: i32,
     pub p2_score: i32,
+    /// C NI_Number: sequential food counter (0..9, 9 finishes a level)
     pub number: i32,
     pub number_x: i32,
     pub number_y: i32,
+    pub number_live: bool,
+    /// C NI_Level
+    pub level: i32,
+    /// C NI_P1NoClear / NI_P2NoClear growth counters
+    pub p1_no_clear: i32,
+    pub p2_no_clear: i32,
     /// 60 Hz tick accumulator for the move cadence
     pub acc: f64,
     pub ticks: i32,
@@ -69,6 +89,10 @@ impl Default for NibblesState {
             number: 0,
             number_x: 0,
             number_y: 0,
+            number_live: false,
+            level: 0,
+            p1_no_clear: 0,
+            p2_no_clear: 0,
             acc: 0.0,
             ticks: 0,
             held: None,
@@ -81,11 +105,16 @@ const B_HELP: PushButton = PushButton { x: 568, y: 121, w: 61, h: 16, cap1: "Hel
 const B_HIGHS: PushButton = PushButton { x: 568, y: 138, w: 61, h: 16, cap1: "Highs", cap2: None };
 const B_EXIT: PushButton = PushButton { x: 568, y: 155, w: 61, h: 16, cap1: "Exit", cap2: None };
 
-/// C newNibblesGame: snakes start at the left/right edges pointing inward.
+/// C newNibblesGame: snakes start at the left/right edges; the second snake
+/// exists only in two-player mode.
 pub fn new_game(st: &mut NibblesState) {
     st.playing = true;
     st.p1 = vec![(5, 11), (4, 11), (3, 11)];
-    st.p2 = vec![(45, 11), (46, 11), (47, 11)];
+    if st.num_players == 1 {
+        st.p2 = vec![(45, 11), (46, 11), (47, 11)];
+    } else {
+        st.p2.clear();
+    }
     st.p1_dir = 0;
     st.p2_dir = 2;
     st.p1_queue.clear();
@@ -94,28 +123,42 @@ pub fn new_game(st: &mut NibblesState) {
     st.p2_lives = 3;
     st.p1_score = 0;
     st.p2_score = 0;
+    st.level = 0;
+    st.p1_no_clear = 0;
+    st.p2_no_clear = 0;
     st.ticks = 0;
-    gen_number(st);
+    st.number = 0;
+    // C: surround mode starts without a food number
+    st.number_live = false;
+    if !st.surround {
+        gen_number(st);
+    }
 }
 
+/// C nibblesGenNewNumber: sequential counter, random free cell with the
+/// suitability check (cell + the cell below free, or the last row alone).
 fn gen_number(st: &mut NibblesState) {
-    // C nibblesGenNewNumber: random free cell, digit 1..9
-    let mut x = 0;
-    let mut y = 0;
-    for _ in 0..100 {
-        x = (rand_i32() % GRID_W).abs();
-        y = (rand_i32() % GRID_H).abs();
-        if !occupied(st, x, y) {
-            break;
+    for _ in 0..10000 {
+        let x = rand_i32() % GRID_W;
+        let y = rand_i32() % GRID_H;
+        let suitable = if y < GRID_H - 1 {
+            !occupied(st, x, y) && !occupied(st, x, y + 1)
+        } else {
+            !occupied(st, x, y)
+        };
+        if suitable {
+            st.number += 1;
+            st.number_x = x;
+            st.number_y = y;
+            st.number_live = true;
+            return;
         }
     }
-    st.number_x = x;
-    st.number_y = y;
-    st.number = 1 + rand_i32() % 9;
+    // grid full: leave the number off rather than overflow
+    st.number_live = false;
 }
 
 fn rand_i32() -> i32 {
-    // deterministic-ish cheap RNG good enough for food placement
     use std::time::UNIX_EPOCH;
     let n = UNIX_EPOCH.elapsed().map(|d| d.as_nanos() as i32).unwrap_or(12345);
     n ^ (n >> 7)
@@ -123,8 +166,8 @@ fn rand_i32() -> i32 {
 
 fn occupied(st: &NibblesState, x: i32, y: i32) -> bool {
     st.p1.iter().any(|&(a, b)| a == x && b == y)
-        || st.p2.iter().any(|&(a, b)| a == x && b == y)
-        || (st.number_x == x && st.number_y == y)
+        || (st.num_players == 1 && st.p2.iter().any(|&(a, b)| a == x && b == y))
+        || (st.number_live && st.number_x == x && st.number_y == y)
 }
 
 /// C moveNibblesPlayers cadence: one step per NI_Speeds[difficulty] 60 Hz ticks.
@@ -139,22 +182,20 @@ pub fn game_update(st: &mut NibblesState, dt: f64) {
         if st.ticks % SPEEDS[st.speed as usize] != 0 {
             continue;
         }
-        step_player(st, 0);
+        move_player(st, 0);
         if st.num_players == 1 {
-            step_player(st, 1);
+            move_player(st, 1);
         }
     }
 }
 
-fn step_player(st: &mut NibblesState, p: usize) {
-    if (if p == 0 { &st.p1 } else { &st.p2 }).is_empty() {
-        return;
-    }
-    // direction queue (C nibblesAddBuffer, max depth kept small)
+/// C moveNibblesPlayers per-player part: direction from the buffer, wall /
+/// body / opponent collision, food, score decay and growth.
+fn move_player(st: &mut NibblesState, p: usize) {
+    // direction buffer pop (C nibblesGetBuffer, no immediate reversal)
     let queue = if p == 0 { &mut st.p1_queue } else { &mut st.p2_queue };
-    let cur = if p == 0 { st.p1_dir } else { st.p2_dir };
     if let Some(&d) = queue.first() {
-        // no immediate reversal
+        let cur = if p == 0 { st.p1_dir } else { st.p2_dir };
         if (d + 2) % 4 != cur {
             if p == 0 {
                 st.p1_dir = d;
@@ -165,14 +206,20 @@ fn step_player(st: &mut NibblesState, p: usize) {
         queue.remove(0);
     }
     let dir = if p == 0 { st.p1_dir } else { st.p2_dir };
-    let (hx, hy) = (if p == 0 { &st.p1 } else { &st.p2 })[0];
-    let (nx, ny) = match dir {
-        0 => (hx + 1, hy),
-        1 => (hx, hy - 1),
-        2 => (hx - 1, hy),
-        _ => (hx, hy + 1),
+    let (hx, hy) = match (p, st.p1.len(), st.p2.len()) {
+        (0, _, _) => (st.p1[0].0, st.p1[0].1),
+        (1, _, _) => (st.p2[0].0, st.p2[0].1),
+        _ => unreachable!(),
     };
-    // walls: C nibblesInvalid edge checks unless wrap
+    let mut nx = hx;
+    let mut ny = hy;
+    match dir {
+        0 => nx += 1,
+        1 => ny -= 1,
+        2 => nx -= 1,
+        _ => ny += 1,
+    }
+    // walls (C nibblesInvalid) unless wrap
     if !st.wrap {
         let out = match dir {
             0 => nx >= GRID_W,
@@ -181,75 +228,116 @@ fn step_player(st: &mut NibblesState, p: usize) {
             _ => ny >= GRID_H,
         };
         if out {
-            lose_life(st, p);
+            die(st, p);
             return;
         }
     } else {
-        let nx = nx.rem_euclid(GRID_W);
-        let ny = ny.rem_euclid(GRID_H);
-        let _ = (nx, ny);
+        nx = nx.rem_euclid(GRID_W);
+        ny = ny.rem_euclid(GRID_H);
     }
-    // self / opponent collision: immutable reads before the mutable body
-    // borrow below
+    // body / opponent collision (C stores bodies in NI_Screen 1..15)
     let hit_self = (if p == 0 { &st.p1 } else { &st.p2 })
         .iter()
-        .skip(1)
         .any(|&(a, b)| a == nx && b == ny);
     let hit_other = st.num_players == 1
         && (if p == 0 { &st.p2 } else { &st.p1 })
             .iter()
             .any(|&(a, b)| a == nx && b == ny);
+    let head_to_head = st.num_players == 1
+        && st.p1[0].0 == st.p2[0].0
+        && st.p1[0].1 == st.p2[0].1
+        && false;
+    let _ = head_to_head;
     if hit_self || hit_other {
-        lose_life(st, p);
+        die(st, p);
         return;
     }
-    // eat check before the mutable body borrow
-    let eat = nx == st.number_x && ny == st.number_y;
-    {
-        let body = if p == 0 { &mut st.p1 } else { &mut st.p2 };
-        if !eat {
+    // eat the number (C: NI_Screen >= 16, score pays (i&15)*999*(level+1))
+    let mut ate = false;
+    if st.number_live && nx == st.number_x && ny == st.number_y {
+        let pay = (st.number & 15) * 999 * (st.level + 1);
+        if p == 0 {
+            st.p1_score += pay;
+            st.p1_no_clear = st.p1.len() as i32 >> 1;
+        } else {
+            st.p2_score += pay;
+            st.p2_no_clear = st.p2.len() as i32 >> 1;
+        }
+        st.number_live = false;
+        ate = true;
+    }
+    // C: score decays 17 per move, clamped at 0
+    if p == 0 {
+        st.p1_score = (st.p1_score - 17).max(0);
+    } else {
+        st.p2_score = (st.p2_score - 17).max(0);
+    }
+    // growth (C skips growth entirely in surround mode)
+    let body = if p == 0 { &mut st.p1 } else { &mut st.p2 };
+    if !st.surround {
+        let no_clear = if p == 0 { &mut st.p1_no_clear } else { &mut st.p2_no_clear };
+        let len = body.len() as i32;
+        if *no_clear > 0 && len < 255 {
+            *no_clear -= 1;
+        } else {
             body.pop();
         }
-        body.insert(
-            0,
-            if st.wrap {
-                (nx.rem_euclid(GRID_W), ny.rem_euclid(GRID_H))
-            } else {
-                (nx, ny)
-            },
-        );
     }
-    if eat {
-        if p == 0 {
-            st.p1_score += st.number;
-        } else {
-            st.p2_score += st.number;
+    body.insert(0, (nx, ny));
+    if ate {
+        // C: the 9th number finishes the level (only outside surround)
+        if !st.surround && st.number == 9 {
+            new_level(st);
+        } else if !st.surround {
+            gen_number(st);
         }
-        gen_number(st);
     }
 }
 
-fn lose_life(st: &mut NibblesState, p: usize) {
+/// C nibblesNewLevel: level bonus, lives +1 (max 99), number reset.
+fn new_level(st: &mut NibblesState) {
+    st.p1_score += 0x10000 + (12 - st.speed as i32) * 0x2000;
+    if st.num_players == 1 {
+        st.p2_score += 0x10000;
+    }
+    st.level += 1;
+    if st.p1_lives < 99 {
+        st.p1_lives += 1;
+    }
+    if st.num_players == 1 && st.p2_lives < 99 {
+        st.p2_lives += 1;
+    }
+    st.number = 0;
+    st.number_live = false;
+    gen_number(st);
+}
+
+/// C nibblesDecLives: lose one life; at zero the game ends.
+fn die(st: &mut NibblesState, p: usize) {
     if p == 0 {
-        st.p1_lives = st.p1_lives.saturating_sub(1);
-        if st.p1_lives == 0 {
+        st.p1_lives -= 1;
+        if st.p1_lives <= 0 {
             st.playing = false;
             return;
         }
         st.p1 = vec![(5, 11), (4, 11), (3, 11)];
         st.p1_dir = 0;
         st.p1_queue.clear();
+        st.p1_no_clear = 0;
     } else {
-        st.p2_lives = st.p2_lives.saturating_sub(1);
-        if st.p2_lives == 0 {
+        st.p2_lives -= 1;
+        if st.p2_lives <= 0 {
             st.playing = false;
             return;
         }
         st.p2 = vec![(45, 11), (46, 11), (47, 11)];
         st.p2_dir = 2;
         st.p2_queue.clear();
+        st.p2_no_clear = 0;
     }
-    gen_number(st);
+    if !st.surround && !st.number_live {
+        gen_number(st);
+    }
 }
 
 /// C showNibblesScreen chrome + the play area while a game runs.
@@ -269,9 +357,9 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState) {
     v.text_out_shadow(Font::Font1, 4, 39, PAL_FORGRND, PAL_DESKTOP, "Lives");
     v.text_out_shadow(Font::Font1, 4, 87, PAL_FORGRND, PAL_DESKTOP, "Lives");
     v.hex_out_bg(89, 27, PAL_FORGRND, PAL_DESKTOP, st.p1_score.max(0) as u32, 8);
-    v.text_out_fixed(Font::Font1, 131, 39, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", st.p1_lives));
+    v.text_out_fixed(Font::Font1, 131, 39, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", st.p1_lives.clamp(0, 99)));
     v.hex_out_bg(89, 75, PAL_FORGRND, PAL_DESKTOP, st.p2_score.max(0) as u32, 8);
-    v.text_out_fixed(Font::Font1, 131, 87, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", st.p2_lives));
+    v.text_out_fixed(Font::Font1, 131, 87, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", st.p2_lives.clamp(0, 99)));
 
     v.text_out_shadow(Font::Font1, 18, 106, PAL_FORGRND, PAL_DESKTOP, "1 player");
     v.text_out_shadow(Font::Font1, 18, 120, PAL_FORGRND, PAL_DESKTOP, "2 players");
@@ -323,7 +411,7 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState) {
     v.fill_rect(152, 7, (GRID_W * 8) as usize, (GRID_H * 7) as usize, PAL_BCKGRND);
     for y in 0..GRID_H {
         for x in 0..GRID_W {
-            let c = cell_at(st, x, y);
+            let c = cell_color(st, x, y);
             if c == 0 {
                 continue;
             }
@@ -337,36 +425,38 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState) {
             }
         }
     }
-    // the food digit (C drawNibblesFoodNumber via font8)
-    // C drawNibblesFoodNumber indexes bmp.font8 by the DIGIT (number *
-    // FONT8_CHAR_W within the 80-px-wide row), not by an ASCII code
-    let xs = (152 + st.number_x * 8) as usize;
-    let ys = (7 + st.number_y * 7) as usize;
-    // C FONT8_CHAR_W = 5, FONT8_CHAR_H = 7
-    let glyph = st.number.clamp(0, 9) as usize * 5;
-    for gy in 0..7usize {
-        for gx in 0..5usize {
-            let idx = crate::gfxdata::FONT8_PIXELS[gy * FONT8_ROW_STRIDE + glyph + gx];
-            if idx != 127 {
-                v.px(xs + 2 + gx, ys + 1 + gy, idx);
+    // C drawNibblesFoodNumber at (x*8+154, y*7+7), digit-indexed font8
+    if st.number_live {
+        let xs = (st.number_x * 8 + 154) as usize;
+        let ys = (st.number_y * 7 + 7) as usize;
+        let glyph = (st.number.clamp(0, 9) as usize) * FONT8_CHAR_W;
+        for gy in 0..FONT8_CHAR_H {
+            for gx in 0..FONT8_CHAR_W {
+                let idx = crate::gfxdata::FONT8_PIXELS[gy * FONT8_ROW_STRIDE + glyph + gx];
+                if idx != 127 {
+                    v.px(xs + gx, ys + gy, idx);
+                }
             }
         }
     }
-    let _ = (PAL_BLCKTXT, PAL_BUTTON1);
+    let _ = (PAL_BUTTON1,);
 }
 
-fn cell_at(st: &NibblesState, x: i32, y: i32) -> u8 {
+/// C NI_Screen values: 6 = P1 head, 5 = P2 head (move path), 1..15 bodies.
+fn cell_color(st: &NibblesState, x: i32, y: i32) -> u8 {
     if st.p1.iter().position(|&(a, b)| a == x && b == y) == Some(0) {
         return 6;
     }
     if st.p1.iter().any(|&(a, b)| a == x && b == y) {
         return 1;
     }
-    if st.num_players == 1 && st.p2.iter().position(|&(a, b)| a == x && b == y) == Some(0) {
-        return 7;
-    }
-    if st.p2.iter().any(|&(a, b)| a == x && b == y) {
-        return 1;
+    if st.num_players == 1 {
+        if st.p2.iter().position(|&(a, b)| a == x && b == y) == Some(0) {
+            return 5;
+        }
+        if st.p2.iter().any(|&(a, b)| a == x && b == y) {
+            return 1;
+        }
     }
     0
 }
@@ -398,6 +488,7 @@ fn blit_checkbox(v: &mut Video, x: usize, y: usize, checked: bool) {
         }
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,12 +504,51 @@ mod tests {
                 draw_nibbles(&mut v, &st);
             }
         }
-        // force the wrap + collision paths
         st.wrap = true;
         for _ in 0..2000 {
             game_update(&mut st, 1.0 / 60.0);
         }
         let mut v = Video::new();
         draw_nibbles(&mut v, &st);
+    }
+
+    #[test]
+    fn one_player_has_no_second_snake() {
+        let mut st = NibblesState::default();
+        st.num_players = 0;
+        new_game(&mut st);
+        assert!(st.p2.is_empty(), "one-player mode must not spawn player 2");
+        for _ in 0..600 {
+            game_update(&mut st, 1.0 / 60.0);
+        }
+        assert!(st.p2.is_empty());
+        // two players does spawn it
+        st.num_players = 1;
+        new_game(&mut st);
+        assert!(!st.p2.is_empty());
+    }
+
+    #[test]
+    fn numbers_are_sequential() {
+        let mut st = NibblesState::default();
+        new_game(&mut st);
+        let first = st.number;
+        assert_eq!(first, 1, "first number is 1, not random");
+        // eat it: steer the snake onto the number cell via the queue
+        for _ in 0..4000 {
+            if st.number_live {
+                // walk P1 toward the number by queueing directions
+                let (hx, hy) = st.p1[0];
+                if hx != st.number_x {
+                    st.p1_queue.clear();
+                    st.p1_queue.push(if hx < st.number_x { 0 } else { 2 });
+                } else if hy != st.number_y {
+                    st.p1_queue.clear();
+                    st.p1_queue.push(if hy < st.number_y { 3 } else { 1 });
+                }
+            }
+            game_update(&mut st, 1.0 / 60.0);
+        }
+        assert!(st.number >= 2, "numbers increment in order: {}", st.number);
     }
 }
