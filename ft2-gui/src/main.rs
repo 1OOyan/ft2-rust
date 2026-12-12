@@ -68,6 +68,21 @@ fn cell_text(n: &PatternNote) -> String {
     s
 }
 
+/// C smpCopyBuff side state: copied samples normalized to 16-bit semantics
+/// plus the meta saved when a whole sample was copied (C smpCopySample).
+#[derive(Clone, Copy, Default)]
+struct SampCopyMeta {
+    name: [u8; 22],
+    length: i32,
+    loop_start: i32,
+    loop_length: i32,
+    volume: u8,
+    panning: u8,
+    finetune: i8,
+    relative_note: i8,
+    flags: u8,
+}
+
 struct Ft2App {
     player: Option<Player>,
     module: Option<Module>,
@@ -151,6 +166,14 @@ struct Ft2App {
     key_off_time: [u32; 32],
     /// editor.keyOffNr (monotonic key-off counter)
     key_off_nr: u32,
+    /// C smpCopyBuff: copied sample data in 16-bit semantics
+    samp_copy: Vec<i16>,
+    /// C smpCopyBits: bit depth of the copy buffer (8 or 16)
+    samp_copy_bits: u8,
+    /// C smpCopyDidCopyWholeSample: a whole sample was copied
+    samp_copy_whole: bool,
+    /// C smpCopySample: meta saved on a whole-sample copy
+    samp_copy_meta: SampCopyMeta,
     /// editor cursor channel (arrow left/right, click)
     cursor_ch: usize,
     /// editor cursor row (arrow up/down, click)
@@ -344,6 +367,10 @@ impl Ft2App {
             key_on: [0; 32],
             key_off_time: [0; 32],
             key_off_nr: 0,
+            samp_copy: Vec::new(),
+            samp_copy_bits: 0,
+            samp_copy_whole: false,
+            samp_copy_meta: SampCopyMeta::default(),
         }
     }
 
@@ -425,6 +452,370 @@ impl Ft2App {
     }
 
     /// C showRange / rangeAll / showAll / zoomOut view operations
+    fn samp_cur(&self) -> Option<&ft2_core::data::Sample> {
+        self.module
+            .as_ref()?
+            .instruments
+            .get(self.cur_instr as usize)?
+            .as_ref()?
+            .samples
+            .get(self.cur_smp as usize)
+    }
+
+    fn samp_cur_mut(&mut self) -> Option<&mut ft2_core::data::Sample> {
+        self.module
+            .as_mut()?
+            .instruments
+            .get_mut(self.cur_instr as usize)?
+            .as_mut()?
+            .samples
+            .get_mut(self.cur_smp as usize)
+    }
+
+    /// Push the edited instrument to the engine copy (C edits the single
+    /// shared module in-process).
+    fn samp_sync(&mut self) {
+        if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+            if let Some(Some(ins)) = m.instruments.get(self.cur_instr as usize) {
+                p.sync_instr(self.cur_instr, ins);
+            }
+        }
+    }
+
+    /// C getSampleValue: 8-bit samples read as <<8 into 16-bit semantics;
+    /// the padded buffer puts logical sample i at SMP_LEFT_PAD + i.
+    fn samp_get16(s: &ft2_core::data::Sample, idx: i32) -> i16 {
+        let Some(pcm) = s.pcm.as_ref() else { return 0 };
+        let i = (idx as usize).wrapping_add(ft2_core::consts::SMP_LEFT_PAD);
+        if s.flags & ft2_core::consts::SAMPLE_16BIT != 0 {
+            pcm.as_i16().get(i).copied().unwrap_or(0)
+        } else {
+            (pcm.as_i8().get(i).copied().unwrap_or(0) as i16) << 8
+        }
+    }
+
+    /// C putSampleValue with the C's 16<->8 bit conversions on paste.
+    fn samp_put16(s: &mut ft2_core::data::Sample, idx: i32, v: i16) {
+        let Some(pcm) = s.pcm.as_mut().map(|a| std::sync::Arc::make_mut(a)) else {
+            return;
+        };
+        let i = (idx as usize).wrapping_add(ft2_core::consts::SMP_LEFT_PAD);
+        if s.flags & ft2_core::consts::SAMPLE_16BIT != 0 {
+            if let Some(a) = pcm.as_i16_mut() {
+                if i < a.len() {
+                    a[i] = v;
+                }
+            }
+        } else if let Some(a) = pcm.as_i8_mut() {
+            if i < a.len() {
+                a[i] = (v >> 8) as i8;
+            }
+        }
+    }
+
+    /// C sampPlayWave/Range/Display: preview through the reserved sample
+    /// slot (Engine::play_sample).
+    fn samp_play(&mut self, offset: i32, length: i32) {
+        if let Some(p) = self.player.as_ref() {
+            let note = self.samp_ed_state.note_nr as u8;
+            p.play_sample(self.cursor_ch as u8, self.cur_instr, self.cur_smp as u8, note, offset, length);
+        }
+    }
+
+    /// C sampCopy / sampCut (ft2_sample_ed.c:1863/1832): copy the marked
+    /// range into the copy buffer (cut additionally zeroes it); a whole-
+    /// sample copy also saves the sample meta (C smpCopySample).
+    fn samp_copy_range(&mut self, cut: bool) {
+        let st = &self.samp_ed_state;
+        let rx1 = st.rx1;
+        let rx2 = st.rx2;
+        let (len, is16) = match self.samp_cur() {
+            Some(s) if s.pcm.is_some() && s.length > 0 => (s.length, s.flags & ft2_core::consts::SAMPLE_16BIT != 0),
+            _ => return,
+        };
+        if rx2 == 0 || rx2 < rx1 {
+            return;
+        }
+        let n = rx2 - rx1;
+        let buf: Vec<i16> = {
+            let s = self.samp_cur().unwrap();
+            (0..n).map(|i| Self::samp_get16(s, rx1 + i as i32)).collect()
+        };
+        if cut {
+            if let Some(s) = self.samp_cur_mut() {
+                for i in 0..n {
+                    Self::samp_put16(s, rx1 + i as i32, 0);
+                }
+            }
+        }
+        self.samp_copy = buf;
+        self.samp_copy_bits = if is16 { 16 } else { 8 };
+        self.samp_copy_whole = rx1 == 0 && rx2 == len;
+        if self.samp_copy_whole {
+            let m = self.samp_copy_meta;
+            if let Some(s) = self.samp_cur() {
+                self.samp_copy_meta = SampCopyMeta {
+                    name: s.name,
+                    length: s.length,
+                    loop_start: s.loop_start,
+                    loop_length: s.loop_length,
+                    volume: s.volume,
+                    panning: s.panning,
+                    finetune: s.finetune,
+                    relative_note: s.relative_note,
+                    flags: s.flags,
+                };
+            }
+            let _ = m;
+        }
+        self.samp_sync();
+    }
+
+    /// C sampPaste (ft2_sample_ed.c:2096): no mark overwrites the whole
+    /// sample (restoring the saved meta when a whole sample was copied,
+    /// C's pasteOverwrite defaults otherwise); a mark pastes at Rx1 with
+    /// the C's bit conversions.
+    fn samp_paste(&mut self) {
+        if self.cur_instr == 0 || self.samp_copy.is_empty() {
+            return;
+        }
+        let st = &self.samp_ed_state;
+        let rx1 = st.rx1;
+        let rx2 = st.rx2;
+        if rx2 < rx1 {
+            return;
+        }
+        let bits16 = self.samp_copy_bits == 16;
+        if rx2 == 0 {
+            let meta = self.samp_copy_whole.then(|| self.samp_copy_meta);
+            let n = self.samp_copy.len() as i32;
+            let copy = self.samp_copy.clone();
+            if let Some(s) = self.samp_cur_mut() {
+                s.pcm = Some(std::sync::Arc::new(if bits16 {
+                    ft2_core::data::SamplePcm::from_i16(&copy)
+                } else {
+                    let v8: Vec<i8> = copy.iter().map(|v| (*v >> 8) as i8).collect();
+                    ft2_core::data::SamplePcm::from_i8(&v8)
+                }));
+                s.length = n;
+                match meta {
+                    Some(m) => {
+                        s.name = m.name;
+                        s.length = m.length;
+                        s.loop_start = m.loop_start;
+                        s.loop_length = m.loop_length;
+                        s.volume = m.volume;
+                        s.panning = m.panning;
+                        s.finetune = m.finetune;
+                        s.relative_note = m.relative_note;
+                        s.flags = m.flags;
+                    }
+                    None => {
+                        s.name[0] = 0;
+                        s.loop_start = 0;
+                        s.loop_length = 0;
+                        s.volume = 64;
+                        s.panning = 128;
+                        s.finetune = 0;
+                        s.relative_note = 0;
+                        s.flags = if bits16 {
+                            ft2_core::consts::SAMPLE_16BIT
+                        } else {
+                            0
+                        };
+                    }
+                }
+            }
+        } else {
+            let copy = self.samp_copy.clone();
+            if let Some(s) = self.samp_cur_mut() {
+            // C pastes at the mark; the GUI clamps to the sample end
+            let n = ((copy.len() as i32).min(s.length - rx1)).max(0);
+            for i in 0..n {
+                Self::samp_put16(s, rx1 + i, copy[i as usize]);
+            }
+            }
+        }
+        self.samp_sync();
+    }
+
+    /// C sampCrop (ft2_sample_ed.c:2157): drop the marked range (head +
+    /// tail kept), reset the mark to the new full extent.
+    fn samp_crop(&mut self) {
+        let st = &self.samp_ed_state;
+        let rx1 = st.rx1;
+        let rx2 = st.rx2;
+        if rx1 == rx2 {
+            return;
+        }
+        let (len, is16) = match self.samp_cur() {
+            Some(s) if s.pcm.is_some() && s.length > 0 => (s.length, s.flags & ft2_core::consts::SAMPLE_16BIT != 0),
+            _ => return,
+        };
+        if rx1 == 0 && rx2 == len {
+            return;
+        }
+        let out: Vec<i16> = {
+            let s = self.samp_cur().unwrap();
+            (0..rx1)
+                .chain(rx2..len)
+                .map(|i| Self::samp_get16(s, i))
+                .collect()
+        };
+        if let Some(s) = self.samp_cur_mut() {
+            s.pcm = Some(std::sync::Arc::new(if is16 {
+                ft2_core::data::SamplePcm::from_i16(&out)
+            } else {
+                let v8: Vec<i8> = out.iter().map(|v| (*v >> 8) as i8).collect();
+                ft2_core::data::SamplePcm::from_i8(&v8)
+            }));
+            s.length = out.len() as i32;
+        }
+        let st = &mut self.samp_ed_state;
+        st.rx1 = 0;
+        st.rx2 = out.len() as i32;
+        st.sanitize(out.len() as i32);
+        self.samp_sync();
+    }
+
+    /// C clearSample (ft2_sample_ed.c:2630): free the sample data. C
+    /// confirms via okBox; this GUI applies it directly.
+    fn samp_clear(&mut self) {
+        if let Some(s) = self.samp_cur_mut() {
+            if s.pcm.is_none() || s.length <= 0 {
+                return;
+            }
+            s.length = 0;
+            s.pcm = None;
+        }
+        let st = &mut self.samp_ed_state;
+        st.rx1 = 0;
+        st.rx2 = 0;
+        st.sanitize(0);
+        self.samp_sync();
+    }
+
+    /// C sampMinimize (ft2_sample_ed.c:2644): trim a looped sample to its
+    /// loop end. C confirms via okBox; this GUI applies it directly.
+    fn samp_minimize(&mut self) {
+        if let Some(s) = self.samp_cur_mut() {
+            if s.pcm.is_none() || s.length <= 0 {
+                return;
+            }
+            let looped = ft2_core::consts::get_loop_type(s.flags) != ft2_core::consts::LOOP_DISABLED;
+            if !looped {
+                return;
+            }
+            let end = s.loop_start + s.loop_length;
+            if end >= s.length {
+                return;
+            }
+            s.length = end;
+        }
+        let len = self.samp_cur().map_or(0, |s| s.length);
+        let st = &mut self.samp_ed_state;
+        st.sanitize(len);
+        self.samp_sync();
+    }
+
+    /// C sampRepeatUp/Down and sampReplenUp/Down (ft2_sample_ed.c:2681..):
+    /// nudge the loop start (repeat) or length (replenish).
+    fn samp_loop_nudge(&mut self, up: bool, replen: bool) {
+        if let Some(s) = self.samp_cur_mut() {
+            if s.pcm.is_none() || s.length <= 0 {
+                return;
+            }
+            let len = s.length;
+            if replen {
+                let mut ll = s.loop_length;
+                if up {
+                    ll += 1;
+                    if s.loop_start + ll > len {
+                        ll = len - s.loop_start;
+                    }
+                } else {
+                    ll -= 1;
+                    if ll < 0 {
+                        ll = 0;
+                    }
+                }
+                s.loop_length = ll;
+            } else if up {
+                let mut ls = s.loop_start;
+                let mut ll = s.loop_length;
+                if ls < len - 2 {
+                    ls += 1;
+                }
+                if ls + ll > len {
+                    ll = len - ls;
+                }
+                s.loop_start = ls;
+                s.loop_length = ll;
+            } else {
+                s.loop_start = (s.loop_start - 1).max(0);
+            }
+        }
+        self.samp_sync();
+    }
+
+    /// C zoomSampleDataIn/Out (ft2_sample_ed.c:1512/1539) around the mouse
+    /// x: the wheel path (mouseZoomSampleDataIn/Out) uses step (view+5)/10.
+    fn samp_zoom(&mut self, dir: i32, x: i32) {
+        let len = match self.samp_cur() {
+            Some(s) if s.pcm.is_some() && s.length > 0 => s.length.max(0),
+            _ => return,
+        };
+        let w = samp_ed::SAMPLE_AREA_WIDTH as i32;
+        let st = &mut self.samp_ed_state;
+        let step = ((st.old_view_size + 5) / 10).max(1);
+        if dir > 0 {
+            if st.old_view_size <= 2 {
+                return;
+            }
+            let mut view = st.old_view_size - step * 2;
+            if view < 2 {
+                view = 2;
+            }
+            let mut tmp = (x - w / 2) * step;
+            tmp += w / 4;
+            tmp /= w / 2;
+            let step = step + tmp;
+            let mut scr = st.old_smp_scr_pos as i64 + step as i64;
+            if scr + view as i64 > len as i64 {
+                scr = len as i64 - view as i64;
+            }
+            st.view_size = view;
+            st.scr_pos = scr.max(0) as i32;
+            st.update_view_size_pub();
+            st.update_scr_pos_pub();
+        } else {
+            if st.old_view_size == len {
+                return;
+            }
+            let new_view = st.old_view_size as i64 + step as i64 * 2;
+            if new_view > len as i64 {
+                st.view_size = len;
+                st.scr_pos = 0;
+            } else {
+                let mut tmp = (x - w / 2) * step;
+                tmp += w / 4;
+                tmp /= w / 2;
+                let step = step + tmp;
+                st.view_size = new_view as i32;
+                let mut scr = st.old_smp_scr_pos - step;
+                if scr < 0 {
+                    scr = 0;
+                }
+                if scr + st.view_size > len {
+                    scr = len - st.view_size;
+                }
+                st.scr_pos = scr;
+            }
+            st.update_view_size_pub();
+            st.update_scr_pos_pub();
+        }
+    }
+
     fn samp_ed_view_op(&mut self, op: usize) {
         let len = self
             .module
@@ -499,6 +890,37 @@ impl Ft2App {
                     self.samp_ed_state.note_nr -= 1;
                 }
             }
+            4 => {
+                // C smpEdStop: kill all voices
+                if let Some(p) = self.player.as_ref() {
+                    p.stop_voices();
+                }
+            }
+            5 => self.samp_play(0, 0),
+            6 => {
+                let st = &self.samp_ed_state;
+                if st.rx2 > st.rx1 {
+                    self.samp_play(st.rx1, st.rx2 - st.rx1);
+                }
+            }
+            7 => {
+                let st = &self.samp_ed_state;
+                self.samp_play(st.scr_pos, st.view_size);
+            }
+            10 => {} // C startSampling: no sampling screen in this GUI
+            13 => {} // C saveRange: no file dialog in this GUI
+            14 => self.samp_copy_range(true),
+            15 => self.samp_copy_range(false),
+            16 => self.samp_paste(),
+            17 => self.samp_crop(),
+            18 => {} // C pbSampleVolume: modal volume box not ported
+            19 => {} // C pbEffects: effects sub-screen not ported
+            21 => self.samp_clear(),
+            22 => self.samp_minimize(),
+            23 => self.samp_loop_nudge(true, false),
+            24 => self.samp_loop_nudge(false, false),
+            25 => self.samp_loop_nudge(true, true),
+            26 => self.samp_loop_nudge(false, true),
             20 => self.samp_ed_shown = false,
             _ => self.samp_ed_view_op(i),
         }
@@ -3885,6 +4307,13 @@ impl eframe::App for Ft2App {
                         }
                     }
                 }
+                // C mouse-wheel zoom (mouseZoomSampleDataIn/Out): scroll
+                // over the waveform zooms around the cursor x; egui's
+                // positive Y delta means scroll down = zoom out
+                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+                if scroll != 0.0 && ly >= 174 && ly < 328 {
+                    self.samp_zoom(if scroll < 0.0 { 1 } else { -1 }, lx as i32);
+                }
                 // sample data scrollbar (26,331,580,13, dynamic thumb)
                 if lx >= 26 && lx < 606 && ly >= 331 && ly < 344 {
                     if pressed {
@@ -5544,6 +5973,10 @@ mod btn_tests {
             key_on: [0; 32],
             key_off_time: [0; 32],
             key_off_nr: 0,
+            samp_copy: Vec::new(),
+            samp_copy_bits: 0,
+            samp_copy_whole: false,
+            samp_copy_meta: SampCopyMeta::default(),
             cursor_ch: 0,
             cursor_row: 0,
             chan_offset: 0,
@@ -5881,6 +6314,77 @@ mod btn_tests {
         for k in 0..nch.min(32) {
             assert!(!a.muted[k], "ch{k} should be unmuted after second solo");
         }
+    }
+
+    #[test]
+    fn samp_copy_cut_paste_crop_match_c_ops() {
+        let mut a = app();
+        let len = a.samp_cur().unwrap().length;
+        // C sampCopy on a marked range
+        a.samp_ed_state.rx1 = 0;
+        a.samp_ed_state.rx2 = 4;
+        a.samp_copy_range(false);
+        assert_eq!(a.samp_copy.len(), 4);
+        assert!(!a.samp_copy_whole);
+        // C sampCut zeroes the marked range too
+        a.samp_ed_state.rx1 = 0;
+        a.samp_ed_state.rx2 = 4;
+        a.samp_copy_range(true);
+        for i in 0..4 {
+            assert_eq!(Ft2App::samp_get16(a.samp_cur().unwrap(), i), 0);
+        }
+        // C sampCrop drops the marked range: len - 4
+        a.samp_ed_state.rx1 = 0;
+        a.samp_ed_state.rx2 = 4;
+        a.samp_crop();
+        assert_eq!(a.samp_cur().unwrap().length, len - 4);
+        assert_eq!(a.samp_ed_state.rx1, 0);
+        assert_eq!(a.samp_ed_state.rx2, len - 4);
+        // C sampPaste with no mark overwrites with the buffer
+        let copy = a.samp_copy.clone();
+        a.samp_ed_state.rx1 = 0;
+        a.samp_ed_state.rx2 = 0;
+        a.samp_paste();
+        let s = a.samp_cur().unwrap();
+        assert_eq!(s.length, copy.len() as i32);
+        assert_eq!(Ft2App::samp_get16(s, 0), copy[0]);
+    }
+
+    #[test]
+    fn samp_loop_nudges_and_zoom_clamps_per_c() {
+        let mut a = app();
+        {
+            let s = a.samp_cur_mut().unwrap();
+            s.flags = ft2_core::consts::LOOP_FORWARD;
+            s.loop_start = 4;
+            s.loop_length = 8;
+        }
+        let len = a.samp_cur().unwrap().length;
+        a.samp_loop_nudge(true, false); // repeat up: loop_start 5
+        assert_eq!(a.samp_cur().unwrap().loop_start, 5);
+        a.samp_loop_nudge(true, true); // replen up: loop_length 9
+        assert_eq!(a.samp_cur().unwrap().loop_length, 9);
+        a.samp_loop_nudge(false, true); // replen down: 8
+        assert_eq!(a.samp_cur().unwrap().loop_length, 8);
+        // zoom out clamps the view to the sample length
+        a.samp_ed_state.view_size = 8;
+        a.samp_ed_state.old_view_size = 8;
+        a.samp_ed_state.old_smp_scr_pos = 0;
+        for _ in 0..40 {
+            a.samp_zoom(-1, 300);
+            // the live GUI refreshes the old_* mirrors every frame
+            a.samp_ed_state.old_view_size = a.samp_ed_state.view_size;
+            a.samp_ed_state.old_smp_scr_pos = a.samp_ed_state.scr_pos;
+        }
+        assert_eq!(a.samp_ed_state.view_size, len);
+        assert_eq!(a.samp_ed_state.scr_pos, 0);
+        // zoom in clamps the view at 2 samples (C: old <= 2 is a no-op)
+        a.samp_ed_state.old_view_size = 4;
+        a.samp_zoom(1, 300);
+        assert_eq!(a.samp_ed_state.view_size, 2);
+        a.samp_ed_state.old_view_size = 2;
+        a.samp_zoom(1, 300);
+        assert_eq!(a.samp_ed_state.view_size, 2); // C returns early
     }
 
     #[test]

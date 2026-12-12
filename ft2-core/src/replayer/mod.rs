@@ -306,12 +306,9 @@ impl Engine {
         if ch_idx >= self.channels.len() {
             return;
         }
-        // C: instr[insNum] with instr[0] == NULL
-        let ins = match ins_num
-            .checked_sub(1)
-            .and_then(|i| self.module.instruments.get(i as usize))
-            .and_then(|o| o.as_ref())
-        {
+        // C: instr[insNum] with instr[0] == NULL; the Rust instruments vec
+        // mirrors that 1-based layout (index 0 is a placeholder)
+        let ins = match self.module.instruments.get(ins_num as usize).and_then(|o| o.as_ref()) {
             Some(ins) => ins,
             None => return,
         };
@@ -350,6 +347,81 @@ impl Engine {
         if note != crate::consts::NOTE_OFF {
             self.reset_volumes(ch_idx);
             self.trigger_instrument(ch_idx);
+        }
+        {
+            let ch = &mut self.channels[ch_idx];
+            ch.midi_vib_depth = 0;
+            ch.midi_pitch = 0;
+        }
+        self.update_vol_pan_auto_vib(ch_idx);
+    }
+
+    /// C playSample / playRange (ft2_replayer.c:3115/3166), the sample
+    /// editor preview path: the selected sample is installed in the reserved
+    /// instrument slot 130, the channel is pointed at it and triggered at
+    /// the given offset/length (length 0 = whole sample).
+    pub fn play_sample(
+        &mut self,
+        ch_num: u8,
+        ins_num: u8,
+        smp_num: u8,
+        note: u8,
+        offset: i32,
+        length: i32,
+    ) {
+        let ch_idx = ch_num as usize;
+        if ch_idx >= self.channels.len() {
+            return;
+        }
+        let (mut play_smp, vol, mut play_ins) = {
+            let ins = match self
+                .module
+                .instruments
+                .get(ins_num as usize)
+                .and_then(|o| o.as_ref())
+            {
+                Some(ins) => ins,
+                None => return,
+            };
+            let s = match ins.samples.get(smp_num as usize) {
+                Some(s) => s,
+                None => return,
+            };
+            (s.clone(), s.volume, ins.clone())
+        };
+        if note != crate::consts::NOTE_OFF && (note == 0 || note > 96) {
+            return;
+        }
+        // reserved sampling-playback slot (C instr[130])
+        let slot = 130usize;
+        if self.module.instruments.len() <= slot {
+            self.module.instruments.resize(slot + 1, None);
+        }
+        if offset != 0 || length != 0 {
+            // C playRange: play a sub-range, loop disabled
+            play_smp.length = offset + length;
+            play_smp.loop_start = 0;
+            play_smp.loop_length = 0;
+            play_smp.flags &= !(crate::consts::LOOP_FORWARD | crate::consts::LOOP_PINGPONG);
+        }
+        play_ins.samples = vec![play_smp];
+        self.module.instruments[slot] = Some(play_ins);
+        {
+            let ch = &mut self.channels[ch_idx];
+            ch.instr_num = 130;
+            ch.copy_of_instr_and_note = (130u16 << 8) | note as u16;
+            ch.efx = 0;
+            ch.efx_data = 0;
+            ch.smp_start_pos = offset;
+        }
+        self.trigger_note(ch_idx, note, 0, 0);
+        if note != crate::consts::NOTE_OFF {
+            self.reset_volumes(ch_idx);
+            self.trigger_instrument(ch_idx);
+            let ch = &mut self.channels[ch_idx];
+            ch.real_vol = vol;
+            ch.out_vol = vol;
+            ch.old_vol = vol;
         }
         {
             let ch = &mut self.channels[ch_idx];

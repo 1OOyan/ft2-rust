@@ -31,6 +31,18 @@ pub enum Command {
     /// C song.row write from the pattern-jump keys (F9..F12, Page/Home/End
     /// while playing): move the play row without resetting the tick.
     SetSongRow { row: u16 },
+    /// C smpEdStop (ft2_sample_ed.c:3690): kill all active voices.
+    StopVoices,
+    /// C playSample/playRange (ft2_replayer.c:3115/3166): sample editor
+    /// preview of one sample at an offset/length.
+    PlaySample {
+        ch: u8,
+        ins: u8,
+        smp: u8,
+        note: u8,
+        offset: i32,
+        length: i32,
+    },
     /// C setChannelMute (scopes/ft2_scopes.c:65): channel_off + zeroed
     /// effect/volume state so a muted channel goes silent immediately.
     SetMute { ch: u8, off: bool },
@@ -176,6 +188,16 @@ impl Player {
                     Ok(Command::SetSongRow { row }) => {
                         if let Some(e) = engine.as_mut() {
                             e.module.song.row = row as i16;
+                        }
+                    }
+                    Ok(Command::StopVoices) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.stop_voices();
+                        }
+                    }
+                    Ok(Command::PlaySample { ch, ins, smp, note, offset, length }) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.play_sample(ch, ins, smp, note, offset, length);
                         }
                     }
                     Ok(Command::SetMute { ch, off }) => {
@@ -471,6 +493,16 @@ impl Player {
     /// without resetting the tick.
     pub fn set_song_row(&self, row: u16) {
         let _ = self.cmd_tx.send(Command::SetSongRow { row });
+    }
+
+    /// C smpEdStop: kill all active voices (sample editor Stop button).
+    pub fn stop_voices(&self) {
+        let _ = self.cmd_tx.send(Command::StopVoices);
+    }
+
+    /// C playSample/playRange: preview a sample on a channel.
+    pub fn play_sample(&self, ch: u8, ins: u8, smp: u8, note: u8, offset: i32, length: i32) {
+        let _ = self.cmd_tx.send(Command::PlaySample { ch, ins, smp, note, offset, length });
     }
 
     /// C playTone (jam variant): trigger a live voice on a channel from the
