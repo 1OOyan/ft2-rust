@@ -622,6 +622,8 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
         shadow_text(v, 4, 96, "Instr. remap:");
         shadow_text(v, 4, 113, "Old number");
         shadow_text(v, 4, 126, "New number");
+        v.hex_out_bg(92, 113, PAL_FORGRND, PAL_DESKTOP, s.adv_src_instr as u32, 2);
+        v.hex_out_bg(92, 126, PAL_FORGRND, PAL_DESKTOP, s.adv_cur_instr as u32, 2);
         shadow_text(v, 129, 96, "Masking enable");
         shadow_text(v, 114, 109, "Note");
         shadow_text(v, 114, 122, "Instrument number");
@@ -673,8 +675,6 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
         shadow_text(v, 91, 95, "-");
         shadow_text(v, 4, 110, "Range size");
         shadow_text(v, 4, 124, "Copy buf. size");
-        v.hex_out_bg(92, 113, PAL_FORGRND, PAL_DESKTOP, s.adv_src_instr as u32, 2);
-        v.hex_out_bg(92, 126, PAL_FORGRND, PAL_DESKTOP, s.adv_cur_instr as u32, 2);
         shadow_text(v, 162, 96, "Src.instr.");
         shadow_text(v, 245, 96, "smp.");
         shadow_text(v, 162, 109, "Dest.instr.");
