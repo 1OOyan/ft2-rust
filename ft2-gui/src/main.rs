@@ -472,6 +472,159 @@ impl Ft2App {
 
     /// Drag a loop pin: C setLeft/RightLoopPinPos move the grabbed end while
     /// the other end stays put (x carries the grab offset, mouseXOffs).
+    /// The pattern the GUI edits (orders[song_pos % song_length]).
+    fn patt_idx(&self) -> Option<usize> {
+        let m = self.module.as_ref()?;
+        let (sp, _, _) = self.position.unwrap_or((0, 0, 0));
+        let len = m.song.song_length as usize;
+        if len == 0 {
+            return None;
+        }
+        Some(m.song.orders[sp as usize % len] as usize)
+    }
+
+    /// Push the edited pattern to the audio thread's engine copy.
+    fn sync_pattern(&self, ep: usize) {
+        if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+            if let Some(Some(pat)) = m.patterns.get(ep) {
+                p.pattern_edit(ep as u16, pat.num_rows as i16, pat.notes.clone());
+            }
+        }
+    }
+
+    /// C insertPatternNote (ft2_edit.c:712): shift the cursor channel's
+    /// column down one row from the cursor row and clear the cell.
+    fn insert_pattern_note(&mut self) {
+        if !self.edit_mode {
+            return;
+        }
+        let Some(ep) = self.patt_idx() else { return };
+        let row = self.cursor_row as i32;
+        let ch = self.cursor_ch;
+        let num_rows = self
+            .module
+            .as_ref()
+            .and_then(|m| m.patterns.get(ep))
+            .and_then(|o| o.as_ref())
+            .map(|p| p.num_rows)
+            .unwrap_or(0);
+        if num_rows < 2 {
+            return;
+        }
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(ep) {
+                for i in (row..num_rows as i32 - 1).rev() {
+                    let src = p.notes[i as usize * 32 + ch];
+                    p.notes[(i + 1) as usize * 32 + ch] = src;
+                }
+                p.notes[row as usize * 32 + ch] = ft2_core::data::PatternNote::default();
+            }
+        }
+        self.sync_pattern(ep);
+    }
+
+    /// C insertPatternLine (ft2_edit.c:743): shift every channel down from
+    /// the cursor row and clear the row (config.recTrueInsert = 0 keeps the
+    /// pattern length).
+    fn insert_pattern_line(&mut self) {
+        if !self.edit_mode {
+            return;
+        }
+        let Some(ep) = self.patt_idx() else { return };
+        let row = self.cursor_row as i32;
+        let num_rows = self
+            .module
+            .as_ref()
+            .and_then(|m| m.patterns.get(ep))
+            .and_then(|o| o.as_ref())
+            .map(|p| p.num_rows)
+            .unwrap_or(0);
+        if num_rows < 2 {
+            return;
+        }
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(ep) {
+                for i in (row..num_rows as i32 - 1).rev() {
+                    for j in 0..32 {
+                        let src = p.notes[i as usize * 32 + j];
+                        p.notes[(i + 1) as usize * 32 + j] = src;
+                    }
+                }
+                for j in 0..32 {
+                    p.notes[row as usize * 32 + j] = ft2_core::data::PatternNote::default();
+                }
+            }
+        }
+        self.sync_pattern(ep);
+    }
+
+    /// C deletePatternNote (ft2_edit.c:779): step the cursor up and shift
+    /// the cursor channel column up, clearing the last cell.
+    fn delete_pattern_note(&mut self) {
+        if !self.edit_mode {
+            return;
+        }
+        let Some(ep) = self.patt_idx() else { return };
+        let row = self.cursor_row as i32;
+        let ch = self.cursor_ch;
+        let num_rows = self
+            .module
+            .as_ref()
+            .and_then(|m| m.patterns.get(ep))
+            .and_then(|o| o.as_ref())
+            .map(|p| p.num_rows)
+            .unwrap_or(0);
+        if row <= 0 || num_rows < 2 {
+            return;
+        }
+        self.cursor_row = (row - 1) as u16;
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(ep) {
+                for i in (row - 1)..num_rows as i32 - 1 {
+                    let src = p.notes[(i + 1) as usize * 32 + ch];
+                    p.notes[i as usize * 32 + ch] = src;
+                }
+                p.notes[(num_rows - 1) as usize * 32 + ch] = ft2_core::data::PatternNote::default();
+            }
+        }
+        self.sync_pattern(ep);
+    }
+
+    /// C deletePatternLine (ft2_edit.c:821): step the cursor up, shift every
+    /// channel up and clear the last row.
+    fn delete_pattern_line(&mut self) {
+        if !self.edit_mode {
+            return;
+        }
+        let Some(ep) = self.patt_idx() else { return };
+        let row = self.cursor_row as i32;
+        let num_rows = self
+            .module
+            .as_ref()
+            .and_then(|m| m.patterns.get(ep))
+            .and_then(|o| o.as_ref())
+            .map(|p| p.num_rows)
+            .unwrap_or(0);
+        if row <= 0 || num_rows < 2 {
+            return;
+        }
+        self.cursor_row = (row - 1) as u16;
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(ep) {
+                for i in (row - 1)..num_rows as i32 - 1 {
+                    for j in 0..32 {
+                        let src = p.notes[(i + 1) as usize * 32 + j];
+                        p.notes[i as usize * 32 + j] = src;
+                    }
+                }
+                for j in 0..32 {
+                    p.notes[(num_rows - 1) as usize * 32 + j] = ft2_core::data::PatternNote::default();
+                }
+            }
+        }
+        self.sync_pattern(ep);
+    }
+
     /// Disk Op screen input (C testDiskOpScreen): buttons act on press,
     /// radios/checkbox toggle, list selects on click and opens on
     /// double-click, Enter activates the selection.
@@ -1719,6 +1872,11 @@ impl eframe::App for Ft2App {
                             self.chan_offset = nch.saturating_sub(chans_vis);
                         } else {
                             self.cursor_ch -= 1;
+                            // C cursorChannelLeft: follow the cursor left
+                            // across the channel scroll window
+                            if self.chan_offset > 0 && self.cursor_ch < self.chan_offset {
+                                self.chan_offset -= 1;
+                            }
                         }
                     }
                     self.cursor_slot = 0;
@@ -1733,6 +1891,29 @@ impl eframe::App for Ft2App {
                         }
                     }
                     self.cursor_slot = 0;
+                }
+            }
+            // INSERT / BACKSPACE (C ft2_keyboard.c:573/582): shift variants
+            // insert/delete a whole pattern line, plain variants work on the
+            // cursor channel column; both gated on edit mode like C
+            let pat_keys = !self.disk_op_shown
+                && !self.help_shown
+                && !self.about_shown
+                && !self.samp_ed_shown
+                && !self.inst_ed_shown
+                && !self.transpose_shown;
+            if pat_keys && ui.input(|i| i.key_pressed(egui::Key::Insert)) {
+                if ui.input(|i| i.modifiers.shift) {
+                    self.insert_pattern_line();
+                } else {
+                    self.insert_pattern_note();
+                }
+            }
+            if pat_keys && ui.input(|i| i.key_pressed(egui::Key::Backspace)) {
+                if ui.input(|i| i.modifiers.shift) {
+                    self.delete_pattern_line();
+                } else {
+                    self.delete_pattern_note();
                 }
             }
             // SPACE: edit mode when idle, stop otherwise (C ft2_keyboard.c)
@@ -3588,6 +3769,45 @@ mod btn_tests {
         // C: loop_length < 0 -> length 0 and start = old start + old length
         assert_eq!(ll, 0, "loop length collapses to 0 like C");
         assert_eq!(ls, ls0 + ll0, "loop start parks on the old right end");
+    }
+
+    #[test]
+    fn insert_and_delete_pattern_column_match_c() {
+        let mut a = app();
+        a.edit_mode = true;
+        a.cursor_ch = 2;
+        a.cursor_row = 1;
+        // seed rows 1..3 in channel 2
+        {
+            let m = a.module.as_mut().unwrap();
+            let patt = m.song.orders[0] as usize;
+            let p = m.patterns.get_mut(patt).unwrap().as_mut().unwrap();
+            for (i, n) in [(1, 10), (2, 20), (3, 30)] {
+                p.notes[i * 32 + 2].note = n;
+            }
+        }
+        a.insert_pattern_note();
+        {
+            let m = a.module.as_ref().unwrap();
+            let patt = m.song.orders[0] as usize;
+            let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+            // rows shifted down: 1..3 -> 2..4, row 1 cleared
+            assert_eq!(p.notes[1 * 32 + 2].note, 0);
+            assert_eq!(p.notes[2 * 32 + 2].note, 10);
+            assert_eq!(p.notes[3 * 32 + 2].note, 20);
+            assert_eq!(p.notes[4 * 32 + 2].note, 30);
+        }
+        a.delete_pattern_note();
+        {
+            let m = a.module.as_ref().unwrap();
+            let patt = m.song.orders[0] as usize;
+            let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+            // cursor stepped up to row 0, column shifted back up
+            assert_eq!(a.cursor_row, 0);
+            assert_eq!(p.notes[0 * 32 + 2].note, 0);
+            assert_eq!(p.notes[1 * 32 + 2].note, 10);
+            assert_eq!(p.notes[2 * 32 + 2].note, 20);
+        }
     }
 
     #[test]
