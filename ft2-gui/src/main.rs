@@ -20,6 +20,7 @@ mod help;
 mod help_data;
 mod inst_ed;
 mod samp_ed;
+mod diskop;
 mod pattern;
 mod video;
 
@@ -129,6 +130,11 @@ struct Ft2App {
     chan_offset: usize,
     /// editor.curOctave (F1..F8 set 0..7); note keys add cur_octave*12
     cur_octave: usize,
+    /// Disk Op screen state (file browser)
+    disk_op_shown: bool,
+    disk_op_state: Option<diskop::DiskOpState>,
+    dp_held: Option<[u16; 4]>,
+    dp_last: Option<(std::time::Instant, i32)>,
     /// GUI-visible scope buffer shared with the audio thread
     scopes: Option<ft2_core::scope::SharedScopes>,
     /// last frame timestamp for the 64 Hz scope advance
@@ -166,6 +172,14 @@ impl Ft2App {
             edit_mode: false,
             edit_row_skip: 1,
             cur_instr: 1,
+            disk_op_shown: std::env::var_os("FT2_DISKOP").is_some(),
+            disk_op_state: std::env::var_os("FT2_DISKOP").is_some().then(|| {
+                diskop::DiskOpState::new(
+                    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/tmp/xmtest")),
+                )
+            }),
+            dp_held: None,
+            dp_last: None,
             scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
@@ -458,6 +472,164 @@ impl Ft2App {
 
     /// Drag a loop pin: C setLeft/RightLoopPinPos move the grabbed end while
     /// the other end stays put (x carries the grab offset, mouseXOffs).
+    /// Disk Op screen input (C testDiskOpScreen): buttons act on press,
+    /// radios/checkbox toggle, list selects on click and opens on
+    /// double-click, Enter activates the selection.
+    fn diskop_input(&mut self, ui: &egui::Ui, lx: usize, ly: usize, pressed: bool, released: bool) {
+        let inrect = |x: i32, y: i32, w: i32, h: i32| {
+            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+        };
+        if pressed {
+            let rects: [(&str, [u16; 4]); 11] = [
+                ("save", [70, 2, 58, 16]),
+                ("delete", [70, 19, 58, 16]),
+                ("rename", [70, 36, 58, 16]),
+                ("makedir", [70, 53, 58, 16]),
+                ("refresh", [70, 70, 58, 16]),
+                ("setpath", [70, 87, 58, 16]),
+                ("exit", [70, 121, 58, 19]),
+                ("parent", [134, 2, 31, 13]),
+                ("root", [134, 16, 31, 12]),
+                ("listup", [335, 2, 18, 13]),
+                ("listdown", [335, 158, 18, 13]),
+            ];
+            for (name, r) in rects {
+                if inrect(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32) {
+                    self.dp_held = Some(r);
+                    self.diskop_button(name);
+                    break;
+                }
+            }
+            // C radio tables: item group + save-as group
+            let item_rects = [(4, 16, 55), (4, 30, 45), (4, 44, 56), (4, 58, 59), (4, 72, 50)];
+            for (i, r) in item_rects.iter().enumerate() {
+                if inrect(r.0, r.1, r.2, 11) {
+                    if let Some(st) = self.disk_op_state.as_mut() {
+                        if st.item != i as u8 {
+                            st.item = i as u8;
+                            st.refresh();
+                        }
+                    }
+                    break;
+                }
+            }
+            let fmt_rects = [(4, 100, 40), (4, 114, 33), (4, 128, 40)];
+            for (i, r) in fmt_rects.iter().enumerate() {
+                if inrect(r.0, r.1, r.2, 11) {
+                    if let Some(st) = self.disk_op_state.as_mut() {
+                        st.save_as = i as u8;
+                    }
+                    break;
+                }
+            }
+            if inrect(70, 106, 58, 12) {
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    st.show_all = !st.show_all;
+                    st.refresh();
+                }
+            }
+            // list select / double-click open (C FReq_EntrySelected rows)
+            if lx >= 169 && lx < 332 && ly >= 4 && ly <= 168 {
+                let row = (ly - 4) / 11;
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    let idx = st.dir_pos as usize + row;
+                    if idx < st.entries.len() {
+                        let double = matches!(self.dp_last, Some((t, r))
+                            if r == idx as i32 && t.elapsed().as_millis() < 400);
+                        self.dp_last = Some((std::time::Instant::now(), idx as i32));
+                        st.selected = idx as i32;
+                        st.ensure_visible();
+                        if double {
+                            self.diskop_activate();
+                        }
+                    }
+                }
+            }
+        }
+        if released {
+            self.dp_held = None;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            self.diskop_activate();
+        }
+    }
+
+    fn diskop_button(&mut self, name: &str) {
+        match name {
+            "exit" => {
+                self.disk_op_shown = false;
+                self.dp_held = None;
+            }
+            "refresh" => {
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    st.refresh();
+                }
+            }
+            "parent" => {
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    if let Some(p) = st.cur_path.parent() {
+                        st.cur_path = p.to_path_buf();
+                    }
+                    st.refresh();
+                }
+            }
+            "root" => {
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    st.cur_path = std::path::PathBuf::from("/");
+                    st.refresh();
+                }
+            }
+            "listup" => {
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    st.dir_pos = (st.dir_pos - 1).max(0);
+                }
+            }
+            "listdown" => {
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    let max = (st.entries.len().saturating_sub(diskop::ENTRY_NUM)) as i32;
+                    st.dir_pos = (st.dir_pos + 1).min(max);
+                }
+            }
+            "setpath" => {
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    let p = std::path::PathBuf::from(&st.filename);
+                    if p.is_dir() {
+                        st.cur_path = p;
+                        st.refresh();
+                    }
+                }
+            }
+            // save/delete/rename/make dir: not ported yet
+            _ => {}
+        }
+    }
+
+    /// C openDiskOpEntry: directory -> cd, module file -> load + close.
+    fn diskop_activate(&mut self) {
+        let action = self.disk_op_state.as_ref().and_then(|st| {
+            if st.selected < 0 {
+                return None;
+            }
+            let e = st.entries.get(st.selected as usize)?;
+            Some((e.is_dir, e.name.clone(), st.cur_path.join(&e.name)))
+        });
+        let Some((is_dir, name, path)) = action else { return; };
+        if is_dir {
+            if let Some(st) = self.disk_op_state.as_mut() {
+                st.cur_path = path;
+                st.refresh();
+                st.filename.clear();
+            }
+        } else {
+            if let Some(st) = self.disk_op_state.as_mut() {
+                st.filename = name;
+            }
+            self.disk_op_shown = false;
+            self.dp_held = None;
+            self.open_file(&path.to_string_lossy());
+        }
+    }
+
     fn samp_ed_drag_pins(&mut self, lx: i32) {
         let drag_l = self.samp_ed_state.dragging_pin_l;
         let drag_r = self.samp_ed_state.dragging_pin_r;
@@ -1441,6 +1613,14 @@ impl eframe::App for Ft2App {
                 }
             } else {
                 pattern::draw_pattern_region(&mut self.video, &mut pstate);
+                if self.disk_op_shown {
+                    if let Some(st) = self.disk_op_state.as_mut() {
+                        st.held = self.dp_held;
+                    }
+                    if let Some(st) = &self.disk_op_state {
+                        diskop::draw_diskop(&mut self.video, st);
+                    }
+                }
             }
         }
 
@@ -1738,9 +1918,14 @@ impl eframe::App for Ft2App {
                 ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
             let local = (pos - panel_resp.inner.rect.min) / 2.0;
             let (lx, ly) = (local.x as usize, local.y as usize);
+            // the Disk Op screen consumes input over its 632x173 region
+            let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
+            if dp_swallowed {
+                self.diskop_input(ui, lx, ly, pressed, released_primary);
+            }
             // C pushbutton pressed state: remember the held button's rect so
             // the draw passes pressed=true, clear on release
-            if pressed {
+            if pressed && !dp_swallowed {
                 self.held_btn = framework::ALL_BUTTONS
                     .iter()
                     .find(|b| {
@@ -1750,7 +1935,7 @@ impl eframe::App for Ft2App {
                             && ly < (b.y + b.h) as usize
                     })
                     .map(|b| [b.x, b.y, b.w, b.h]);
-            } else if released_primary {
+            } else if released_primary && !dp_swallowed {
                 self.held_btn = None;
             }
             // help screen controls
@@ -2425,8 +2610,9 @@ impl eframe::App for Ft2App {
                     self.transpose_notes(mode, add, all_ins);
                 }
             }
-            if pressed {
+            if pressed && !dp_swallowed {
                 let hit = [
+                    ("disk_op", &framework::DISK_OP),
                     ("play_song", &framework::PLAY_SONG),
                     ("play_patt", &framework::PLAY_PATT),
                     ("rec_sng", &framework::REC_SONG),
@@ -2540,6 +2726,22 @@ impl eframe::App for Ft2App {
                     }
                     Some("rowadd_down") => {
                         self.edit_row_skip = if self.edit_row_skip == 0 { 16 } else { self.edit_row_skip - 1 };
+                    }
+                    Some("disk_op") => {
+                        if self.disk_op_shown {
+                            self.disk_op_shown = false;
+                            self.dp_held = None;
+                        } else {
+                            let dir = std::path::Path::new(&self.path)
+                                .parent()
+                                .map(|d| d.to_path_buf())
+                                .filter(|d| d.is_dir())
+                                .unwrap_or_else(|| {
+                                    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+                                });
+                            self.disk_op_state = Some(diskop::DiskOpState::new(dir));
+                            self.disk_op_shown = true;
+                        }
                     }
                     Some("stop") => {
                         if let Some(p) = self.player.as_ref() {
@@ -3096,6 +3298,10 @@ mod btn_tests {
         let m = ft2_core::loader::load_module_auto(&std::fs::read("/tmp/xmtest/camelmag.xm").unwrap()).unwrap();
         Ft2App {
             player: None,
+            disk_op_shown: false,
+            disk_op_state: None,
+            dp_held: None,
+            dp_last: None,
             module: Some(m),
             path: String::new(),
             status: String::new(),
@@ -3294,7 +3500,6 @@ mod btn_tests {
     }
 
     #[test]
-    #[test]
     fn loop_pin_drag_moves_one_end_like_c() {
         let mut a = app();
         // ins1 smp0: give it a forward loop
@@ -3325,9 +3530,7 @@ mod btn_tests {
                 .and_then(|i| i.samples.get(0)),
         );
         // grab the right pin at its center with a +4 offset bias
-        let pr = a
-            .samp_ed_state
-            .smp_pos2_scr_pub(200, len.unwrap_or(0));
+        let _pr = a.samp_ed_state.smp_pos2_scr_pub(200, len.unwrap_or(0));
         a.samp_ed_state.dragging_pin_r = true;
         a.samp_ed_state.pin_grab_offs = 0;
         // drag to screen x that maps back to pos 300
@@ -3387,6 +3590,7 @@ mod btn_tests {
         assert_eq!(ls, ls0 + ll0, "loop start parks on the old right end");
     }
 
+    #[test]
     fn digit_entry_fills_slots_per_c_testeditkeys() {
         let mut a = app();
         a.edit_mode = true;
