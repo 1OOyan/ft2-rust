@@ -145,6 +145,11 @@ struct Ft2App {
     held_btn: Option<[u16; 4]>,
     /// sample editor shown (C ui.sampleEditorShown)
     samp_ed_shown: bool,
+    /// C modal sample-volume box (ft2_sample_ed_features.c)
+    vol_box_shown: bool,
+    vol_start: f64,
+    vol_end: f64,
+    vol_drag: Option<(u8, i32)>,
     samp_ed_state: samp_ed::SampEdState,
     /// last (instr, smp) fed to the sample editor state
     samp_ed_last: (u16, u8),
@@ -379,6 +384,10 @@ impl Ft2App {
             sysreq: None,
             sys_held: None,
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
+            vol_box_shown: false,
+            vol_start: 100.0,
+            vol_end: 100.0,
+            vol_drag: None,
             samp_ed_state: samp_ed::SampEdState::default(),
             samp_ed_last: (0, 0),
             dragging_chan: false,
@@ -941,7 +950,24 @@ impl Ft2App {
             15 => self.samp_copy_range(false),
             16 => self.samp_paste(),
             17 => self.samp_crop(),
-            18 => {} // C pbSampleVolume: modal volume box not ported
+            18 => {
+                // C pbSampleVolume: modal volume box; needs a loaded sample
+                let ok = self
+                    .module
+                    .as_ref()
+                    .map(|m| {
+                        m.instruments
+                            .get(self.cur_instr as usize)
+                            .and_then(|o| o.as_ref())
+                            .and_then(|i| i.samples.get(self.cur_smp as usize))
+                            .map(|s| s.length > 0)
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if ok {
+                    self.vol_box_shown = true;
+                }
+            }
             19 => {} // C pbEffects: effects sub-screen not ported
             21 => self.samp_clear(),
             22 => self.samp_minimize(),
@@ -2943,6 +2969,124 @@ impl Ft2App {
         }
     }
 
+    /// C modal volume box input: buttons fire on press like the rest of the
+    /// GUI, arrows step the percentages, scrollbars set them with C's snap
+    fn vol_box_input(&mut self, lx: usize, ly: usize, pressed: bool, held_primary: bool) {
+        let inrect = |b: &crate::framework::PushButton| {
+            lx >= b.x as usize
+                && lx < (b.x + b.w) as usize
+                && ly >= b.y as usize
+                && ly < (b.y + b.h) as usize
+        };
+        if pressed {
+            if inrect(&samp_ed::VOL_APPLY) {
+                self.vol_apply();
+            } else if inrect(&samp_ed::VOL_GETMAX) {
+                self.vol_getmax();
+            } else if inrect(&samp_ed::VOL_EXIT) {
+                self.vol_box_shown = false;
+            }
+            for (i, b) in samp_ed::VOL_ARROWS.iter().enumerate() {
+                if inrect(b) {
+                    let up = i == 1 || i == 3;
+                    let cur = if i < 2 { self.vol_start } else { self.vol_end };
+                    let mut v = cur + if up { 1.0 } else { -1.0 };
+                    v = v.clamp(-200.0, 200.0);
+                    v = v.floor();
+                    if i < 2 {
+                        self.vol_start = v;
+                    } else {
+                        self.vol_end = v;
+                    }
+                }
+            }
+            for (si, (x, y, w, h)) in samp_ed::VOL_SBS.iter().enumerate() {
+                if lx >= *x && lx < *x + *w && ly >= *y && ly < *y + *h {
+                    let val = if si == 0 { self.vol_start } else { self.vol_end };
+                    let pos = (200.0 + val) as i32;
+                    let thumb_w = 5usize;
+                    let span = (*w - thumb_w) as f32;
+                    let thumb_x = *x
+                        + (((span / 399.0) * pos as f32 + 0.5) as usize).min(*w - thumb_w);
+                    let bias = if lx >= thumb_x && lx < thumb_x + thumb_w {
+                        (lx - thumb_x) as i32
+                    } else {
+                        (thumb_w / 2) as i32
+                    };
+                    self.vol_drag = Some((si as u8, bias));
+                    self.vol_sb_set(si, lx);
+                }
+            }
+        }
+        if held_primary {
+            if let Some((si, _)) = self.vol_drag {
+                self.vol_sb_set(si as usize, lx);
+            }
+        } else {
+            self.vol_drag = None;
+        }
+    }
+
+    /// C scrollbar drag -> position -> snap: pos spans 0..400 over the
+    /// thumb travel, val = pos - 200 snapped
+    fn vol_sb_set(&mut self, si: usize, mx: usize) {
+        let (x, _y, w, _h) = samp_ed::VOL_SBS[si];
+        let thumb_w = 5usize;
+        let span = (w - thumb_w) as i32;
+        let bias = self.vol_drag.map(|(_, b)| b).unwrap_or(0);
+        let cl = (mx as i32 - x as i32 - bias).clamp(0, span);
+        let pos = (cl as f32 * 400.0 / span as f32 + 0.5) as i32;
+        let val = samp_ed::vol_snap(pos - 200);
+        if si == 0 {
+            self.vol_start = val as f64;
+        } else {
+            self.vol_end = val as f64;
+        }
+    }
+
+    /// C pbApplyVolume: 100/100 closes without touching the sample, else
+    /// ramp the marked range (or whole sample) and sync the engine
+    fn vol_apply(&mut self) {
+        if self.vol_start == 100.0 && self.vol_end == 100.0 {
+            self.vol_box_shown = false;
+            return;
+        }
+        if let Some(m) = self.module.as_mut() {
+            if let Some(s) = m
+                .instruments
+                .get_mut(self.cur_instr as usize)
+                .and_then(|o| o.as_mut())
+                .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
+            {
+                let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
+                samp_ed::apply_vol(s, self.vol_start, self.vol_end, rx1, rx2);
+            }
+        }
+        if let (Some(pl), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+            if let Some(ins) = m.instruments.get(self.cur_instr as usize).and_then(|o| o.as_ref()) {
+                pl.sync_instr(self.cur_instr, ins);
+            }
+        }
+        self.vol_box_shown = false;
+    }
+
+    /// C pbGetMaxScale: set both percentages to full-scale for the range
+    fn vol_getmax(&mut self) {
+        let val = self
+            .module
+            .as_ref()
+            .and_then(|m| {
+                m.instruments
+                    .get(self.cur_instr as usize)
+                    .and_then(|o| o.as_ref())
+                    .and_then(|i| i.samples.get(self.cur_smp as usize))
+            })
+            .map(samp_ed::max_scale)
+            .unwrap_or(100.0);
+        self.vol_start = val;
+        self.vol_end = val;
+    }
+
     fn swap_instr_bank(&mut self) {
         self.instr_bank_swapped = !self.instr_bank_swapped;
         if self.instr_bank_swapped {
@@ -3329,11 +3473,33 @@ impl Ft2App {
         self.cursor_row = ((self.cursor_row as usize + self.edit_row_skip) % nrows) as u16;
     }
 
+    #[cfg(test)]
     fn note_entry(&mut self, k: egui::Key) {
+        self.note_entry_pk(k, None);
+    }
+
+    fn note_entry_pk(&mut self, k: egui::Key, pk: Option<egui::Key>) {
         // C handleKeys: note keys act on the NOTE cursor slot; record mode
         // (Rec. sng./Rec. ptn.) records onto the armed channels while
         // playing, edit mode writes at the cursor (C recordNote)
         if self.cursor_slot != 0 {
+            return;
+        }
+        // C scancodeKeyToNote (ft2_keyboard.c:48): Caps Lock and the non-US
+        // backslash key enter NOTE_OFF instead of a pitched note
+        let note_off_key = k == egui::Key::CapsLock
+            || pk == Some(egui::Key::CapsLock)
+            || pk == Some(egui::Key::IntlBackslash);
+        if note_off_key {
+            let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
+                || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+            if recmode {
+                self.record_note(ft2_core::consts::NOTE_OFF);
+            } else if self.edit_mode {
+                self.edit_note(ft2_core::consts::NOTE_OFF);
+            } else {
+                self.jam_note(ft2_core::consts::NOTE_OFF);
+            }
             return;
         }
         if let Some(off) = egui_key_note_offset(k) {
@@ -4189,6 +4355,14 @@ impl eframe::App for Ft2App {
                     // C writeSample: old_* track the last drawn view
                     self.samp_ed_state.old_view_size = self.samp_ed_state.view_size;
                     self.samp_ed_state.old_smp_scr_pos = self.samp_ed_state.scr_pos;
+                    if self.vol_box_shown {
+                        samp_ed::draw_vol_box(
+                            &mut self.video,
+                            self.vol_start,
+                            self.vol_end,
+                            self.held_btn,
+                        );
+                    }
                 }
             } else if self.inst_ed_shown {
                 // C showInstEditor hides the pattern editor; the scope band
@@ -4980,6 +5154,9 @@ impl eframe::App for Ft2App {
             }
             // sample editor interactions (C showSampleEditor mouse handlers)
             if self.samp_ed_shown && !self.help_shown && !self.about_shown {
+                if self.vol_box_shown {
+                    self.vol_box_input(lx, ly, pressed, held_primary);
+                } else {
                 let inrect = |x: i32, y: i32, w: i32, h: i32| {
                     lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
                 };
@@ -5091,6 +5268,7 @@ impl eframe::App for Ft2App {
                             self.samp_ed_state.rx2 = a.max(cur);
                         }
                     }
+                }
                 }
             }
             // wheel over the pattern editor steps the cursor row per notch
@@ -5874,7 +6052,7 @@ impl eframe::App for Ft2App {
                         self.digit_entry(k);
                     }
                 } else {
-                    self.note_entry(k);
+                    self.note_entry_pk(k, pk);
                     self.digit_entry(k);
                     // C grave (ft2_keyboard.c:331) edit-skip cycle and the
                     // plain F9..F12 pattern-jump rows
@@ -6842,6 +7020,10 @@ mod btn_tests {
             sysreq: None,
             sys_held: None,
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
+            vol_box_shown: false,
+            vol_start: 100.0,
+            vol_end: 100.0,
+            vol_drag: None,
             samp_ed_state: samp_ed::SampEdState::default(),
             samp_ed_last: (0, 0),
             dragging_chan: false,
@@ -7280,6 +7462,63 @@ mod btn_tests {
         // outside the column: no change
         a.bank_hit(500, 26);
         assert_eq!(a.instr_bank_offset, 120);
+    }
+
+    #[test]
+    fn note_off_key_writes_note_off_per_c() {
+        let mut a = app();
+        a.edit_mode = true;
+        a.config_state.multi_edit = false;
+        a.cursor_slot = 0;
+        // C scancodeKeyToNote (ft2_keyboard.c:48): Caps Lock enters NOTE_OFF
+        let row0 = a.cursor_row;
+        a.note_entry_pk(egui::Key::CapsLock, None);
+        let first = {
+            let m = a.module.as_ref().unwrap();
+            let p = m
+                .patterns
+                .get(a.patt_idx().unwrap_or(0))
+                .unwrap()
+                .as_ref()
+                .unwrap();
+            p.notes[row0 as usize * 32 + a.cursor_ch].note
+        };
+        assert_eq!(first, ft2_core::consts::NOTE_OFF);
+        // the non-US backslash key arrives on the physical key only
+        let row1 = a.cursor_row;
+        a.note_entry_pk(egui::Key::A, Some(egui::Key::IntlBackslash));
+        let second = {
+            let m = a.module.as_ref().unwrap();
+            let p = m
+                .patterns
+                .get(a.patt_idx().unwrap_or(0))
+                .unwrap()
+                .as_ref()
+                .unwrap();
+            p.notes[row1 as usize * 32 + a.cursor_ch].note
+        };
+        assert_eq!(second, ft2_core::consts::NOTE_OFF);
+    }
+
+    #[test]
+    fn vol_box_snap_apply_and_scale_per_c() {
+        assert_eq!(samp_ed::vol_snap(5), 0);
+        assert_eq!(samp_ed::vol_snap(95), 100);
+        assert_eq!(samp_ed::vol_snap(-95), -100);
+        assert_eq!(samp_ed::vol_snap(37), 37);
+        let mut smp = ft2_core::data::Sample::new_empty();
+        smp.length = 4;
+        smp.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
+            &[1000, -2000, 3000, -4000],
+        )));
+        assert!((samp_ed::max_scale(&smp) - 32767.0 / 4000.0 * 100.0).abs() < 0.01);
+        samp_ed::apply_vol(&mut smp, 50.0, 100.0, 0, 4);
+        let buf = smp.pcm.as_ref().unwrap().as_i16();
+        let pad = ft2_core::consts::SMP_LEFT_PAD;
+        assert_eq!(buf[pad], 500); // 1000 * 0.50
+        assert_eq!(buf[pad + 1], -1250); // -2000 * 0.625
+        assert_eq!(buf[pad + 2], 2250); // 3000 * 0.75
+        assert_eq!(buf[pad + 3], -3500); // -4000 * 0.875
     }
 
     #[test]

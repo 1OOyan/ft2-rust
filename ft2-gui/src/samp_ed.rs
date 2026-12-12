@@ -605,3 +605,177 @@ mod tests {
         assert!(hits > 0, "no pin pixels blitted (scr_l={scr_l} scr_r={scr_r})");
     }
 }
+
+// ----------------------------------------------------------------------
+// C sample-volume box modal (ft2_sample_ed_features.c: widgets 1482,
+// draw 1381, apply 1158, max scale 1279): a modal dialog that ramps the
+// sample amplitude from a start to an end percentage over the marked
+// range (or the whole sample)
+// ----------------------------------------------------------------------
+
+pub const VOL_APPLY: PushButton = pb(171, 262, 73, 16, "Apply");
+pub const VOL_GETMAX: PushButton = pb(245, 262, 143, 16, "Get maximum scale");
+pub const VOL_EXIT: PushButton = pb(389, 262, 73, 16, "Exit");
+
+/// start/end volume arrows: left, right on the start row then the end row
+pub const VOL_ARROWS: [PushButton; 4] = [
+    pb(292, 234, 23, 13, "\x03"),
+    pb(439, 234, 23, 13, "\x04"),
+    pb(292, 248, 23, 13, "\x03"),
+    pb(439, 248, 23, 13, "\x04"),
+];
+
+/// the two volume scrollbars (315, 234/248, 124, 13), page 1 end 400
+pub const VOL_SBS: [(usize, usize, usize, usize); 2] =
+    [(315, 234, 124, 13), (315, 248, 124, 13)];
+
+/// C sbSetStartVolPos/sbSetEndVolPos snap: values within 10 of 0, +100 or
+/// -100 snap onto that mark
+pub fn vol_snap(val: i32) -> i32 {
+    if val.abs() < 10 {
+        0
+    } else if (val - 100).abs() < 10 {
+        100
+    } else if (val + 100).abs() < 10 {
+        -100
+    } else {
+        val
+    }
+}
+
+/// C drawSampleVolumeBox: box, labels, signed readouts, buttons, scrollbars
+pub fn draw_vol_box(v: &mut crate::video::Video, start: f64, end: f64, held: Option<[u16; 4]>) {
+    use crate::video::{Font, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_FORGRND};
+    const X: usize = 166;
+    const Y: usize = 230;
+    const W: usize = 301;
+    const H: usize = 52;
+    v.fill_rect(X + 1, Y + 1, W - 2, H - 2, PAL_BUTTONS);
+    // outer border
+    v.v_line(X, Y, H - 1, PAL_BUTTON1);
+    v.h_line(X + 1, Y, W - 2, PAL_BUTTON1);
+    v.v_line(X + W - 1, Y, H, PAL_BUTTON2);
+    v.h_line(X, Y + H - 1, W - 1, PAL_BUTTON2);
+    // inner border
+    v.v_line(X + 2, Y + 2, H - 5, PAL_BUTTON2);
+    v.h_line(X + 3, Y + 2, W - 6, PAL_BUTTON2);
+    v.v_line(X + W - 3, Y + 2, H - 4, PAL_BUTTON1);
+    v.h_line(X + 2, Y + H - 3, W - 4, PAL_BUTTON1);
+
+    v.text_out_shadow(Font::Font1, 172, 236, PAL_FORGRND, PAL_BUTTON2, "Start volume");
+    v.text_out_shadow(Font::Font1, 172, 250, PAL_FORGRND, PAL_BUTTON2, "End volume");
+    v.char_out_shadow(Font::Font1, 282, 236, PAL_FORGRND, PAL_BUTTON2, b'%' as u8);
+    v.char_out_shadow(Font::Font1, 282, 250, PAL_FORGRND, PAL_BUTTON2, b'%' as u8);
+
+    let readout = |v: &mut crate::video::Video, val: i32, y: usize| {
+        if val > 200 {
+            for (i, c) in ">200".bytes().enumerate() {
+                v.char_out(Font::Font1, 253 + i * 7, y, PAL_FORGRND, c);
+            }
+            return;
+        }
+        let sign = if val == 0 { b' ' } else if val < 0 { b'-' } else { b'+' };
+        let a = val.abs();
+        if a > 99 {
+            v.char_out(Font::Font1, 253, y, PAL_FORGRND, sign);
+            v.char_out(Font::Font1, 260, y, PAL_FORGRND, b'0' + (a / 100) as u8);
+            v.char_out(Font::Font1, 267, y, PAL_FORGRND, b'0' + ((a / 10) % 10) as u8);
+            v.char_out(Font::Font1, 274, y, PAL_FORGRND, b'0' + (a % 10) as u8);
+        } else if a > 9 {
+            v.char_out(Font::Font1, 260, y, PAL_FORGRND, sign);
+            v.char_out(Font::Font1, 267, y, PAL_FORGRND, b'0' + (a / 10) as u8);
+            v.char_out(Font::Font1, 274, y, PAL_FORGRND, b'0' + (a % 10) as u8);
+        } else {
+            v.char_out(Font::Font1, 267, y, PAL_FORGRND, sign);
+            v.char_out(Font::Font1, 274, y, PAL_FORGRND, b'0' + a as u8);
+        }
+    };
+    readout(v, start as i32, 236);
+    readout(v, end as i32, 250);
+
+    for b in [&VOL_APPLY, &VOL_GETMAX, &VOL_EXIT] {
+        crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(held, b));
+    }
+    for b in VOL_ARROWS.iter() {
+        crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(held, b));
+    }
+    let sb_pos = |val: f64| -> u32 { (200.0 + val).clamp(0.0, 400.0) as u32 };
+    crate::framework::draw_scrollbar_h(v, VOL_SBS[0].0, VOL_SBS[0].1, VOL_SBS[0].2, VOL_SBS[0].3, sb_pos(start), 1, 400);
+    crate::framework::draw_scrollbar_h(v, VOL_SBS[1].0, VOL_SBS[1].1, VOL_SBS[1].2, VOL_SBS[1].3, sb_pos(end), 1, 400);
+}
+
+/// C applyVolumeThread: ramp the amplitude over the marked range (or the
+/// whole sample) from start% to end%
+pub fn apply_vol(sample: &mut ft2_core::data::Sample, start: f64, end: f64, rx1: i32, rx2: i32) {
+    let len_all = sample.length.max(0) as usize;
+    let (x1, x2) = if rx1 < rx2 {
+        let a = rx1.max(0) as usize;
+        let b = (rx2 as usize).min(len_all);
+        (a, b)
+    } else {
+        (0, len_all)
+    };
+    if x2 <= x1 {
+        return;
+    }
+    let len = x2 - x1;
+    let must_interp = start != end;
+    let dvol_delta = ((end - start) / 100.0) / len as f64;
+    let mut dvol = start / 100.0;
+    let pad = SMP_LEFT_PAD;
+    let Some(pcm) = sample.pcm.clone() else { return };
+    // the buffer is Arc-shared with the engine copy; rebuild it with the
+    // ramp applied so the padding taps survive untouched
+    if pcm.is_16bit() {
+            let mut buf = pcm.as_i16().to_vec();
+            for i in 0..len {
+                let smp32 = (buf[pad + x1 + i] as f64 * dvol) as i32;
+                buf[pad + x1 + i] = smp32.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                if must_interp {
+                    dvol += dvol_delta;
+                }
+            }
+            sample.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::I16(buf)));
+        } else {
+            let mut buf = pcm.as_i8().to_vec();
+            for i in 0..len {
+                let smp32 = (buf[pad + x1 + i] as f64 * dvol) as i32;
+                buf[pad + x1 + i] = smp32.clamp(i8::MIN as i32, i8::MAX as i32) as i8;
+                if must_interp {
+                    dvol += dvol_delta;
+                }
+            }
+            sample.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::I8(buf)));
+        }
+}
+
+/// C getMaxScaleThread: the percentage that brings the range peak to full
+/// scale, never below 100
+pub fn max_scale(sample: &ft2_core::data::Sample) -> f64 {
+    let len_all = sample.length.max(0) as usize;
+    let pad = SMP_LEFT_PAD;
+    let Some(pcm) = sample.pcm.as_ref() else { return 100.0 };
+    let (max_amp, is16) = if pcm.is_16bit() {
+        let buf = pcm.as_i16();
+        (
+            buf[pad..pad + len_all].iter().map(|s| s.abs() as i32).max().unwrap_or(0),
+            true,
+        )
+    } else {
+        let buf = pcm.as_i8();
+        (
+            buf[pad..pad + len_all].iter().map(|s| s.abs() as i32).max().unwrap_or(0),
+            false,
+        )
+    };
+    if max_amp <= 0 {
+        return 100.0;
+    }
+    let base = if is16 { 32767.0 } else { 127.0 };
+    let val = (base / max_amp as f64) * 100.0;
+    if val < 100.0 {
+        100.0
+    } else {
+        val
+    }
+}

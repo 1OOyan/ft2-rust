@@ -541,7 +541,7 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     v.text_out(Font::Font1, 426, 159, PAL_FORGRND, s.song_name);
 }
 /// Every clickable pushbutton in the app, for pressed-state hit-testing.
-pub static ALL_BUTTONS: [&'static PushButton; 159] = [
+pub static ALL_BUTTONS: [&'static PushButton; 166] = [
     &PB_LOGO, &PB_BADGE, &POSED_POS_UP, &POSED_POS_DOWN, &POSED_INS, &POSED_PATT_UP, &POSED_PATT_DOWN, &POSED_DEL, &POSED_LEN_UP,
     &POSED_LEN_DOWN, &POSED_REP_UP, &POSED_REP_DOWN, &TRANSPS_MENU, &INST_ED_MENU, &ABOUT_MENU, &EXIT_ABOUT,
     &ADD_CHAN, &SUB_CHAN, &ADD_ROW_UP, &ADD_ROW_DOWN, &EDIT_PATT_UP, &EDIT_PATT_DOWN, &PTN_LEN_UP,
@@ -570,6 +570,8 @@ pub static ALL_BUTTONS: [&'static PushButton; 159] = [
     &crate::inst_ed::INST_BUTTONS[40], &crate::inst_ed::INST_BUTTONS[41], &crate::inst_ed::INST_BUTTONS[42], &crate::inst_ed::INST_BUTTONS[43], &crate::inst_ed::INST_BUTTONS[44],
     &crate::inst_ed::INST_BUTTONS[45], &crate::inst_ed::INST_BUTTONS[46],
     &crate::help::HELP_EXIT, &crate::help::HELP_SCROLL_UP, &crate::help::HELP_SCROLL_DOWN,
+    &crate::samp_ed::VOL_APPLY, &crate::samp_ed::VOL_GETMAX, &crate::samp_ed::VOL_EXIT,
+    &crate::samp_ed::VOL_ARROWS[0], &crate::samp_ed::VOL_ARROWS[1], &crate::samp_ed::VOL_ARROWS[2], &crate::samp_ed::VOL_ARROWS[3],
 ];
 
 /// Pressed-state test: C pushbuttons stay visually pressed while
