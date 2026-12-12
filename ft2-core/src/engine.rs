@@ -231,10 +231,13 @@ impl Engine {
             (FT2_MIX_FRAC_SCALE * FT2_MID_C_AMIGA_PERIOD / d_ref_freq * FT2_MID_C_RATE).round()
                 as u32;
         self.delta_mul = ((MIXER_FRAC_SCALE as f64 / FT2_MIX_FRAC_SCALE) * d_ref_freq) / audio_freq_f;
-        // scope deltas (ft2_replayer.c:465-466): position advance at SCOPE_HZ,
-        // per-column draw step at FT2_MID_C_RATE/2
-        self.d_scope_delta_mul = d_ref_freq / 64.0;
-        self.d_scope_draw_delta_mul = d_ref_freq / (FT2_MID_C_RATE / 2.0);
+        // scope deltas (ft2_replayer.c:465-466): SCOPE_FRAC_SCALE is 2^32
+        // while FT2_MIX_FRAC_SCALE is 65536, so the ratio scales the reference
+        // frequency up before dividing by SCOPE_HZ / (FT2_MID_C_RATE/2)
+        let scope_frac_over_mix = 4294967296.0f64 / FT2_MIX_FRAC_SCALE;
+        self.d_scope_delta_mul = (scope_frac_over_mix * d_ref_freq) / 64.0;
+        self.d_scope_draw_delta_mul =
+            (scope_frac_over_mix * d_ref_freq) / (FT2_MID_C_RATE / 2.0);
 
         let d_quick_vol_ramp_samples =
             reference_ft2_audio_freq as f64 / (reference_ft2_audio_freq / 200) as f64;
