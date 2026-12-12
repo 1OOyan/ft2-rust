@@ -339,6 +339,8 @@ pub struct PatternState<'a> {
     pub cursor_ch: usize,
     /// ui.channelOffset: first visible channel column (channel scrollbar).
     pub chan_offset: usize,
+    /// pattMark (markX1, markX2, markY1, markY2); markY1 == markY2 = no mark
+    pub mark: [i32; 4],
     /// Shared scope state (None in dump mode): active scopes plot their raw
     /// PCM window instead of the flat line.
     pub scopes: Option<&'a mut ft2_core::scope::Scopes>,
@@ -363,6 +365,76 @@ pub fn pattern_step(num_channels: usize) -> usize {
     let chans_vis = num_channels.min(8);
     let chan_width = (CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize) + 2;
     chan_width + 1
+}
+
+/// C writePatternBlockMark (ft2_pattern_draw.c:200): mark block drawn by
+/// XOR-ing each pixel's palette index with 2. rowHeight 8, markCoordTable
+/// [stretch 0][chanScroll][ext 0]; x uses the channel step (C
+/// patternChannelWidth), clamps per C.
+fn write_pattern_block_mark(
+    v: &mut Video,
+    mark: &[i32; 4],
+    curr: i32,
+    chan_scroll: bool,
+    chan_offset: usize,
+    step: usize,
+    num_upper: i32,
+    num_lower: i32,
+) {
+    let (x1m, x2m, y1m, y2m) = (mark[0], mark[1], mark[2], mark[3]);
+    if y1m > y2m {
+        return;
+    }
+    let start_ch = chan_offset as i32;
+    let end_ch = chan_offset as i32 + 7; // numChannelsShown: 8 in normal editor
+    let start_row = curr - num_upper;
+    let end_row = curr + num_lower;
+    if x1m > end_ch || x2m < start_ch || y1m > end_row || y2m < start_row {
+        return;
+    }
+
+    let (upper_rows_y, mid_row_y, lower_rows_y) =
+        if chan_scroll { (177i32, 274i32, 286i32) } else { (177i32, 281i32, 293i32) };
+    let patt_y_start = upper_rows_y;
+
+    let mut x1 = 32 + ((x1m - start_ch) * step as i32);
+    if x1 < 32 {
+        x1 = 32;
+    }
+    let mut x2 = (32 - 8) + (((x2m + 1) - start_ch) * step as i32);
+    if x2 > 608 {
+        x2 = 608;
+    }
+
+    let y1 = if y1m < curr {
+        let y = patt_y_start + ((y1m - start_row) * 8);
+        y.max(patt_y_start)
+    } else if y1m == curr {
+        mid_row_y
+    } else {
+        lower_rows_y + ((y1m - (curr + 1)) * 8)
+    };
+
+    let y2 = if y2m - 1 < curr {
+        upper_rows_y + ((y2m - start_row) * 8)
+    } else if y2m - 1 == curr {
+        mid_row_y + 11
+    } else {
+        let patt_y_end = lower_rows_y + (num_lower * 8);
+        let y = lower_rows_y + ((y2m - (curr + 1)) * 8);
+        y.min(patt_y_end)
+    };
+
+    if y1 >= y2 {
+        return;
+    }
+
+    for y in y1..y2 {
+        for x in x1..x2 {
+            let idx = v.fb[(y as usize) * 632 + x as usize];
+            v.fb[(y as usize) * 632 + x as usize] = idx ^ 2;
+        }
+    }
 }
 
 /// Invert C's textY progression: map a pattern-region y to a row index.
@@ -575,10 +647,25 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
     v.v_line(xoffs - 1, frm_lower_y, frm_h + 1, PAL_DESKTOP);
 
     // channel numbering (drawn last in C)
-    draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
 
     // row numbers + cell content, C's exact textY progression
     let curr = s.curr_row as i32;
+
+    // C drawPatternEditor draws the mark block after writeCursor and before
+    // the channel numbers (which therefore land on top of the mark).
+    if s.mark[2] != s.mark[3] {
+        write_pattern_block_mark(
+            v,
+            &s.mark,
+            curr,
+            chan_scroll,
+            s.chan_offset,
+            step,
+            num_upper as i32,
+            num_lower as i32,
+        );
+    }
+    draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
     let mut row = curr - num_upper as i32;
     let mut text_y = rows_text_upper as i32;
     for _ in 0..(num_upper + 1 + num_lower) {

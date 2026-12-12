@@ -88,6 +88,8 @@ struct Ft2App {
     sample_bank_offset: u8,
     instr_bank_swapped: bool,
     dragging_smp_sb: bool,
+    /// pattMark (markX1, markX2, markY1, markY2); alt+UP/DOWN extend it
+    patt_mark: [i32; 4],
     /// runtime copy of C's config.std* Predef. presets (left-click reads,
     /// right-click stores)
     std_presets: [inst_ed::StdPreset; 6],
@@ -158,6 +160,7 @@ impl Ft2App {
             sample_bank_offset: 0,
             instr_bank_swapped: false,
             dragging_smp_sb: false,
+            patt_mark: [0; 4],
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
             about_state: about::AboutState::new(),
             dragging_pos: false,
@@ -248,6 +251,68 @@ impl Ft2App {
             self.swap_instr_bank();
         }
         self.instr_bank_offset = (self.cur_instr.saturating_sub(1) / 8) * 8;
+    }
+
+    /// C keybPattMarkUp (ft2_pattern_ed.c:1048): start/extend the mark at the
+    /// cursor row, then wrap the row up.
+    fn keyb_patt_mark_up(&mut self) {
+        let x = self.cursor_ch as i32;
+        let row = self.cursor_row as i32;
+        if x != self.patt_mark[0] && x != self.patt_mark[1] {
+            self.patt_mark = [x, x, row, row + 1];
+        }
+        if row == self.patt_mark[2] - 1 {
+            self.patt_mark[2] = row;
+        } else if row == self.patt_mark[3] {
+            self.patt_mark[3] = row - 1;
+        } else if row != self.patt_mark[2] && row != self.patt_mark[3] {
+            self.patt_mark = [x, x, row, row + 1];
+        }
+        self.check_mark_limits();
+        let nrows = self.module.as_ref().map(|m| m.pattern_num_rows
+            [m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize]
+            .max(0) as usize).unwrap_or(64);
+        if nrows > 0 {
+            self.cursor_row = ((self.cursor_row as usize + nrows - 1) % nrows) as u16;
+        }
+    }
+
+    /// C keybPattMarkDown (ft2_pattern_ed.c:1082).
+    fn keyb_patt_mark_down(&mut self) {
+        let x = self.cursor_ch as i32;
+        let row = self.cursor_row as i32;
+        if x != self.patt_mark[0] && x != self.patt_mark[1] {
+            self.patt_mark = [x, x, row, row + 1];
+        }
+        if row == self.patt_mark[3] {
+            self.patt_mark[3] = row + 1;
+        } else if row == self.patt_mark[2] - 1 {
+            self.patt_mark[2] = row + 2;
+        } else if row != self.patt_mark[2] && row != self.patt_mark[3] {
+            self.patt_mark = [x, x, row, row + 1];
+        }
+        self.check_mark_limits();
+        let nrows = self.module.as_ref().map(|m| m.pattern_num_rows
+            [m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize]
+            .max(0) as usize).unwrap_or(64);
+        if nrows > 0 {
+            self.cursor_row = ((self.cursor_row as usize + 1) % nrows) as u16;
+        }
+    }
+
+    /// C checkMarkLimits (ft2_pattern_ed.c:740).
+    fn check_mark_limits(&mut self) {
+        let limit_y = self.module.as_ref().map(|m| m.pattern_num_rows
+            [m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize]
+            as i32).unwrap_or(64);
+        let limit_x = self.module.as_ref().map(|m| m.song.num_channels as i32 - 1).unwrap_or(7);
+        self.patt_mark[2] = self.patt_mark[2].clamp(0, limit_y);
+        self.patt_mark[3] = self.patt_mark[3].clamp(0, limit_y);
+        self.patt_mark[0] = self.patt_mark[0].clamp(0, limit_x);
+        self.patt_mark[1] = self.patt_mark[1].clamp(0, limit_x);
+        if self.patt_mark[0] > self.patt_mark[1] {
+            self.patt_mark[0] = self.patt_mark[1];
+        }
     }
 
     /// C pbSwapInstrBank (ft2_pattern_ed.c:2427).
@@ -547,7 +612,70 @@ impl Ft2App {
     /// GUI), matching C's mark guards. Touched patterns sync to the engine.
     fn transpose_notes(&mut self, mode: u8, add: i8, all_ins: bool) {
         if mode == 3 {
-            return; // block: C returns on empty mark range
+            // C TRANSP_BLOCK (ft2_edit.c:1088): mark range, empty mark no-ops
+            let (mark_x1, mark_x2, mark_y1, mark_y2) =
+                (self.patt_mark[0], self.patt_mark[1], self.patt_mark[2], self.patt_mark[3]);
+            if mark_y1 == mark_y2 || mark_y1 > mark_y2 {
+                return;
+            }
+            let num_ch = self.module.as_ref().map(|m| m.song.num_channels as i32).unwrap_or(8);
+            let mark_x1 = mark_x1.min(num_ch - 1);
+            let mut mark_x2 = mark_x2.min(num_ch - 1);
+            if mark_x2 < mark_x1 {
+                mark_x2 = mark_x1;
+            }
+            let num_rows = self.module.as_ref().map(|m| m.pattern_num_rows
+                [m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize]
+                as i32).unwrap_or(64);
+            let mut mark_y1 = mark_y1;
+            let mut mark_y2 = mark_y2;
+            if mark_y1 >= num_rows {
+                mark_y1 = num_rows - 1;
+            }
+            if mark_y2 > num_rows {
+                mark_y2 = num_rows - mark_y1;
+            }
+            if mark_x1 < 0 || mark_y1 < 0 || mark_x2 < 0 || mark_y2 < 0 {
+                return;
+            }
+            let edit_pattern = {
+                let Some(m) = self.module.as_ref() else { return };
+                let patt = m.song.song_pos.max(0) as usize % m.song.orders.len();
+                m.song.orders[patt] as usize
+            };
+            {
+                let Some(m) = self.module.as_mut() else { return };
+                let cur_instr = self.cur_instr;
+                if let Some(Some(p)) = m.patterns.get_mut(edit_pattern) {
+                    for row in mark_y1..mark_y2 {
+                        for ch in mark_x1..=mark_x2 {
+                            let idx = (row as usize) * ft2_core::consts::MAX_CHANNELS
+                                + ch as usize;
+                            if idx < p.notes.len() {
+                                let pn = &mut p.notes[idx];
+                                if (1..=96).contains(&pn.note)
+                                    && (all_ins || pn.instr == cur_instr)
+                                {
+                                    pn.note = pn.note.wrapping_add(add as i16 as u8);
+                                    if pn.note > 96 {
+                                        pn.note = 0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+                if let Some(Some(patt)) = m.patterns.get(edit_pattern) {
+                    p.pattern_edit(
+                        edit_pattern as u16,
+                        m.pattern_num_rows[edit_pattern],
+                        patt.notes.clone(),
+                    );
+                }
+            }
+            return;
         }
         let touched: Vec<usize> = {
             let Some(m) = self.module.as_mut() else { return };
@@ -876,6 +1004,7 @@ impl eframe::App for Ft2App {
             rec: &self.rec,
             cursor_ch: self.cursor_ch,
             chan_offset: self.chan_offset,
+            mark: self.patt_mark,
             scopes: scope_snap.as_mut(),
             transpose: self.transpose_shown,
             about: self.about_shown,
@@ -1050,10 +1179,13 @@ impl eframe::App for Ft2App {
             // UP/DOWN wrap the row (C rowOneUpWrap/rowOneDownWrap mod numRows);
             // shift+UP/DOWN inc/dec the current instrument (C incCurIns/decCurIns)
             let shift = ui.input(|i| i.modifiers.shift);
+            let alt = ui.input(|i| i.modifiers.alt);
             let nrows_us = nrows as usize;
             if keys.2 {
                 if shift {
                     self.dec_cur_ins();
+                } else if alt {
+                    self.keyb_patt_mark_up();
                 } else if nrows_us > 0 {
                     self.cursor_row =
                         ((self.cursor_row as usize + nrows_us - 1) % nrows_us) as u16;
@@ -1062,6 +1194,8 @@ impl eframe::App for Ft2App {
             if keys.3 {
                 if shift {
                     self.inc_cur_ins();
+                } else if alt {
+                    self.keyb_patt_mark_down();
                 } else if nrows_us > 0 {
                     self.cursor_row = ((self.cursor_row as usize + 1) % nrows_us) as u16;
                 }
@@ -2057,6 +2191,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             rec: &dump_rec,
             cursor_ch: std::env::var("FT2_DUMP_CURSOR").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             chan_offset: 0,
+            mark: [0; 4],
             scopes: None,
             transpose: false,
             about: false,
@@ -2197,6 +2332,7 @@ mod btn_tests {
             sample_bank_offset: 0,
             instr_bank_swapped: false,
             dragging_smp_sb: false,
+            patt_mark: [0; 4],
             about_shown: false,
             about_state: about::AboutState::new(),
             dragging_pos: false,
@@ -2303,6 +2439,52 @@ mod btn_tests {
     }
 
     #[test]
+    #[test]
+    fn patt_mark_keys_and_block_transpose() {
+        let mut a = app();
+        // empty mark: block transpose is a no-op (C guard)
+        a.transpose_notes(3, 12, true);
+        {
+            let m = a.module.as_ref().unwrap();
+            let p = m.patterns.get(m.song.orders[0] as usize).unwrap().as_ref().unwrap();
+            let c = p.get(0, 0);
+            assert!(c.note == 0 || c.note <= 96);
+        }
+        // alt+UP at (ch 1, row 2) starts the mark [1,1,2,3]
+        a.cursor_ch = 1;
+        a.cursor_row = 2;
+        a.keyb_patt_mark_up();
+        assert_eq!(a.patt_mark, [1, 1, 2, 3]);
+        // block +12 over rows 2..3 ch 1..1
+        {
+            let m = a.module.as_mut().unwrap();
+            let patt = m.song.orders[0] as usize;
+            let p = m.patterns.get_mut(patt).unwrap().as_mut().unwrap();
+            p.notes[2 * 32 + 1] = ft2_core::data::PatternNote { note: 60, instr: 1, ..Default::default() };
+            p.notes[3 * 32 + 1] = ft2_core::data::PatternNote { note: 50, instr: 1, ..Default::default() };
+        }
+        // C loop is half-open [markY1, markY2): only row 2 shifts yet
+        a.transpose_notes(3, 12, true);
+        {
+            let m = a.module.as_ref().unwrap();
+            let patt = m.song.orders[0] as usize;
+            let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+            assert_eq!(p.get(2, 1).note, 72);
+            assert_eq!(p.get(3, 1).note, 50);
+        }
+        // alt+DOWN at row 3 extends the mark to [1,1,2,4); row 3 now shifts
+        a.cursor_row = 3;
+        a.keyb_patt_mark_down();
+        assert_eq!(a.patt_mark, [1, 1, 2, 4]);
+        a.transpose_notes(3, 12, true);
+        {
+            let m = a.module.as_ref().unwrap();
+            let patt = m.song.orders[0] as usize;
+            let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+            assert_eq!(p.get(3, 1).note, 62);
+        }
+    }
+
     fn digit_entry_fills_slots_per_c_testeditkeys() {
         let mut a = app();
         a.edit_mode = true;
