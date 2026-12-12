@@ -65,7 +65,6 @@ pub struct Engine {
     pub(crate) panning_table: Vec<f32>,
 }
 
-static TRACE_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 static TL_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 static CT_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 
@@ -349,91 +348,8 @@ impl Engine {
                     }
                     self.tick_replayer();
                     self.update_voices();
-
-                    // parity debug: per-tick ch8 voice trace (rows 0..=2)
-                    if true {
-                        use std::io::Write;
-                        static TRACE_F: std::sync::atomic::AtomicBool =
-                            std::sync::atomic::AtomicBool::new(false);
-                        if !TRACE_F.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                            if let Ok(path) = std::env::var("FT2_TRACE") {
-                                if let Ok(f) = std::fs::File::create(path) {
-                                    TRACE_FILE.lock().unwrap().replace(f);
-                                }
-                            }
-                        }
-                        if let Some(f) = TRACE_FILE.lock().unwrap().as_mut() {
-                            let v = &self.voices[8];
-                            let rec2 = [
-                                self.module.song.row as f32,
-                                self.module.song.tick as f32,
-                                (v.delta >> 32) as f32,
-                                (v.position_frac & MIXER_FRAC_MASK as u64) as f32,
-                                v.active as u8 as f32,
-                                self.channels[8].status as f32,
-                                (v.delta & MIXER_FRAC_MASK as u64) as f32,
-                                self.channels[8].final_period as f32,
-                            ];
-                            let rec3 = [
-                                self.channels[8].out_period as f32,
-                                self.channels[8].instr_num as f32,
-                                self.channels[8].note_num as f32,
-                                self.channels[8].smp_num as f32,
-                            ];
-                            for x in rec2.iter().chain(rec3.iter()) {
-                                let _ = f.write_all(&x.to_le_bytes());
-                            }
-                        }
-                    }
-
-                    // parity debug: dump channel+voice state at a fixed tick
-                    // (same point as the FT2_STATE_DUMP instrumentation in
-                    // ft2-clone's audioCallback tick branch)
-                    if self.module.song.row <= 2
-                    {
-                        use std::io::Write;
-                        if let Ok(path) = std::env::var("FT2_STATE_DUMP") {
-                            if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
-                                for i in 0..self.module.song.num_channels.min(32) {
-                                    let ch = &self.channels[i];
-                                    let v = &self.voices[i];
-                                    let mut rec = [0f32; 28];
-                                    rec[0] = ch.status as f32;
-                                    rec[1] = ch.out_period as f32;
-                                    rec[2] = ch.real_period as f32;
-                                    rec[3] = ch.out_vol as f32;
-                                    rec[4] = ch.final_pan as f32;
-                                    rec[5] = ch.vibrato_pos as f32;
-                                    rec[6] = ch.vibrato_depth as f32;
-                                    rec[7] = ch.vibrato_speed as f32;
-                                    rec[8] = v.position as f32;
-                                    rec[9] = (v.position_frac & MIXER_FRAC_MASK as u64) as f32;
-                                    rec[10] = (v.delta >> 32) as f32;
-                                    rec[11] = (v.delta & MIXER_FRAC_MASK) as f32;
-                                    rec[12] = v.f_curr_volume_l;
-                                    rec[13] = v.f_curr_volume_r;
-                                    rec[14] = v.f_target_volume_l;
-                                    rec[15] = v.f_target_volume_r;
-                                    rec[16] = v.loop_type as f32;
-                                    rec[17] = v.sample_end as f32;
-                                    rec[18] = v.loop_start as f32;
-                                    rec[19] = v.loop_length as f32;
-                                    rec[20] = v.active as u8 as f32;
-                                    rec[21] = ch.instr_num as f32;
-                                    rec[22] = ch.smp_num as f32;
-                                    rec[23] = ch.note_num as f32;
-                                    rec[24] = ch.final_period as f32;
-                                    rec[25] = ch.auto_vib_pos as f32;
-                                    rec[26] = ch.auto_vib_amp as f32;
-                                    rec[27] = ch.auto_vib_sweep as f32;
-                                    for x in rec {
-                                        let _ = f.write_all(&x.to_le_bytes());
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
+
                 self.tick_sample_counter = self.samples_per_tick_int as i32;
                 self.tick_sample_counter_frac += self.samples_per_tick_frac;
                 if self.tick_sample_counter_frac >= BPM_FRAC_SCALE {
