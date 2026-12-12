@@ -1314,7 +1314,36 @@ impl eframe::App for Ft2App {
                         .and_then(|i| i.samples.get(key.1 as usize));
                     let len = smp.map(|s| s.length.max(0)).unwrap_or(0);
                     st.sanitize(len);
-                    samp_ed::draw_sample_editor(&mut self.video, &mut st, m, key.0, key.1, self.held_btn);
+                    // C writeSamplePosLine: resolve the playing-position
+                    // marker channel from the scope mirror
+                    let pos_line = if let Some(p) = self.player.as_ref() {
+                        p.set_gui_selection(key.0 as u8, key.1);
+                        p.scopes()
+                            .lock()
+                            .ok()
+                            .and_then(|sc| {
+                                let ch = sc.cur_smp_channel as usize;
+                                let c = sc.ch.get(ch)?;
+                                if c.last_instr == key.0 as u8 && c.last_smp == key.1 {
+                                    let pos = sc.sample_position(ch);
+                                    if pos != -1 {
+                                        return Some(st.smp_pos2_scr_pub(pos, len));
+                                    }
+                                }
+                                None
+                            })
+                    } else {
+                        None
+                    };
+                    samp_ed::draw_sample_editor(
+                        &mut self.video,
+                        &mut st,
+                        m,
+                        key.0,
+                        key.1,
+                        self.held_btn,
+                        pos_line,
+                    );
                     self.samp_ed_state = st;
                     // C writeSample: old_* track the last drawn view
                     self.samp_ed_state.old_view_size = self.samp_ed_state.view_size;

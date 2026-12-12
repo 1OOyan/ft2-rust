@@ -451,6 +451,7 @@ pub fn draw_sample_editor(
     cur_instr: u16,
     cur_smp: u8,
     held: Option<[u16; 4]>,
+    pos_line: Option<i32>,
 ) {
     let s = module
         .instruments
@@ -505,6 +506,18 @@ pub fn draw_sample_editor(
     write_waveform(v, st, s);
     write_range(v, st, len);
     fix_loop_gadgets(v, st, s);
+
+    // C writeSamplePosLine/invertSamplePosLine (ft2_sample_ed.c:2894): the
+    // vertical marker line at the playing sample position; drawn with a
+    // palette XOR-1 per pixel over the freshly redrawn waveform
+    if let Some(scr) = pos_line {
+        if scr >= 0 && (scr as usize) < SAMPLE_AREA_WIDTH {
+            for y in 174..174 + SAMPLE_AREA_HEIGHT {
+                let cur = v.px_get(scr as usize, y);
+                v.px(scr as usize, y, cur ^ 1);
+            }
+        }
+    }
 
     // play note readout (updateSampleEditor)
     let note_nr = st.note_nr as i32 - 1;

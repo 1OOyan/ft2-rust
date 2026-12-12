@@ -33,6 +33,10 @@ pub struct ScopeCh {
     pub loop_length: i64,
     pub loop_end: i64,
     pub pcm: Option<Arc<SamplePcm>>,
+    /// C lastChInstr[ch]: last (instr, smp) triggered on this channel;
+    /// 255 = empty/none (ft2_scopes.c handleScopesFromChQueue)
+    pub last_instr: u8,
+    pub last_smp: u8,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -41,6 +45,12 @@ pub struct Scopes {
     pub num_channels: usize,
     /// elapsed-time accumulator for the 64 Hz scope thread
     pub acc: f64,
+    /// C editor.curSmpChannel: channel last triggered with the editor's
+    /// current instrument/sample (or instrument 130 = Wave/Range playback)
+    pub cur_smp_channel: u8,
+    /// GUI selection mirrored in for the trigger-time match above
+    pub gui_cur_instr: u8,
+    pub gui_cur_smp: u8,
 }
 
 pub type SharedScopes = Arc<Mutex<Scopes>>;
@@ -51,11 +61,42 @@ pub type SharedScopes = Arc<Mutex<Scopes>>;
 pub type SharedPiano = Arc<Mutex<Vec<(u8, u8)>>>;
 
 impl Scopes {
+    /// C getSamplePositionFromScopes (ft2_scopes.c:30): position of the
+    /// active voice on ch in sample units, pingpong-corrected; -1 if none.
+    pub fn sample_position(&self, ch: usize) -> i32 {
+        if ch >= self.num_channels {
+            return -1;
+        }
+        let sc = &self.ch[ch];
+        if !sc.active || sc.sample_end == 0 {
+            return -1;
+        }
+        if sc.position >= 0 && sc.position < sc.sample_end {
+            let mut pos = sc.position;
+            if sc.backwards {
+                pos = (sc.sample_end - 1) - (pos - sc.loop_start);
+            }
+            return pos as i32;
+        }
+        -1
+    }
+}
+
+impl Scopes {
     pub fn new(num_channels: usize) -> Self {
         Scopes {
-            ch: (0..32).map(|_| ScopeCh::default()).collect(),
+            ch: (0..32)
+                .map(|_| ScopeCh {
+                    last_instr: 255,
+                    last_smp: 255,
+                    ..ScopeCh::default()
+                })
+                .collect(),
             num_channels,
             acc: 0.0,
+            cur_smp_channel: 0,
+            gui_cur_instr: 0,
+            gui_cur_smp: 0,
         }
     }
 }

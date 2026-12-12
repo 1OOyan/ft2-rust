@@ -318,6 +318,15 @@ impl Player {
         self.scopes.clone()
     }
 
+    /// GUI mirrors its selected instrument/sample into the scope state so the
+    /// audio thread can run C's trigger-time curSmpChannel match.
+    pub fn set_gui_selection(&self, instr: u8, smp: u8) {
+        if let Ok(mut sc) = self.scopes.lock() {
+            sc.gui_cur_instr = instr;
+            sc.gui_cur_smp = smp;
+        }
+    }
+
     /// Per-channel piano snapshot (instr, note) shared with the GUI.
     pub fn piano(&self) -> crate::scope::SharedPiano {
         self.piano.clone()

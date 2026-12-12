@@ -49,6 +49,30 @@ impl Engine {
             if status & CS_TRIGGER_VOICE != 0 {
                 let pos = self.channels[i].smp_start_pos;
                 self.voice_trigger(i, pos);
+                // C handleScopesFromChQueue (ft2_scopes.c:497): mirror the
+                // last (instr, smp) per channel and track the editor's
+                // sample-playback channel for the Smp. Ed. position line
+                if let Ok(mut sc) = self.scopes.lock() {
+                    if i < sc.ch.len() {
+                        let instr_num = self.channels[i].instr_num;
+                        let smp_num = self.channels[i].smp_num;
+                        let empty = self.module.instrument(instr_num as usize).is_none();
+                        if empty {
+                            sc.ch[i].active = false;
+                            sc.ch[i].last_instr = 255;
+                            sc.ch[i].last_smp = 255;
+                        } else {
+                            sc.ch[i].last_instr = instr_num;
+                            sc.ch[i].last_smp = smp_num;
+                            if instr_num == 130
+                                || (instr_num == sc.gui_cur_instr
+                                    && smp_num == sc.gui_cur_smp)
+                            {
+                                sc.cur_smp_channel = i as u8;
+                            }
+                        }
+                    }
+                }
             }
 
             // scope state mirrors (C updateScopeState): volume from the
