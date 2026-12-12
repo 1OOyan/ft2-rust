@@ -3022,7 +3022,19 @@ impl Ft2App {
         if !has_instr {
             return;
         }
-        let sp = match ft2_core::sampling::start(48000, stereo) {
+        // C config.audioInputFreq picks the rate, audio.currInputDevice the
+        // device (the Config screen's input list selection)
+        let rate = match self.config_state.input_rate {
+            0 => 44100,
+            2 => 96000,
+            _ => 48000,
+        };
+        let dev = self
+            .config_state
+            .dev_in
+            .get(self.config_state.dev_in_sel as usize)
+            .cloned();
+        let sp = match ft2_core::sampling::start(rate, stereo, dev.as_deref()) {
             Ok(sp) => sp,
             Err(_) => {
                 self.open_sysreq(
@@ -3048,7 +3060,7 @@ impl Ft2App {
                         fresh.panning = 128;
                         fresh.volume = 64;
                         fresh.flags = ft2_core::consts::SAMPLE_16BIT;
-                        smpfx::set_sample_c4_hz(&mut fresh, 48000.0);
+                        smpfx::set_sample_c4_hz(&mut fresh, sp.rate as f64);
                         *s = fresh;
                     }
                 }
@@ -8212,6 +8224,41 @@ mod btn_tests {
         a.sysreq_click(bx as usize, 249 + 45, true, false);
         assert!(a.sampler.is_none());
         assert!(a.sysreq.is_none());
+    }
+
+    #[test]
+    fn config_input_device_list_leads_with_default_per_c() {
+        let (out, inp, _) = config::enumerate_devices();
+        // C's list leads with DEFAULT_AUDIO_DEV_STR (ft2_audioselector.c:64)
+        assert_eq!(inp[0], config::DEFAULT_AUDIO_DEV);
+        assert_eq!(out[0], config::DEFAULT_AUDIO_DEV);
+    }
+
+    #[test]
+    fn sampling_honors_config_device_selection_and_rate() {
+        let mut a = app();
+        // a named device that does not exist fails like C's SDL open
+        a.config_state.dev_in =
+            vec![config::DEFAULT_AUDIO_DEV.to_string(), "no such device".to_string()];
+        a.config_state.dev_in_sel = 1;
+        a.config_state.input_rate = 2; // 96 kHz
+        a.start_sampling(false);
+        assert!(a.sampler.is_none());
+        let sr = a.sysreq.as_ref().unwrap();
+        assert_eq!(sr.headline, "System message");
+        assert!(sr.text.contains("Couldn't open the input device"));
+        // the default selection opens whatever the machine has; either an
+        // active sampler or the same error box is the C-faithful outcome
+        a.sysreq = None;
+        a.config_state.dev_in_sel = 0;
+        a.start_sampling(false);
+        if let Some(sp) = a.sampler.as_mut() {
+            let rate = sp.rate;
+            a.stop_sampling();
+            assert!(rate == 44100 || rate == 48000 || rate == 96000 || rate == 32000 || rate == 16000 || rate == 8000 || rate == 22050 || rate == 11025);
+        } else {
+            assert!(a.sysreq.is_some());
+        }
     }
 
     #[test]

@@ -124,25 +124,30 @@ pub struct ConfigState {
     pub held: Option<[u16; 4]>,
 }
 
+/// C's DEFAULT_AUDIO_DEV_STR (ft2_audioselector.h:5): the list's first
+/// entry selects the system default device
+pub const DEFAULT_AUDIO_DEV: &str = "(Default Audio Device)";
+
 /// C enumAudioDevices via cpal (the engine plays through the cpal default).
+/// C's list leads with the default-device entry (ft2_audioselector.c:64) and
+/// shows human-readable device names, so the first row is C's default string
+/// followed by each cpal device description name.
 pub fn enumerate_devices() -> (Vec<String>, Vec<String>, Vec<String>) {
     use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
-    // cpal 0.18 exposes device identity via DeviceTrait::id (Display), not a
-    // human-readable name; list the id strings
-    let mut out = Vec::new();
+    let mut out = vec![DEFAULT_AUDIO_DEV.to_string()];
     if let Ok(devs) = host.output_devices() {
         for d in devs {
-            if let Ok(id) = d.id() {
-                out.push(format!("{id}"));
+            if let Ok(desc) = d.description() {
+                out.push(desc.name().to_string());
             }
         }
     }
-    let mut inp = Vec::new();
+    let mut inp = vec![DEFAULT_AUDIO_DEV.to_string()];
     if let Ok(devs) = host.input_devices() {
         for d in devs {
-            if let Ok(id) = d.id() {
-                inp.push(format!("{id}"));
+            if let Ok(desc) = d.description() {
+                inp.push(desc.name().to_string());
             }
         }
     }

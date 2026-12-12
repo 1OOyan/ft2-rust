@@ -27,9 +27,10 @@ pub struct SamplerData {
     pub no_more_room: bool,
 }
 
-fn callback(d: &Mutex<SamplerData>, src: &[i16], stereo: bool) {
+fn callback(d: &Mutex<SamplerData>, src: &[i16], stereo: bool, open_ch: u16) {
     let Ok(mut g) = d.lock() else { return };
-    let stride = if stereo { 2 } else { 1 };
+    // a mono recording on a stereo-only device keeps the left channel
+    let stride = if open_ch == 2 && !stereo { 2 } else if open_ch == 2 { 2 } else { 1 };
     let samples = src.len() / stride;
     if samples == 0 {
         return;
@@ -45,10 +46,12 @@ fn callback(d: &Mutex<SamplerData>, src: &[i16], stereo: bool) {
         g.no_more_room = true;
         return;
     }
-    if stereo {
+    if open_ch == 2 {
         for i in 0..samples {
             g.left.push(src[i * 2]);
-            g.right.push(src[i * 2 + 1]);
+            if stereo {
+                g.right.push(src[i * 2 + 1]);
+            }
         }
     } else {
         g.left.extend_from_slice(&src[..samples]);
@@ -91,15 +94,60 @@ pub struct Sampler {
 }
 
 /// C startSampling's device open: returns Err when the input device or the
-/// requested format cannot be opened
-pub fn start(rate: u32, stereo: bool) -> Result<Sampler, &'static str> {
+/// requested format cannot be opened. dev_name is C's audio.currInputDevice:
+/// None or the default-device string forces the system default, otherwise
+/// the named input device is opened (ft2_sampling.c:365).
+pub fn start(rate: u32, stereo: bool, dev_name: Option<&str>) -> Result<Sampler, &'static str> {
     let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or("couldn't open the input device")?;
+    let default = host.default_input_device();
+    let device = match dev_name {
+        None => default,
+        Some(name) if name.is_empty() || name == "(Default Audio Device)" => default,
+        Some(name) => host
+            .input_devices()
+            .ok()
+            .and_then(|ds| {
+                ds.into_iter().find(|d| {
+                    d.description()
+                        .map(|desc| desc.name() == name)
+                        .unwrap_or(false)
+                })
+            }),
+    };
+    let device = device.ok_or("couldn't open the input device")?;
+    // C asks SDL for want.freq/want.channels and SDL resamples internally;
+    // cpal opens the exact supported configuration, so pick the closest one
+    // (requested rate when supported, else the device's native rate) and let
+    // the callback adapt the channel count. C then records at have.freq.
+    let want_ch: u16 = if stereo { 2 } else { 1 };
+    let (open_ch, open_rate) = device
+        .supported_input_configs()
+        .ok()
+        .and_then(|cs| {
+            let cs: Vec<_> = cs.collect();
+            if cs.is_empty() {
+                return None;
+            }
+            let in_range = |c: &cpal::SupportedStreamConfigRange| {
+                rate >= c.min_sample_rate() && rate <= c.max_sample_rate()
+            };
+            let pick = cs
+                .iter()
+                .find(|c| in_range(*c) && c.channels() >= want_ch)
+                .or_else(|| cs.iter().find(|c| in_range(*c)))
+                .or_else(|| cs.iter().find(|c| c.channels() >= want_ch))
+                .or_else(|| cs.iter().next())?;
+            let r = if in_range(pick) {
+                rate
+            } else {
+                pick.min_sample_rate()
+            };
+            Some((pick.channels(), r))
+        })
+        .unwrap_or((want_ch, rate));
     let cfg = cpal::StreamConfig {
-        channels: if stereo { 2 } else { 1 },
-        sample_rate: rate,
+        channels: open_ch,
+        sample_rate: open_rate,
         buffer_size: cpal::BufferSize::Default,
     };
     let data = Arc::new(Mutex::new(SamplerData {
@@ -110,7 +158,7 @@ pub fn start(rate: u32, stereo: bool) -> Result<Sampler, &'static str> {
     let stream = device
         .build_input_stream::<i16, _, _>(
             cfg,
-            move |buf: &[i16], _| callback(&d, buf, stereo),
+            move |buf: &[i16], _| callback(&d, buf, stereo, open_ch),
             |e| eprintln!("ft2 sampling stream error: {e}"),
             None,
         )
@@ -120,7 +168,7 @@ pub fn start(rate: u32, stereo: bool) -> Result<Sampler, &'static str> {
         .map_err(|_| "couldn't open the input device")?;
     Ok(Sampler {
         stereo,
-        rate,
+        rate: open_rate,
         data,
         stream: Some(Box::new(stream)),
     })
