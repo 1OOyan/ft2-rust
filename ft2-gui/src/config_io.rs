@@ -48,7 +48,6 @@ pub const HARDWARE_MOUSE: u8 = 2;
 pub const STRETCH_IMAGE: u8 = 4;
 pub const USE_OS_MOUSE_POINTER: u8 = 8;
 pub const PRECISE_BPM: u8 = 16;
-pub const PIXEL_FILTER: u8 = 32;
 pub const FORCE_VSYNC_OFF: u8 = 64;
 pub const START_IN_FULLSCR: u8 = 128;
 

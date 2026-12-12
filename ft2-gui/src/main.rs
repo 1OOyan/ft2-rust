@@ -4062,7 +4062,8 @@ impl Ft2App {
         st.fullscreen = l.window_flags & config_io::START_IN_FULLSCR != 0;
         self.logo_type = l.logo;
         self.badge_type = l.badge;
-        self.high_scores = l.high.clone();
+        // C zeroes the table when the stored checksum does not match
+        self.high_scores = if l.checksum_ok { l.high.clone() } else { nibbles::default_scores() };
         self.nibbles.num_players = l.ni_players.clamp(0, 1) as u8;
         self.nibbles.speed = l.ni_speed.clamp(0, 3) as u8;
         self.nibbles.surround = l.ni_surround != 0;
