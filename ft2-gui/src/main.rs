@@ -214,6 +214,19 @@ struct Ft2App {
     edit_row_skip: usize,
     /// editor.curInstr: instrument written with edited notes
     cur_instr: u8,
+    /// C ft2_edit.c copy/paste buffers (ft2_edit.c:28-33)
+    track_copy_buff: Vec<ft2_core::data::PatternNote>,
+    ptn_copy_buff: Vec<ft2_core::data::PatternNote>,
+    blk_copy_buff: Vec<ft2_core::data::PatternNote>,
+    trk_buf_len: u16,
+    ptn_buf_len: u16,
+    mark_x_size: i32,
+    mark_y_size: i32,
+    block_copied: bool,
+    /// C editor.copyMaskEnable / copyMask / transpMask (ft2_main.c:323)
+    copy_mask_enable: bool,
+    copy_mask: [u8; 5],
+    transp_mask: [u8; 5],
     /// pos-scrollbar drag in progress
     dragging_pos: bool,
     /// C ft2_sysreqs.c okBox modal (Zap / Shrink confirmations)
@@ -292,6 +305,17 @@ impl Ft2App {
             edit_mode: false,
             edit_row_skip: 1,
             cur_instr: 1,
+            track_copy_buff: vec![ft2_core::data::PatternNote::default(); 256],
+            ptn_copy_buff: vec![ft2_core::data::PatternNote::default(); 256 * 32],
+            blk_copy_buff: vec![ft2_core::data::PatternNote::default(); 256 * 32],
+            trk_buf_len: 0,
+            ptn_buf_len: 0,
+            mark_x_size: 0,
+            mark_y_size: 0,
+            block_copied: false,
+            copy_mask_enable: true,
+            copy_mask: [1; 5],
+            transp_mask: [0; 5],
     disk_op_shown: std::env::var_os("FT2_DISKOP").is_some(),
             disk_op_state: std::env::var_os("FT2_DISKOP").is_some().then(|| {
                 diskop::DiskOpState::new(
@@ -2125,6 +2149,486 @@ impl Ft2App {
     /// Ops without a Rust counterpart (macros, sample-editor cut/copy/paste,
     /// scale-fade volume, trim, extended pattern editor, FPS counter,
     /// fullscreen) are no-ops here.
+    // ------------------------------------------------------------------
+    // C cut/copy/paste family (ft2_edit.c:1300-1660; keys
+    // ft2_keyboard.c:452-478: F3 cut, F4 copy, F5 paste at track / pattern
+    // / block scope via shift / ctrl / alt)
+    // ------------------------------------------------------------------
+
+    /// C copyNote (ft2_edit.c:1301): masked field copy, or the whole cell
+    fn copy_note_c(
+        src: &ft2_core::data::PatternNote,
+        dst: &mut ft2_core::data::PatternNote,
+        en: bool,
+        mask: &[u8; 5],
+    ) {
+        if en {
+            if mask[0] != 0 {
+                dst.note = src.note;
+            }
+            if mask[1] != 0 {
+                dst.instr = src.instr;
+            }
+            if mask[2] != 0 {
+                dst.vol = src.vol;
+            }
+            if mask[3] != 0 {
+                dst.efx = src.efx;
+            }
+            if mask[4] != 0 {
+                dst.efx_data = src.efx_data;
+            }
+        } else {
+            *dst = *src;
+        }
+    }
+
+    /// C pasteNote (ft2_edit.c:1325): masked copy that skips zero source
+    /// fields unless the transpose mask says they are intentional
+    fn paste_note_c(
+        src: &ft2_core::data::PatternNote,
+        dst: &mut ft2_core::data::PatternNote,
+        en: bool,
+        mask: &[u8; 5],
+        tmask: &[u8; 5],
+    ) {
+        if en {
+            if mask[0] != 0 && (src.note != 0 || tmask[0] == 0) {
+                dst.note = src.note;
+            }
+            if mask[1] != 0 && (src.instr != 0 || tmask[1] == 0) {
+                dst.instr = src.instr;
+            }
+            if mask[2] != 0 && (src.vol != 0 || tmask[2] == 0) {
+                dst.vol = src.vol;
+            }
+            if mask[3] != 0 && (src.efx != 0 || tmask[3] == 0) {
+                dst.efx = src.efx;
+            }
+            if mask[4] != 0 && (src.efx_data != 0 || tmask[4] == 0) {
+                dst.efx_data = src.efx_data;
+            }
+        } else {
+            *dst = *src;
+        }
+    }
+
+    /// C patternEmpty: every cell zero
+    fn pattern_empty(&self, ep: usize) -> bool {
+        let Some(m) = self.module.as_ref() else {
+            return true;
+        };
+        match m.patterns.get(ep) {
+            Some(Some(p)) => p.notes.iter().all(|n| n == &ft2_core::data::PatternNote::default()),
+            _ => true,
+        }
+    }
+
+    /// C killPatternIfUnused (ft2_pattern_ed.c:80): free a slot that became
+    /// empty. The GUI re-creates it on the next frame (ensure_pattern) and
+    /// pushes the empty pattern to the audio thread there, so the engine
+    /// copy gets zeroed notes through the same path.
+    fn kill_pattern_if_unused(&mut self, ep: usize) {
+        if self.pattern_empty(ep) {
+            if let Some(m) = self.module.as_mut() {
+                if ep < m.patterns.len() {
+                    m.patterns[ep] = None;
+                }
+            }
+        }
+    }
+
+    /// Push the whole edited pattern to the audio thread after a bulk edit
+    fn sync_pattern_to_engine(&self, ep: usize) {
+        let (Some(pl), Some(m)) = (self.player.as_ref(), self.module.as_ref()) else {
+            return;
+        };
+        let Some(Some(p)) = m.patterns.get(ep) else {
+            return;
+        };
+        pl.pattern_edit(ep as u16, p.num_rows as i16, p.notes.clone());
+    }
+
+    /// C setPatternLen (ft2_replayer.c:166); C's okBox confirmation applies
+    /// directly here. Growing resizes the note buffer zero-filled - C keeps
+    /// the old allocation and can overflow, the GUI stays memory-safe.
+    fn set_pattern_len(&mut self, ep: usize, len: u16) {
+        if !(1..=256).contains(&len) {
+            return;
+        }
+        let rows = len as usize;
+        {
+            let Some(m) = self.module.as_ref() else { return };
+            if m.pattern_num_rows[ep] as usize == rows {
+                return;
+            }
+        }
+        let Some(m) = self.module.as_mut() else { return };
+        m.pattern_num_rows[ep] = rows as i16;
+        if let Some(Some(p)) = m.patterns.get_mut(ep) {
+            p.num_rows = rows;
+            p.notes.resize(rows * ft2_core::consts::MAX_CHANNELS, ft2_core::data::PatternNote::default());
+        }
+        // C clamps the song/editor row and re-checks the mark limits
+        if m.song.row as usize >= rows {
+            m.song.row = rows as i16 - 1;
+        }
+        self.cursor_row = self.cursor_row.min(rows as u16 - 1);
+        self.patt_mark[2] = self.patt_mark[2].min(rows as i32 - 1);
+        self.patt_mark[3] = self.patt_mark[3].min(rows as i32);
+    }
+
+    /// C cutTrack (ft2_edit.c:1351)
+    fn cut_track(&mut self) {
+        let ep = self.patt_idx().unwrap_or(0);
+        let ch = self.cursor_ch as usize;
+        let srcs: Vec<ft2_core::data::PatternNote> = {
+            let Some(m) = self.module.as_ref() else { return };
+            let Some(Some(p)) = m.patterns.get(ep) else { return };
+            let rows = m.pattern_num_rows[ep].max(1) as usize;
+            (0..rows.min(256))
+                .map(|i| p.notes[i * ft2_core::consts::MAX_CHANNELS + ch])
+                .collect()
+        };
+        if self.config_state.ptn_cut_to_buffer {
+            for (i, src) in srcs.iter().enumerate() {
+                let mut dst = ft2_core::data::PatternNote::default();
+                Self::copy_note_c(src, &mut dst, self.copy_mask_enable, &self.copy_mask);
+                self.track_copy_buff[i] = dst;
+            }
+            for i in srcs.len()..256 {
+                self.track_copy_buff[i] = ft2_core::data::PatternNote::default();
+            }
+            self.trk_buf_len = srcs.len() as u16;
+        }
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(ep) {
+                for i in 0..p.num_rows {
+                    p.notes[i * ft2_core::consts::MAX_CHANNELS + ch] =
+                        ft2_core::data::PatternNote::default();
+                }
+            }
+        }
+        self.kill_pattern_if_unused(ep);
+        self.sync_pattern_to_engine(ep);
+    }
+
+    /// C copyTrack (ft2_edit.c:1382)
+    fn copy_track(&mut self) {
+        let ep = self.patt_idx().unwrap_or(0);
+        let ch = self.cursor_ch as usize;
+        let srcs: Vec<ft2_core::data::PatternNote> = {
+            let Some(m) = self.module.as_ref() else { return };
+            let Some(Some(p)) = m.patterns.get(ep) else { return };
+            let rows = m.pattern_num_rows[ep].max(1) as usize;
+            (0..rows.min(256))
+                .map(|i| p.notes[i * ft2_core::consts::MAX_CHANNELS + ch])
+                .collect()
+        };
+        for (i, src) in srcs.iter().enumerate() {
+            let mut dst = ft2_core::data::PatternNote::default();
+            Self::copy_note_c(src, &mut dst, self.copy_mask_enable, &self.copy_mask);
+            self.track_copy_buff[i] = dst;
+        }
+        for i in srcs.len()..256 {
+            self.track_copy_buff[i] = ft2_core::data::PatternNote::default();
+        }
+        self.trk_buf_len = srcs.len() as u16;
+    }
+
+    /// C pasteTrack (ft2_edit.c:1399)
+    fn paste_track(&mut self) {
+        if self.trk_buf_len == 0 {
+            return;
+        }
+        let ep = self.patt_idx().unwrap_or(0);
+        self.ensure_pattern(ep);
+        let ch = self.cursor_ch as usize;
+        let (en, mask, tmask) = (self.copy_mask_enable, self.copy_mask, self.transp_mask);
+        let buff = self.track_copy_buff.clone();
+        let Some(m) = self.module.as_mut() else { return };
+        let Some(Some(p)) = m.patterns.get_mut(ep) else { return };
+        for i in 0..p.num_rows {
+            let idx = i * ft2_core::consts::MAX_CHANNELS + ch;
+            if i < buff.len() {
+                Self::paste_note_c(&buff[i], &mut p.notes[idx], en, &mask, &tmask);
+            }
+        }
+        self.kill_pattern_if_unused(ep);
+        self.sync_pattern_to_engine(ep);
+    }
+
+    /// C cutPattern (ft2_edit.c:1420)
+    fn cut_pattern(&mut self) {
+        let ep = self.patt_idx().unwrap_or(0);
+        let srcs: Vec<ft2_core::data::PatternNote> = {
+            let Some(m) = self.module.as_ref() else { return };
+            let Some(Some(p)) = m.patterns.get(ep) else { return };
+            let rows = m.pattern_num_rows[ep].max(1) as usize;
+            let nch = m.song.num_channels.min(32);
+            let mut v = Vec::with_capacity(rows * 32);
+            for i in 0..rows {
+                for x in 0..32 {
+                    v.push(if x < nch {
+                        p.notes[i * 32 + x]
+                    } else {
+                        ft2_core::data::PatternNote::default()
+                    });
+                }
+            }
+            v
+        };
+        if self.config_state.ptn_cut_to_buffer {
+            for (i, src) in srcs.iter().enumerate() {
+                let mut dst = ft2_core::data::PatternNote::default();
+                Self::copy_note_c(src, &mut dst, self.copy_mask_enable, &self.copy_mask);
+                self.ptn_copy_buff[i] = dst;
+            }
+            for i in srcs.len()..self.ptn_copy_buff.len() {
+                self.ptn_copy_buff[i] = ft2_core::data::PatternNote::default();
+            }
+            self.ptn_buf_len = (srcs.len() / 32) as u16;
+        }
+        let nch = {
+            let Some(m) = self.module.as_ref() else { return };
+            m.song.num_channels.min(32)
+        };
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(ep) {
+                for i in 0..p.num_rows {
+                    for x in 0..nch {
+                        p.notes[i * 32 + x] = ft2_core::data::PatternNote::default();
+                    }
+                }
+            }
+        }
+        self.kill_pattern_if_unused(ep);
+        self.sync_pattern_to_engine(ep);
+    }
+
+    /// C copyPattern (ft2_edit.c:1457)
+    fn copy_pattern(&mut self) {
+        let ep = self.patt_idx().unwrap_or(0);
+        let srcs: Vec<ft2_core::data::PatternNote> = {
+            let Some(m) = self.module.as_ref() else { return };
+            let Some(Some(p)) = m.patterns.get(ep) else { return };
+            let rows = m.pattern_num_rows[ep].max(1) as usize;
+            let nch = m.song.num_channels.min(32);
+            let mut v = Vec::with_capacity(rows * 32);
+            for i in 0..rows {
+                for x in 0..32 {
+                    v.push(if x < nch {
+                        p.notes[i * 32 + x]
+                    } else {
+                        ft2_core::data::PatternNote::default()
+                    });
+                }
+            }
+            v
+        };
+        for (i, src) in srcs.iter().enumerate() {
+            let mut dst = ft2_core::data::PatternNote::default();
+            Self::copy_note_c(src, &mut dst, self.copy_mask_enable, &self.copy_mask);
+            self.ptn_copy_buff[i] = dst;
+        }
+        for i in srcs.len()..self.ptn_copy_buff.len() {
+            self.ptn_copy_buff[i] = ft2_core::data::PatternNote::default();
+        }
+        self.ptn_buf_len = (srcs.len() / 32) as u16;
+    }
+
+    /// C pastePattern (ft2_edit.c:1477)
+    fn paste_pattern(&mut self) {
+        if self.ptn_buf_len == 0 {
+            return;
+        }
+        let ep = self.patt_idx().unwrap_or(0);
+        if self.pattern_num_rows_of(ep) as u16 != self.ptn_buf_len {
+            self.set_pattern_len(ep, self.ptn_buf_len);
+        }
+        self.ensure_pattern(ep);
+        let nch = {
+            let Some(m) = self.module.as_ref() else { return };
+            m.song.num_channels.min(32)
+        };
+        let (en, mask, tmask) = (self.copy_mask_enable, self.copy_mask, self.transp_mask);
+        let buff = self.ptn_copy_buff.clone();
+        let Some(m) = self.module.as_mut() else { return };
+        let Some(Some(p)) = m.patterns.get_mut(ep) else { return };
+        for i in 0..p.num_rows {
+            for x in 0..nch {
+                let idx = i * 32 + x;
+                if idx < buff.len() {
+                    Self::paste_note_c(&buff[idx], &mut p.notes[idx], en, &mask, &tmask);
+                }
+            }
+        }
+        self.kill_pattern_if_unused(ep);
+        self.sync_pattern_to_engine(ep);
+    }
+
+    fn pattern_num_rows_of(&self, ep: usize) -> usize {
+        self.module
+            .as_ref()
+            .map(|m| m.pattern_num_rows[ep].max(1) as usize)
+            .unwrap_or(64)
+    }
+
+    /// C block clip bounds (ft2_edit.c:1510+): mark clamps incl. C's
+    /// markY2 > numRows -> numRows - markY1 quirk
+    fn block_clip(&self, rows: usize) -> Option<(usize, usize, usize, usize)> {
+        let [mx1, mx2, my1, my2] = self.patt_mark;
+        if my1 == my2 || my1 > my2 {
+            return None;
+        }
+        let nch = self.module.as_ref().map(|m| m.song.num_channels).unwrap_or(0) as i32;
+        let mut mx1 = mx1;
+        let mut mx2 = mx2;
+        let mut my1 = my1;
+        let mut my2 = my2;
+        if mx1 > nch - 1 {
+            mx1 = nch - 1;
+        }
+        if mx2 > nch - 1 {
+            mx2 = nch - 1;
+        }
+        if mx2 < mx1 {
+            mx2 = mx1;
+        }
+        if my1 >= rows as i32 {
+            my1 = rows as i32 - 1;
+        }
+        if my2 > rows as i32 {
+            my2 = rows as i32 - my1;
+        }
+        if my1 < 0 || mx1 < 0 || mx2 < 0 || my2 < 0 {
+            return None;
+        }
+        Some((mx1 as usize, mx2 as usize, my1 as usize, my2 as usize))
+    }
+
+    /// C cutBlock (ft2_edit.c:1510)
+    fn cut_block(&mut self) {
+        let ep = self.patt_idx().unwrap_or(0);
+        let rows = self.pattern_num_rows_of(ep);
+        let Some((mx1, mx2, my1, my2)) = self.block_clip(rows) else { return };
+        let srcs: Vec<ft2_core::data::PatternNote> = {
+            let Some(m) = self.module.as_ref() else { return };
+            let Some(Some(p)) = m.patterns.get(ep) else { return };
+            let mut v = Vec::new();
+            for x in mx1..=mx2 {
+                for y in my1..my2.min(rows) {
+                    v.push(p.notes[y * 32 + x]);
+                }
+            }
+            v
+        };
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(ep) {
+                for x in mx1..=mx2 {
+                    for y in my1..my2.min(rows) {
+                        p.notes[y * 32 + x] = ft2_core::data::PatternNote::default();
+                    }
+                }
+            }
+        }
+        self.kill_pattern_if_unused(ep);
+        if self.config_state.ptn_cut_to_buffer {
+            // C stores at (y - markY1) * MAX_CHANNELS + (x - markX1)
+            for (i, src) in srcs.iter().enumerate() {
+                let x = mx1 + (i / (my2 - my1).max(1));
+                let y = my1 + (i % (my2 - my1).max(1));
+                let bidx = (y - my1) * 32 + (x - mx1);
+                let mut dst = ft2_core::data::PatternNote::default();
+                Self::copy_note_c(src, &mut dst, self.copy_mask_enable, &self.copy_mask);
+                self.blk_copy_buff[bidx] = dst;
+            }
+            for i in srcs.len()..256 * 32 {
+                self.blk_copy_buff[i] = ft2_core::data::PatternNote::default();
+            }
+            self.mark_x_size = (mx2 - mx1) as i32;
+            self.mark_y_size = (my2 - my1) as i32;
+            self.block_copied = true;
+        }
+        self.sync_pattern_to_engine(ep);
+    }
+
+    /// C copyBlock (ft2_edit.c:1572)
+    fn copy_block(&mut self) {
+        let ep = self.patt_idx().unwrap_or(0);
+        let rows = self.pattern_num_rows_of(ep);
+        let Some((mx1, mx2, my1, my2)) = self.block_clip(rows) else { return };
+        let Some(m) = self.module.as_ref() else { return };
+        let Some(Some(p)) = m.patterns.get(ep) else { return };
+        // C stores at (y - markY1) * MAX_CHANNELS + (x - markX1)
+        for i in 0..256 * 32 {
+            self.blk_copy_buff[i] = ft2_core::data::PatternNote::default();
+        }
+        for x in mx1..=mx2 {
+            for y in my1..my2.min(rows) {
+                let mut dst = ft2_core::data::PatternNote::default();
+                Self::copy_note_c(
+                    &p.notes[y * 32 + x],
+                    &mut dst,
+                    self.copy_mask_enable,
+                    &self.copy_mask,
+                );
+                self.blk_copy_buff[(y - my1) * 32 + (x - mx1)] = dst;
+            }
+        }
+        self.mark_x_size = (mx2 - mx1) as i32;
+        self.mark_y_size = (my2 - my1) as i32;
+        self.block_copied = true;
+    }
+
+    /// C pasteBlock (ft2_edit.c:1617)
+    fn paste_block(&mut self) {
+        if !self.block_copied {
+            return;
+        }
+        let ep = self.patt_idx().unwrap_or(0);
+        self.ensure_pattern(ep);
+        let rows = self.pattern_num_rows_of(ep);
+        let nch = {
+            let Some(m) = self.module.as_ref() else { return };
+            m.song.num_channels
+        };
+        let mut ch_start = self.cursor_ch as i32;
+        if ch_start >= nch as i32 {
+            ch_start = nch as i32 - 1;
+        }
+        let mut row_start = self.cursor_row as i32;
+        if row_start >= rows as i32 {
+            row_start = rows as i32 - 1;
+        }
+        let mut marked_channels = self.mark_x_size + 1;
+        if ch_start + marked_channels > nch as i32 {
+            marked_channels = nch as i32 - ch_start;
+        }
+        let mut marked_rows = self.mark_y_size;
+        if row_start + marked_rows > rows as i32 {
+            marked_rows = rows as i32 - row_start;
+        }
+        if marked_channels <= 0 || marked_rows <= 0 {
+            return;
+        }
+        let (en, mask, tmask) = (self.copy_mask_enable, self.copy_mask, self.transp_mask);
+        let buff = self.blk_copy_buff.clone();
+        let Some(m) = self.module.as_mut() else { return };
+        let Some(Some(p)) = m.patterns.get_mut(ep) else { return };
+        for x in ch_start..ch_start + marked_channels {
+            for y in row_start..row_start + marked_rows {
+                let idx = (y as usize) * 32 + x as usize;
+                let bidx = ((y - row_start) as usize) * 32 + (x - ch_start) as usize;
+                if bidx < buff.len() && idx < p.notes.len() {
+                    Self::paste_note_c(&buff[bidx], &mut p.notes[idx], en, &mask, &tmask);
+                }
+            }
+        }
+        self.kill_pattern_if_unused(ep);
+        self.sync_pattern_to_engine(ep);
+    }
+
     fn check_modified_key(&mut self, k: egui::Key, shift: bool, ctrl: bool, alt: bool) {
         match k {
             egui::Key::Enter => {
@@ -2143,8 +2647,7 @@ impl Ft2App {
             egui::Key::F11 => self.jump_key(2, shift, ctrl),
             egui::Key::F12 => self.jump_key(3, shift, ctrl),
             // C F1..F8 modifier variants (ft2_keyboard.c:434..): transpose /
-            // cut / copy / paste at track, pattern and block scope; the
-            // cut/copy/paste family has no Rust engine counterpart yet.
+            // cut / copy / paste at track, pattern and block scope
             egui::Key::F1 => {
                 if shift {
                     self.transpose_notes(0, -1, true);
@@ -2152,6 +2655,33 @@ impl Ft2App {
                     self.transpose_notes(1, -1, true);
                 } else if alt {
                     self.transpose_notes(3, -1, true);
+                }
+            }
+            egui::Key::F3 => {
+                if shift {
+                    self.cut_track();
+                } else if ctrl {
+                    self.cut_pattern();
+                } else if alt {
+                    self.cut_block();
+                }
+            }
+            egui::Key::F4 => {
+                if shift {
+                    self.copy_track();
+                } else if ctrl {
+                    self.copy_pattern();
+                } else if alt {
+                    self.copy_block();
+                }
+            }
+            egui::Key::F5 => {
+                if shift {
+                    self.paste_track();
+                } else if ctrl {
+                    self.paste_pattern();
+                } else if alt {
+                    self.paste_block();
                 }
             }
             egui::Key::F2 => {
@@ -5943,7 +6473,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             instr_names,
             sample_names,
             src_instr: 1,
-            cur_instr: 1,
+                        cur_instr: 1,
             src_smp: 0,
             cur_smp: 0,
             instr_bank_offset: 0,
@@ -6182,8 +6712,18 @@ mod btn_tests {
             cursor_slot: 0,
             edit_mode: false,
             edit_row_skip: 1,
-            cur_instr: 1,
-            scopes: None,
+                        cur_instr: 1,
+            track_copy_buff: vec![ft2_core::data::PatternNote::default(); 256],
+            ptn_copy_buff: vec![ft2_core::data::PatternNote::default(); 256 * 32],
+            blk_copy_buff: vec![ft2_core::data::PatternNote::default(); 256 * 32],
+            trk_buf_len: 0,
+            ptn_buf_len: 0,
+            mark_x_size: 0,
+            mark_y_size: 0,
+            block_copied: false,
+            copy_mask_enable: true,
+            copy_mask: [1; 5],
+            transp_mask: [0; 5], scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: false,
             adv_edit_shown: false,
@@ -6635,6 +7175,173 @@ mod btn_tests {
         assert_eq!(rects[11].0, 3); // x offset resets per row
         // row widths come from SCOPE_LENS[10]
         assert_eq!(rects[0].2, crate::pattern::SCOPE_LENS[10][0] as usize);
+    }
+
+    fn fill_col(a: &mut Ft2App, ep: usize, ch: usize, rows: usize, note: u8) {
+        let m = a.module.as_mut().unwrap();
+        let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
+        for i in 0..rows {
+            p.notes[i * 32 + ch] = PatternNote {
+                note,
+                instr: 1,
+                ..Default::default()
+            };
+        }
+    }
+
+    fn zero_col(a: &mut Ft2App, ep: usize, ch: usize, rows: usize) {
+        let m = a.module.as_mut().unwrap();
+        let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
+        for i in 0..rows {
+            p.notes[i * 32 + ch] = PatternNote::default();
+        }
+    }
+
+    fn cell(a: &Ft2App, ep: usize, row: usize, ch: usize) -> PatternNote {
+        let m = a.module.as_ref().unwrap();
+        let p = m.patterns.get(ep).unwrap().as_ref().unwrap();
+        p.notes[row * 32 + ch]
+    }
+
+    #[test]
+    fn copy_paste_track_per_c() {
+        let mut a = app();
+        // camelmag orders[0] = 7, default position targets pattern 7
+        fill_col(&mut a, 7, 0, 4, 49);
+        a.cursor_ch = 0;
+        a.copy_track();
+        assert_eq!(a.trk_buf_len, 64);
+        assert_eq!(a.track_copy_buff[0].note, 49);
+        assert_eq!(a.track_copy_buff[3].note, 49);
+        zero_col(&mut a, 7, 0, 4);
+        a.cursor_ch = 1;
+        a.paste_track();
+        assert_eq!(cell(&a, 7, 0, 1).note, 49);
+        assert_eq!(cell(&a, 7, 3, 1).note, 49);
+        assert_eq!(cell(&a, 7, 0, 0).note, 0);
+    }
+
+    #[test]
+    fn cut_track_zeroes_column_and_fills_buffer() {
+        let mut a = app();
+        fill_col(&mut a, 7, 2, 3, 70);
+        a.cursor_ch = 2;
+        a.cut_track();
+        assert_eq!(cell(&a, 7, 0, 2).note, 0);
+        assert_eq!(cell(&a, 7, 2, 2).note, 0);
+        assert_eq!(a.trk_buf_len, 64);
+        assert_eq!(a.track_copy_buff[0].note, 70);
+        assert_eq!(a.track_copy_buff[2].note, 70);
+    }
+
+    #[test]
+    fn copy_mask_zero_skips_note_field() {
+        let mut a = app();
+        fill_col(&mut a, 7, 3, 2, 61);
+        a.copy_mask[0] = 0;
+        a.cursor_ch = 3;
+        a.copy_track();
+        zero_col(&mut a, 7, 3, 2);
+        a.paste_track();
+        assert_eq!(cell(&a, 7, 0, 3).note, 0);
+        assert_eq!(cell(&a, 7, 0, 3).instr, 1);
+    }
+
+    #[test]
+    fn copy_paste_pattern_per_c() {
+        let mut a = app();
+        fill_col(&mut a, 7, 0, 4, 49);
+        fill_col(&mut a, 7, 1, 4, 60);
+        a.copy_pattern();
+        assert_eq!(a.ptn_buf_len, 64);
+        zero_col(&mut a, 7, 0, 4);
+        zero_col(&mut a, 7, 1, 4);
+        a.paste_pattern();
+        assert_eq!(cell(&a, 7, 0, 0).note, 49);
+        assert_eq!(cell(&a, 7, 3, 1).note, 60);
+    }
+
+    #[test]
+    fn paste_pattern_adjusts_length_per_c() {
+        let mut a = app();
+        fill_col(&mut a, 7, 0, 4, 49);
+        a.copy_pattern();
+        assert_eq!(a.ptn_buf_len, 64);
+        // shrink the pattern, paste must adjust it back to the buffer len
+        {
+            let m = a.module.as_mut().unwrap();
+            m.pattern_num_rows[7] = 32;
+            let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
+            p.num_rows = 32;
+            p.notes.truncate(32 * 32);
+        }
+        a.paste_pattern();
+        {
+            let m = a.module.as_ref().unwrap();
+            assert_eq!(m.pattern_num_rows[7], 64);
+        }
+        assert_eq!(cell(&a, 7, 0, 0).note, 49);
+    }
+
+    #[test]
+    fn copy_paste_block_per_c() {
+        let mut a = app();
+        a.patt_mark = [1, 2, 4, 8];
+        for x in 1..=2 {
+            for y in 4..8 {
+                let m = a.module.as_mut().unwrap();
+                let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
+                p.notes[y * 32 + x] = PatternNote {
+                    note: 60 + (x as u8) + ((y - 4) as u8),
+                    instr: 1,
+                    ..Default::default()
+                };
+            }
+        }
+        a.copy_block();
+        assert!(a.block_copied);
+        assert_eq!(a.mark_x_size, 1);
+        assert_eq!(a.mark_y_size, 4);
+        for x in 1..=2 {
+            for y in 4..8 {
+                let m = a.module.as_mut().unwrap();
+                let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
+                p.notes[y * 32 + x] = PatternNote::default();
+            }
+        }
+        // C pasteBlock indexes the buffer by (y - rowStart, x - chStart)
+        // with the CURSOR as origin, so pasting at the mark origin
+        // reproduces the block in place
+        a.cursor_ch = 1;
+        a.cursor_row = 4;
+        a.paste_block();
+        assert_eq!(cell(&a, 7, 4, 1).note, 61);
+        assert_eq!(cell(&a, 7, 7, 2).note, 65);
+        // shifted paste: target (x,y) reads the buffer cell stored for
+        // source (x+1, y+3), so (2,1) gets the source (1,4) note
+        a.cursor_ch = 2;
+        a.cursor_row = 1;
+        a.paste_block();
+        assert_eq!(cell(&a, 7, 1, 2).note, 61);
+        assert_eq!(cell(&a, 7, 2, 3).note, 63);
+    }
+
+    #[test]
+    fn f3_f4_f5_modifier_keys_route_per_c() {
+        let mut a = app();
+        fill_col(&mut a, 7, 0, 2, 55);
+        a.cursor_ch = 0;
+        a.check_modified_key(egui::Key::F4, true, false, false);
+        assert_eq!(a.trk_buf_len, 64);
+        a.check_modified_key(egui::Key::F3, true, false, false);
+        assert_eq!(cell(&a, 7, 0, 0).note, 0);
+        a.cursor_ch = 1;
+        a.check_modified_key(egui::Key::F5, true, false, false);
+        assert_eq!(cell(&a, 7, 0, 1).note, 55);
+        // alt scope: block cut needs a mark; without one it is a no-op
+        a.patt_mark = [0, 0, 0, 0];
+        a.check_modified_key(egui::Key::F3, false, false, true);
+        assert_eq!(cell(&a, 7, 0, 1).note, 55);
     }
 
     #[test]

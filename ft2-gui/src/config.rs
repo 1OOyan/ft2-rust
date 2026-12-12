@@ -91,6 +91,9 @@ pub struct ConfigState {
     pub multi_edit: bool,
     /// config.recQuant: record quantization on/off (C checkbox)
     pub rec_quant: bool,
+    /// config.ptnCutToBuffer: cut operations store the cut data into the
+    /// copy buffer (C config checkbox, FT2 default on)
+    pub ptn_cut_to_buffer: bool,
     pub rec_keyoff: bool,
     /// config.recQuantRes: 1/2/4/8 tick grid, 16 = row quantization
     pub quantize: u8,
@@ -193,6 +196,7 @@ impl Default for ConfigState {
             multi_jazz: true,
             multi_edit: true,
             rec_quant: false,
+            ptn_cut_to_buffer: true,
             rec_keyoff: false,
             quantize: 16,
             rec_true_insert: false,
