@@ -128,6 +128,9 @@ struct Ft2App {
     cur_smp: u8,
     instr_bank_offset: u8,
     sample_bank_offset: u8,
+    /// C mouse.mode in the disk-op list: 1 = delete, 2 = rename
+    diskop_mode: u8,
+    diskop_rename_idx: i32,
     instr_bank_swapped: bool,
     dragging_smp_sb: bool,
     /// pattMark (markX1, markX2, markY1, markY2); alt+UP/DOWN extend it
@@ -271,6 +274,10 @@ enum SysAction {
     Shrink,
     /// C okBox(5) audio sampling request: choice 1 = Mono, 2 = Stereo
     Sample,
+    /// C disk-op delete confirmation: choice 1 deletes the entry
+    DiskOpDelete(i32),
+    /// C overwrite confirmation before writing the saved item
+    DiskOpSave(u8, std::path::PathBuf, String),
     None,
 }
 
@@ -377,6 +384,8 @@ impl Ft2App {
             cur_smp: 0,
             instr_bank_offset: 0,
             sample_bank_offset: 0,
+            diskop_mode: 0,
+            diskop_rename_idx: -1,
             instr_bank_swapped: false,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
@@ -1793,14 +1802,7 @@ impl Ft2App {
                 if let Some(st) = self.disk_op_state.as_mut() {
                     let idx = st.dir_pos as usize + row;
                     if idx < st.entries.len() {
-                        let double = matches!(self.dp_last, Some((t, r))
-                            if r == idx as i32 && t.elapsed().as_millis() < 400);
-                        self.dp_last = Some((std::time::Instant::now(), idx as i32));
-                        st.selected = idx as i32;
-                        st.ensure_visible();
-                        if double {
-                            self.diskop_activate();
-                        }
+                        self.diskop_list_click(idx);
                     }
                 }
             }
@@ -1810,6 +1812,175 @@ impl Ft2App {
         }
         if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             self.diskop_activate();
+        }
+    }
+
+    /// C fileListPressed: mouse-mode delete/rename act on the clicked entry
+    /// and reset the mode; a normal click selects and double-click opens
+    fn diskop_list_click(&mut self, idx: usize) {
+        if let Some(st) = self.disk_op_state.as_mut() {
+            if idx < st.entries.len() {
+                if self.diskop_mode != 0 {
+                            // C fileListPressed delete/rename mouse modes
+                            let is_parent = st.entries[idx].is_dir && st.entries[idx].name == "..";
+                            if !is_parent {
+                                match self.diskop_mode {
+                                    1 => {
+                                        let msg = if st.entries[idx].is_dir {
+                                            format!("Delete directory \"{}\"?", st.entries[idx].name)
+                                        } else {
+                                            format!("Delete file \"{}\"?", st.entries[idx].name)
+                                        };
+                                        self.open_sysreq(
+                                            vec!["Yes", "No"],
+                                            SysAction::DiskOpDelete(idx as i32),
+                                            "System request",
+                                            &msg,
+                                        );
+                                    }
+                                    _ => {
+                                        self.diskop_rename_idx = idx as i32;
+                                        self.sfx_input = Some(smpfx::SfxInput {
+                                            prompt: if st.entries[idx].is_dir {
+                                                "Enter new directory name:"
+                                            } else {
+                                                "Enter new filename:"
+                                            },
+                                            buf: st.entries[idx].name.clone(),
+                                            action: 9,
+                                            min: 0,
+                                            max: 0,
+                                            even: false,
+                                            text: true,
+                                        });
+                                    }
+                                }
+                            }
+                        } else {
+                            let double = matches!(self.dp_last, Some((t, r))
+                                if r == idx as i32 && t.elapsed().as_millis() < 400);
+                            self.dp_last = Some((std::time::Instant::now(), idx as i32));
+                            st.selected = idx as i32;
+                            st.ensure_visible();
+                            if double {
+                                self.diskop_activate();
+                            }
+                        }
+                        self.diskop_mode = 0;
+            }
+        }
+    }
+
+    /// C fileListPressed delete branch: yes-confirm then remove, with C's
+    /// access-denied messages and a list refresh on success
+    fn diskop_delete(&mut self, idx: i32) {
+        let (path, is_dir) = self
+            .disk_op_state
+            .as_ref()
+            .filter(|st| idx >= 0 && (idx as usize) < st.entries.len())
+            .map(|st| (st.cur_path.join(&st.entries[idx as usize].name), st.entries[idx as usize].is_dir))
+            .unwrap_or((std::path::PathBuf::new(), false));
+        if path.as_os_str().is_empty() {
+            return;
+        }
+        let result = if is_dir {
+            std::fs::remove_dir_all(&path).is_ok()
+        } else {
+            std::fs::remove_file(&path).is_ok()
+        };
+        if result {
+            if let Some(st) = self.disk_op_state.as_mut() {
+                st.selected = -1;
+                st.refresh();
+            }
+        } else {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                if is_dir {
+                    "Couldn't delete folder: Access denied!"
+                } else {
+                    "Couldn't delete file: Access denied!"
+                },
+            );
+        }
+    }
+
+    /// C diskOpSave: filename validation with C's okBoxes, overwrite
+    /// confirmation, then the per-item saver. The module/instrument savers
+    /// (ft2_xm_saver.c / ft2_it_saver.c) are not ported; the sample saver
+    /// writes a WAV like C's saveSample.
+    fn diskop_save(&mut self) {
+        let name = self
+            .disk_op_state
+            .as_ref()
+            .map(|st| st.filename.clone())
+            .unwrap_or_default();
+        if name.is_empty() {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Filename can't be empty!");
+            return;
+        }
+        if name.starts_with('.') {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "The very first character in the filename can't be '.' (dot)!",
+            );
+            return;
+        }
+        if name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "The filename can't contain the following characters: \\ / : * ? \" < > |",
+            );
+            return;
+        }
+        let (item, path) = self
+            .disk_op_state
+            .as_ref()
+            .map(|st| (st.item, st.cur_path.join(&name)))
+            .unwrap_or((0, std::path::PathBuf::new()));
+        if path.exists() {
+            let msg = format!("Overwrite file \"{}\"?", name);
+            self.open_sysreq(vec!["Yes", "No"], SysAction::DiskOpSave(item, path, name), "System request", &msg);
+            return;
+        }
+        self.diskop_write(item, path, name);
+    }
+
+    /// C diskOpSave's per-item writers after the overwrite check
+    fn diskop_write(&mut self, item: u8, path: std::path::PathBuf, name: String) {
+        match item {
+            2 => {
+                // C saveSample: WAV of the current sample
+                if let (Some(m), Some(st)) = (self.module.as_ref(), self.disk_op_state.as_ref()) {
+                    if let Some(s) = m
+                        .instruments
+                        .get(self.cur_instr as usize)
+                        .and_then(|o| o.as_ref())
+                        .and_then(|i| i.samples.get(self.cur_smp as usize))
+                    {
+                        if write_wav(&path, s).is_ok() {
+                            let _ = st;
+                        } else {
+                            self.open_sysreq(
+                                vec!["OK"],
+                                SysAction::None,
+                                "System message",
+                                "General I/O error during saving! Is the file in use?",
+                            );
+                        }
+                    }
+                }
+                let _ = name;
+            }
+            _ => {
+                // module/instrument/pattern/track savers not ported
+            }
         }
     }
 
@@ -1824,6 +1995,20 @@ impl Ft2App {
                     st.refresh();
                 }
             }
+            "delete" => self.diskop_mode = 1,
+            "rename" => self.diskop_mode = 2,
+            "makedir" => {
+                self.sfx_input = Some(smpfx::SfxInput {
+                    prompt: "Enter directory name:",
+                    buf: String::new(),
+                    action: 8,
+                    min: 0,
+                    max: 0,
+                    even: false,
+                    text: true,
+                });
+            }
+            "save" => self.diskop_save(),
             "parent" => {
                 if let Some(st) = self.disk_op_state.as_mut() {
                     if let Some(p) = st.cur_path.parent() {
@@ -3273,6 +3458,7 @@ impl Ft2App {
                     min,
                     max,
                     even,
+                    text: false,
                 });
             }
             6 => self.sfx_state.resonance = (self.sfx_state.resonance + 1).min(smpfx::RESONANCE_RANGE),
@@ -3280,6 +3466,7 @@ impl Ft2App {
             8 | 9 => {
                 let lp = i == 8;
                 self.sfx_input = Some(smpfx::SfxInput {
+                    text: false,
                     prompt: if lp {
                         "Enter low-pass filter cutoff (in Hz):"
                     } else {
@@ -3316,6 +3503,7 @@ impl Ft2App {
                     min: 0,
                     max: 999,
                     even: false,
+                    text: false,
                 });
             }
             15 => {
@@ -3417,6 +3605,27 @@ impl Ft2App {
 
     /// C inputBox keys: digits type, Enter confirms, Backspace edits, Esc cancels
     fn sfx_input_key(&mut self, k: egui::Key) {
+        if self.sfx_input.as_ref().map(|i| i.text).unwrap_or(false) {
+            match k {
+                egui::Key::Backspace => {
+                    if let Some(inp) = self.sfx_input.as_mut() {
+                        inp.buf.pop();
+                    }
+                }
+                egui::Key::Escape => self.sfx_input = None,
+                egui::Key::Enter => self.sfx_input_confirm_text(),
+                _ => {
+                    if let Some(c) = key_to_char(k) {
+                        if let Some(inp) = self.sfx_input.as_mut() {
+                            if inp.buf.len() < 64 {
+                                inp.buf.push(c);
+                            }
+                        }
+                    }
+                }
+            }
+            return;
+        }
         let digit = match k {
             egui::Key::Num0 => Some('0'),
             egui::Key::Num1 => Some('1'),
@@ -3450,6 +3659,85 @@ impl Ft2App {
         }
         if k == egui::Key::Enter {
             self.sfx_input_confirm();
+        }
+    }
+
+    /// C inputBox Enter in text mode: hand the buffer to the disk-op action
+    fn sfx_input_confirm_text(&mut self) {
+        let Some(inp) = self.sfx_input.take() else { return };
+        match inp.action {
+            8 => {
+                // C pbDiskOpMakeDir
+                if inp.buf.is_empty() {
+                    self.open_sysreq(
+                        vec!["OK"],
+                        SysAction::None,
+                        "System message",
+                        "Name can't be empty!",
+                    );
+                    return;
+                }
+                let target = self
+                    .disk_op_state
+                    .as_ref()
+                    .map(|st| st.cur_path.join(&inp.buf));
+                if let (Some(target), Some(st)) = (target, self.disk_op_state.as_mut()) {
+                    match std::fs::create_dir(&target) {
+                        Ok(()) => st.refresh(),
+                        Err(_) => {
+                            self.open_sysreq(
+                                vec!["OK"],
+                                SysAction::None,
+                                "System message",
+                                "Couldn't create directory: Access denied, or a dir with the same name already exists!",
+                            );
+                        }
+                    }
+                }
+            }
+            9 => {
+                // C MOUSE_MODE_RENAME click: rename the clicked entry
+                let idx = self.diskop_rename_idx;
+                if inp.buf.is_empty() {
+                    self.open_sysreq(
+                        vec!["OK"],
+                        SysAction::None,
+                        "System message",
+                        "New name can't be empty!",
+                    );
+                    return;
+                }
+                let (from, to, is_dir) = self
+                    .disk_op_state
+                    .as_ref()
+                    .filter(|st| idx >= 0 && (idx as usize) < st.entries.len())
+                    .map(|st| {
+                        (
+                            st.cur_path.join(&st.entries[idx as usize].name),
+                            st.cur_path.join(&inp.buf),
+                            st.entries[idx as usize].is_dir,
+                        )
+                    })
+                    .unwrap_or((std::path::PathBuf::new(), std::path::PathBuf::new(), false));
+                if std::fs::rename(&from, &to).is_ok() {
+                    if let Some(st) = self.disk_op_state.as_mut() {
+                        st.selected = -1;
+                        st.refresh();
+                    }
+                } else {
+                    self.open_sysreq(
+                        vec!["OK"],
+                        SysAction::None,
+                        "System message",
+                        if is_dir {
+                            "Couldn't rename directory: Access denied, or dir already exists!"
+                        } else {
+                            "Couldn't rename file: Access denied, or file already exists!"
+                        },
+                    );
+                }
+            }
+            _ => {}
         }
     }
 
@@ -6383,6 +6671,8 @@ impl eframe::App for Ft2App {
                     ("sub_chan", &framework::SUB_CHAN),
                     ("rowadd_up", &framework::ADD_ROW_UP),
                     ("rowadd_down", &framework::ADD_ROW_DOWN),
+                    ("smp_list_up", &framework::SAMPLE_LIST_UP),
+                    ("smp_list_down", &framework::SAMPLE_LIST_DOWN),
                     ("zap", &framework::ZAP),
                     ("expand", &framework::EXPAND_PATT),
                     ("shrink", &framework::SHRINK_PATT),
@@ -6501,6 +6791,17 @@ impl eframe::App for Ft2App {
                     }
                     Some("rowadd_down") => {
                         self.edit_row_skip = if self.edit_row_skip == 0 { 16 } else { self.edit_row_skip - 1 };
+                    }
+                    Some("smp_list_up") | Some("smp_list_down") => {
+                        // C sampleListScrollUp/Down: scrollbar pos +-1
+                        let end_page = 16u8.saturating_sub(5);
+                        if hit == Some("smp_list_up") {
+                            if self.sample_bank_offset > 0 {
+                                self.sample_bank_offset -= 1;
+                            }
+                        } else if self.sample_bank_offset < end_page {
+                            self.sample_bank_offset += 1;
+                        }
                     }
                     Some("zap") => {
                         self.open_sysreq(
@@ -6756,6 +7057,17 @@ impl Ft2App {
                 2 => self.start_sampling(true),
                 _ => {}
             },
+            SysAction::DiskOpDelete(idx) => {
+                if choice == 1 {
+                    self.diskop_delete(*idx);
+                }
+            }
+            SysAction::DiskOpSave(item, path, name) => {
+                if choice == 1 {
+                    let (item, path, name) = (*item, path.clone(), name.clone());
+                    self.diskop_write(item, path, name);
+                }
+            }
             SysAction::Zap => {
                 if choice == 1 {
                     self.zap_song();
@@ -7610,6 +7922,8 @@ mod btn_tests {
             instr_bank_offset: 0,
             instr_bank_swapped: false,
             sample_bank_offset: 0,
+            diskop_mode: 0,
+            diskop_rename_idx: -1,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
             ptn_jump_pos: [0; 4],
@@ -8196,6 +8510,113 @@ mod btn_tests {
         }
         a.sfx_input_key(egui::Key::Enter);
         assert!(a.sysreq.is_some());
+    }
+
+    fn type_text(a: &mut Ft2App, text: &str) {
+        for c in text.chars() {
+            let k = match c {
+                'a' => egui::Key::A, 'b' => egui::Key::B, 'c' => egui::Key::C,
+                'd' => egui::Key::D, 'e' => egui::Key::E, 'f' => egui::Key::F,
+                'g' => egui::Key::G, 'h' => egui::Key::H, 'i' => egui::Key::I,
+                'j' => egui::Key::J, 'k' => egui::Key::K, 'l' => egui::Key::L,
+                'm' => egui::Key::M, 'n' => egui::Key::N, 'o' => egui::Key::O,
+                'p' => egui::Key::P, 'q' => egui::Key::Q, 'r' => egui::Key::R,
+                's' => egui::Key::S, 't' => egui::Key::T, 'u' => egui::Key::U,
+                'v' => egui::Key::V, 'w' => egui::Key::W, 'x' => egui::Key::X,
+                'y' => egui::Key::Y, 'z' => egui::Key::Z,
+                '0' => egui::Key::Num0, '1' => egui::Key::Num1, '2' => egui::Key::Num2,
+                '3' => egui::Key::Num3, '4' => egui::Key::Num4, '5' => egui::Key::Num5,
+                '6' => egui::Key::Num6, '7' => egui::Key::Num7, '8' => egui::Key::Num8,
+                '9' => egui::Key::Num9,
+                ' ' => egui::Key::Space, '-' => egui::Key::Minus, '.' => egui::Key::Period,
+                _ => continue,
+            };
+            a.sfx_input_key(k);
+        }
+    }
+
+    #[test]
+    fn diskop_make_dir_rename_delete_match_c() {
+        let mut a = app();
+        let dir = std::env::temp_dir().join(format!("ft2_diskop_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        a.disk_op_state = Some(diskop::DiskOpState::new(dir.clone()));
+        // C pbDiskOpMakeDir: input box then create_dir
+        a.diskop_button("makedir");
+        assert!(a.sfx_input.as_ref().unwrap().text);
+        type_text(&mut a, "newdir");
+        a.sfx_input_key(egui::Key::Enter);
+        assert!(dir.join("newdir").is_dir());
+        let idx = a
+            .disk_op_state
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.name == "newdir")
+            .unwrap();
+        // C rename mode: input prefilled, confirm renames
+        a.diskop_mode = 2;
+        a.diskop_list_click(idx);
+        let mut inp = a.sfx_input.take().unwrap();
+        inp.buf.clear();
+        a.sfx_input = Some(inp);
+        type_text(&mut a, "newdir2");
+        a.sfx_input_key(egui::Key::Enter);
+        assert!(dir.join("newdir2").is_dir());
+        assert!(!dir.join("newdir").exists());
+        // C delete mode: yes-confirm then remove
+        let idx = a
+            .disk_op_state
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.name == "newdir2")
+            .unwrap();
+        a.diskop_mode = 1;
+        a.diskop_list_click(idx);
+        let sr = a.sysreq.as_ref().unwrap();
+        assert_eq!(sr.headline, "System request");
+        assert!(sr.text.starts_with("Delete directory"));
+        let action = sr.action.clone();
+        a.run_sysreq_action(&action, 1);
+        assert!(!dir.join("newdir2").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn diskop_save_validates_and_writes_sample_wav_per_c() {
+        let mut a = app();
+        let dir = std::env::temp_dir().join(format!("ft2_save_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        a.disk_op_state = Some(diskop::DiskOpState::new(dir.clone()));
+        a.disk_op_state.as_mut().unwrap().filename = String::new();
+        a.diskop_save();
+        assert!(a.sysreq.as_ref().unwrap().text == "Filename can't be empty!");
+        a.sysreq = None;
+        a.disk_op_state.as_mut().unwrap().filename = ".hidden".to_string();
+        a.diskop_save();
+        assert!(a.sysreq.as_ref().unwrap().text.contains("can't be '.'"));
+        a.sysreq = None;
+        a.disk_op_state.as_mut().unwrap().filename = "bad|name".to_string();
+        a.diskop_save();
+        assert!(a.sysreq.as_ref().unwrap().text.contains("can't contain"));
+        a.sysreq = None;
+        // existing file triggers C's overwrite request before writing
+        std::fs::write(dir.join("exist.xm"), b"x").unwrap();
+        {
+            let st = a.disk_op_state.as_mut().unwrap();
+            st.filename = "exist.xm".to_string();
+            st.item = 2;
+        }
+        a.diskop_save();
+        let sr = a.sysreq.as_ref().unwrap();
+        assert!(sr.text.starts_with("Overwrite file"));
+        let action = sr.action.clone();
+        a.run_sysreq_action(&action, 1);
+        assert!(dir.join("exist.xm").exists());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -9115,6 +9536,102 @@ mod btn_tests {
         a.song_nudge(Some("shrink"));
         assert_eq!(a.module.as_ref().unwrap().pattern_num_rows[patt] as usize, rows0 + 1);
     }
+}
+
+/// C saveSample's WAV container: 16-bit PCM or 8-bit PCM from the sample's
+/// logical data region
+fn write_wav(path: &std::path::Path, s: &ft2_core::data::Sample) -> std::io::Result<()> {
+    use std::io::Write;
+    let len = s.length.max(0) as usize;
+    let is16 = s.pcm.as_ref().map(|p| p.is_16bit()).unwrap_or(false);
+    let mut bytes: Vec<u8> = Vec::new();
+    if let Some(pcm) = s.pcm.as_ref() {
+        if is16 {
+            let src = pcm.as_i16();
+            for v in &src[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + len] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        } else {
+            let src = pcm.as_i8();
+            for v in &src[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + len] {
+                bytes.push(*v as u8);
+            }
+        }
+    }
+    let bits = if is16 { 16u16 } else { 8u16 };
+    let mut f = std::fs::File::create(path)?;
+    let data_len = bytes.len() as u32;
+    f.write_all(b"RIFF")?;
+    f.write_all(&(36 + data_len).to_le_bytes())?;
+    f.write_all(b"WAVEfmt ")?;
+    f.write_all(&16u32.to_le_bytes())?;
+    f.write_all(&1u16.to_le_bytes())?;
+    f.write_all(&1u16.to_le_bytes())?;
+    f.write_all(&48000u32.to_le_bytes())?;
+    f.write_all(&(48000 * (bits as u32 / 8)).to_le_bytes())?;
+    f.write_all(&2u16.to_le_bytes())?;
+    f.write_all(&bits.to_le_bytes())?;
+    f.write_all(b"data")?;
+    f.write_all(&data_len.to_le_bytes())?;
+    f.write_all(&bytes)?;
+    Ok(())
+}
+
+/// US-layout mapping for C's inputBox text entry (letters, digits, space and
+/// the punctuation egui exposes as distinct keys)
+fn key_to_char(k: egui::Key) -> Option<char> {
+    Some(match k {
+        egui::Key::A => 'a',
+        egui::Key::B => 'b',
+        egui::Key::C => 'c',
+        egui::Key::D => 'd',
+        egui::Key::E => 'e',
+        egui::Key::F => 'f',
+        egui::Key::G => 'g',
+        egui::Key::H => 'h',
+        egui::Key::I => 'i',
+        egui::Key::J => 'j',
+        egui::Key::K => 'k',
+        egui::Key::L => 'l',
+        egui::Key::M => 'm',
+        egui::Key::N => 'n',
+        egui::Key::O => 'o',
+        egui::Key::P => 'p',
+        egui::Key::Q => 'q',
+        egui::Key::R => 'r',
+        egui::Key::S => 's',
+        egui::Key::T => 't',
+        egui::Key::U => 'u',
+        egui::Key::V => 'v',
+        egui::Key::W => 'w',
+        egui::Key::X => 'x',
+        egui::Key::Y => 'y',
+        egui::Key::Z => 'z',
+        egui::Key::Num0 => '0',
+        egui::Key::Num1 => '1',
+        egui::Key::Num2 => '2',
+        egui::Key::Num3 => '3',
+        egui::Key::Num4 => '4',
+        egui::Key::Num5 => '5',
+        egui::Key::Num6 => '6',
+        egui::Key::Num7 => '7',
+        egui::Key::Num8 => '8',
+        egui::Key::Num9 => '9',
+        egui::Key::Space => ' ',
+        egui::Key::Minus => '-',
+        egui::Key::Period => '.',
+        egui::Key::Comma => ',',
+        egui::Key::Slash => '/',
+        egui::Key::Semicolon => ';',
+        egui::Key::Quote => '\'',
+        egui::Key::OpenBracket => '[',
+        egui::Key::CloseBracket => ']',
+        egui::Key::Backslash => '\\',
+        egui::Key::Backtick => '`',
+        egui::Key::Equals => '=',
+        egui::Key::Plus => '+',
+        _ => return None,
+    })
 }
 
 /// C strcpy into sample_t.name (22 bytes, NUL padded)

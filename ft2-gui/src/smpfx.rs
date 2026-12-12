@@ -102,7 +102,9 @@ impl Default for SfxState {
     }
 }
 
-/// Numeric input modal state (C inputBox): digits type, Enter confirms
+/// C inputBox modal state: digits type, Enter confirms. text mode accepts
+/// arbitrary characters (C's make-dir / rename boxes), digit mode parses a
+/// number with C's range checks
 pub struct SfxInput {
     pub prompt: &'static str,
     pub buf: String,
@@ -110,6 +112,7 @@ pub struct SfxInput {
     pub min: i32,
     pub max: i32,
     pub even: bool,
+    pub text: bool,
 }
 
 /// C getSampleC4Hz (ft2_replayer.c:286)

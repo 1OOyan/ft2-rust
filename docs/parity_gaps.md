@@ -20,7 +20,7 @@ diskop_button). Statuses: DONE / PARTIAL / DEAD (drawn, no handler) / MISSING.
 
 | # | Control | C callback | Location |
 |---|---------|------------|----------|
-| 6 | Sample-list up/down arrows | sampleListScrollUp/Down | (566,99,18,13)/(566,140,18,13); consts SAMPLE_LIST_UP/DOWN exist, no dispatch |
+| 6 | ~~Sample-list up/down arrows~~ | sampleListScrollUp/Down | DONE: dispatched as scrollbar pos +-1 (C scrollBarScrollUp/Down on SB_SAMPLE_LIST, page 5 / end 16) |
 | 7 | "Extend" menu button | patternEditorExtended | (294,70,59,16) |
 | 8 | 12 extended-sample-editor buttons | see #4 | drawn over the pattern region |
 
@@ -28,8 +28,8 @@ diskop_button). Statuses: DONE / PARTIAL / DEAD (drawn, no handler) / MISSING.
 
 | # | Area | Gap detail |
 |---|------|------------|
-| 9 | Disk op. screen | wired: root, parent, refresh, setpath, list up/down, exit. missing: drive 1-8 buttons, Make dir, Rename, Delete, Save (C pbDiskOpDrive1..8/MakeDir/Rename/Delete/Save) |
-| 10 | Save rng. button | C saveRange opens a file-save dialog (ft2_sample_ed.c:1669); port is a no-op (samp_ed_press arm 13) |
+| 9 | Disk op. screen | wired: root, parent, refresh, setpath, list up/down, exit, Make dir (text inputBox + C's empty-name/create-failed boxes), Rename (mouse mode + prefilled inputBox + C's dir/file messages), Delete (mouse mode + yes-confirm okBox + C's access-denied boxes), Save (C's filename validation chain + overwrite okBox + sample WAV writer). remaining: drive 1-8 buttons, module/instr/pattern/track savers (ft2_xm_saver.c / ft2_it_saver.c), config load/save |
+| 10 | Save rng. button | C saveRange validates the range then goes through the disk-op save flow (ft2_sample_ed.c:1669); port is still a no-op (samp_ed_press arm 13) |
 | 11 | Config screen | load/save config buttons (saveConfig2/loadConfig2) not ported ("not ported yet" comment); everything else on the audio/layout/misc pages is wired |
 | 12 | Record mode | C's non-quantized record path writes a note-delay effect (efx 0x0E + tick) into the cell (ft2_edit.c recordNote); port writes plain notes |
 | 13 | Keyboard | numpad bank switcher (KP_ENTER = swap bank, KP_DIVIDE/MULTIPLY/MINUS + Plus-held banks 11-15, C ft2_keyboard.c) not ported; rest of the key table only spot-verified (F1-F8, F9-F12, arrows+mods, nav, digits, note entry, side keys are wired) |
