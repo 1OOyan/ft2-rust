@@ -79,6 +79,7 @@ pub enum Font {
     Font3,
     Font4,
     Font6,
+    Font8,
 }
 
 impl Font {
@@ -89,6 +90,7 @@ impl Font {
             Font::Font3 => FONT3_W / 43,
             Font::Font4 => 8,
             Font::Font6 => 7,
+            Font::Font8 => 5,
         }
     }
     fn char_h(self) -> usize {
@@ -98,6 +100,7 @@ impl Font {
             Font::Font3 => FONT3_H,
             Font::Font4 => 8,
             Font::Font6 => 8,
+            Font::Font8 => 7,
         }
     }
     fn stride(self) -> usize {
@@ -107,6 +110,7 @@ impl Font {
             Font::Font3 => FONT3_W,
             Font::Font4 => FONT4_W,
             Font::Font6 => FONT6_W,
+            Font::Font8 => FONT8_W,
         }
     }
     fn pixels(self) -> &'static [u8] {
@@ -116,6 +120,7 @@ impl Font {
             Font::Font3 => &FONT3_PIXELS,
             Font::Font4 => &FONT4_PIXELS,
             Font::Font6 => &FONT6_PIXELS,
+            Font::Font8 => &FONT8_PIXELS,
         }
     }
     /// Advance width of a glyph (proportional for fonts 1/2).
@@ -126,6 +131,7 @@ impl Font {
             Font::Font3 => FONT3_W / 43,
             Font::Font4 => 8,
             Font::Font6 => 7,
+            Font::Font8 => 5,
         }
     }
 }
