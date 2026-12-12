@@ -2243,6 +2243,11 @@ impl Ft2App {
                         }
                     }
                 }
+                } else {
+                    // C recordNote jam slice (ft2_edit.c:404): outside edit/
+                    // record modes a key press only jams a live voice on the
+                    // selected channel; no pattern data is touched
+                    self.jam_note(note as u8);
                 }
             }
         }
@@ -2330,15 +2335,64 @@ impl Ft2App {
         }
     }
 
-    /// C testNoteKeysRelease -> recordNote(note, 0): clear the held keyboard
-    /// note, record its key-off order, and jam NOTE_OFF on the channel.
-    fn note_release(&mut self, k: egui::Key) {
-        if self.cursor_slot != 0 {
+    /// C recordNote idle/play channel selection (ft2_edit.c:404): the
+    /// multiKeyJazz scan (armed free channels first, then any free channel)
+    /// or the cursor channel.
+    fn jam_channel(&self, nch: usize) -> i8 {
+        if self.config_state.multi_jazz {
+            let mut best = u32::MAX;
+            let mut c: i8 = -1;
+            for i in 0..nch {
+                if self.key_on[i] == 0 && self.rec[i] && self.key_off_time[i] < best {
+                    c = i as i8;
+                    best = self.key_off_time[i];
+                }
+            }
+            if best == u32::MAX {
+                for i in 0..nch {
+                    if self.key_on[i] == 0 && self.key_off_time[i] < best {
+                        c = i as i8;
+                        best = self.key_off_time[i];
+                    }
+                }
+            }
+            c
+        } else {
+            self.cursor_ch as i8
+        }
+    }
+
+    /// C recordNote jam slice (ft2_edit.c:404..): outside edit/record modes
+    /// a note key press triggers a live voice on the selected channel and
+    /// touches no pattern data; a channel already holding the note blocks it
+    /// (C's k guard, unfiltered in jam mode).
+    fn jam_note(&mut self, note: u8) {
+        let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+        if nch == 0 {
             return;
         }
-        let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
-            || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
-        if !self.edit_mode && !recmode {
+        let c = self.jam_channel(nch);
+        let mut kch: i8 = -1;
+        for i in 0..nch {
+            if self.key_on[i] == note {
+                kch = i as i8;
+            }
+        }
+        if c < 0 || kch >= 0 {
+            return;
+        }
+        self.key_on[c as usize] = note;
+        if let Some(p) = self.player.as_ref() {
+            p.play_tone(c as u8, self.cur_instr, note);
+        }
+    }
+
+    /// C testNoteKeysRelease -> recordNote(note, 0): clear the held keyboard
+    /// note, record its key-off order, and jam NOTE_OFF on the channel. Runs
+    /// in every mode like C; config.recRelease note-off writes are not
+    /// ported (the flag has no Rust counterpart yet).
+    fn note_release(&mut self, k: egui::Key) {
+        if self.cursor_slot != 0 {
             return;
         }
         if let Some(off) = egui_key_note_offset(k) {
@@ -2350,31 +2404,39 @@ impl Ft2App {
             if nch == 0 {
                 return;
             }
-            let mut c: i8 = -1;
-            if self.config_state.multi_rec {
-                let mut best = u32::MAX;
-                for i in 0..nch {
-                    if !self.muted[i]
-                        && self.rec[i]
-                        && self.key_on[i] == 0
-                        && self.key_off_time[i] < best
-                    {
-                        c = i as i8;
-                        best = self.key_off_time[i];
+            let edit_rec = self.edit_mode
+                || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
+                || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+            // C: same channel selection as the press; the k filter only
+            // applies in edit/record modes
+            let c = if edit_rec {
+                if self.config_state.multi_rec {
+                    let mut best = u32::MAX;
+                    let mut c: i8 = -1;
+                    for i in 0..nch {
+                        if !self.muted[i]
+                            && self.rec[i]
+                            && self.key_on[i] == 0
+                            && self.key_off_time[i] < best
+                        {
+                            c = i as i8;
+                            best = self.key_off_time[i];
+                        }
                     }
+                    c
+                } else {
+                    self.cursor_ch as i8
                 }
             } else {
-                c = self.cursor_ch as i8;
-            }
+                self.jam_channel(nch)
+            };
             let mut kch: i8 = -1;
             for i in 0..nch {
-                if self.key_on[i] == note as u8 && self.rec[i] {
+                if self.key_on[i] == note as u8 && (!edit_rec || self.rec[i]) {
                     kch = i as i8;
                 }
             }
-            if kch >= 0 {
-                c = kch;
-            }
+            let c = if kch >= 0 { kch } else { c };
             if c < 0 {
                 return;
             }
@@ -5727,6 +5789,56 @@ mod btn_tests {
         // C keybPattMarkLeft from a fresh mark: [x-1, x, row-1, row]
         assert_eq!(a.patt_mark, [1, 2, 2, 3]);
         assert_eq!(a.cursor_ch, 1); // chanLeft steps the cursor
+    }
+
+    #[test]
+    fn jam_note_lives_on_cursor_channel_without_jazz_config() {
+        let mut a = app();
+        a.config_state.multi_jazz = false;
+        a.cursor_ch = 5;
+        a.play_mode = 0; // idle: C recordNote jam slice
+        a.note_entry(egui::Key::Z);
+        assert_eq!(a.key_on[5], 49);
+        // no pattern data touched in jam mode
+        let m = a.module.as_ref().unwrap();
+        let ep = a.patt_idx().unwrap();
+        let p = m.patterns.get(ep).unwrap().as_ref().unwrap();
+        assert_eq!(p.notes[5 * 32].note, 0);
+    }
+
+    #[test]
+    fn jam_channel_prefers_armed_free_channel_per_c_jazz_scan() {
+        let mut a = app();
+        let nch = a.module.as_ref().unwrap().song.num_channels;
+        a.rec[0] = true;
+        a.rec[1] = true;
+        a.key_off_time[0] = 5;
+        a.key_off_time[1] = 2;
+        assert_eq!(a.jam_channel(nch), 1);
+        // held note disqualifies the armed channel
+        a.key_on[1] = 49;
+        assert_eq!(a.jam_channel(nch), 0);
+    }
+
+    #[test]
+    fn jam_note_blocked_when_note_already_held() {
+        let mut a = app();
+        a.config_state.multi_jazz = false;
+        a.cursor_ch = 0;
+        a.key_on[0] = 49;
+        a.note_entry(egui::Key::Z);
+        assert_eq!(a.key_on[0], 49); // C k guard: unchanged
+    }
+
+    #[test]
+    fn release_jams_note_off_in_idle_mode_too() {
+        let mut a = app();
+        a.config_state.multi_jazz = false;
+        a.cursor_ch = 2;
+        a.key_on[2] = 49;
+        a.note_release(egui::Key::Z);
+        assert_eq!(a.key_on[2], 0);
+        assert_eq!(a.key_off_time[2], 1);
     }
 
     #[test]
