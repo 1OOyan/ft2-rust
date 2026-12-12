@@ -165,6 +165,51 @@ struct Ft2App {
     cur_instr: u8,
     /// pos-scrollbar drag in progress
     dragging_pos: bool,
+    /// C ft2_sysreqs.c okBox modal (Zap / Shrink confirmations)
+    sysreq: Option<SysReq>,
+    sys_held: Option<[u16; 4]>,
+}
+
+/// C ft2_sysreqs.c okBox modal: buttons, action and centered chrome.
+#[derive(Clone)]
+struct SysReq {
+    y: u16,
+    buttons: Vec<&'static str>,
+    action: SysAction,
+    headline: String,
+    text: String,
+}
+
+#[derive(Clone)]
+enum SysAction {
+    Zap,
+    Shrink,
+    None,
+}
+
+fn sysreq_draw(v: &mut video::Video, sr: &SysReq, held: Option<[u16; 4]>) {
+    let tx = sr.buttons.len() as i32 * 100 - 20;
+    let hlen = video::text_width(video::Font::Font1, &sr.headline);
+    let tlen = video::text_width(video::Font::Font1, &sr.text);
+    let wlen = (hlen.max(tlen).max(tx.max(0) as usize) + 100).min(600);
+    let x = (632 - wlen) / 2;
+    let y = sr.y as usize;
+    framework::draw_framework(v, x as u16, y as u16, wlen as u16, 64, true);
+    v.text_out_shadow(video::Font::Font1, x + (wlen - hlen) / 2, y + 8, video::PAL_FORGRND, video::PAL_DESKTOP, &sr.headline);
+    v.text_out_shadow(video::Font::Font1, x + (wlen - tlen) / 2, y + 24, video::PAL_FORGRND, video::PAL_DESKTOP, &sr.text);
+    for (i, cap) in sr.buttons.iter().enumerate() {
+        let bx = ((632 - tx) / 2 + i as i32 * 100) as usize;
+        let pb = framework::PushButton {
+            x: bx as u16,
+            y: (y + 42) as u16,
+            w: 80,
+            h: 16,
+            cap1: cap,
+            cap2: None,
+        };
+        let is_held = held == Some([bx as u16, (y + 42) as u16, 80, 16]);
+        framework::draw_push_button(v, &pb, is_held);
+    }
 }
 
 impl Ft2App {
@@ -235,6 +280,8 @@ impl Ft2App {
                 help::HelpState::new(&v)
             },
             held_btn: None,
+            sysreq: None,
+            sys_held: None,
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
             samp_ed_state: samp_ed::SampEdState::default(),
             samp_ed_last: (0, 0),
@@ -2294,6 +2341,9 @@ impl eframe::App for Ft2App {
             minification: egui::TextureFilter::Nearest,
             ..Default::default()
         };
+        if let Some(sr) = self.sysreq.clone() {
+            sysreq_draw(&mut self.video, &sr, self.sys_held);
+        }
         let tex = ui.ctx().load_texture(
             "ft2_frame",
             egui::ColorImage::from_rgb([video::SCREEN_W, video::SCREEN_H], &rgb),
@@ -2621,7 +2671,15 @@ impl eframe::App for Ft2App {
             let released_primary =
                 ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
             let local = (pos - panel_resp.inner.rect.min) / 2.0;
-            let (lx, ly) = (local.x as usize, local.y as usize);
+            let (mut lx, mut ly) = (local.x as usize, local.y as usize);
+            // C okBox is modal: the dialog consumes the click, everything
+            // else behind it is swallowed
+            let sysreq_open = self.sysreq.is_some();
+            if sysreq_open {
+                self.sysreq_click(lx, ly, pressed, released_primary);
+                lx = usize::MAX;
+                ly = usize::MAX;
+            }
             // the Disk Op screen consumes input over its 632x173 region
             let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
             let cfg_swallowed = self.config_shown && ly < 173;
@@ -2629,7 +2687,7 @@ impl eframe::App for Ft2App {
             if nib_swallowed {
                 self.nibbles_input(lx, ly, pressed, released_primary);
             }
-            let swallowed = dp_swallowed || cfg_swallowed || nib_swallowed;
+            let swallowed = dp_swallowed || cfg_swallowed || nib_swallowed || sysreq_open;
             if cfg_swallowed {
                 self.config_input(ui, lx, ly, pressed, released_primary);
             }
@@ -2654,6 +2712,17 @@ impl eframe::App for Ft2App {
                     .map(|b| [b.x, b.y, b.w, b.h]);
             } else if released_primary && !swallowed {
                 self.held_btn = None;
+            }
+            // C instrument-switcher bank buttons (ft2_pushbuttons.c
+            // pbSetInstrBank1..8): swap the list bank offset
+            if pressed && !sysreq_open {
+                for (i, off) in [0u8, 8, 10, 18, 20, 28, 30, 38].iter().enumerate() {
+                    let by = [2usize, 19, 36, 53, 73, 90, 107, 124][i];
+                    if lx >= 590 && lx < 629 && ly >= by && ly < by + 16 {
+                        self.instr_bank_offset = *off;
+                        break;
+                    }
+                }
             }
             // help screen controls
             if self.help_shown {
@@ -3367,6 +3436,7 @@ impl eframe::App for Ft2App {
                     ("sub_chan", &framework::SUB_CHAN),
                     ("rowadd_up", &framework::ADD_ROW_UP),
                     ("rowadd_down", &framework::ADD_ROW_DOWN),
+                    ("zap", &framework::ZAP),
                     ("expand", &framework::EXPAND_PATT),
                     ("shrink", &framework::SHRINK_PATT),
                 ]
@@ -3447,6 +3517,20 @@ impl eframe::App for Ft2App {
                     }
                     Some("rowadd_down") => {
                         self.edit_row_skip = if self.edit_row_skip == 0 { 16 } else { self.edit_row_skip - 1 };
+                    }
+                    Some("zap") => {
+                        self.open_sysreq(
+                            vec!["Everything", "Song", "Instruments", "Cancel"],
+                            SysAction::Zap,
+                            "System request",
+                            "What do you want to clear?",
+                        );
+                    }
+                    Some("expand") => {
+                        self.expand_pattern();
+                    }
+                    Some("shrink") => {
+                        self.shrink_guard();
                     }
                     Some("nibbles") => {
                         self.nibbles_shown = !self.nibbles_shown;
@@ -3591,6 +3675,202 @@ impl eframe::App for Ft2App {
 }
 
 impl Ft2App {
+    // ---- C ft2_sysreqs.c okBox + ft2_pattern_ed.c zap/expand/shrink ----
+    fn open_sysreq(&mut self, buttons: Vec<&'static str>, action: SysAction, headline: &str, text: &str) {
+        self.sysreq = Some(SysReq {
+            y: 249,
+            buttons,
+            action,
+            headline: headline.to_string(),
+            text: text.to_string(),
+        });
+        self.sys_held = None;
+    }
+
+    fn sysreq_click(&mut self, lx: usize, ly: usize, pressed: bool, released: bool) {
+        if pressed {
+            if let Some(sr) = self.sysreq.as_ref() {
+                let tx = sr.buttons.len() as i32 * 100 - 20;
+                for i in 0..sr.buttons.len() {
+                    let bx = (632 - tx) / 2 + i as i32 * 100;
+                    let by = sr.y as i32 + 42;
+                    if lx >= bx as usize
+                        && lx < (bx + 80) as usize
+                        && ly >= by as usize
+                        && ly < (by + 16) as usize
+                    {
+                        self.sys_held = Some([bx as u16, by as u16, 80, 16]);
+                        let action = sr.action.clone();
+                        self.sysreq = None;
+                        self.run_sysreq_action(&action, i as u8 + 1);
+                        break;
+                    }
+                }
+            }
+        }
+        if released {
+            self.sys_held = None;
+        }
+    }
+
+    fn run_sysreq_action(&mut self, action: &SysAction, choice: u8) {
+        match action {
+            SysAction::Zap => {
+                if choice == 1 {
+                    self.zap_song();
+                    self.zap_instrs();
+                } else if choice == 2 {
+                    self.zap_song();
+                } else if choice == 3 {
+                    self.zap_instrs();
+                }
+            }
+            SysAction::Shrink => {
+                if choice == 1 {
+                    self.shrink_pattern();
+                }
+            }
+            SysAction::None => {}
+        }
+    }
+
+    fn edit_pattern_idx(&self) -> Option<usize> {
+        let m = self.module.as_ref()?;
+        let len = (m.song.song_length as usize).max(1);
+        let idx = (m.song.song_pos as usize) % len;
+        Some(m.song.orders[idx].clamp(0, 255) as usize)
+    }
+
+    fn pattern_note_copy(n: &ft2_core::data::PatternNote) -> ft2_core::data::PatternNote {
+        ft2_core::data::PatternNote {
+            note: n.note,
+            instr: n.instr,
+            vol: n.vol,
+            efx: n.efx,
+            efx_data: n.efx_data,
+        }
+    }
+
+    /// C zapSong: reset song fields, zero patterns back to 64 rows.
+    fn zap_song(&mut self) {
+        if let Some(m) = self.module.as_mut() {
+            let s = &mut m.song;
+            s.song_length = 1;
+            s.song_loop_start = 0;
+            s.bpm = 125;
+            s.speed = 6;
+            s.song_pos = 0;
+            s.global_volume = 64;
+            for b in s.name.iter_mut() {
+                *b = 0;
+            }
+            for o in s.orders.iter_mut() {
+                *o = 0;
+            }
+            for p in m.patterns.iter_mut() {
+                if let Some(p) = p {
+                    p.num_rows = 64;
+                    let zero = ft2_core::data::PatternNote { note: 0, instr: 0, vol: 0, efx: 0, efx_data: 0 };
+                    p.notes = vec![zero; 64 * 32];
+                }
+            }
+        }
+        if let Some(p) = &mut self.player {
+            p.stop();
+        }
+        self.playing = false;
+    }
+
+    /// C zapInstrs: free every instrument.
+    fn zap_instrs(&mut self) {
+        if let Some(m) = self.module.as_mut() {
+            for i in m.instruments.iter_mut() {
+                *i = None;
+            }
+        }
+    }
+
+    /// C expandPattern: double the edited pattern's rows (old row i -> 2i).
+    fn expand_pattern(&mut self) {
+        let idx = match self.edit_pattern_idx() {
+            Some(i) => i,
+            None => return,
+        };
+        let rows = match self.module.as_ref().and_then(|m| m.patterns.get(idx)).and_then(|p| p.as_ref()) {
+            Some(p) => p.num_rows,
+            None => return,
+        };
+        if rows > 256 / 2 {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "Pattern is too long to be expanded!",
+            );
+            return;
+        }
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(idx) {
+                let old = p.notes.clone();
+                let zero = ft2_core::data::PatternNote { note: 0, instr: 0, vol: 0, efx: 0, efx_data: 0 };
+                let mut new = Vec::with_capacity(rows * 2 * 32);
+                for r in 0..rows {
+                    for ch in 0..32 {
+                        new.push(Self::pattern_note_copy(&old[r * 32 + ch]));
+                        new.push(zero);
+                    }
+                }
+                p.notes = new;
+                p.num_rows = rows * 2;
+                m.song.curr_num_rows = p.num_rows as i16;
+            }
+        }
+    }
+
+    /// C shrinkPattern guard: too short -> message; else yes/no dialog.
+    fn shrink_guard(&mut self) {
+        let idx = match self.edit_pattern_idx() {
+            Some(i) => i,
+            None => return,
+        };
+        let rows = match self.module.as_ref().and_then(|m| m.patterns.get(idx)).and_then(|p| p.as_ref()) {
+            Some(p) => p.num_rows,
+            None => return,
+        };
+        if rows <= 1 {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "Pattern is too short to be shrunk!",
+            );
+        } else {
+            self.open_sysreq(vec!["Yes", "No"], SysAction::Shrink, "System request", "Shrink pattern?");
+        }
+    }
+
+    /// C shrinkPattern: decimate rows (row i <- 2i), halve the length.
+    fn shrink_pattern(&mut self) {
+        let idx = match self.edit_pattern_idx() {
+            Some(i) => i,
+            None => return,
+        };
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(idx) {
+                let rows = p.num_rows / 2;
+                let mut new = Vec::with_capacity(rows * 32);
+                for r in 0..rows {
+                    for ch in 0..32 {
+                        new.push(Self::pattern_note_copy(&p.notes[r * 2 * 32 + ch]));
+                    }
+                }
+                p.notes = new;
+                p.num_rows = rows;
+                m.song.curr_num_rows = p.num_rows as i16;
+            }
+        }
+    }
+
     #[allow(dead_code)]
     fn ui_legacy(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_player();
@@ -4108,6 +4388,8 @@ mod btn_tests {
                 help::HelpState::new(&v)
             },
             held_btn: None,
+            sysreq: None,
+            sys_held: None,
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
             samp_ed_state: samp_ed::SampEdState::default(),
             samp_ed_last: (0, 0),
