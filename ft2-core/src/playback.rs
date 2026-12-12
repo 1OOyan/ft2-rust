@@ -33,6 +33,8 @@ pub enum Command {
     SetSongRow { row: u16 },
     /// C smpEdStop (ft2_sample_ed.c:3690): kill all active voices.
     StopVoices,
+    /// C zapSong (ft2_pattern_ed.c:2598): reset the engine's song copy.
+    ZapSong,
     /// C playSample/playRange (ft2_replayer.c:3115/3166): sample editor
     /// preview of one sample at an offset/length.
     PlaySample {
@@ -193,6 +195,11 @@ impl Player {
                     Ok(Command::StopVoices) => {
                         if let Some(e) = engine.as_mut() {
                             e.stop_voices();
+                        }
+                    }
+                    Ok(Command::ZapSong) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.zap_song();
                         }
                     }
                     Ok(Command::PlaySample { ch, ins, smp, note, offset, length }) => {
@@ -498,6 +505,12 @@ impl Player {
     /// C smpEdStop: kill all active voices (sample editor Stop button).
     pub fn stop_voices(&self) {
         let _ = self.cmd_tx.send(Command::StopVoices);
+    }
+
+    /// C zapSong: reset the engine's song copy (the GUI display copy is
+    /// zapped separately in Ft2App::zap_song).
+    pub fn zap_song(&self) {
+        let _ = self.cmd_tx.send(Command::ZapSong);
     }
 
     /// C playSample/playRange: preview a sample on a channel.

@@ -5125,7 +5125,10 @@ impl eframe::App for Ft2App {
             }));
             let mods = ui.input(|i| i.modifiers);
             if let Some(k) = pressed_key {
-                if mods.shift || mods.ctrl || mods.alt {
+                if k == egui::Key::ControlRight {
+                    // C SDLK_RCTRL transport (extended to start/stop)
+                    self.toggle_transport();
+                } else if mods.shift || mods.ctrl || mods.alt {
                     // C checkModifiedKeys (ft2_keyboard.c:703) consumes the
                     // combo before general handling whenever a modifier is
                     // held; note/digit entry stays modifier-free in C too
@@ -5365,18 +5368,37 @@ impl Ft2App {
             for o in s.orders.iter_mut() {
                 *o = 0;
             }
-            for p in m.patterns.iter_mut() {
-                if let Some(p) = p {
-                    p.num_rows = 64;
-                    let zero = ft2_core::data::PatternNote { note: 0, instr: 0, vol: 0, efx: 0, efx_data: 0 };
-                    p.notes = vec![zero; 64 * 32];
-                }
-            }
+            // C freeAllPatterns: every pattern slot goes away
+            m.patterns = vec![None; m.patterns.len()];
+            m.pattern_num_rows = [64; ft2_core::consts::MAX_PATTERNS];
         }
+        // C resetMusic keeps playback running on the zapped song; the engine
+        // copy resets itself through the command (the old GUI-only zap left
+        // the engine playing the whole old song)
         if let Some(p) = &mut self.player {
-            p.stop();
+            p.zap_song();
         }
-        self.playing = false;
+    }
+
+    /// Right Ctrl transport toggle: C's SDLK_RCTRL starts the song
+    /// (ft2_keyboard.c:390); this GUI extends it to start/stop as requested.
+    /// Left Ctrl stays the shortcut modifier like C.
+    fn toggle_transport(&mut self) {
+        if self.playing {
+            if let Some(p) = self.player.as_ref() {
+                p.stop();
+            }
+            self.playing = false;
+            self.play_mode = 0;
+            self.edit_mode = false;
+        } else if self.player.is_some() {
+            self.play_mode = ft2_core::consts::PLAYMODE_SONG as u8;
+            self.edit_mode = false;
+            if let Some(p) = self.player.as_ref() {
+                p.play_mode(ft2_core::consts::PLAYMODE_SONG, 0);
+            }
+            self.playing = true;
+        }
     }
 
     /// C zapInstrs: free every instrument.
@@ -6385,6 +6407,35 @@ mod btn_tests {
         a.samp_ed_state.old_view_size = 2;
         a.samp_zoom(1, 300);
         assert_eq!(a.samp_ed_state.view_size, 2); // C returns early
+    }
+
+    #[test]
+    fn zap_song_resets_song_and_patterns_per_c() {
+        let mut a = app();
+        a.zap_song();
+        let m = a.module.as_ref().unwrap();
+        assert_eq!(m.song.song_length, 1);
+        assert_eq!(m.song.song_loop_start, 0);
+        assert_eq!(m.song.bpm, 125);
+        assert_eq!(m.song.speed, 6);
+        assert_eq!(m.song.global_volume, 64);
+        assert_eq!(m.song.song_pos, 0);
+        assert!(m.song.orders.iter().all(|&o| o == 0));
+        // C freeAllPatterns: every slot freed
+        assert!(m.patterns.iter().all(|o| o.is_none()));
+        assert!(m.pattern_num_rows.iter().all(|&r| r == 64));
+    }
+
+    #[test]
+    fn right_ctrl_toggles_transport() {
+        let mut a = app();
+        // player None: start branch stays idle
+        a.toggle_transport();
+        assert!(!a.playing);
+        a.playing = true;
+        a.toggle_transport();
+        assert!(!a.playing);
+        assert_eq!(a.play_mode, 0);
     }
 
     #[test]

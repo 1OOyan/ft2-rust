@@ -378,6 +378,39 @@ impl Engine {
         self.module.song.global_volume = 64;
     }
 
+    /// C zapSong + resetMusic (ft2_pattern_ed.c:2598): reset the song to
+    /// one empty order at C's defaults and free every pattern.
+    pub fn zap_song(&mut self) {
+        {
+            let s = &mut self.module.song;
+            s.song_length = 1;
+            s.song_loop_start = 0;
+            s.bpm = 125;
+            s.speed = 6;
+            s.song_pos = 0;
+            s.global_volume = 64;
+            for b in s.name.iter_mut() {
+                *b = 0;
+            }
+            for o in s.orders.iter_mut() {
+                *o = 0;
+            }
+        }
+        // C freeAllPatterns: every pattern slot goes away
+        self.module.patterns = vec![None; self.module.patterns.len()];
+        self.module.pattern_num_rows = [64; crate::consts::MAX_PATTERNS];
+        let patt = self.module.song.patt_num as usize;
+        self.module.song.curr_num_rows = self.module.pattern_num_rows
+            .get(patt)
+            .copied()
+            .unwrap_or(64);
+        // C resetMusic: tick 1, voices stopped, position 0/0 without tick reset
+        self.module.song.tick = 1;
+        self.stop_voices();
+        self.set_song_pos(0, 0, false);
+        self.set_mixer_bpm(self.module.song.bpm);
+    }
+
     pub fn stop_voices(&mut self) {
         for i in 0..MAX_CHANNELS {
             self.channels[i].reset(false);
