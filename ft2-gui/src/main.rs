@@ -78,6 +78,8 @@ struct Ft2App {
     cursor_row: u16,
     /// ui.channelOffset: first visible channel (channel scrollbar drag)
     chan_offset: usize,
+    /// editor.curOctave (F1..F8 set 0..7); note keys add cur_octave*12
+    cur_octave: usize,
     /// pos-scrollbar drag in progress
     dragging_pos: bool,
 }
@@ -97,6 +99,7 @@ impl Ft2App {
             cursor_ch: 0,
             cursor_row: 0,
             chan_offset: 0,
+            cur_octave: 4,
             dragging_pos: false,
             rec: [true, true, true, true, true, false, false, false, false, false,
                   false, false, false, false, false, false, false, false, false, false,
@@ -335,7 +338,6 @@ impl Ft2App {
                     .and_then(|p| p.as_ref())
                     .map(|p| p.notes.clone())
                     .unwrap_or_default();
-                drop(m);
                 if let Some(p) = self.player.as_ref() {
                     p.pattern_edit(patt as u16, new_rows as i16, notes);
                 }
@@ -346,6 +348,46 @@ impl Ft2App {
         let m2 = self.module.as_ref().unwrap();
         if let Some(p) = self.player.as_ref() {
             p.song_edits(m2);
+        }
+    }
+
+    /// Note entry + octave keys at the editor cursor (C ft2_edit.c
+    /// testNoteKeys + ft2_keyboard.c F1..F8 octave handling).
+    fn note_entry(&mut self, k: egui::Key) {
+        if let Some(off) = egui_key_note_offset(k) {
+            let note = off as usize + self.cur_octave * 12;
+            if (1..=96).contains(&note) {
+                if let Some(m) = self.module.as_mut() {
+                    let sp = m.song.song_pos.max(0) as usize;
+                    let patt = m.song.orders[sp] as usize;
+                    let (row, ch) = (self.cursor_row as usize, self.cursor_ch);
+                    if let Some(Some(p)) = m.patterns.get_mut(patt) {
+                        let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
+                        if idx < p.notes.len() {
+                            p.notes[idx].note = note as u8;
+                            let cell = p.notes[idx];
+                            if let Some(p) = self.player.as_ref() {
+                                p.edit(patt as u16, row as u16, ch as u8, cell);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // F1..F8 set editor.curOctave = 0..7 (C ft2_keyboard.c)
+        let oct = match k {
+            egui::Key::F1 => Some(0usize),
+            egui::Key::F2 => Some(1),
+            egui::Key::F3 => Some(2),
+            egui::Key::F4 => Some(3),
+            egui::Key::F5 => Some(4),
+            egui::Key::F6 => Some(5),
+            egui::Key::F7 => Some(6),
+            egui::Key::F8 => Some(7),
+            _ => None,
+        };
+        if let Some(o) = oct {
+            self.cur_octave = o;
         }
     }
 
@@ -531,7 +573,7 @@ impl eframe::App for Ft2App {
                         let upper_y = if chan_scroll { 175.0 } else { 175.0 };
                         let lower_end = if chan_scroll { 383.0 } else { 398.0 };
                         if lx >= 29.0 && lx < 29.0 + chans_vis as f32 * step && ly >= upper_y && ly < lower_end {
-                            let curr = self.position.map_or(0, |(p, _, r)| r as i32);
+                            let curr = self.position.map_or(0, |(_, _, r)| r as i32);
                             let row = pattern::row_at_y(ly as usize, curr, chan_scroll);
                             let ch = ((lx - 29.0) / step) as usize;
                             if ch < chans_vis {
@@ -663,6 +705,18 @@ impl eframe::App for Ft2App {
                     }
                     _ => self.song_nudge(hit),
                 }
+            }
+        }
+
+        // note entry at the cursor (C ft2_edit.c testNoteKeys via the USB
+        // scancode->note table in ft2_keyboard.c; F1..F8 pick the octave)
+        {
+            let pressed_key = ui.input(|i| i.events.iter().find_map(|e| match e {
+                egui::Event::Key { key, pressed: true, .. } => Some(*key),
+                _ => None,
+            }));
+            if let Some(k) = pressed_key {
+                self.note_entry(k);
             }
         }
 
@@ -1095,6 +1149,54 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+/// USB-scancode note table from ft2-clone's ft2_keyboard.c
+/// (scancodeKey2Note), indexed by logical egui key instead of scancode so it
+/// survives keyboard layouts; 0 = not a note key.
+fn egui_key_note_offset(k: egui::Key) -> Option<u8> {
+    let off = match k {
+        egui::Key::B => 0x08,
+        egui::Key::C => 0x05,
+        egui::Key::D => 0x04,
+        egui::Key::E => 0x11,
+        egui::Key::G => 0x07,
+        egui::Key::H => 0x09,
+        egui::Key::I => 0x19,
+        egui::Key::J => 0x0B,
+        egui::Key::L => 0x0E,
+        egui::Key::M => 0x0C,
+        egui::Key::N => 0x0A,
+        egui::Key::O => 0x1B,
+        egui::Key::P => 0x1D,
+        egui::Key::Q => 0x0D,
+        egui::Key::R => 0x12,
+        egui::Key::S => 0x02,
+        egui::Key::T => 0x14,
+        egui::Key::U => 0x18,
+        egui::Key::V => 0x06,
+        egui::Key::W => 0x0F,
+        egui::Key::X => 0x03,
+        egui::Key::Y => 0x16,
+        egui::Key::Z => 0x01,
+        egui::Key::Num2 => 0x0E,
+        egui::Key::Num3 => 0x10,
+        egui::Key::Num5 => 0x13,
+        egui::Key::Num6 => 0x15,
+        egui::Key::Num7 => 0x17,
+        egui::Key::Num9 => 0x1A,
+        egui::Key::Num0 => 0x1C,
+        egui::Key::Equals => 0x1F,
+        egui::Key::OpenBracket => 0x1E,
+        egui::Key::CloseBracket => 0x20,
+        egui::Key::Backslash => 0x13,
+        egui::Key::Semicolon => 0x10,
+        egui::Key::Comma => 0x0D,
+        egui::Key::Period => 0x0F,
+        egui::Key::Slash => 0x11,
+        _ => return None,
+    };
+    Some(off)
+}
+
 #[cfg(test)]
 mod btn_tests {
     use super::*;
@@ -1115,8 +1217,37 @@ mod btn_tests {
             cursor_ch: 0,
             cursor_row: 0,
             chan_offset: 0,
+            cur_octave: 4,
             dragging_pos: false,
         }
+    }
+
+    #[test]
+    fn note_entry_writes_cell_and_octave_keys_set_cur_octave() {
+        let mut a = app();
+        a.note_entry(egui::Key::Z); // 0x01 + octave 4*12 = 49
+        let m = a.module.as_ref().unwrap();
+        let patt = m.song.orders[0] as usize;
+        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+        assert_eq!(p.notes[0].note, 49);
+        a.note_entry(egui::Key::F6);
+        assert_eq!(a.cur_octave, 5);
+        a.note_entry(egui::Key::Z); // 0x01 + 5*12 = 61
+        let m = a.module.as_ref().unwrap();
+        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+        assert_eq!(p.notes[0].note, 61);
+    }
+
+    #[test]
+    fn note_key_table_matches_ft2_keyboard_c() {
+        // C ft2_keyboard.c scancodeKey2Note values for the US-physical keys
+        assert_eq!(egui_key_note_offset(egui::Key::Z), Some(0x01));
+        assert_eq!(egui_key_note_offset(egui::Key::S), Some(0x02));
+        assert_eq!(egui_key_note_offset(egui::Key::Num0), Some(0x1C));
+        assert_eq!(egui_key_note_offset(egui::Key::Slash), Some(0x11));
+        assert_eq!(egui_key_note_offset(egui::Key::Equals), Some(0x1F));
+        assert_eq!(egui_key_note_offset(egui::Key::Space), None);
+        assert_eq!(egui_key_note_offset(egui::Key::A), None);
     }
 
     #[test]
