@@ -1068,6 +1068,7 @@ impl Ft2App {
                             st.user_pal[st.pal_edit_sel as usize][id as usize - 4] = v;
                         }
                     }
+                    _ => {}
                 }
             }
         }
