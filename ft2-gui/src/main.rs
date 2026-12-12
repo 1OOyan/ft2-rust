@@ -779,6 +779,11 @@ impl Ft2App {
             if inrect(365, 116, 18, 21) { self.cfg_sb = Some(1); }
             if inrect(543, 117, 65, 13) { self.cfg_sb = Some(2); }
             if inrect(543, 143, 65, 13) { self.cfg_sb = Some(3); }
+            if config::PRESET_PAL[st.pal_preset_idx()] == 11 {
+                if inrect(536, 15, 70, 13) { self.cfg_sb = Some(4); }
+                if inrect(536, 29, 70, 13) { self.cfg_sb = Some(5); }
+                if inrect(536, 43, 70, 13) { self.cfg_sb = Some(6); }
+            }
             // held feedback for the audio/midi page buttons
             for r in [
                 [326u16, 2, 57, 13],
@@ -865,12 +870,35 @@ impl Ft2App {
                 for i in 0..6u8 {
                     if inrect(399, 2 + i as i32 * 14, 90, 11) { st.pal_entries = i; break; }
                 }
-                for i in 0..12usize {
-                    let x = if i % 2 == 0 { 399 } else { 512 };
-                    let w = if i % 2 == 0 { 100 } else { 90 };
-                    if inrect(x, 89 + (i / 2) as i32 * 14, w, 11) {
-                        st.active_pal = i;
+                // C ft2_radiobuttons.c preset rects, mapped through the
+                // PAL_* enum (UI order != palTable order)
+                let preset_rects = [
+                    (399, 89, 50), (512, 89, 81), (399, 103, 105), (512, 103, 45),
+                    (399, 117, 47), (512, 117, 77), (399, 131, 40), (512, 131, 56),
+                    (399, 145, 87), (512, 145, 87), (399, 159, 54), (512, 159, 90),
+                ];
+                for (i, r) in preset_rects.iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, 11) {
+                        st.active_pal = config::PRESET_PAL[i];
                         break;
+                    }
+                }
+                // palette entry selector (C RB_GROUP_CONFIG_PAL_ENTRIES)
+                for i in 0..6u8 {
+                    if inrect(399, 2 + i as i32 * 14, 90, 11) {
+                        st.pal_edit_sel = i;
+                        break;
+                    }
+                }
+                // C configPalR/G/B Down/Up arrows edit the user palette entry
+                for (i, y) in [15, 29, 43].iter().enumerate() {
+                    if inrect(513, *y, 23, 13) {
+                        let e = &mut st.user_pal[st.pal_edit_sel as usize][i];
+                        *e = e.saturating_sub(1);
+                    }
+                    if inrect(606, *y, 23, 13) {
+                        let e = &mut st.user_pal[st.pal_edit_sel as usize][i];
+                        *e = (*e + 1).min(63);
                     }
                 }
             }
@@ -1022,12 +1050,22 @@ impl Ft2App {
                             st.amp = (v + 1).clamp(1, 31) as u8;
                         }
                     }
-                    _ => {
+                    3 => {
                         let thumb = 65 / 3;
                         let span = (65 - thumb) as i32;
                         if span > 0 {
                             let v = ((lx as i32 - 543 - thumb / 2) * 256) / span;
                             st.master_vol = v.clamp(0, 256) as u16;
+                        }
+                    }
+                    4 | 5 | 6 => {
+                        // C sbPalRPos/sbPalGPos/sbPalBPos: the fixed thumb
+                        // tracks the mouse, 0..63 per channel
+                        let thumb = 70 / 4;
+                        let span = (70 - thumb) as i32;
+                        if span > 0 {
+                            let v = (((lx as i32 - 536 - thumb / 2) * 63) / span).clamp(0, 63) as u8;
+                            st.user_pal[st.pal_edit_sel as usize][id as usize - 4] = v;
                         }
                     }
                 }
@@ -2032,8 +2070,13 @@ impl eframe::App for Ft2App {
             // C setPalette(palTable[cfg_StdPalNum]) on config change: the
             // theme preset swaps the whole GUI palette
             let want = self.config_state.active_pal;
-            if self.video.palette != crate::video::default_palette(want) {
-                self.video.palette = crate::video::default_palette(want);
+            let new_pal = if want == 11 {
+                crate::video::palette_from_table(&self.config_state.user_pal)
+            } else {
+                crate::video::default_palette(want)
+            };
+            if self.video.palette != new_pal {
+                self.video.palette = new_pal;
             }
             if let Some(p) = self.player.as_ref() {
                 let st = &self.config_state;

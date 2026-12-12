@@ -11,6 +11,22 @@ pub const SCREEN_LAYOUT: u8 = 1;
 pub const SCREEN_MISC: u8 = 2;
 pub const SCREEN_MIDI: u8 = 3;
 
+/// C ft2_config.h PAL_* enum: UI preset order maps to these palTable indices
+pub const PRESET_PAL: [usize; 12] = [
+    0,  // Arctic
+    6,  // LiTHe dark
+    1,  // Aurora Borealis
+    7,  // Rose
+    2,  // Blues
+    8,  // Dark mode (default)
+    3,  // Gold
+    9,  // Violent
+    4,  // Heavy Metal
+    10, // Why colors?
+    5,  // Jungle
+    11, // User defined
+];
+
 pub struct ConfigState {
     pub screen: u8,
     /// C config.boostLevel 1..=31
@@ -49,6 +65,10 @@ pub struct ConfigState {
     pub mouse: u8,
     pub mouse_busy: u8,
     pub pal_entries: u8,
+    /// C palTable[PAL_USER_DEFINED] as edited by the palette editor
+    pub user_pal: [[u8; 3]; 16],
+    /// C cfg_ColorNum: which entry the RGB scrollers edit (FTC_EditOrder)
+    pub pal_edit_sel: u8,
     /// C config.cfg_StdPalNum: the active GUI palette (preset index 0..11)
     pub active_pal: usize,
     // --- Misc page ---
@@ -147,6 +167,8 @@ impl Default for ConfigState {
             mouse: 0,
             mouse_busy: 0,
             pal_entries: 0,
+            user_pal: crate::gfxdata::PAL_TABLE11,
+            pal_edit_sel: 0,
             active_pal: crate::gfxdata::DEFAULT_PAL_NUM,
             dir_sort: 0,
             samp_cut: true,
@@ -501,11 +523,47 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
     for i in 0..12usize {
         let x = if i % 2 == 0 { 399 } else { 512 };
         let y = 89 + (i / 2) * 14;
-        blit_radio(v, x, y, st.active_pal == i);
+        blit_radio(v, x, y, PRESET_PAL[i] == st.active_pal);
         let lx = if i % 2 == 0 { 414 } else { 528 };
         v.text_out_shadow(Font::Font1, lx, 90 + (i / 2) * 14, PAL_FORGRND, PAL_DESKTOP, presets[i]);
     }
     v.text_out_shadow(Font::Font1, 272, 160, PAL_FORGRND, PAL_DESKTOP, "Software mouse");
+
+    // C showPaletteEditor: R/G/B scrollers + arrows edit the user palette
+    if PRESET_PAL[st.pal_preset_idx()] == 11 {
+        v.char_out_shadow(Font::Font1, 503, 17, PAL_FORGRND, PAL_DESKTOP, b'R');
+        v.char_out_shadow(Font::Font1, 503, 31, PAL_FORGRND, PAL_DESKTOP, b'G');
+        v.char_out_shadow(Font::Font1, 503, 45, PAL_FORGRND, PAL_DESKTOP, b'B');
+        let sel = st.pal_edit_sel as usize;
+        let [r, g, b] = st.user_pal[sel];
+        draw_hscroll_fixed(v, 536, 15, 70, 13, r as i32, 0, 63);
+        draw_hscroll_fixed(v, 536, 29, 70, 13, g as i32, 0, 63);
+        draw_hscroll_fixed(v, 536, 43, 70, 13, b as i32, 0, 63);
+        for (y, cap) in [(15, "\x03"), (29, "\x03"), (43, "\x03")] {
+            draw_push_button(v, &PushButton { x: 513, y, w: 23, h: 13, cap1: cap, cap2: None }, false);
+            draw_push_button(v, &PushButton { x: 606, y, w: 23, h: 13, cap1: "\x04", cap2: None }, false);
+        }
+    }
+}
+
+impl ConfigState {
+    /// UI preset index whose palTable slot is active (C checkRadioButton by
+    /// cfg_StdPalNum)
+    pub fn pal_preset_idx(&self) -> usize {
+        PRESET_PAL.iter().position(|&p| p == self.active_pal).unwrap_or(0)
+    }
+}
+
+fn draw_hscroll_fixed(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, min: i32, max: i32) {
+    v.fill_rect(x, y, w, h, 0);
+    let thumb_w = w / 4;
+    let span = (w - thumb_w) as i32;
+    let tx = if span > 0 && max > min {
+        x as i32 + ((pos - min) * span / (max - min)).clamp(0, span)
+    } else {
+        x as i32
+    };
+    v.fill_rect(tx as usize, y + 1, thumb_w, h - 2, crate::video::PAL_PATTEXT);
 }
 
 /// C showConfigScreen CONFIG_SCREEN_MISCELLANEOUS branch.

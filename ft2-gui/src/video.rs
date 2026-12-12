@@ -54,8 +54,10 @@ pub fn pal_table(n: usize) -> &'static [[u8; 3]; 16] {
 }
 
 /// The FT2 palette (by index) plus ft2-clone's custom entries.
-pub fn default_palette(pal_num: usize) -> Vec<u32> {
-    let table = pal_table(pal_num);
+/// C setPalette(palTable[n]) core: 6->8-bit conversion + the custom
+/// loop-pin / mark / select / transparent entries; shared by the built-in
+/// palettes and the user-defined palette editor.
+pub fn palette_from_table(table: &[[u8; 3]; 16]) -> Vec<u32> {
     let mut pal = vec![0u32; 128];
     for i in 0..16 {
         let [r, g, b] = table[i];
@@ -75,6 +77,10 @@ pub fn default_palette(pal_num: usize) -> Vec<u32> {
     pal[17] = 0x0078D7; // TEXT_MARK_COLOR
     pal[18] = 0x7F7F7F; // BOX_SELECT_COLOR
     pal
+}
+
+pub fn default_palette(pal_num: usize) -> Vec<u32> {
+    palette_from_table(pal_table(pal_num))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
