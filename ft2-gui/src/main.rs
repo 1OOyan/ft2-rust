@@ -20,6 +20,7 @@ mod help;
 mod help_data;
 mod inst_ed;
 mod samp_ed;
+mod smp_tools;
 mod smpfx;
 mod diskop;
 mod config;
@@ -155,6 +156,11 @@ struct Ft2App {
     smpfx_shown: bool,
     /// C live recording (ft2_sampling.c)
     sampler: Option<ft2_core::sampling::Sampler>,
+    /// C sample-tools modal boxes (ft2_sample_ed_features.c): 1 resample,
+    /// 2 echo, 3 mix; tool_sb is the scrollbar being dragged
+    smp_tool: u8,
+    tool_state: smp_tools::ToolState,
+    tool_sb: Option<u8>,
     sfx_state: smpfx::SfxState,
     sfx_input: Option<smpfx::SfxInput>,
     vol_start: f64,
@@ -409,6 +415,9 @@ impl Ft2App {
             vol_box_shown: false,
             smpfx_shown: false,
             sampler: None,
+            smp_tool: 0,
+            tool_state: smp_tools::ToolState::default(),
+            tool_sb: None,
             sfx_state: smpfx::SfxState::default(),
             sfx_input: None,
             vol_start: 100.0,
@@ -3598,6 +3607,180 @@ impl Ft2App {
         }
     }
 
+    /// C sample-tools box widgets: arrows, scrollbars, Apply/Exit, checkbox
+    fn tool_click(&mut self, lx: usize, ly: usize) {
+        let inrect = |x: u16, y: u16, w: u16, h: u16| {
+            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+        };
+        match self.smp_tool {
+            1 => {
+                if inrect(smp_tools::RES_LL.0, smp_tools::RES_LL.1, smp_tools::RES_LL.2, smp_tools::RES_LL.3) {
+                    if self.tool_state.rel > -36 {
+                        self.tool_state.rel -= 1;
+                    }
+                } else if inrect(smp_tools::RES_LR.0, smp_tools::RES_LR.1, smp_tools::RES_LR.2, smp_tools::RES_LR.3) {
+                    if self.tool_state.rel < 36 {
+                        self.tool_state.rel += 1;
+                    }
+                } else if inrect(smp_tools::RES_SB.0, smp_tools::RES_SB.1, smp_tools::RES_SB.2, smp_tools::RES_SB.3) {
+                    self.tool_sb = Some(0);
+                } else if inrect(smp_tools::RES_APPLY.0, smp_tools::RES_APPLY.1, smp_tools::RES_APPLY.2, smp_tools::RES_APPLY.3) {
+                    self.tool_apply();
+                } else if inrect(smp_tools::RES_EXIT.0, smp_tools::RES_EXIT.1, smp_tools::RES_EXIT.2, smp_tools::RES_EXIT.3) {
+                    self.smp_tool = 0;
+                }
+            }
+            2 => {
+                let st = &mut self.tool_state;
+                if inrect(smp_tools::ECHO_LL.0, smp_tools::ECHO_LL.1, smp_tools::ECHO_LL.2, smp_tools::ECHO_LL.3) {
+                    if st.n_echo > 0 {
+                        st.n_echo -= 1;
+                    }
+                } else if inrect(smp_tools::ECHO_LR.0, smp_tools::ECHO_LR.1, smp_tools::ECHO_LR.2, smp_tools::ECHO_LR.3) {
+                    if st.n_echo < 64 {
+                        st.n_echo += 1;
+                    }
+                } else if inrect(smp_tools::ECHO_DL.0, smp_tools::ECHO_DL.1, smp_tools::ECHO_DL.2, smp_tools::ECHO_DL.3) {
+                    if st.distance > 0 {
+                        st.distance -= 1;
+                    }
+                } else if inrect(smp_tools::ECHO_DR.0, smp_tools::ECHO_DR.1, smp_tools::ECHO_DR.2, smp_tools::ECHO_DR.3) {
+                    if st.distance < 16384 {
+                        st.distance += 1;
+                    }
+                } else if inrect(smp_tools::ECHO_FL.0, smp_tools::ECHO_FL.1, smp_tools::ECHO_FL.2, smp_tools::ECHO_FL.3) {
+                    if st.vol_change > 0 {
+                        st.vol_change -= 1;
+                    }
+                } else if inrect(smp_tools::ECHO_FR.0, smp_tools::ECHO_FR.1, smp_tools::ECHO_FR.2, smp_tools::ECHO_FR.3) {
+                    if st.vol_change < 100 {
+                        st.vol_change += 1;
+                    }
+                } else if inrect(smp_tools::ECHO_N_SB.0, smp_tools::ECHO_N_SB.1, smp_tools::ECHO_N_SB.2, smp_tools::ECHO_N_SB.3) {
+                    self.tool_sb = Some(0);
+                } else if inrect(smp_tools::ECHO_D_SB.0, smp_tools::ECHO_D_SB.1, smp_tools::ECHO_D_SB.2, smp_tools::ECHO_D_SB.3) {
+                    self.tool_sb = Some(1);
+                } else if inrect(smp_tools::ECHO_F_SB.0, smp_tools::ECHO_F_SB.1, smp_tools::ECHO_F_SB.2, smp_tools::ECHO_F_SB.3) {
+                    self.tool_sb = Some(2);
+                } else if inrect(smp_tools::ECHO_CB.0, smp_tools::ECHO_CB.1, smp_tools::ECHO_CB.2, smp_tools::ECHO_CB.3) {
+                    st.add_memory = !st.add_memory;
+                } else if inrect(smp_tools::ECHO_APPLY.0, smp_tools::ECHO_APPLY.1, smp_tools::ECHO_APPLY.2, smp_tools::ECHO_APPLY.3) {
+                    self.tool_apply();
+                } else if inrect(smp_tools::ECHO_EXIT.0, smp_tools::ECHO_EXIT.1, smp_tools::ECHO_EXIT.2, smp_tools::ECHO_EXIT.3) {
+                    self.smp_tool = 0;
+                }
+            }
+            _ => {
+                if inrect(smp_tools::MIX_LL.0, smp_tools::MIX_LL.1, smp_tools::MIX_LL.2, smp_tools::MIX_LL.3) {
+                    if self.tool_state.balance > 0 {
+                        self.tool_state.balance -= 1;
+                    }
+                } else if inrect(smp_tools::MIX_LR.0, smp_tools::MIX_LR.1, smp_tools::MIX_LR.2, smp_tools::MIX_LR.3) {
+                    if self.tool_state.balance < 100 {
+                        self.tool_state.balance += 1;
+                    }
+                } else if inrect(smp_tools::MIX_SB.0, smp_tools::MIX_SB.1, smp_tools::MIX_SB.2, smp_tools::MIX_SB.3) {
+                    self.tool_sb = Some(0);
+                } else if inrect(smp_tools::MIX_APPLY.0, smp_tools::MIX_APPLY.1, smp_tools::MIX_APPLY.2, smp_tools::MIX_APPLY.3) {
+                    self.tool_apply();
+                } else if inrect(smp_tools::MIX_EXIT.0, smp_tools::MIX_EXIT.1, smp_tools::MIX_EXIT.2, smp_tools::MIX_EXIT.3) {
+                    self.smp_tool = 0;
+                }
+            }
+        }
+    }
+
+    /// C handleScrollBarsWhileMouseDown for the tool-box scrollbars
+    fn tool_sb_drag(&mut self, lx: usize) {
+        let Some(idx) = self.tool_sb else { return };
+        let (x, w, end) = match (self.smp_tool, idx) {
+            (1, 0) => (smp_tools::RES_SB.0 as i32, smp_tools::RES_SB.2 as i32, smp_tools::RES_SB_END as i32),
+            (2, 0) => (smp_tools::ECHO_N_SB.0 as i32, smp_tools::ECHO_N_SB.2 as i32, 64),
+            (2, 1) => (smp_tools::ECHO_D_SB.0 as i32, smp_tools::ECHO_D_SB.2 as i32, 16384),
+            (2, 2) => (smp_tools::ECHO_F_SB.0 as i32, smp_tools::ECHO_F_SB.2 as i32, 100),
+            (3, 0) => (smp_tools::MIX_SB.0 as i32, smp_tools::MIX_SB.2 as i32, 100),
+            _ => return,
+        };
+        let thumb_w = ((((w as f32 / end as f32) * 1.0) + 0.5) as i32).max(5);
+        let span = w - thumb_w;
+        if span <= 0 {
+            return;
+        }
+        let pos = (((lx as f64 - x as f64 - thumb_w as f64 / 2.0)
+            * (end - 1) as f64
+            / span as f64)
+            .round()) as i32;
+        let pos = pos.clamp(0, end - 1);
+        match (self.smp_tool, idx) {
+            (1, 0) => self.tool_state.rel = (pos - 36) as i8,
+            (2, 0) => self.tool_state.n_echo = pos,
+            (2, 1) => self.tool_state.distance = pos,
+            (2, 2) => self.tool_state.vol_change = pos,
+            (3, 0) => self.tool_state.balance = pos as i8,
+            _ => {}
+        }
+    }
+
+    /// C pbDoResampling / pbCreateEcho / pbMix: apply then close the box
+    fn tool_apply(&mut self) {
+        let tool = self.smp_tool;
+        let st = self.tool_state.clone();
+        if tool == 1 {
+            if let Some(m) = self.module.as_mut() {
+                if let Some(s) = m
+                    .instruments
+                    .get_mut(self.cur_instr as usize)
+                    .and_then(|o| o.as_mut())
+                    .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
+                {
+                    smp_tools::resample_apply(s, st.rel);
+                }
+            }
+        } else if tool == 2 {
+            if let Some(m) = self.module.as_mut() {
+                if let Some(s) = m
+                    .instruments
+                    .get_mut(self.cur_instr as usize)
+                    .and_then(|o| o.as_mut())
+                    .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
+                {
+                    smp_tools::echo_apply(s, st.n_echo, st.distance, st.vol_change, st.add_memory);
+                }
+            }
+        } else if tool == 3 {
+            let src = self
+                .module
+                .as_ref()
+                .and_then(|m| {
+                    m.instruments
+                        .get(self.src_instr as usize)
+                        .and_then(|o| o.as_ref())
+                        .and_then(|i| i.samples.get(self.src_smp as usize))
+                })
+                .cloned();
+            if self.src_instr == self.cur_instr && self.src_smp == self.cur_smp {
+                self.smp_tool = 0;
+                return;
+            }
+            if let Some(m) = self.module.as_mut() {
+                if let Some(s) = m
+                    .instruments
+                    .get_mut(self.cur_instr as usize)
+                    .and_then(|o| o.as_mut())
+                    .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
+                {
+                    smp_tools::mix_apply(s, src.as_ref(), st.balance);
+                }
+            }
+        } else {
+            self.smp_tool = 0;
+            return;
+        }
+        self.smp_tool = 0;
+        self.sync_cur_instrument();
+        self.refresh_samp_ed_state();
+    }
+
     /// C sample-editor extension data operations (ft2_sample_ed.c): Sign
     /// XORs the sign bit, Backw. reverses the marked range (or all), B. swap
     /// swaps byte pairs (with C's 8-bit confirmation request), Fix DC
@@ -5505,6 +5688,25 @@ impl eframe::App for Ft2App {
             }
         }
 
+        // C sample-tools boxes paint over the screen like their window
+        if self.smp_tool == 1 {
+            let len = self
+                .module
+                .as_ref()
+                .and_then(|m| {
+                    m.instruments
+                        .get(self.cur_instr as usize)
+                        .and_then(|o| o.as_ref())
+                        .and_then(|i| i.samples.get(self.cur_smp as usize))
+                        .map(|s| s.length.max(0))
+                })
+                .unwrap_or(0);
+            smp_tools::draw_resample_box(&mut self.video, &self.tool_state, len);
+        } else if self.smp_tool == 2 {
+            smp_tools::draw_echo_box(&mut self.video, &self.tool_state);
+        } else if self.smp_tool == 3 {
+            smp_tools::draw_mix_box(&mut self.video, &self.tool_state);
+        }
         // C okBox modal paints over everything before the frame upload
         if let Some(sr) = self.sysreq.clone() {
             sysreq_draw(&mut self.video, &sr, self.sys_held);
@@ -5905,11 +6107,29 @@ impl eframe::App for Ft2App {
                 self.sys_held = None;
             }
             // C sample editor extension DSP basics on the current sample
+            if self.smp_tool != 0 {
+                if pressed {
+                    self.tool_click(lx, ly);
+                }
+                if held_primary {
+                    self.tool_sb_drag(lx);
+                } else if pressed {
+                    self.tool_sb = None;
+                }
+                lx = usize::MAX;
+                ly = usize::MAX;
+            }
             if self.se_ext_shown && pressed {
                 let inrect = |x: i32, y: i32, w: i32, h: i32| {
                     lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
                 };
-                let op = if inrect(56, 138, 49, 16) {
+                let op = if inrect(106, 138, 49, 16) {
+                    10
+                } else if inrect(161, 155, 60, 16) {
+                    11
+                } else if inrect(222, 155, 66, 16) {
+                    12
+                } else if inrect(56, 138, 49, 16) {
                     1
                 } else if inrect(3, 155, 52, 16) {
                     2
@@ -5982,8 +6202,12 @@ impl eframe::App for Ft2App {
                         }
                     }
                 }
-                if op != 0 && op != 4 && op != 6 && op != 7 && op != 8 && op != 9 {
-                    self.samp_ext_op(op);
+                match op {
+                    10 => self.smp_tool = 2, // C pbSampleEcho opens the echo box
+                    11 => self.smp_tool = 1, // C pbSampleResample
+                    12 => self.smp_tool = 3, // C pbSampleMix
+                    0 | 4 | 6 | 7 | 8 | 9 => {}
+                    _ => self.samp_ext_op(op),
                 }
             }
             // C advanced edit widgets: remap buttons + masking checkboxes
@@ -7059,7 +7283,11 @@ impl eframe::App for Ft2App {
                 let right = |side: egui::Key, pk: Option<egui::Key>| {
                     k == side || pk == Some(side)
                 };
-                if self.sampler.is_some() {
+                if self.smp_tool != 0 {
+                    if k == egui::Key::Enter {
+                        self.tool_apply();
+                    }
+                } else if self.sampler.is_some() {
                     // C ft2_events.c:405: any key stops the recording
                     self.stop_sampling();
                 } else if self.sfx_input.is_some() {
@@ -8121,6 +8349,9 @@ mod btn_tests {
             vol_box_shown: false,
             smpfx_shown: false,
             sampler: None,
+            smp_tool: 0,
+            tool_state: smp_tools::ToolState::default(),
+            tool_sb: None,
             sfx_state: smpfx::SfxState::default(),
             sfx_input: None,
             vol_start: 100.0,
@@ -8798,6 +9029,66 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sample_tools_resample_echo_mix_match_c() {
+        // resample +12 h.tones doubles the length by nearest-neighbour picks
+        let mut s = ft2_core::data::Sample::new_empty();
+        s.length = 8;
+        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
+            &[100, 200, 300, 400, 500, 600, 700, 800],
+        )));
+        smp_tools::resample_apply(&mut s, 12);
+        assert_eq!(s.length, 16);
+        let buf = s.pcm.as_ref().unwrap().as_i16();
+        let pad = ft2_core::consts::SMP_LEFT_PAD;
+        // nearest-neighbour upsampling duplicates each source sample
+        assert_eq!(buf[pad], 100);
+        assert_eq!(buf[pad + 1], 100);
+        assert_eq!(buf[pad + 2], 200);
+        assert_eq!(buf[pad + 15], 800);
+        // echo: two taps at distance 16 with fade 100 sum three reads
+        let mut e = ft2_core::data::Sample::new_empty();
+        e.length = 40;
+        let data: Vec<i16> = (0..40).map(|i| i as i16 * 10).collect();
+        e.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&data)));
+        smp_tools::echo_apply(&mut e, 2, 1, 100, false);
+        assert_eq!(e.length, 40);
+        let ebuf = e.pcm.as_ref().unwrap().as_i16();
+        // writeIdx 39 taps 39, 23 and 7 (three cycles at distance 16)
+        assert_eq!(ebuf[pad], 0);
+        assert_eq!(ebuf[pad + 40 - 1], (39 + 23 + 7) * 10);
+        // mix at balance 50 averages the two samples
+        let mut d = ft2_core::data::Sample::new_empty();
+        d.length = 4;
+        d.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
+            &[1000, 1000, 1000, 1000],
+        )));
+        let mut src = ft2_core::data::Sample::new_empty();
+        src.length = 4;
+        src.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
+            &[2000, 2000, 2000, 2000],
+        )));
+        smp_tools::mix_apply(&mut d, Some(&src), 50);
+        let dbuf = d.pcm.as_ref().unwrap().as_i16();
+        assert_eq!(dbuf[pad], 1500);
+        // tool box clamps mirror C's arrow handlers
+        let mut a = app();
+        a.smp_tool = 1;
+        for _ in 0..40 {
+            a.tool_click(400, 240); // right arrow rect (395,234,23,13)
+        }
+        assert_eq!(a.tool_state.rel, 36);
+        for _ in 0..80 {
+            a.tool_click(320, 240); // left arrow clamps at -36
+        }
+        assert_eq!(a.tool_state.rel, -36);
+        a.smp_tool = 3;
+        for _ in 0..120 {
+            a.tool_click(330, 250); // balance down arrow rect
+        }
+        assert_eq!(a.tool_state.balance, 0);
     }
 
     #[test]
