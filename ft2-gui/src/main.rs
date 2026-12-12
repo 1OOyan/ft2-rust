@@ -7270,8 +7270,11 @@ mod btn_tests {
         // swapped: the same rects carry buttons 9-16 (offsets 64..120)
         a.swap_instr_bank();
         assert!(a.instr_bank_swapped);
-        a.bank_hit(600, 26);
+        // swapped rects carry buttons 9-16: row 1 is bank 9, row 2 bank 10
+        a.bank_hit(600, 2);
         assert_eq!(a.instr_bank_offset, 64);
+        a.bank_hit(600, 26);
+        assert_eq!(a.instr_bank_offset, 72);
         a.bank_hit(600, 124);
         assert_eq!(a.instr_bank_offset, 120);
         // outside the column: no change
