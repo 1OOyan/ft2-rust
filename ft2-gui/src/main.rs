@@ -5076,7 +5076,10 @@ impl eframe::App for Ft2App {
                                 ft2_core::consts::PLAYMODE_PATT
                             };
                             self.play_mode = mode as u8;
-                            self.edit_mode = false;
+                            // edit mode stays on while playing: C's record
+                            // happens in rec mode, but the GUI keeps the
+                            // cursor-editing state so notes typed during
+                            // playback still write cells (edit_note)
                             let row = self.position.map_or(0, |(_, _, r)| r);
                             p.play_mode(mode, row as i16);
                             self.playing = true;
@@ -6593,6 +6596,25 @@ mod btn_tests {
         assert_eq!(rects[11].0, 3); // x offset resets per row
         // row widths come from SCOPE_LENS[10]
         assert_eq!(rects[0].2, crate::pattern::SCOPE_LENS[10][0] as usize);
+    }
+
+    #[test]
+    fn edit_note_during_playback_writes_playback_row() {
+        let mut a = app();
+        a.edit_mode = true;
+        a.config_state.multi_edit = false;
+        a.playing = true;
+        a.position = Some((0, a.module.as_ref().unwrap().song.orders[0] as u8, 2));
+        a.cursor_row = 5;
+        a.note_entry(egui::Key::Z);
+        let m = a.module.as_ref().unwrap();
+        let patt = m.song.orders[0] as usize;
+        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
+        // base row = the playback row (2), not the cursor row
+        assert_eq!(p.notes[2 * 32 + a.cursor_ch].note, 49);
+        assert_eq!(p.notes[5 * 32 + a.cursor_ch].note, 0);
+        // the cursor still advances from its own row
+        assert_eq!(a.cursor_row, 6);
     }
 
     #[test]

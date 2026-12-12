@@ -609,3 +609,79 @@ impl Engine {
         )
     }
 }
+#[cfg(test)]
+mod entered_cell_playback_tests {
+    use super::*;
+    use crate::data::{Pattern, PatternNote};
+
+    fn loaded() -> Engine {
+        let data = std::fs::read("/tmp/xmtest/camelmag.xm").unwrap();
+        let m = crate::loader::load_module_auto(&data).unwrap();
+        let mut e = Engine::new(48000);
+        e.load_module(m);
+        e
+    }
+
+    #[test]
+    fn entered_cells_sound_on_the_next_row_pass() {
+        let mut e = loaded();
+        e.module.patterns[0] = Some(Pattern {
+            num_rows: 4,
+            notes: vec![PatternNote::default(); 4 * 32],
+        });
+        e.module.pattern_num_rows[0] = 4;
+        e.module.song.song_length = 1;
+        e.module.song.orders[0] = 0;
+        e.module.song.patt_num = 0;
+        e.start_playing(crate::consts::PLAYMODE_SONG, 0);
+        // first call reads row 0 at the tick wrap
+        e.tick_replayer();
+        // mid-row writes exactly like the GUI record/edit paths push them
+        {
+            let p = e.module.patterns[0].as_mut().unwrap();
+            p.notes[0] = PatternNote { note: 49, instr: 1, ..Default::default() };
+            p.notes[1] = PatternNote {
+                note: 60,
+                instr: 1,
+                efx: 0x0E,
+                efx_data: 0xD2,
+                ..Default::default()
+            };
+        }
+        let speed = e.module.song.speed;
+        let mut pass = 0;
+        let mut plain_at = None;
+        let mut delay_at = None;
+        for _t in 0..(speed * 4 * 3) {
+            e.tick_replayer();
+            if e.module.song.tick == speed && e.module.song.row == 0 {
+                pass += 1;
+            }
+            if pass == 2 && e.module.song.row == 0 {
+                // trigger shows up as CS_TRIGGER_VOICE on the channel; the
+                // voice itself only activates during rendering
+                if plain_at.is_none()
+                    && e.channels[0].status & crate::consts::CS_TRIGGER_VOICE != 0
+                {
+                    plain_at = Some(e.module.song.tick);
+                }
+                // skip the read tick: the flag there can be stale from
+                // earlier passes (status only clears during rendering)
+                if delay_at.is_none()
+                    && e.module.song.tick != speed
+                    && e.channels[1].status & crate::consts::CS_TRIGGER_VOICE != 0
+                {
+                    delay_at = Some(e.module.song.tick);
+                }
+            }
+        }
+        assert!(
+            plain_at.is_some(),
+            "plain entered cell never triggered on the next pass"
+        );
+        // EDx param 2 fires mid-row a couple of ticks after the row read;
+        // the exact tick depends on flag lifetime, so assert it fired
+        assert!(delay_at.is_some(), "EDx entered cell never triggered");
+        assert!(delay_at.unwrap() < speed);
+    }
+}
