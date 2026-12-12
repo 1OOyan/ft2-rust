@@ -150,6 +150,8 @@ struct Ft2App {
     vol_box_shown: bool,
     /// C sample-effects sub-screen (ft2_smpfx.c)
     smpfx_shown: bool,
+    /// C live recording (ft2_sampling.c)
+    sampler: Option<ft2_core::sampling::Sampler>,
     sfx_state: smpfx::SfxState,
     sfx_input: Option<smpfx::SfxInput>,
     vol_start: f64,
@@ -267,6 +269,8 @@ struct SysReq {
 enum SysAction {
     Zap,
     Shrink,
+    /// C okBox(5) audio sampling request: choice 1 = Mono, 2 = Stereo
+    Sample,
     None,
 }
 
@@ -391,6 +395,7 @@ impl Ft2App {
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
             vol_box_shown: false,
             smpfx_shown: false,
+            sampler: None,
             sfx_state: smpfx::SfxState::default(),
             sfx_input: None,
             vol_start: 100.0,
@@ -952,7 +957,7 @@ impl Ft2App {
                 let st = &self.samp_ed_state;
                 self.samp_play(st.scr_pos, st.view_size);
             }
-            10 => {} // C startSampling: no sampling screen in this GUI
+            10 => self.start_sampling_request(),
             13 => {} // C saveRange: no file dialog in this GUI
             14 => self.samp_copy_range(true),
             15 => self.samp_copy_range(false),
@@ -2980,6 +2985,243 @@ impl Ft2App {
         }
     }
 
+    /// C pbSample (startSampling): the Mono/Stereo/Cancel system request
+    fn start_sampling_request(&mut self) {
+        if self.sampler.is_some() || self.cur_instr == 0 {
+            return;
+        }
+        self.open_sysreq(
+            vec!["Mono", "Stereo", "Cancel"],
+            SysAction::Sample,
+            "System request",
+            "Stereo sampling will use the next sample slot. While ongoing, press any key to stop.",
+        );
+    }
+
+    /// C startSampling after the Mono/Stereo choice: open the input device,
+    /// freeze playback and reset the target sample slots
+    fn start_sampling(&mut self, stereo: bool) {
+        if self.sampler.is_some() || self.cur_instr == 0 {
+            return;
+        }
+        if stereo && self.cur_smp + 1 >= 16 {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "Error: No free sample slot for the right channel!",
+            );
+            return;
+        }
+        let has_instr = self
+            .module
+            .as_ref()
+            .and_then(|m| m.instruments.get(self.cur_instr as usize))
+            .and_then(|o| o.as_ref())
+            .is_some();
+        if !has_instr {
+            return;
+        }
+        let sp = match ft2_core::sampling::start(48000, stereo) {
+            Ok(sp) => sp,
+            Err(_) => {
+                self.open_sysreq(
+                    vec!["OK"],
+                    SysAction::None,
+                    "System message",
+                    "Couldn't open the input device! Try adjusting the input rate at the config screen.",
+                );
+                return;
+            }
+        };
+        // C freeSample on the target slots: zeroed, pan 128, vol 64
+        if let Some(m) = self.module.as_mut() {
+            if let Some(ins) = m
+                .instruments
+                .get_mut(self.cur_instr as usize)
+                .and_then(|o| o.as_mut())
+            {
+                let slots = if stereo { 2 } else { 1 };
+                for k in 0..slots {
+                    if let Some(s) = ins.samples.get_mut(self.cur_smp as usize + k) {
+                        let mut fresh = ft2_core::data::Sample::new_empty();
+                        fresh.panning = 128;
+                        fresh.volume = 64;
+                        fresh.flags = ft2_core::consts::SAMPLE_16BIT;
+                        smpfx::set_sample_c4_hz(&mut fresh, 48000.0);
+                        *s = fresh;
+                    }
+                }
+                if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
+                    set_name(&mut s.name, if stereo { "Left sample" } else { "Mono sample" });
+                    if stereo {
+                        s.panning = 0;
+                    }
+                }
+                if stereo {
+                    if let Some(s) = ins.samples.get_mut(self.cur_smp as usize + 1) {
+                        set_name(&mut s.name, "Right sample");
+                        s.panning = 255;
+                    }
+                }
+            }
+        }
+        if let Some(p) = self.player.as_ref() {
+            p.pause(true); // C pauseAudio()
+        }
+        self.sampler = Some(sp);
+    }
+
+    /// C stopSampling: write the captured data into the sample slots, fix
+    /// the edge taps and resume playback
+    fn stop_sampling(&mut self) {
+        let Some(mut sp) = self.sampler.take() else {
+            return;
+        };
+        let (left, right, len) = sp.stop();
+        let stereo = sp.stereo;
+        if let Some(m) = self.module.as_mut() {
+            if let Some(ins) = m
+                .instruments
+                .get_mut(self.cur_instr as usize)
+                .and_then(|o| o.as_mut())
+            {
+                if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
+                    write_recorded(s, &left, len);
+                }
+                if stereo {
+                    if let Some(s) = ins.samples.get_mut(self.cur_smp as usize + 1) {
+                        write_recorded(s, &right, len);
+                    }
+                }
+            }
+        }
+        self.sync_cur_instrument();
+        self.refresh_samp_ed_state();
+        if let Some(p) = self.player.as_ref() {
+            p.pause(false); // C resumeAudio()
+        }
+    }
+
+    /// C handleSamplingUpdates + drawSamplingPreview per GUI frame
+    fn sampling_frame(&mut self) {
+        let (oom, nr, draw) = self.sampler.as_mut().unwrap().poll_flags();
+        if oom {
+            self.stop_sampling();
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Not enough memory!");
+            return;
+        }
+        if nr {
+            self.stop_sampling();
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "Not more room in sample!",
+            );
+            return;
+        }
+        if draw {
+            let (stereo, win_l, win_r) = self.sampler.as_ref().unwrap().preview_window();
+            self.draw_sampling_preview(stereo, &win_l, &win_r);
+            self.sampler.as_mut().unwrap().flip_preview();
+        }
+        // C redraws the captured length every frame
+        let len = self.sampler.as_ref().unwrap().curr_len();
+        self.video
+            .fill_rect(536, 362, 56, 10, video::PAL_DESKTOP);
+        self.video
+            .hex_out_fg(536, 362, video::PAL_FORGRND, len as u32, 8);
+    }
+
+    /// C drawSamplingPreview: mono or stereo scrolling preview of the last
+    /// PREVIEW_SAMPLES captured samples
+    fn draw_sampling_preview(&mut self, stereo: bool, wl: &[i16], wr: &[i16]) {
+        use ft2_core::sampling::PREVIEW_SAMPLES;
+        let v = &mut self.video;
+        // C memsets the sample data area to palette index 0
+        v.fill_rect(0, 174, 632, 154, 0);
+        let mul = PREVIEW_SAMPLES as f64 / 632.0;
+        if stereo {
+            let (lc, rc) = (213i32, 289i32); // SAMPLE_L_CENTER / SAMPLE_R_CENTER
+            v.h_line(0, 213, 632, video::PAL_DESKTOP);
+            v.h_line(0, 289, 632, video::PAL_DESKTOP);
+            let h = 77i32; // STEREO_SAMPLE_HEIGHT
+            let mut old_min_l = lc;
+            let mut old_max_l = lc;
+            let mut old_min_r = rc;
+            let mut old_max_r = rc;
+            for x in 0..632usize {
+                let s0 = (x as f64 * mul) as i32;
+                let mut num = ((x + 1) as f64 * mul) as i32 - s0;
+                if s0 + num > PREVIEW_SAMPLES as i32 {
+                    num = PREVIEW_SAMPLES as i32 - s0;
+                }
+                if num <= 0 {
+                    continue;
+                }
+                let (min_l, max_l) = minmax16(&wl[s0 as usize..(s0 + num) as usize]);
+                let min = lc - ((min_l as i32 * h) >> 16);
+                let max = lc - ((max_l as i32 * h) >> 16);
+                if x != 0 {
+                    if min > old_max_l {
+                        samp_ed::sample_line(v, x as i32 - 1, x as i32, old_max_l, min);
+                    }
+                    if max < old_min_l {
+                        samp_ed::sample_line(v, x as i32 - 1, x as i32, old_min_l, max);
+                    }
+                }
+                samp_ed::sample_line(v, x as i32, x as i32, max, min);
+                old_min_l = min;
+                old_max_l = max;
+                let (min_r, max_r) = minmax16(&wr[s0 as usize..(s0 + num) as usize]);
+                let min = rc - ((min_r as i32 * h) >> 16);
+                let max = rc - ((max_r as i32 * h) >> 16);
+                if x != 0 {
+                    if min > old_max_r {
+                        samp_ed::sample_line(v, x as i32 - 1, x as i32, old_max_r, min);
+                    }
+                    if max < old_min_r {
+                        samp_ed::sample_line(v, x as i32 - 1, x as i32, old_min_r, max);
+                    }
+                }
+                samp_ed::sample_line(v, x as i32, x as i32, max, min);
+                old_min_r = min;
+                old_max_r = max;
+            }
+        } else {
+            let center = 251i32; // SAMPLE_AREA_Y_CENTER
+            v.h_line(0, 251, 632, video::PAL_DESKTOP);
+            let h = 154i32; // MONO_SAMPLE_HEIGHT
+            let mut old_min = center;
+            let mut old_max = center;
+            for x in 0..632usize {
+                let s0 = (x as f64 * mul) as i32;
+                let mut num = ((x + 1) as f64 * mul) as i32 - s0;
+                if s0 + num > PREVIEW_SAMPLES as i32 {
+                    num = PREVIEW_SAMPLES as i32 - s0;
+                }
+                if num <= 0 {
+                    continue;
+                }
+                let (min, max) = minmax16(&wl[s0 as usize..(s0 + num) as usize]);
+                let min = center - ((min as i32 * h) >> 16);
+                let max = center - ((max as i32 * h) >> 16);
+                if x != 0 {
+                    if min > old_max {
+                        samp_ed::sample_line(v, x as i32 - 1, x as i32, old_max, min);
+                    }
+                    if max < old_min {
+                        samp_ed::sample_line(v, x as i32 - 1, x as i32, old_min, max);
+                    }
+                }
+                samp_ed::sample_line(v, x as i32, x as i32, max, min);
+                old_min = min;
+                old_max = max;
+            }
+        }
+    }
+
     /// C pbSfx button band + normalization checkbox clicks
     fn sfx_click(&mut self, lx: usize, ly: usize, pressed: bool) {
         if !pressed {
@@ -4674,6 +4916,9 @@ impl eframe::App for Ft2App {
                     // C writeSample: old_* track the last drawn view
                     self.samp_ed_state.old_view_size = self.samp_ed_state.view_size;
                     self.samp_ed_state.old_smp_scr_pos = self.samp_ed_state.scr_pos;
+                    if self.sampler.is_some() {
+                        self.sampling_frame();
+                    }
                     if self.smpfx_shown {
                         smpfx::draw_smpfx(&mut self.video, &self.sfx_state, self.held_btn);
                         if let Some(inp) = self.sfx_input.as_ref() {
@@ -5109,6 +5354,16 @@ impl eframe::App for Ft2App {
             let sysreq_open = self.sysreq.is_some();
             if sysreq_open {
                 self.sysreq_click(lx, ly, pressed, released_primary);
+                lx = usize::MAX;
+                ly = usize::MAX;
+            }
+            // C ft2_events.c:405: while sampling, any mouse button press
+            // stops the recording and the click is dropped
+            let pressed_any = pressed
+                || ui
+                    .input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
+            if pressed_any && self.sampler.is_some() {
+                self.stop_sampling();
                 lx = usize::MAX;
                 ly = usize::MAX;
             }
@@ -6346,7 +6601,10 @@ impl eframe::App for Ft2App {
                 let right = |side: egui::Key, pk: Option<egui::Key>| {
                     k == side || pk == Some(side)
                 };
-                if self.sfx_input.is_some() {
+                if self.sampler.is_some() {
+                    // C ft2_events.c:405: any key stops the recording
+                    self.stop_sampling();
+                } else if self.sfx_input.is_some() {
                     self.sfx_input_key(k);
                 } else if right(egui::Key::ControlRight, pk) {
                     // C SDLK_RCTRL transport (extended to start/stop)
@@ -6481,6 +6739,11 @@ impl Ft2App {
 
     fn run_sysreq_action(&mut self, action: &SysAction, choice: u8) {
         match action {
+            SysAction::Sample => match choice {
+                1 => self.start_sampling(false),
+                2 => self.start_sampling(true),
+                _ => {}
+            },
             SysAction::Zap => {
                 if choice == 1 {
                     self.zap_song();
@@ -7350,6 +7613,7 @@ mod btn_tests {
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
             vol_box_shown: false,
             smpfx_shown: false,
+            sampler: None,
             sfx_state: smpfx::SfxState::default(),
             sfx_input: None,
             vol_start: 100.0,
@@ -7920,6 +8184,48 @@ mod btn_tests {
         }
         a.sfx_input_key(egui::Key::Enter);
         assert!(a.sysreq.is_some());
+    }
+
+    #[test]
+    fn set_sample_c4_hz_roundtrip_per_c() {
+        let mut s = ft2_core::data::Sample::new_empty();
+        smpfx::set_sample_c4_hz(&mut s, 44100.0);
+        // note 1245: finetune ((1245&31)-16)<<3 = 104, rel note (1245&~31)>>4 - 48 = 28
+        assert_eq!(s.finetune, 104);
+        assert_eq!(s.relative_note, 28);
+        let linear = true;
+        // C quantizes to whole 1/16-semitone notes, so the roundtrip lands
+        // within half a step: ~0.18% of the rate
+        let hz = smpfx::get_sample_c4_hz(&s, linear);
+        assert!((hz - 44100).abs() <= 100);
+    }
+
+    #[test]
+    fn sample_button_opens_mono_stereo_request_per_c() {
+        let mut a = app();
+        a.samp_ed_press(10);
+        let sr = a.sysreq.as_ref().unwrap();
+        assert_eq!(sr.headline, "System request");
+        assert_eq!(sr.buttons, vec!["Mono", "Stereo", "Cancel"]);
+        // Cancel (third button) leaves everything untouched
+        let bx = (632 - (3 * 100 - 20)) / 2 + 2 * 100;
+        a.sysreq_click(bx as usize, 249 + 45, true, false);
+        assert!(a.sampler.is_none());
+        assert!(a.sysreq.is_none());
+    }
+
+    #[test]
+    fn sampling_preview_draws_center_lines_per_c() {
+        let mut a = app();
+        // a DC-offset window puts the waveform away from the center line so
+        // C's hLine stays visible there
+        let win = vec![32767i16; ft2_core::sampling::PREVIEW_SAMPLES];
+        a.draw_sampling_preview(false, &win, &win);
+        assert_eq!(a.video.px_get(0, 251), video::PAL_DESKTOP);
+        assert_eq!(a.video.px_get(300, 251), video::PAL_DESKTOP);
+        // full scale maps to one half-height above the center (>>16 shift)
+        assert_ne!(a.video.px_get(0, 174), video::PAL_DESKTOP);
+        assert_eq!(a.video.px_get(0, 251), video::PAL_DESKTOP);
     }
 
     #[test]
@@ -8698,4 +9004,43 @@ mod btn_tests {
         a.song_nudge(Some("shrink"));
         assert_eq!(a.module.as_ref().unwrap().pattern_num_rows[patt] as usize, rows0 + 1);
     }
+}
+
+/// C strcpy into sample_t.name (22 bytes, NUL padded)
+fn set_name(name: &mut [u8; 22], text: &str) {
+    name.fill(0);
+    for (i, b) in text.bytes().enumerate().take(21) {
+        name[i] = b;
+    }
+}
+
+/// C: the recorded 16-bit chunk becomes the sample data; edge taps are
+/// fixed exactly like a loaded sample (fixSample via fix_sample_edges)
+fn write_recorded(s: &mut ft2_core::data::Sample, data: &[i16], len: i32) {
+    s.length = len;
+    s.flags |= ft2_core::consts::SAMPLE_16BIT;
+    let mut pcm = ft2_core::data::SamplePcm::from_i16(data);
+    s.left_edge_taps = ft2_core::data::fix_sample_edges(
+        &mut pcm,
+        s.length,
+        s.loop_start,
+        s.loop_length,
+        s.flags,
+    );
+    s.pcm = Some(std::sync::Arc::new(pcm));
+}
+
+/// C getMinMax16 over a preview window slice
+fn minmax16(p: &[i16]) -> (i16, i16) {
+    let mut min = 32767;
+    let mut max = -32768i16;
+    for v in p {
+        if *v < min {
+            min = *v;
+        }
+        if *v > max {
+            max = *v;
+        }
+    }
+    (min, max)
 }

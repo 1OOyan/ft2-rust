@@ -140,6 +140,20 @@ pub fn get_sample_c4_hz(s: &Sample, linear: bool) -> i32 {
     }
 }
 
+/// C setSampleC4Hz (ft2_replayer.c:143): derive relative note and finetune
+/// from a target C4 rate so a recorded sample plays at the right pitch
+pub fn set_sample_c4_hz(s: &mut Sample, c4hz: f64) {
+    let mut hz = c4hz;
+    if hz <= 0.0 {
+        hz = 44100.0;
+    }
+    let offset = (48.0 * 16.0) + 16.0; // NOTE_C4 * 16 + 16
+    let note = (offset + (hz / 8363.0).log2() * (12.0 * 16.0)).round() as i32;
+    let note = note.clamp(0, (10 * 12 * 16) - 1);
+    s.finetune = (((note & 31) - 16) << 3) as i8;
+    s.relative_note = ((((note & !31) >> 4) as i32) - 48) as i8;
+}
+
 fn reso_r(resonance: u32) -> f64 {
     let mut r = std::f64::consts::SQRT_2;
     if resonance > 0 {

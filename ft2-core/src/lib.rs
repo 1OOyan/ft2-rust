@@ -28,6 +28,9 @@ pub mod loader;
 pub mod mixer;
 #[cfg(feature = "playback")]
 pub mod playback;
+
+#[cfg(feature = "playback")]
+pub mod sampling;
 pub mod replayer;
 pub mod scope;
 pub mod tables;

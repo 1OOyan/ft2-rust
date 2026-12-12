@@ -26,6 +26,8 @@ pub struct Engine {
     pub song_playing: bool,
     pub music_paused: bool,
     pub audio_paused: bool,
+    /// C pauseAudio(): the playback device is frozen (live sampling)
+    pub device_paused: bool,
     /// Set when song playback reaches the end (loop start) during WAV render.
     pub wav_reached_end: bool,
     /// Bxx position-jump overflowed the order list.
@@ -89,6 +91,7 @@ impl Engine {
             song_playing: false,
             music_paused: false,
             audio_paused: false,
+            device_paused: false,
             wav_reached_end: false,
             bxx_overflow: false,
             audio_freq,
@@ -451,6 +454,17 @@ impl Engine {
     /// tick-driven replayer + mixer (the audio-callback equivalent). Output is
     /// normalized float in -1.0..1.0.
     pub fn render_stereo(&mut self, out_l: &mut [f32], out_r: &mut [f32]) {
+        // C pauseAudio(): the playback device is frozen while sampling, so
+        // the replayer and voices do not advance and the wire stays silent
+        if self.device_paused {
+            for s in out_l.iter_mut() {
+                *s = 0.0;
+            }
+            for s in out_r.iter_mut() {
+                *s = 0.0;
+            }
+            return;
+        }
         let n = out_l.len().min(out_r.len()).min(MAX_RENDER_SAMPLES);
 
         // ft2-clone's audio callback chunking: SDL delivers output in fixed

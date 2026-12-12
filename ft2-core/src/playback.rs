@@ -33,6 +33,9 @@ pub enum Command {
     SetSongRow { row: u16 },
     /// C smpEdStop (ft2_sample_ed.c:3690): kill all active voices.
     StopVoices,
+    /// C pauseAudio/resumeAudio (ft2_sampling.c): freeze the playback
+    /// device while live sampling records; position and voices stay put.
+    Pause { on: bool },
     /// C zapSong (ft2_pattern_ed.c:2598): reset the engine's song copy.
     ZapSong,
     /// C playSample/playRange (ft2_replayer.c:3115/3166): sample editor
@@ -195,6 +198,11 @@ impl Player {
                     Ok(Command::StopVoices) => {
                         if let Some(e) = engine.as_mut() {
                             e.stop_voices();
+                        }
+                    }
+                    Ok(Command::Pause { on }) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.device_paused = on;
                         }
                     }
                     Ok(Command::ZapSong) => {
@@ -450,6 +458,11 @@ impl Player {
     /// Stop playback; the loaded module stays loaded.
     pub fn stop(&self) {
         let _ = self.cmd_tx.send(Command::Stop);
+    }
+
+    /// C pauseAudio()/resumeAudio(): freeze or resume the playback device
+    pub fn pause(&self, on: bool) {
+        let _ = self.cmd_tx.send(Command::Pause { on });
     }
 
     /// Advance the scope state by one GUI frame (C's 64 Hz scope thread).
