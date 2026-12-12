@@ -79,6 +79,10 @@ struct Ft2App {
     video: video::Video,
     /// transpose screen shown (C ui.transposeShown): replaces the scope region
     transpose_shown: bool,
+    /// C ui.advEditShown (Adv. Edit button)
+    adv_edit_shown: bool,
+    /// C ui.instEditorExtShown (I.E.Ext. button)
+    inst_ext_shown: bool,
     /// instrument editor screen shown (C ui.instEditorShown)
     inst_ed_shown: bool,
     /// instrument editor GUI state (selected envelope point, drag bookkeeping)
@@ -259,6 +263,8 @@ impl Ft2App {
             scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
+            adv_edit_shown: false,
+            inst_ext_shown: false,
             inst_ed_shown: std::env::var_os("FT2_INSTED").is_some(),
             inst_ed_state: inst_ed::EdState::default(),
             std_presets: inst_ed::STD_PRESETS,
@@ -2182,6 +2188,8 @@ impl eframe::App for Ft2App {
             held_btn: self.held_btn,
             scopes: scope_snap.as_mut(),
             transpose: self.transpose_shown,
+            adv_edit: self.adv_edit_shown,
+            inst_ext: self.inst_ext_shown,
             about: self.about_shown,
         };
 
@@ -3432,7 +3440,9 @@ impl eframe::App for Ft2App {
                     ("edit_patt_down", &framework::EDIT_PATT_DOWN),
                     ("ptn_len_up", &framework::PTN_LEN_UP),
                     ("ptn_len_down", &framework::PTN_LEN_DOWN),
-                    ("transps", &framework::TRANSPS_MENU),
+                    ("transps", &framework::TRANSPOSE),
+                    ("ie_ext", &framework::INST_ED_EXT),
+                    ("adv_edit", &framework::ADV_EDIT),
                     ("about", &framework::ABOUT_MENU),
                     ("insted", &framework::INST_ED_MENU),
                     ("insted_exit", &inst_ed::INST_BUTTONS[inst_ed::INST_EXIT_IDX]),
@@ -3483,8 +3493,28 @@ impl eframe::App for Ft2App {
                             self.playing = true;
                         }
                     }
+                    // C hideTopScreen/showTopScreen: the top screens are
+                    // mutually exclusive
+                    Some("ie_ext") => {
+                        self.inst_ext_shown = !self.inst_ext_shown;
+                        if self.inst_ext_shown {
+                            self.transpose_shown = false;
+                            self.adv_edit_shown = false;
+                        }
+                    }
+                    Some("adv_edit") => {
+                        self.adv_edit_shown = !self.adv_edit_shown;
+                        if self.adv_edit_shown {
+                            self.transpose_shown = false;
+                            self.inst_ext_shown = false;
+                        }
+                    }
                     Some("transps") => {
                         self.transpose_shown = !self.transpose_shown;
+                        if self.transpose_shown {
+                            self.adv_edit_shown = false;
+                            self.inst_ext_shown = false;
+                        }
                     }
                     Some("about") => {
                         self.about_shown = !self.about_shown;
@@ -4235,6 +4265,8 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             held_btn: None,
             scopes: None,
             transpose: false,
+            adv_edit: false,
+            inst_ext: false,
             about: false,
         },
     );

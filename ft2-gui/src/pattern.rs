@@ -396,6 +396,10 @@ pub struct PatternState<'a> {
     pub scopes: Option<&'a mut ft2_core::scope::Scopes>,
     /// C ui.transposeShown: the transpose screen replaces the scope region.
     pub transpose: bool,
+    /// C ui.advEditShown: advanced edit chrome replaces the scope region
+    pub adv_edit: bool,
+    /// C ui.instEditorExtShown: instrument editor extension chrome
+    pub inst_ext: bool,
     /// C ui.aboutScreenShown: the about screen replaces the top region
     /// (scopes included), drawn by main.
     pub about: bool,
@@ -542,6 +546,41 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
         for b in &crate::framework::TRANSP_BUTTONS {
             crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(s.held_btn, b));
         }
+        return;
+    }
+    if s.adv_edit {
+        // C drawAdvEdit: six framework boxes + labels replace the scopes
+        draw_framework(v, 0, 92, 110, 17, true);
+        draw_framework(v, 0, 109, 110, 64, true);
+        draw_framework(v, 110, 92, 124, 81, true);
+        draw_framework(v, 234, 92, 19, 81, true);
+        draw_framework(v, 253, 92, 19, 81, true);
+        draw_framework(v, 272, 92, 19, 81, true);
+        shadow_text(v, 4, 96, "Instr. remap:");
+        shadow_text(v, 4, 113, "Old number");
+        shadow_text(v, 4, 126, "New number");
+        shadow_text(v, 129, 96, "Masking enable");
+        shadow_text(v, 114, 109, "Note");
+        shadow_text(v, 114, 122, "Instrument number");
+        shadow_text(v, 114, 135, "Volume column");
+        shadow_text(v, 114, 148, "Effect digit 1");
+        shadow_text(v, 114, 161, "Effect digit 2,3");
+        shadow_text(v, 239, 95, "C");
+        shadow_text(v, 258, 95, "P");
+        shadow_text(v, 277, 95, "T");
+        return;
+    }
+    if s.inst_ext {
+        // C drawInstEditorExt: three framework boxes + labels
+        draw_framework(v, 0, 92, 291, 17, true);
+        draw_framework(v, 0, 109, 291, 19, true);
+        draw_framework(v, 0, 128, 291, 45, true);
+        shadow_text(v, 4, 96, "Instrument Editor Extension:");
+        shadow_text(v, 20, 114, "Instrument MIDI enable");
+        shadow_text(v, 189, 114, "Mute computer");
+        shadow_text(v, 4, 132, "MIDI transmit channel");
+        shadow_text(v, 4, 146, "MIDI program");
+        shadow_text(v, 4, 160, "Bender range (halftones)");
         return;
     }
     if s.about {
