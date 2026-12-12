@@ -2924,6 +2924,25 @@ impl Ft2App {
     }
 
     /// C pbSwapInstrBank (ft2_pattern_ed.c:2427).
+    /// C updateInstrumentSwitcher (ft2_pattern_ed.c:2405) shows bank buttons
+    /// 1-8 unswapped and 9-16 swapped at shared rects, so only the visible
+    /// eight receive clicks; pbSetInstrBankN sets offset (N-1)*8
+    fn bank_hit(&mut self, lx: usize, ly: usize) {
+        let start = if self.instr_bank_swapped { 8 } else { 0 };
+        for (i, b) in framework::BANK_BUTTONS[start..start + 8]
+            .iter()
+            .enumerate()
+        {
+            if lx >= b.x as usize
+                && lx < (b.x + b.w) as usize
+                && ly >= b.y as usize
+                && ly < (b.y + b.h) as usize
+            {
+                self.instr_bank_offset = ((start + i) as u8) * 8;
+            }
+        }
+    }
+
     fn swap_instr_bank(&mut self) {
         self.instr_bank_swapped = !self.instr_bank_swapped;
         if self.instr_bank_swapped {
@@ -3959,6 +3978,7 @@ impl eframe::App for Ft2App {
             src_smp: self.src_smp as u16,
             cur_smp: self.cur_smp as u16,
             instr_bank_offset: self.instr_bank_offset as u16,
+            instr_bank_swapped: self.instr_bank_swapped,
             sample_bank_offset: self.sample_bank_offset as u16,
             held_btn: self.held_btn,
             play_mode: self.play_mode,
@@ -5424,15 +5444,7 @@ impl eframe::App for Ft2App {
             // instrument/sample switcher clicks (C updateInstrumentSwitcher
             // hit rects: bank buttons, swap, src/dest rows)
             if pressed {
-                for (i, b) in framework::BANK_BUTTONS.iter().enumerate() {
-                    if lx >= b.x as usize
-                        && lx < (b.x + b.w) as usize
-                        && ly >= b.y as usize
-                        && ly < (b.y + b.h) as usize
-                    {
-                        self.instr_bank_offset = (i as u8) * 8;
-                    }
-                }
+                self.bank_hit(lx, ly);
                 let b = &framework::SWAP_BANK;
                 if lx >= b.x as usize
                     && lx < (b.x + b.w) as usize
@@ -6521,6 +6533,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             .unwrap_or(0)
             .min(song.song_length.saturating_sub(1));
         ChromeState {
+            instr_bank_swapped: false,
             song_pos,
             song_length: song.song_length,
             loop_start: song.song_loop_start,
@@ -6550,6 +6563,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         }
     } else {
         ChromeState {
+            instr_bank_swapped: false,
             logo_type: 0,
             badge_type: 0,
             song_pos: 8,
@@ -6813,8 +6827,8 @@ mod btn_tests {
             src_smp: 0,
             cur_smp: 0,
             instr_bank_offset: 0,
-            sample_bank_offset: 0,
             instr_bank_swapped: false,
+            sample_bank_offset: 0,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
             ptn_jump_pos: [0; 4],
@@ -7242,6 +7256,27 @@ mod btn_tests {
         a.playing = false;
         assert!(!a.side_transport_key(egui::Key::AltRight, None, true));
         assert!(!a.playing);
+    }
+
+    #[test]
+    fn bank_buttons_follow_swapped_display_per_c() {
+        let mut a = app();
+        // unswapped: the first eight buttons are visible; the second one
+        // (09-10) sets offset 8 like C's pbSetInstrBank2
+        a.bank_hit(600, 26);
+        assert_eq!(a.instr_bank_offset, 8);
+        a.bank_hit(600, 100);
+        assert_eq!(a.instr_bank_offset, 40);
+        // swapped: the same rects carry buttons 9-16 (offsets 64..120)
+        a.swap_instr_bank();
+        assert!(a.instr_bank_swapped);
+        a.bank_hit(600, 26);
+        assert_eq!(a.instr_bank_offset, 64);
+        a.bank_hit(600, 124);
+        assert_eq!(a.instr_bank_offset, 120);
+        // outside the column: no change
+        a.bank_hit(500, 26);
+        assert_eq!(a.instr_bank_offset, 120);
     }
 
     #[test]

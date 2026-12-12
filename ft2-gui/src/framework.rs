@@ -156,6 +156,8 @@ pub struct ChromeState<'a> {
     pub cur_smp: u16,
     /// editor.instrBankOffset / sampleBankOffset (which bank the lists show)
     pub instr_bank_offset: u16,
+    /// editor.instrBankSwapped: which eight bank buttons are visible
+    pub instr_bank_swapped: bool,
     pub sample_bank_offset: u16,
     /// rect of the mouse-held button (C pushbutton pressed state)
     pub held_btn: Option<[u16; 4]>,
@@ -525,7 +527,10 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
         v.text_out(Font::Font1, 447, 99 + i * 11, PAL_FORGRND, s.sample_names[i]);
     }
 
-    for b in BANK_BUTTONS.iter().take(8) {
+    // C updateInstrumentSwitcher (ft2_pattern_ed.c:2405) shows buttons 1-8
+    // unswapped and 9-16 swapped, at shared rects
+    let bstart = if s.instr_bank_swapped { 8 } else { 0 };
+    for b in BANK_BUTTONS[bstart..bstart + 8].iter() {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
     draw_push_button(v, &SWAP_BANK, btn_is_held(s.held_btn, &SWAP_BANK));
