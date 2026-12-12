@@ -19,7 +19,7 @@ use crate::video::{
 pub const SCOPE_HEIGHT: usize = 36;
 
 // Scope box widths per channel count (ft2-clone scopeLenTab[16][32], rows = chansPerRow-1).
-const SCOPE_LENS: [[u16; 32]; 16] = [
+pub const SCOPE_LENS: [[u16; 32]; 16] = [
     [285, 285, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     [141, 141, 141, 141, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     [93, 93, 93, 93, 93, 93, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -701,9 +701,13 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
         return;
     }
     draw_framework(v, 0, 92, 291, 81, true);
-    // C's drawScopes uses song.numChannels directly (not the clamped
-    // visible-channel count), so >16-channel modules get 11 scopes per row.
-    let chans = (s.max_chans as usize).clamp(4, 12);
+    // C's drawScopes/testScopesMouseDown use song.numChannels directly (not
+    // the clamped visible-channel count), so >16-channel modules get 11
+    // scopes per row; the click hit-rects (scope_rects) use the same raw
+    // count. The old max_chans clamp(4,12) desynced draw from hit-test on
+    // wide modules (camelmag's 22 channels drew 6 scopes/row while clicks
+    // tested 11/row), which is why mute/arm clicks missed.
+    let chans = s.num_channels.max(2);
     let chans_per_row = chans / 2;
     let lens = &SCOPE_LENS[(chans_per_row - 1).min(15)];
     for row in 0..2 {

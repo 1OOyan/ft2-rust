@@ -2335,6 +2335,44 @@ impl Ft2App {
         }
     }
 
+    /// C channelMode (ft2_scopes.c:190): left = mute toggle; right alone =
+    /// rec arm toggle (a muted channel gets unmuted and armed first); both
+    /// buttons = solo (unmute all when another channel is muted, else mute
+    /// all but the clicked one).
+    fn scope_click(&mut self, i: usize, left: bool, right: bool) {
+        if i >= 32 {
+            return;
+        }
+        let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+        if left && right {
+            let others_muted = (0..nch.min(32)).any(|k| k != i && self.muted[k]);
+            for k in 0..nch.min(32) {
+                let v = if others_muted { false } else { k != i };
+                if v != self.muted[k] {
+                    self.muted[k] = v;
+                    if let Some(p) = self.player.as_ref() {
+                        p.set_mute(k as u8, v);
+                    }
+                }
+            }
+        } else if left {
+            self.muted[i] = !self.muted[i];
+            if let Some(p) = self.player.as_ref() {
+                p.set_mute(i as u8, self.muted[i]);
+            }
+        } else if right {
+            if !self.muted[i] {
+                self.rec[i] = !self.rec[i];
+            } else {
+                self.rec[i] = true;
+                self.muted[i] = false;
+                if let Some(p) = self.player.as_ref() {
+                    p.set_mute(i as u8, false);
+                }
+            }
+        }
+    }
+
     /// C recordNote idle/play channel selection (ft2_edit.c:404): the
     /// multiKeyJazz scan (armed free channels first, then any free channel)
     /// or the cursor channel.
@@ -4736,37 +4774,7 @@ impl eframe::App for Ft2App {
                         let right = ui.input(|i| {
                             i.pointer.button_pressed(egui::PointerButton::Secondary)
                         });
-                        if i < 32 {
-                            if right && left {
-                                let others_muted = (0..nch).any(|k| k != i && self.muted[k]);
-                                for k in 0..nch {
-                                    if k < 32 {
-                                        let v = if others_muted { false } else { k != i };
-                                        if v != self.muted[k] {
-                                            self.muted[k] = v;
-                                            if let Some(p) = self.player.as_ref() {
-                                                p.set_mute(k as u8, v);
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if left {
-                                self.muted[i] = !self.muted[i];
-                                if let Some(p) = self.player.as_ref() {
-                                    p.set_mute(i as u8, self.muted[i]);
-                                }
-                            } else if right {
-                                if !self.muted[i] {
-                                    self.rec[i] = !self.rec[i];
-                                } else {
-                                    self.rec[i] = true;
-                                    self.muted[i] = false;
-                                    if let Some(p) = self.player.as_ref() {
-                                        p.set_mute(i as u8, false);
-                                    }
-                                }
-                            }
-                        }
+                        self.scope_click(i, left, right);
                     }
                 }
             }
@@ -5839,6 +5847,53 @@ mod btn_tests {
         a.note_release(egui::Key::Z);
         assert_eq!(a.key_on[2], 0);
         assert_eq!(a.key_off_time[2], 1);
+    }
+
+    #[test]
+    fn scope_click_mute_arm_solo_per_c_channel_mode() {
+        let mut a = app();
+        let nch = a.module.as_ref().unwrap().song.num_channels;
+        // left toggles mute
+        a.scope_click(3, true, false);
+        assert!(a.muted[3]);
+        a.scope_click(3, true, false);
+        assert!(!a.muted[3]);
+        // right alone arms rec
+        a.scope_click(3, false, true);
+        assert!(a.rec[3]);
+        a.scope_click(3, false, true);
+        assert!(!a.rec[3]);
+        // right on a muted channel unmutes and arms (C else branch)
+        a.muted[4] = true;
+        a.scope_click(4, false, true);
+        assert!(a.rec[4]);
+        assert!(!a.muted[4]);
+        // both buttons solo: all others muted
+        a.scope_click(1, true, true);
+        assert!(!a.muted[1]);
+        for k in 0..nch.min(32) {
+            if k != 1 {
+                assert!(a.muted[k], "ch{k} should be muted by solo");
+            }
+        }
+        // solo again (others muted) unmutes everything
+        a.scope_click(1, true, true);
+        for k in 0..nch.min(32) {
+            assert!(!a.muted[k], "ch{k} should be unmuted after second solo");
+        }
+    }
+
+    #[test]
+    fn scope_rects_match_c_layout_for_wide_modules() {
+        // C testScopesMouseDown: 22 channels -> 11 scopes/row, lens row 10
+        let rects = pattern::scope_rects(22);
+        assert_eq!(rects.len(), 22);
+        assert_eq!(rects[0].0, 3);
+        assert_eq!(rects[0].1, 95);
+        assert_eq!(rects[11].1, 134); // second row
+        assert_eq!(rects[11].0, 3); // x offset resets per row
+        // row widths come from SCOPE_LENS[10]
+        assert_eq!(rects[0].2, crate::pattern::SCOPE_LENS[10][0] as usize);
     }
 
     #[test]
