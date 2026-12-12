@@ -187,6 +187,12 @@ struct Ft2App {
     ie_sb: Option<(usize, i32)>,
     /// C textBox editing (ft2_textboxes.c)
     text_edit: Option<TextEdit>,
+    /// C config.NI_HighScore[10]
+    high_scores: Vec<nibbles::HighScore>,
+    /// C game-over transition detection
+    nib_was_playing: bool,
+    /// game-over box raised on the next frame (the module borrow blocks it)
+    nib_over_pending: bool,
     dragging_help_sb: bool,
     /// C handlePatternDataMouseDown: left drag marks a block (pattMark)
     dragging_mark: bool,
@@ -309,6 +315,10 @@ enum SysAction {
     TrimRun,
     /// C wav-render overwrite confirmation: yes renders into the file
     WavRender(Box<wav::WavState>, std::path::PathBuf),
+    /// C nibbles game-over: OK opens the highscore name prompt
+    NibblesOver,
+    /// C nibblesExit confirmation: yes leaves the screen
+    NibblesQuit,
     None,
 }
 
@@ -502,6 +512,9 @@ impl Ft2App {
             dragging_chan: false,
             ie_sb: None,
             text_edit: None,
+            high_scores: nibbles::default_scores(),
+            nib_was_playing: false,
+            nib_over_pending: false,
             dragging_help_sb: false,
             dragging_mark: false,
             mark_anchor: (0, 0),
@@ -1462,6 +1475,7 @@ impl Ft2App {
             if inrect(3, 133, 70, 12) { st.surround = !st.surround; }
             if inrect(3, 146, 40, 12) { st.grid = !st.grid; }
             if inrect(3, 159, 45, 12) { st.wrap = !st.wrap; }
+            let mut hit_btn = false;
             for (name, r) in [
                 ("play", [568u16, 104, 61, 16]),
                 ("help", [568, 121, 61, 16]),
@@ -1470,17 +1484,59 @@ impl Ft2App {
             ] {
                 if inrect(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32) {
                     self.nib_held = Some(r);
+                    hit_btn = true;
                     match name {
                         "play" => nibbles::new_game(&mut self.nibbles),
                         "exit" => {
-                            self.nibbles_shown = false;
-                            self.nib_held = None;
+                            // C nibblesExit: confirm while playing
+                            if self.nibbles.playing {
+                                self.open_sysreq(
+                                    vec!["Yes", "No"],
+                                    SysAction::NibblesQuit,
+                                    "System request",
+                                    "Quit current game of Nibbles?",
+                                );
+                            } else {
+                                self.nibbles_shown = false;
+                                self.nib_held = None;
+                            }
                         }
-                        // help / high screens not ported yet
+                        // C nibblesHelp / nibblesHighScore: refused during play
+                        "help" => {
+                            if self.nibbles.playing {
+                                self.open_sysreq(
+                                    vec!["OK"],
+                                    SysAction::None,
+                                    "System message",
+                                    "Help is not available during play.",
+                                );
+                            } else {
+                                self.nibbles.help = !self.nibbles.help;
+                                self.nibbles.highs = false;
+                            }
+                        }
+                        "highs" => {
+                            if self.nibbles.playing {
+                                self.open_sysreq(
+                                    vec!["OK"],
+                                    SysAction::None,
+                                    "Nibbles message",
+                                    "The highscore table is not available during play.",
+                                );
+                            } else {
+                                self.nibbles.highs = !self.nibbles.highs;
+                                self.nibbles.help = false;
+                            }
+                        }
                         _ => {}
                     }
                     break;
                 }
+            }
+            // any other click closes an open help/highs panel
+            if !hit_btn && (self.nibbles.help || self.nibbles.highs) {
+                self.nibbles.help = false;
+                self.nibbles.highs = false;
             }
         }
         if released {
@@ -4459,6 +4515,39 @@ impl Ft2App {
                     }
                 }
             }
+            12 | 13 => {
+                // C game-over highscore name prompts
+                let p = self.nibbles.p1_score;
+                let q = self.nibbles.p2_score;
+                let lvl = self.nibbles.level.clamp(0, 29) as u8;
+                let (name, score) = if inp.action == 12 {
+                    (inp.buf, p)
+                } else {
+                    (inp.buf, q)
+                };
+                let cheated =
+                    nibbles::highscore_insert(&mut self.high_scores, &name, score, lvl);
+                if cheated {
+                    self.open_sysreq(
+                        vec!["OK"],
+                        SysAction::None,
+                        "Nibbles message",
+                        "You've probably cheated!",
+                    );
+                }
+                if inp.action == 12 && self.nibbles.num_players == 1 && q > self.high_scores[9].score
+                {
+                    self.sfx_input = Some(smpfx::SfxInput {
+                        prompt: "Player 2 - Enter your name:",
+                        buf: "Unknown".to_string(),
+                        action: 13,
+                        min: 0,
+                        max: 0,
+                        even: false,
+                        text: true,
+                    });
+                }
+            }
             9 => {
                 // C MOUSE_MODE_RENAME click: rename the clicked entry
                 let idx = self.diskop_rename_idx;
@@ -5731,6 +5820,16 @@ impl eframe::App for Ft2App {
         // (mark selection, envelope line, clocks) that must not go stale
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
 
+        // C game-over box raised here, outside the module borrow
+        if self.nib_over_pending {
+            self.nib_over_pending = false;
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::NibblesOver,
+                "Nibbles message",
+                "GAME OVER",
+            );
+        }
         let Some(module) = self.module.as_ref() else {
             ui.centered_and_justified(|ui| {
                 ui.label("No module loaded. Launch as: ft2-gui song.xm");
@@ -5831,6 +5930,10 @@ impl eframe::App for Ft2App {
         }
         if self.nibbles_shown && self.nibbles.playing {
             nibbles::game_update(&mut self.nibbles, dt);
+            // C game-over: the okBox is raised next frame, outside the
+            // module borrow
+            self.nib_over_pending = self.nib_was_playing && !self.nibbles.playing;
+            self.nib_was_playing = self.nibbles.playing;
         }
         let mut scope_snap = self.scopes.as_ref().map(|s| s.lock().unwrap().clone());
 
@@ -6109,7 +6212,11 @@ impl eframe::App for Ft2App {
                 }
                 if self.nibbles_shown {
                     self.nibbles.held = self.nib_held;
-                    nibbles::draw_nibbles(&mut self.video, &self.nibbles);
+                    nibbles::draw_nibbles(
+                        &mut self.video,
+                        &self.nibbles,
+                        &self.high_scores,
+                    );
                 }
             }
         }
@@ -7876,7 +7983,13 @@ impl eframe::App for Ft2App {
                 let right = |side: egui::Key, pk: Option<egui::Key>| {
                     k == side || pk == Some(side)
                 };
-                if self.text_edit.is_some() {
+                if self.nibbles_shown
+                    && (self.nibbles.help || self.nibbles.highs)
+                {
+                    // any key closes an open help/highs panel
+                    self.nibbles.help = false;
+                    self.nibbles.highs = false;
+                } else if self.text_edit.is_some() {
                     self.text_edit_keys(k, mods);
                 } else if self.smp_tool != 0 {
                     if k == egui::Key::Enter {
@@ -8039,6 +8152,39 @@ impl Ft2App {
             SysAction::TrimRun => {
                 if choice == 1 {
                     self.trim_run_now();
+                }
+            }
+            SysAction::NibblesOver => {
+                // C: name prompts for each player whose score beats rank 9
+                let two = self.nibbles.num_players == 1;
+                let p1 = self.nibbles.p1_score;
+                let p2 = self.nibbles.p2_score;
+                if p1 > self.high_scores[9].score {
+                    self.sfx_input = Some(smpfx::SfxInput {
+                        prompt: "Player 1 - Enter your name:",
+                        buf: "Unknown".to_string(),
+                        action: 12,
+                        min: 0,
+                        max: 0,
+                        even: false,
+                        text: true,
+                    });
+                    let _ = (p2, two);
+                } else if two && p2 > self.high_scores[9].score {
+                    self.sfx_input = Some(smpfx::SfxInput {
+                        prompt: "Player 2 - Enter your name:",
+                        buf: "Unknown".to_string(),
+                        action: 13,
+                        min: 0,
+                        max: 0,
+                        even: false,
+                        text: true,
+                    });
+                }
+            }
+            SysAction::NibblesQuit => {
+                if choice == 1 {
+                    self.nibbles_shown = false;
                 }
             }
             SysAction::WavRender(st, path) => {
@@ -8982,6 +9128,9 @@ mod btn_tests {
             dragging_chan: false,
             ie_sb: None,
             text_edit: None,
+            high_scores: nibbles::default_scores(),
+            nib_was_playing: false,
+            nib_over_pending: false,
             dragging_help_sb: false,
             dragging_mark: false,
             mark_anchor: (0, 0),
@@ -9651,6 +9800,40 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn nibbles_help_highs_and_highscore_insert_match_c() {
+        let mut scores = nibbles::default_scores();
+        // C: score must beat rank 9
+        assert!(!nibbles::highscore_insert(&mut scores, "x", 0, 0));
+        let cheated = nibbles::highscore_insert(&mut scores, "AAA", 100, 1);
+        assert!(cheated); // rank 0 on an empty table
+        nibbles::highscore_insert(&mut scores, "BBB", 50, 2);
+        nibbles::highscore_insert(&mut scores, "CCC", 75, 3);
+        assert_eq!(scores[0].name, "AAA");
+        assert_eq!(scores[1].name, "CCC"); // 75 shifts BBB down
+        assert_eq!(scores[2].name, "BBB");
+        assert_eq!(scores[0].level, 1);
+        // name capped at C's 21 chars
+        nibbles::highscore_insert(&mut scores, &"z".repeat(40), 200, 4);
+        assert_eq!(scores[0].name.len(), 21);
+        // Help/Highs clicks: refused during play, toggled when stopped
+        let mut a = app();
+        a.nibbles_shown = true;
+        a.nibbles.playing = true;
+        a.nibbles_input(568 + 5, 121 + 5, true, false);
+        assert!(!a.nibbles.help);
+        assert!(a.sysreq.is_some());
+        a.sysreq = None;
+        a.nibbles.playing = false;
+        a.nibbles_input(568 + 5, 121 + 5, true, false);
+        assert!(a.nibbles.help);
+        a.nibbles_input(568 + 5, 138 + 5, true, false);
+        assert!(a.nibbles.highs && !a.nibbles.help);
+        // any click closes the panel
+        a.nibbles_input(300, 100, true, false);
+        assert!(!a.nibbles.highs);
     }
 
     #[test]

@@ -18,8 +18,60 @@ use crate::gfxdata::{
     NIBBLES_LOGO_H, NIBBLES_LOGO_W, NIBBLES_LOGO_PIXELS, NIBBLES_STAGES_W, NIBBLES_STAGES_PIXELS,
 };
 use crate::video::{
-    Video, Font, PAL_BCKGRND, PAL_BUTTON1, PAL_BUTTON2, PAL_DESKTOP, PAL_FORGRND,
+    Video, Font, PAL_BCKGRND, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_DESKTOP,
+    PAL_DSKTOP2, PAL_FORGRND,
 };
+
+/// C NI_HelpText (ft2_nibbles.c:16)
+pub const HELP_LINES: [&str; 12] = [
+    "Player 1 uses cursor keys to control movement.",
+    "Player 2 uses the following keys:",
+    "",
+    "                  (W=Up)",
+    "  (A=Left) (S=Down) (D=Right)",
+    "",
+    "The \"Wrap\" option controls whether it's possible to walk through",
+    "the screen edges or not. Turn it on and use your brain to get",
+    "the maximum out of this feature.",
+    "The \"Surround\" option turns Nibbles into a completely different",
+    "game. Don't change this option during play! (you'll see why)",
+    "We wish you many hours of fun playing this game.",
+];
+
+/// C highScoreType (ft2_config.h:93): name capped at 21 chars by sanitize
+#[derive(Clone)]
+pub struct HighScore {
+    pub name: String,
+    pub score: i32,
+    pub level: u8,
+}
+
+impl Default for HighScore {
+    fn default() -> Self {
+        Self { name: String::new(), score: 0, level: 0 }
+    }
+}
+
+pub fn default_scores() -> Vec<HighScore> {
+    vec![HighScore::default(); 10]
+}
+
+/// C game-over insert (ft2_nibbles.c:470-495): shift the table down and
+/// insert; true when the entry landed at rank 0 (the "cheated" box)
+pub fn highscore_insert(scores: &mut Vec<HighScore>, name: &str, score: i32, level: u8) -> bool {
+    if score <= scores[9].score {
+        return false;
+    }
+    let mut i = 0;
+    while score <= scores[i].score {
+        i += 1;
+    }
+    for k in (i..=8).rev() {
+        scores[k + 1] = scores[k].clone();
+    }
+    scores[i] = HighScore { name: name.chars().take(21).collect(), score, level };
+    i == 0
+}
 
 pub const GRID_W: i32 = 51;
 pub const GRID_H: i32 = 23;
@@ -38,6 +90,9 @@ pub struct NibblesState {
     pub num_players: u8,
     pub surround: bool,
     pub grid: bool,
+    /// C nibblesHelp / nibblesHighScore panels shown over the play area
+    pub help: bool,
+    pub highs: bool,
     pub wrap: bool,
     /// C config.NI_Speed index
     pub speed: u8,
@@ -80,6 +135,8 @@ impl Default for NibblesState {
             num_players: 0,
             surround: false,
             grid: true,
+            help: false,
+            highs: false,
             wrap: false,
             speed: 0,
             p1: Vec::new(),
@@ -413,7 +470,7 @@ fn dec_lives(st: &mut NibblesState, l1: i32, l2: i32) {
 }
 
 /// C showNibblesScreen chrome + the play area while a game runs.
-pub fn draw_nibbles(v: &mut Video, st: &NibblesState) {
+pub fn draw_nibbles(v: &mut Video, st: &NibblesState, scores: &[HighScore]) {
     draw_framework(v, 0, 0, 632, 3, true);
     draw_framework(v, 0, 3, 148, 49, true);
     draw_framework(v, 0, 52, 148, 49, true);
@@ -473,6 +530,62 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState) {
     };
     for b in [&B_PLAY, &B_HELP, &B_HIGHS, &B_EXIT] {
         draw_push_button(v, b, hb(held, b));
+    }
+
+    // C nibblesHelp / nibblesHighScore: clear the play area and draw the
+    // panel over it
+    if st.help {
+        v.fill_rect(152, 7, 409, 162, PAL_BCKGRND);
+        v.text_out(Font::Font2, 160, 10, PAL_FORGRND, "Fasttracker Nibbles Help");
+        for (i, line) in HELP_LINES.iter().enumerate() {
+            v.text_out(Font::Font1, 160, 36 + i * 11, PAL_BUTTONS, line);
+        }
+        return;
+    }
+    if st.highs {
+        v.fill_rect(152, 7, 409, 162, PAL_BCKGRND);
+        v.text_out(Font::Font2, 160, 10, PAL_FORGRND, "Fasttracker Nibbles Highscore");
+        for i in 0..5 {
+            for col in 0..2 {
+                let hs = &scores[col * 5 + i];
+                let nx = if col == 0 { 160 } else { 360 };
+                let y = 42 + i * 26;
+                // C highScoreTextOutClipX clips the name at +70 px
+                let mut name = String::new();
+                let mut acc = 0;
+                for c in hs.name.chars() {
+                    let w = crate::video::text_width(Font::Font1, &c.to_string());
+                    if acc + w > 70 {
+                        break;
+                    }
+                    acc += w;
+                    name.push(c);
+                }
+                v.text_out_shadow(Font::Font1, nx, y, PAL_FORGRND, PAL_DSKTOP2, &name);
+                v.hex_out_bg(
+                    nx + 76,
+                    y,
+                    PAL_FORGRND,
+                    PAL_DSKTOP2,
+                    hs.score.max(0) as u32,
+                    8,
+                );
+                // C nibbleWriteLevelSprite: 53x25 window of the stage sheet
+                let lvl = (hs.level as usize).clamp(0, 29);
+                let read_x = 53 * (lvl % 10);
+                let read_y = 25 * (lvl / 10);
+                for ly in 0..25usize {
+                    for lx in 0..53usize {
+                        let idx = crate::gfxdata::NIBBLES_STAGES_PIXELS
+                            [(read_y + ly) * 530 + read_x + lx];
+                        if idx != 127 {
+                            v.px(nx + 136 + lx, y - 9 + ly, idx);
+                        }
+                    }
+                }
+            }
+        }
+        return;
     }
 
     if !st.playing {
@@ -564,7 +677,7 @@ mod tests {
             game_update(&mut st, 1.0 / 60.0);
             if i % 7 == 0 {
                 let mut v = Video::new();
-                draw_nibbles(&mut v, &st);
+                draw_nibbles(&mut v, &st, &default_scores());
             }
         }
         st.wrap = true;
@@ -572,7 +685,7 @@ mod tests {
             game_update(&mut st, 1.0 / 60.0);
         }
         let mut v = Video::new();
-        draw_nibbles(&mut v, &st);
+        draw_nibbles(&mut v, &st, &default_scores());
     }
 
     #[test]
