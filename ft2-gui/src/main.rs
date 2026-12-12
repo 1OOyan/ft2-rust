@@ -83,6 +83,13 @@ struct Ft2App {
     adv_edit_shown: bool,
     /// C ui.instEditorExtShown (I.E.Ext. button)
     inst_ext_shown: bool,
+    /// C ui.sampleEditorExtShown (S.E.Ext. button)
+    se_ext_shown: bool,
+    /// C smpCopyBuff / smpCopySize / smpCopyBits / smpCopyDidCopyWholeSample
+    copy_buff: Option<ft2_core::data::SamplePcm>,
+    copy_size: u32,
+    copy_bits: u8,
+    copy_whole: bool,
     /// C adv edit masking checkboxes (ui mask state)
     adv_mask_enable: bool,
     adv_copy_mask: [bool; 5],
@@ -279,6 +286,11 @@ impl Ft2App {
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
             adv_edit_shown: false,
             inst_ext_shown: false,
+            se_ext_shown: false,
+            copy_buff: None,
+            copy_size: 0,
+            copy_bits: 8,
+            copy_whole: false,
             adv_mask_enable: false,
             adv_copy_mask: [false; 5],
             adv_paste_mask: [false; 5],
@@ -2243,6 +2255,9 @@ impl eframe::App for Ft2App {
                 .and_then(|i| i.as_ref())
                 .map(|i| i.midi_bend as u32)
                 .unwrap_or(0),
+            se_ext: self.se_ext_shown,
+            adv_src_instr: self.src_instr,
+            adv_cur_instr: self.cur_instr,
             adv_mask_enable: self.adv_mask_enable,
             adv_copy_mask: self.adv_copy_mask,
             adv_paste_mask: self.adv_paste_mask,
@@ -2783,6 +2798,142 @@ impl eframe::App for Ft2App {
             if released_primary {
                 self.held_btn = None;
                 self.sys_held = None;
+            }
+            // C sample editor extension DSP basics on the current sample
+            if self.se_ext_shown && pressed {
+                let inrect = |x: i32, y: i32, w: i32, h: i32| {
+                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+                };
+                let op = if inrect(56, 138, 49, 16) {
+                    1
+                } else if inrect(3, 155, 52, 16) {
+                    2
+                } else if inrect(56, 155, 49, 16) {
+                    3
+                } else if inrect(3, 138, 52, 16) {
+                    4
+                } else if inrect(106, 155, 49, 16) {
+                    5
+                } else if inrect(161, 121, 60, 16) {
+                    6
+                } else if inrect(222, 121, 66, 16) {
+                    7
+                } else if inrect(161, 138, 60, 16) {
+                    8
+                } else if inrect(222, 138, 66, 16) {
+                    9
+                } else {
+                    0
+                };
+                if op == 4 {
+                    // C clearCopyBuffer
+                    self.copy_buff = None;
+                    self.copy_size = 0;
+                    self.copy_bits = 8;
+                    self.copy_whole = false;
+                }
+                if op == 6 || op == 8 {
+                    // C copyInstr / xchgInstr: src -> cur (names not swapped)
+                    let (a, b) = (self.src_instr as usize, self.cur_instr as usize);
+                    if a != b && a > 0 && b > 0 {
+                        if let Some(m) = self.module.as_mut() {
+                            if op == 6 {
+                                if let (Some(src), Some(dst)) = (
+                                    m.instruments.get(a).cloned(),
+                                    m.instruments.get_mut(b),
+                                ) {
+                                    *dst = src;
+                                }
+                            } else if let (Some(Some(mut x)), Some(Some(mut y))) = (
+                                m.instruments.get(a).cloned(),
+                                m.instruments.get(b).cloned(),
+                            ) {
+                                // FT2 quirk: instrument pointers swap but the
+                                // names stay with their slots
+                                let (na, nb) = (x.name, y.name);
+                                std::mem::swap(&mut x, &mut y);
+                                x.name = na;
+                                y.name = nb;
+                                m.instruments[a] = Some(x);
+                                m.instruments[b] = Some(y);
+                            }
+                        }
+                    }
+                }
+                if op == 7 || op == 9 {
+                    // C copySmp / xchgSmp within the current instrument
+                    let (sa, ca) = (self.src_smp as usize, self.cur_smp as usize);
+                    let ins_idx = self.cur_instr as usize;
+                    if let Some(m) = self.module.as_mut() {
+                        if let Some(Some(ins)) = m.instruments.get_mut(ins_idx) {
+                            if ins.samples.len() > sa.max(ca) {
+                                if op == 7 {
+                                    let src = ins.samples[sa].clone();
+                                    ins.samples[ca] = src;
+                                } else if sa != ca {
+                                    ins.samples.swap(sa, ca);
+                                }
+                            }
+                        }
+                    }
+                }
+                if op != 0 && op != 4 && op != 6 && op != 7 && op != 8 && op != 9 {
+                    let ins_idx = self.cur_instr as usize;
+                    let smp_idx = self.cur_smp as usize;
+                    if let Some(m) = self.module.as_mut() {
+                        if let Some(Some(ins)) = m.instruments.get_mut(ins_idx) {
+                            if let Some(smp) = ins.samples.get_mut(smp_idx) {
+                                if let Some(arc) = smp.pcm.as_mut() {
+                                    if let Some(pcm) = std::sync::Arc::get_mut(arc) {
+                                        let len =
+                                            (smp.length.max(0) as usize).min(1 << 20);
+                                        match pcm {
+                                            ft2_core::data::SamplePcm::I8(b) => {
+                                                let pad = ft2_core::consts::SMP_LEFT_PAD;
+                                                let rng = &mut b[pad..pad + len];
+                                                match op {
+                                                    1 => rng.iter_mut().for_each(|v| *v = v.wrapping_neg()),
+                                                    2 => rng.reverse(),
+                                                    // C fixDC 8-bit path
+                                                    5 => {
+                                                        let sum: i64 =
+                                                            rng.iter().map(|&v| v as i64).sum();
+                                                        let avg =
+                                                            (sum + (len as i64 >> 1)) / (len as i64).max(1);
+                                                        for v in rng.iter_mut() {
+                                                            *v = (*v as i32 - avg as i32).clamp(-128, 127) as i8;
+                                                        }
+                                                    }
+                                                    _ => {}
+                                                }
+                                            }
+                                            ft2_core::data::SamplePcm::I16(b) => {
+                                                let pad = ft2_core::consts::SMP_LEFT_PAD;
+                                                let rng = &mut b[pad..pad + len];
+                                                match op {
+                                                    1 => rng.iter_mut().for_each(|v| *v = v.wrapping_neg()),
+                                                    2 => rng.reverse(),
+                                                    3 => rng.iter_mut().for_each(|v| *v = v.swap_bytes()),
+                                                    // C fixDC: subtract the rounded mean
+                                                    5 => {
+                                                        let sum: i64 =
+                                                            rng.iter().map(|&v| v as i64).sum();
+                                                        let avg =
+                                                            (sum + (len as i64 >> 1)) / (len as i64).max(1);
+                                                        for v in rng.iter_mut() {
+                                                            *v = (*v as i32 - avg as i32).clamp(-32768, 32767) as i16;
+                                                        }
+                                                    }
+                                                    _ => {}
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             // C advanced edit widgets: remap buttons + masking checkboxes
             if self.adv_edit_shown {
@@ -3598,6 +3749,7 @@ impl eframe::App for Ft2App {
                     ("ptn_len_down", &framework::PTN_LEN_DOWN),
                     ("transps", &framework::TRANSPOSE),
                     ("ie_ext", &framework::INST_ED_EXT),
+                    ("se_ext", &framework::SMP_ED_EXT),
                     ("adv_edit", &framework::ADV_EDIT),
                     ("about", &framework::ABOUT_MENU),
                     ("insted", &framework::INST_ED_MENU),
@@ -3656,6 +3808,20 @@ impl eframe::App for Ft2App {
                         if self.inst_ext_shown {
                             self.transpose_shown = false;
                             self.adv_edit_shown = false;
+                        }
+                    }
+                    Some("se_ext") => {
+                        self.se_ext_shown = !self.se_ext_shown;
+                        if self.se_ext_shown {
+                            self.transpose_shown = false;
+                            self.adv_edit_shown = false;
+                            self.inst_ext_shown = false;
+                            // C showSampleEditorExt opens the plain sample
+                            // editor underneath when it is not up
+                            if !self.samp_ed_shown {
+                                self.inst_ed_shown = false;
+                                self.samp_ed_shown = true;
+                            }
                         }
                     }
                     Some("adv_edit") => {
@@ -4488,6 +4654,9 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             ie_ch: 0,
             ie_prg: 0,
             ie_bend: 0,
+            se_ext: false,
+            adv_src_instr: 1,
+            adv_cur_instr: 1,
             adv_mask_enable: false,
             adv_copy_mask: [false; 5],
             adv_paste_mask: [false; 5],
@@ -4634,6 +4803,11 @@ mod btn_tests {
             transpose_shown: false,
             adv_edit_shown: false,
             inst_ext_shown: false,
+            se_ext_shown: false,
+            copy_buff: None,
+            copy_size: 0,
+            copy_bits: 8,
+            copy_whole: false,
             adv_mask_enable: false,
             adv_copy_mask: [false; 5],
             adv_paste_mask: [false; 5],

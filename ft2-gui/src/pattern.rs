@@ -406,6 +406,11 @@ pub struct PatternState<'a> {
     pub ie_ch: u32,
     pub ie_prg: u32,
     pub ie_bend: u32,
+    /// C ui.sampleEditorExtShown chrome
+    pub se_ext: bool,
+    /// C updateAdvEdit: hexOutBg of srcInstr/curInstr at (92,113)/(92,126)
+    pub adv_src_instr: u8,
+    pub adv_cur_instr: u8,
     /// C adv edit masking checkbox states
     pub adv_mask_enable: bool,
     pub adv_copy_mask: [bool; 5],
@@ -657,6 +662,39 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
         shadow_text(v, 4, 160, "Bender range (halftones)");
         // C showCheckBox / showScrollBar / showPushButton of the extension
         ie_ext_widgets(v, s);
+        return;
+    }
+    if s.se_ext {
+        // C drawSampleEditorExt: three framework boxes + labels + 12 buttons
+        draw_framework(v, 0, 92, 158, 44, true);
+        draw_framework(v, 0, 136, 158, 37, true);
+        draw_framework(v, 158, 92, 133, 81, true);
+        shadow_text(v, 4, 96, "Rng.:");
+        shadow_text(v, 91, 95, "-");
+        shadow_text(v, 4, 110, "Range size");
+        shadow_text(v, 4, 124, "Copy buf. size");
+        v.hex_out_bg(92, 113, PAL_FORGRND, PAL_DESKTOP, s.adv_src_instr as u32, 2);
+        v.hex_out_bg(92, 126, PAL_FORGRND, PAL_DESKTOP, s.adv_cur_instr as u32, 2);
+        shadow_text(v, 162, 96, "Src.instr.");
+        shadow_text(v, 245, 96, "smp.");
+        shadow_text(v, 162, 109, "Dest.instr.");
+        shadow_text(v, 245, 109, "smp.");
+        for b in [
+            crate::framework::PushButton { x: 3, y: 138, w: 52, h: 16, cap1: "Clr. c.bf", cap2: None },
+            crate::framework::PushButton { x: 56, y: 138, w: 49, h: 16, cap1: "Sign", cap2: None },
+            crate::framework::PushButton { x: 106, y: 138, w: 49, h: 16, cap1: "Echo", cap2: None },
+            crate::framework::PushButton { x: 3, y: 155, w: 52, h: 16, cap1: "Backw.", cap2: None },
+            crate::framework::PushButton { x: 56, y: 155, w: 49, h: 16, cap1: "B. swap", cap2: None },
+            crate::framework::PushButton { x: 106, y: 155, w: 49, h: 16, cap1: "Fix DC", cap2: None },
+            crate::framework::PushButton { x: 161, y: 121, w: 60, h: 16, cap1: "Copy ins.", cap2: None },
+            crate::framework::PushButton { x: 222, y: 121, w: 66, h: 16, cap1: "Copy smp.", cap2: None },
+            crate::framework::PushButton { x: 161, y: 138, w: 60, h: 16, cap1: "Xchg ins.", cap2: None },
+            crate::framework::PushButton { x: 222, y: 138, w: 66, h: 16, cap1: "Xchg smp.", cap2: None },
+            crate::framework::PushButton { x: 161, y: 155, w: 60, h: 16, cap1: "Resample", cap2: None },
+            crate::framework::PushButton { x: 222, y: 155, w: 66, h: 16, cap1: "Mix smp.", cap2: None },
+        ] {
+            crate::framework::draw_push_button(v, &b, false);
+        }
         return;
     }
     if s.about {
