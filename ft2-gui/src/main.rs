@@ -666,8 +666,18 @@ impl Ft2App {
         };
         if pressed {
             let st = &mut self.nibbles;
-            if inrect(4, 105, 61, 11) { st.num_players = 0; }
-            if inrect(4, 119, 68, 11) { st.num_players = 1; }
+            if inrect(4, 105, 61, 11) {
+                st.num_players = 0;
+                if st.playing {
+                    nibbles::new_game(st);
+                }
+            }
+            if inrect(4, 119, 68, 11) {
+                st.num_players = 1;
+                if st.playing {
+                    nibbles::new_game(st);
+                }
+            }
             for (i, r) in [(79, 117, 55), (79, 131, 63), (79, 145, 34), (79, 159, 50)].iter().enumerate() {
                 if inrect(r.0, r.1, r.2, 11) { st.speed = i as u8; break; }
             }
@@ -2322,13 +2332,9 @@ impl eframe::App for Ft2App {
                         ui.input(|i| i.key_pressed(egui::Key::D) || i.key_pressed(egui::Key::W) || i.key_pressed(egui::Key::A) || i.key_pressed(egui::Key::S))
                     });
                     if p2_key && st.num_players == 1 {
-                        if st.p2_queue.len() < 4 {
-                            st.p2_queue.push(d);
-                        }
+                        nibbles::queue_dir(st, 1, d);
                     } else {
-                        if st.p1_queue.len() < 4 {
-                            st.p1_queue.push(d);
-                        }
+                        nibbles::queue_dir(st, 0, d);
                     }
                 }
             }

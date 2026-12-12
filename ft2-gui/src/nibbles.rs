@@ -24,7 +24,7 @@ pub const GRID_H: i32 = 23;
 /// C NI_Speeds[4]: 60 Hz ticks per snake step
 const SPEEDS: [i32; 4] = [12, 8, 6, 4];
 /// C nibblesBuffer length cap
-const BUF_MAX: usize = 8;
+pub const BUF_MAX: usize = 8;
 /// C FONT8_WIDTH row stride / FONT8_CHAR_W / FONT8_CHAR_H
 const FONT8_ROW_STRIDE: usize = 80;
 const FONT8_CHAR_W: usize = 5;
@@ -168,6 +168,14 @@ fn occupied(st: &NibblesState, x: i32, y: i32) -> bool {
     st.p1.iter().any(|&(a, b)| a == x && b == y)
         || (st.num_players == 1 && st.p2.iter().any(|&(a, b)| a == x && b == y))
         || (st.number_live && st.number_x == x && st.number_y == y)
+}
+
+/// C nibblesAddBuffer: direction queue, capped at 8 entries.
+pub fn queue_dir(st: &mut NibblesState, p: usize, dir: i32) {
+    let q = if p == 0 { &mut st.p1_queue } else { &mut st.p2_queue };
+    if q.len() < BUF_MAX {
+        q.push(dir);
+    }
 }
 
 /// C moveNibblesPlayers cadence: one step per NI_Speeds[difficulty] 60 Hz ticks.
