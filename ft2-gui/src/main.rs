@@ -1379,6 +1379,16 @@ impl eframe::App for Ft2App {
                             }
                         }
                     }
+                    let env_live = self
+                        .player
+                        .as_ref()
+                        .and_then(|p| {
+                            p.env().lock().ok().and_then(|ev| {
+                                ev.iter()
+                                    .find(|e| e.0 == self.cur_instr as u8)
+                                    .map(|e| (e.1, e.2))
+                            })
+                        });
                     inst_ed::draw_inst_editor(
                         &mut self.video,
                         m,
@@ -1387,6 +1397,7 @@ impl eframe::App for Ft2App {
                         self.inst_ed_state.sel_point,
                         &active,
                         self.held_btn,
+                        env_live,
                     );
                 }
             } else {
@@ -2012,7 +2023,7 @@ impl eframe::App for Ft2App {
                     }
                 }
 
-                if released {
+                if pressed {
                     for env in 0..2u8 {
                         let hit = match self.module.as_mut() {
                             Some(m) => match m.instrument_mut(self.cur_instr as usize) {
@@ -2430,7 +2441,15 @@ impl eframe::App for Ft2App {
                         self.about_shown = !self.about_shown;
                     }
                     Some("insted") => {
-                        self.inst_ed_shown = !self.inst_ed_shown;
+                        if self.inst_ed_shown {
+                            self.inst_ed_shown = false;
+                        } else {
+                            // C showInstEditor hides the sample editor; without
+                            // this the draw branch kept showing the sample
+                            // editor and the toggle looked dead
+                            self.samp_ed_shown = false;
+                            self.inst_ed_shown = true;
+                        }
                     }
                     Some("insted_exit") => {
                         if self.inst_ed_shown {

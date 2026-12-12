@@ -60,6 +60,12 @@ pub type SharedScopes = Arc<Mutex<Scopes>>;
 /// C's chSyncData push (ft2_audio.c:828-850).
 pub type SharedPiano = Arc<Mutex<Vec<(u8, u8)>>>;
 
+/// Per-channel envelope tick mirror for the instrument editor's live
+/// envelope-position line: (instr_num or 255, vol_env_tick, pan_env_tick).
+/// Ticks share the editor's 0..324 point-x space (the replayer compares
+/// vol_env_tick against points[].0 directly).
+pub type SharedEnv = Arc<Mutex<Vec<(u8, u16, u16)>>>;
+
 impl Scopes {
     /// C getSamplePositionFromScopes (ft2_scopes.c:30): position of the
     /// active voice on ch in sample units, pingpong-corrected; -1 if none.

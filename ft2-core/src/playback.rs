@@ -69,6 +69,8 @@ pub struct Player {
     scopes: crate::scope::SharedScopes,
     /// Shared playback-seconds mirror (C song.playbackSeconds) for the clock
     secs: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// GUI-visible envelope tick mirror
+    env: crate::scope::SharedEnv,
     /// GUI-visible per-channel piano snapshot (instr, note).
     piano: crate::scope::SharedPiano,
 }
@@ -101,6 +103,9 @@ impl Player {
         let piano: crate::scope::SharedPiano =
             std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let cb_piano = piano.clone();
+        let env: crate::scope::SharedEnv =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cb_env = env.clone();
 
         let fr = frames_rendered.clone();
         let pos_c = pos.clone();
@@ -128,6 +133,7 @@ impl Player {
                                 eng.attach_scopes(cb_scopes.clone());
                                 eng.attach_secs(p_secs.clone());
                                 eng.attach_piano(cb_piano.clone());
+                                eng.attach_env(cb_env.clone());
                                 eng.load_module(module);
                             }
                             Err(err) => eprintln!("XM load error: {err}"),
@@ -305,6 +311,7 @@ impl Player {
             pos,
             scopes,
             secs,
+            env,
             piano,
         })
     }
@@ -347,6 +354,10 @@ impl Player {
     /// C drawPlaybackTime source: song.playbackSeconds (frozen while stopped)
     pub fn playback_seconds(&self) -> u32 {
         self.secs.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn env(&self) -> crate::scope::SharedEnv {
+        self.env.clone()
     }
 
     pub fn set_mute(&self, ch: u8, off: bool) {

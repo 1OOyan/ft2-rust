@@ -47,6 +47,8 @@ pub struct Engine {
     pub scopes: crate::scope::SharedScopes,
     /// Shared C song.playbackSeconds mirror for the status-bar clock
     pub(crate) secs: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// Per-channel envelope tick mirror (instrument editor live line)
+    pub env_mirrors: crate::scope::SharedEnv,
     /// Per-channel piano snapshot mirrored to the GUI (C chSyncData).
     pub piano_notes: crate::scope::SharedPiano,
     pub(crate) d_scope_delta_mul: f64,
@@ -100,6 +102,7 @@ impl Engine {
             frequency_mul_factor: 0,
             scopes: std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8))),
             piano_notes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            env_mirrors: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             secs: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
             d_scope_delta_mul: 0.0,
             d_scope_draw_delta_mul: 0.0,
@@ -144,14 +147,23 @@ impl Engine {
         self.piano_notes = piano;
     }
 
+    pub fn attach_env(&mut self, env: crate::scope::SharedEnv) {
+        self.env_mirrors = env;
+    }
+
     /// C ft2_audio.c:828-850: push per-channel (instr, piano note) after each
     /// tick; the note gate is songPlaying && CF_UPDATE_PERIOD && !keyOff.
     fn update_piano_snapshot(&mut self) {
         let shared = self.piano_notes.clone();
+        let env_shared = self.env_mirrors.clone();
         let mut v = match shared.lock() {
             Ok(v) => v,
             Err(_) => return,
         };
+        let mut ev = env_shared.lock().ok();
+        if let Some(ev) = ev.as_deref_mut() {
+            ev.clear();
+        }
         v.clear();
         let linear = self.module.linear_periods;
         for ch in self.channels.iter().take(self.module.song.num_channels) {
@@ -171,6 +183,9 @@ impl Engine {
                 }
             }
             v.push((ch.instr_num, note));
+            if let Some(ev) = ev.as_deref_mut() {
+                ev.push((ch.instr_num, ch.vol_env_tick, ch.pan_env_tick));
+            }
         }
     }
 

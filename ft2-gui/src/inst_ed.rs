@@ -707,6 +707,7 @@ pub fn draw_inst_editor(
     sel: [u8; 2],
     active: &[bool; 96],
     held: Option<[u16; 4]>,
+    env_live: Option<(u16, u16)>,
 ) {
     // frameworks (C showInstEditor drawFramework calls)
     draw_framework(v, 0, 173, 438, 87, true);
@@ -769,6 +770,19 @@ pub fn draw_inst_editor(
     // pushbuttons
     for b in INST_BUTTONS.iter() {
         draw_push_button(v, b, crate::framework::btn_is_held(held, b));
+    }
+
+    // live envelope position line (extension beyond C: C has no live
+    // envelope marker; the ticks share the editor's 0..324 point-x space)
+    if let Some((vt, pt)) = env_live {
+        if vt <= 324 {
+            let x = (8 + vt as i32).clamp(7, 331) as usize;
+            v.v_line(x, 190, 66, crate::video::PAL_PATTEXT as u8);
+        }
+        if pt <= 324 {
+            let x = (8 + pt as i32).clamp(7, 331) as usize;
+            v.v_line(x, 278, 66, crate::video::PAL_PATTEXT as u8);
+        }
     }
 
     // checkboxes
@@ -1423,7 +1437,7 @@ mod tests {
     fn draws_without_panic_and_marks_pixels() {
         let m = test_module();
         let mut v = Video::new();
-        draw_inst_editor(&mut v, &m, 1, 0, [0, 0], &[false; 96], None);
+        draw_inst_editor(&mut v, &m, 1, 0, [0, 0], &[false; 96], None, None);
         // envelope dot at point (0,64): 7+0=7, 64-64=0 +189 => (7,189)
         assert_eq!(v.fb[189 * 632 + 7], PAL_BLCKTXT);
         // checkbox gfx pixel (0,0) of the checked VENV box at (3,175)
