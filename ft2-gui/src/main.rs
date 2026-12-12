@@ -186,7 +186,16 @@ impl Ft2App {
             dp_held: None,
             dp_last: None,
             config_shown: std::env::var_os("FT2_CONFIG").is_some(),
-            config_state: config::ConfigState::default(),
+            config_state: {
+                let mut st = config::ConfigState::default();
+                // C enumerates devices when the config screen appears; do it
+                // up front so the lists are never stale-empty
+                let (o, i2, m) = config::enumerate_devices();
+                st.dev_out = o;
+                st.dev_in = i2;
+                st.midi_devs = m;
+                st
+            },
             cfg_held: None,
             scopes: None,
             last_frame: std::time::Instant::now(),
