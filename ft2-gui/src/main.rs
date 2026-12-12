@@ -2335,15 +2335,16 @@ impl eframe::App for Ft2App {
             }
         }
 
+        // C okBox modal paints over everything before the frame upload
+        if let Some(sr) = self.sysreq.clone() {
+            sysreq_draw(&mut self.video, &sr, self.sys_held);
+        }
         let rgb = self.video.to_rgb();
         let tex_opts = egui::TextureOptions {
             magnification: egui::TextureFilter::Nearest,
             minification: egui::TextureFilter::Nearest,
             ..Default::default()
         };
-        if let Some(sr) = self.sysreq.clone() {
-            sysreq_draw(&mut self.video, &sr, self.sys_held);
-        }
         let tex = ui.ctx().load_texture(
             "ft2_frame",
             egui::ColorImage::from_rgb([video::SCREEN_W, video::SCREEN_H], &rgb),
