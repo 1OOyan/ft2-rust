@@ -3889,6 +3889,8 @@ mod btn_tests {
     fn app() -> Ft2App {
         let m = ft2_core::loader::load_module_auto(&std::fs::read("/tmp/xmtest/camelmag.xm").unwrap()).unwrap();
         Ft2App {
+            logo_type: 0,
+            badge_type: 0,
             player: None,
             config_shown: false,
             config_state: config::ConfigState::default(),
