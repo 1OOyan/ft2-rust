@@ -17,6 +17,25 @@ fn main() {
         std::process::exit(1);
     }
 
+    // FT2_SMPFLAGS: print per-sample loop geometry (debug probe for the
+    // sample-editor loop pin sprites)
+    if std::env::var_os("FT2_SMPFLAGS").is_some() {
+        for a in &args {
+            if let Ok(m) = ft2_core::loader::load_module_auto(&std::fs::read(a).unwrap_or_default()) {
+                for (ii, ins) in m.instruments.iter().enumerate() {
+                    if let Some(ins) = ins {
+                        for (si, s) in ins.samples.iter().enumerate() {
+                            println!(
+                                "{} ins{} smp{} flags={:#04x} loop={} len={} ls={} ll={}",
+                                a, ii, si, s.flags, s.flags & 3, s.length, s.loop_start, s.loop_length
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let freq = 48_000u32;
     let render_secs = 3.0f32;
     let n = (freq as f32 * render_secs) as usize;

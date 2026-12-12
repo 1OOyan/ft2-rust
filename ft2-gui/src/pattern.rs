@@ -90,33 +90,6 @@ fn draw_scope_number(v: &mut Video, x: usize, y: usize, ch: u8) {
     }
 }
 
-const SCOPE_MUTE_CROSS: [&str; 25] = [
-    "111110000000000000000000000000000111000000",
-    "111111111110000000000000000001111111111000",
-    "011111111111100000000000000011111111111000",
-    "100000001111111000000000001111110000001100",
-    "000000000001111110000000011110000000000000",
-    "000000000000011111100000111000000000000000",
-    "000000000000000011111011100000000000000000",
-    "000000000000000000111111000000000000000000",
-    "000000000000000000011111100000000000000000",
-    "000000000000000000011111110000000000000000",
-    "000000000000000000110001111100000000000000",
-    "000000000000000001100000011110000000000000",
-    "000000000000000011100000001111000000000000",
-    "000000000000000010000000000011110000000000",
-    "000000000000000100000000000000111000000000",
-    "000000000000001100000000000000011100000000",
-    "000000000000011000000000000000001111000000",
-    "000000000000110000000000000000000111100000",
-    "000000000000100000000000000000000001110000",
-    "000000000001100000000000000000000000111000",
-    "000000000001000000000000000000000000011100",
-    "000000000010000000000000000000000000001110",
-    "000000000010000000000000000000000000000110",
-    "000000000100000000000000000000000000000010",
-    "000000000100000000000000000000000000000000",
-];
 
 /// Rec-symbol glyph (bmp.scopeRec, 13x4), transcribed from the reference
 /// capture at (4,126) for channels with config.multiRecChn set.
@@ -514,15 +487,24 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
             // per-scope sunken framework (ft2_scopes.c:159)
             draw_framework(v, (xoffs - 1) as u16, fy as u16, (len + 2) as u16, 38, false);
             if s.muted.get(i).copied().unwrap_or(false) {
-                // muted channel: black box + cross graphic (C redrawScope);
-                // no flat line, no rec symbol; the number draws on top.
+                // muted channel: black box + cross graphic (C redrawScope:170);
+                // the cross comes from the per-chansPerRow variant sheet so it
+                // squashes with the scope window; the number draws on top.
                 v.fill_rect(xoffs, yoff, len, SCOPE_HEIGHT, PAL_BCKGRND);
-                let cw = SCOPE_MUTE_CROSS[0].len();
-                let cx = xoffs + ((len.saturating_sub(cw)) >> 1);
-                for r in 0..SCOPE_MUTE_CROSS.len() {
+                let lookup = (chans_per_row - 1).min(15);
+                let cw = crate::gfxdata::SCOPE_MUTE_WIDTHS[lookup] as usize;
+                let chh = crate::gfxdata::SCOPE_MUTE_HEIGHTS[lookup] as usize;
+                let off = crate::gfxdata::SCOPE_MUTE_OFFS[lookup];
+                let cx = xoffs as i32 + ((len as i32 - cw as i32) >> 1);
+                for r in 0..chh {
                     for c in 0..cw {
-                        if SCOPE_MUTE_CROSS[r].as_bytes()[c] == b'1' {
-                            v.px(cx + c, yoff + 6 + r, PAL_MOUSEPT);
+                        let px = cx + c as i32;
+                        if px < 0 || px >= 632 {
+                            continue; // C blitFastClipX clips at screen edges
+                        }
+                        let idx = crate::gfxdata::SCOPE_MUTE_PIXELS[off + r * crate::gfxdata::SCOPE_MUTE_W + c];
+                        if idx != 127 {
+                            v.px(px as usize, yoff + 6 + r, idx);
                         }
                     }
                 }

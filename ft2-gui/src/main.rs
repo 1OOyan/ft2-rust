@@ -105,6 +105,9 @@ struct Ft2App {
     samp_ed_last: (u16, u8),
     dragging_chan: bool,
     dragging_help_sb: bool,
+    /// C handlePatternDataMouseDown: left drag marks a block (pattMark)
+    dragging_mark: bool,
+    mark_anchor: (i32, i32),
     /// runtime copy of C's config.std* Predef. presets (left-click reads,
     /// right-click stores)
     std_presets: [inst_ed::StdPreset; 6],
@@ -187,6 +190,8 @@ impl Ft2App {
             samp_ed_last: (0, 0),
             dragging_chan: false,
             dragging_help_sb: false,
+            dragging_mark: false,
+            mark_anchor: (0, 0),
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
             about_state: about::AboutState::new(),
             dragging_pos: false,
@@ -1217,6 +1222,11 @@ impl eframe::App for Ft2App {
         }
         let song_name: &str = &name_bufs[13];
 
+        let secs = self
+            .player
+            .as_ref()
+            .map(|p| p.playback_seconds())
+            .unwrap_or(0);
         let state = framework::ChromeState {
             song_pos,
             song_length: song.song_length,
@@ -1228,9 +1238,9 @@ impl eframe::App for Ft2App {
             edit_pattern: edit_pattern as u16,
             patt_len: module.pattern_num_rows[edit_pattern] as u16,
             global_vol: song.global_volume,
-            time_h: 0,
-            time_m: 0,
-            time_s: 0,
+            time_h: (secs / 3600) as u8,
+            time_m: ((secs % 3600) / 60) as u8,
+            time_s: (secs % 60) as u8,
             song_name,
             instr_names,
             sample_names,
@@ -1585,14 +1595,77 @@ impl eframe::App for Ft2App {
                             let row = pattern::row_at_y(ly as usize, curr, chan_scroll);
                             let ch = ((lx - 29.0) / step) as usize;
                             if ch < chans_vis {
+                                let row_c = row.clamp(0, nrows as i32 - 1);
+                                // C handlePatternDataMouseDown(false): a click
+                                // seeds a one-cell mark at (ch, row); the
+                                // cursor follows so the edit panel matches
+                                self.patt_mark = [ch as i32, ch as i32, row_c, row_c + 1];
+                                self.check_mark_limits();
                                 self.cursor_ch = ch;
-                                self.cursor_row = row.clamp(0, nrows as i32 - 1) as u16;
+                                self.cursor_row = row_c as u16;
                                 if !self.playing {
                                     let sp = self.position.map_or(0, |(p, _, _)| p);
                                     self.seek(sp as i16, self.cursor_row as i16);
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // C handlePatternDataMouseDown while held: extend the mark with the
+        // mouse, scroll rows at the top/bottom edges and channels at the
+        // left/right edges; right click clears the mark (non-FT2 feature)
+        if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+            let pressed_l = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
+            let pressed_r = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
+            let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+            let locald = (pos - panel_resp.inner.rect.min) / 2.0;
+            let (dlx, dly) = (locald.x as f32, locald.y as f32);
+            let pattern_mode = !self.help_shown
+                && !self.about_shown
+                && !self.samp_ed_shown
+                && !self.inst_ed_shown
+                && !self.transpose_shown;
+            if pattern_mode {
+                if let Some(m) = self.module.as_ref() {
+                    let nch = m.song.num_channels as i32;
+                    let chan_scroll = m.song.num_channels > 8;
+                    let step = pattern::pattern_step(m.song.num_channels) as f32;
+                    let in_data = dlx >= 29.0 && dlx <= 602.0 && dly >= 176.0 && dly <= 396.0;
+                    if pressed_r && dly >= 176.0 && dly <= 396.0 {
+                        // C: right button removes pattern marking
+                        self.patt_mark = [0; 4];
+                        self.dragging_mark = false;
+                    } else if pressed_l && in_data {
+                        self.dragging_mark = true;
+                        let curr = self.position.map_or(0, |(_, _, r)| r as i32);
+                        let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
+                        let ch = ((dlx - 29.0) / step) as i32;
+                        self.mark_anchor = (ch.clamp(0, nch - 1), row.clamp(0, 1023));
+                    } else if pressed_l && !in_data {
+                        self.dragging_mark = false;
+                    }
+                    if self.dragging_mark && held {
+                        let curr = self.position.map_or(0, |(_, _, r)| r as i32);
+                        // extend the mark (C mark rows/channels); no edge
+                        // scrolling: the wheel is the only scroll input
+                        let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
+                        let ch = ((dlx - 29.0) / step) as i32;
+                        let (ac, ar) = self.mark_anchor;
+                        let ch2 = ch.clamp(0, nch - 1);
+                        let row2 = row.clamp(0, 1023);
+                        self.patt_mark = [
+                            ac.min(ch2),
+                            ac.max(ch2),
+                            ar.min(row2),
+                            ar.max(row2) + 1,
+                        ];
+                        self.check_mark_limits();
+                    }
+                    if !held {
+                        self.dragging_mark = false;
                     }
                 }
             }
@@ -1793,6 +1866,47 @@ impl eframe::App for Ft2App {
                     self.samp_ed_state.dragging_range = false;
                     self.samp_ed_state.dragging_pin_l = false;
                     self.samp_ed_state.dragging_pin_r = false;
+                }
+            }
+            // wheel over the pattern editor steps the cursor row per notch
+            // (C rowOneUpWrap/rowOneDownWrap semantics, no egui inertia: raw
+            // delta only)
+            if !self.help_shown
+                && !self.about_shown
+                && !self.samp_ed_shown
+                && !self.inst_ed_shown
+                && !self.transpose_shown
+                && ly >= 174
+                && ly < 399
+            {
+                // egui 0.38 delivers wheel as raw MouseWheel events; Lines
+                // count notches directly, Point needs pixel normalization
+                let wd = ui.input(|i| {
+                    i.raw.events.iter().fold(0.0f32, |acc, ev| match ev {
+                        egui::Event::MouseWheel { delta, unit, .. } => match unit {
+                            egui::MouseWheelUnit::Line => acc + delta.y,
+                            _ => acc + delta.y / 40.0,
+                        },
+                        _ => acc,
+                    })
+                });
+                let nrows_us = match self.module.as_ref() {
+                    Some(m) => {
+                        let sp = self.position.map_or(0, |(p, _, _)| p) as usize;
+                        let len = m.song.song_length as usize;
+                        let ep = m.song.orders[sp % len] as usize;
+                        m.pattern_num_rows[ep] as u16
+                    }
+                    None => 64,
+                };
+                if wd != 0.0 {
+                    let notches = ((wd.abs() / 40.0).round() as i32).clamp(1, 4);
+                    let dir = if wd > 0.0 { 1 } else { -1 };
+                    let step = dir * notches;
+                    if nrows_us > 0 {
+                        self.cursor_row = ((self.cursor_row as i32 + step).rem_euclid(nrows_us as i32))
+                            as u16;
+                    }
                 }
             }
             // channel scrollbar (28,385,576,13): drag scrolls the channel
@@ -2170,7 +2284,15 @@ impl eframe::App for Ft2App {
                 self.dragging_smp_sb = false;
             }
             // wheel over the switcher (ft2_mouse.c:467/543): up = dec
-            let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+            let scroll_y = ui.input(|i| {
+                i.raw.events.iter().fold(0.0f32, |acc, ev| match ev {
+                    egui::Event::MouseWheel { delta, unit, .. } => match unit {
+                        egui::MouseWheelUnit::Line => acc + delta.y,
+                        _ => acc + delta.y / 40.0,
+                    },
+                    _ => acc,
+                })
+            });
             if scroll_y != 0.0 && lx >= 421 {
                 if ly <= 93 {
                     if scroll_y > 0.0 {
@@ -2380,23 +2502,32 @@ impl eframe::App for Ft2App {
                             || i.pointer.button_pressed(egui::PointerButton::Secondary)
                     });
                     if let (Some(i), true) = (hit, pressed) {
+                        // C channelMode (ft2_scopes.c:190): left = mute
+                        // toggle; right+left together = solo; right alone =
+                        // rec toggle (a muted channel gets unmuted first)
+                        let left = ui.input(|i| {
+                            i.pointer.button_pressed(egui::PointerButton::Primary)
+                        });
+                        let right = ui.input(|i| {
+                            i.pointer.button_pressed(egui::PointerButton::Secondary)
+                        });
                         if i < 32 {
-                            let solo = ui.input(|i| {
-                                i.pointer.button_pressed(egui::PointerButton::Secondary)
-                            });
-                            if solo {
-                                let others_muted =
-                                    (0..nch).any(|k| k != i && self.muted[k]) && !(0..nch).any(|k| k != i && !self.muted[k]);
+                            if right && left {
+                                let others_muted = (0..nch).any(|k| k != i && self.muted[k]);
                                 for k in 0..nch {
                                     if k < 32 {
-                                        self.muted[k] = !others_muted && k != i;
+                                        self.muted[k] = if others_muted { false } else { k != i };
                                     }
                                 }
-                            } else if self.muted[i] {
-                                self.muted[i] = false;
-                                self.rec[i] = true;
-                            } else {
-                                self.muted[i] = true;
+                            } else if left {
+                                self.muted[i] = !self.muted[i];
+                            } else if right {
+                                if !self.muted[i] {
+                                    self.rec[i] = !self.rec[i];
+                                } else {
+                                    self.rec[i] = true;
+                                    self.muted[i] = false;
+                                }
                             }
                         }
                     }
@@ -2903,6 +3034,8 @@ mod btn_tests {
             samp_ed_last: (0, 0),
             dragging_chan: false,
             dragging_help_sb: false,
+            dragging_mark: false,
+            mark_anchor: (0, 0),
             about_shown: false,
             about_state: about::AboutState::new(),
             dragging_pos: false,

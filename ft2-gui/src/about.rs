@@ -230,6 +230,13 @@ pub fn draw_about_screen(v: &mut Video, st: &mut AboutState, text3: &str) {
         }
     }
 
+    // starfield step
+    rotate_starfield_matrix(st);
+    starfield(&mut v.rgb_overlay, st);
+    st.rot[0] -= 0.0003;
+    st.rot[1] -= 0.0002;
+    st.rot[2] += 0.0001;
+
     // FT2 logo
     {
         let ov = &mut v.rgb_overlay;
@@ -262,10 +269,4 @@ pub fn draw_about_screen(v: &mut Video, st: &mut AboutState, text3: &str) {
     text_out(v, x2, 157 - 12, text2);
     text_out(v, x3, 157, text3);
 
-    // starfield step
-    rotate_starfield_matrix(st);
-    starfield(&mut v.rgb_overlay, st);
-    st.rot[0] -= 0.0003;
-    st.rot[1] -= 0.0002;
-    st.rot[2] += 0.0001;
 }

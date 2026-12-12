@@ -64,6 +64,8 @@ pub struct Player {
     pos: Arc<AtomicU32>,
     /// GUI-visible scope buffer (shared with the engine on the audio thread).
     scopes: crate::scope::SharedScopes,
+    /// Shared playback-seconds mirror (C song.playbackSeconds) for the clock
+    secs: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// GUI-visible per-channel piano snapshot (instr, note).
     piano: crate::scope::SharedPiano,
 }
@@ -90,7 +92,9 @@ impl Player {
 
         let scopes: crate::scope::SharedScopes =
             std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8)));
+        let secs = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let cb_scopes = scopes.clone();
+        let p_secs = secs.clone();
         let piano: crate::scope::SharedPiano =
             std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let cb_piano = piano.clone();
@@ -119,6 +123,7 @@ impl Player {
                             Ok(module) => {
                                 let eng = engine.get_or_insert_with(|| Engine::new(freq));
                                 eng.attach_scopes(cb_scopes.clone());
+                                eng.attach_secs(p_secs.clone());
                                 eng.attach_piano(cb_piano.clone());
                                 eng.load_module(module);
                             }
@@ -281,6 +286,7 @@ impl Player {
             running,
             pos,
             scopes,
+            secs,
             piano,
         })
     }
@@ -320,6 +326,11 @@ impl Player {
 
     /// GUI mirrors its selected instrument/sample into the scope state so the
     /// audio thread can run C's trigger-time curSmpChannel match.
+    /// C drawPlaybackTime source: song.playbackSeconds (frozen while stopped)
+    pub fn playback_seconds(&self) -> u32 {
+        self.secs.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn set_gui_selection(&self, instr: u8, smp: u8) {
         if let Ok(mut sc) = self.scopes.lock() {
             sc.gui_cur_instr = instr;

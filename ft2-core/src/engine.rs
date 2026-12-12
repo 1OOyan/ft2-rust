@@ -45,6 +45,8 @@ pub struct Engine {
     pub(crate) frequency_mul_factor: u32,
     /// ft2-clone scope thread state (scopes/ft2_scopes.c), shared with the GUI.
     pub scopes: crate::scope::SharedScopes,
+    /// Shared C song.playbackSeconds mirror for the status-bar clock
+    pub(crate) secs: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// Per-channel piano snapshot mirrored to the GUI (C chSyncData).
     pub piano_notes: crate::scope::SharedPiano,
     pub(crate) d_scope_delta_mul: f64,
@@ -98,6 +100,7 @@ impl Engine {
             frequency_mul_factor: 0,
             scopes: std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8))),
             piano_notes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            secs: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
             d_scope_delta_mul: 0.0,
             d_scope_draw_delta_mul: 0.0,
             frequency_div_factor: 0,
@@ -129,6 +132,10 @@ impl Engine {
 
     /// Load a module (replaces the current one) and reset playback state.
     /// Hand the GUI-visible scope buffer to the engine (called on load).
+    pub fn attach_secs(&mut self, secs: std::sync::Arc<std::sync::atomic::AtomicU32>) {
+        self.secs = secs;
+    }
+
     pub fn attach_scopes(&mut self, scopes: crate::scope::SharedScopes) {
         self.scopes = scopes;
     }
@@ -427,6 +434,10 @@ impl Engine {
                     self.tick_replayer();
                     self.update_voices();
                     self.update_piano_snapshot();
+                    self.secs.store(
+                        self.module.song.playback_seconds,
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
                 }
 
                 self.tick_sample_counter = self.samples_per_tick_int as i32;
