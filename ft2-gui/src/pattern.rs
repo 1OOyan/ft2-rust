@@ -41,6 +41,8 @@ const SCOPE_LENS: [[u16; 32]; 16] = [
 // Channel column widths (chanWidths), indexed by (chans >> 1) - 1.
 const CHAN_WIDTHS: [u16; 6] = [141, 141, 93, 69, 45, 45];
 
+// vol2charTab1 (font4 glyph indices, <=6 channel layouts)
+const VOL2CHAR_TAB1: [u8; 16] = [39, 0, 1, 2, 3, 4, 36, 52, 53, 54, 28, 31, 25, 58, 59, 22];
 // vol2charTab2 (tiny-font glyph indices for the volume column)
 const VOL2CHAR_TAB2: [u8; 16] = [42, 0, 1, 2, 3, 4, 36, 37, 38, 39, 28, 31, 25, 40, 41, 22];
 // sharpNote1Char_med / sharpNote2Char_med (font4 pixel offsets)
@@ -171,13 +173,13 @@ fn blit_scroll_arrow_btn(v: &mut Video, x0: usize, y0: usize, mirror: bool) {
 
 /// C `drawRowNums`: two-digit row number at x=8 and x=608 (font4).
 /// config.ptnHex=1: raw hex digits.
-fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool) {
+fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool, line_colors: bool) {
     if std::env::var_os("FT2_GUITRACE").is_some() {
         eprintln!("GUITRACE draw_row_nums y={y} row={row}");
     }
     let pix = if selected {
         PAL_FORGRND
-    } else if row & 3 == 0 {
+    } else if row & 3 == 0 && line_colors {
         // config.ptnLineLight: every 4th row dimmer
         PAL_BLCKTXT
     } else {
@@ -241,7 +243,15 @@ fn font4_glyph(v: &mut Video, x: usize, y: usize, cell: usize, w: usize, color: 
 /// One pattern cell: note name / key-off / empty dots, instrument, volume,
 /// effect (C showNoteNum + showInstrNum + showVolEfx + showEfx, >6ch layout,
 /// ptnAlternativeLayout=1 zero markers).
-fn draw_cell(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, color: u8) {
+fn draw_cell(
+    v: &mut Video,
+    x: usize,
+    y: usize,
+    c: &ft2_core::data::PatternNote,
+    color: u8,
+    chans: usize,
+    zeroes: bool,
+) {
     if std::env::var_os("FT2_GUITRACE").is_some() && y >= 160 && y <= 170 {
         eprintln!("GUITRACE draw_cell x={x} y={y}");
     }
@@ -264,36 +274,89 @@ fn draw_cell(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote,
         font4_glyph(v, nx + 8, y, c2, 8, color);
         font4_glyph(v, nx + 16, y, c3, 8, color);
     }
-    // instrument: alt-layout zero marker, else both hex nibbles
-    let ix = x + 31;
+    // instrument (C showInstrNum): font4 at +67/+27 for <=4/<=6 channels,
+    // font3 at +31 above; zero marker dots, both nibbles, or zero-suppressed
+    let (ifont4, ioff, isx, isd, ipitch) = if chans <= 4 {
+        (true, x + 67, 4usize, 8usize, 8usize)
+    } else if chans <= 6 {
+        (true, x + 27, 4, 8, 8)
+    } else {
+        (false, x + 31, 1, 5, 4)
+    };
     if c.instr == 0 {
-        v.px(ix + 1, y + 3, color);
-        v.px(ix + 5, y + 3, color);
+        v.px(ioff + isx, y + 3, color);
+        v.px(ioff + isx + isd, y + 3, color);
+    } else if zeroes {
+        if ifont4 {
+            font4_glyph(v, ioff, y, (c.instr >> 4) as usize * 8, 8, color);
+            font4_glyph(v, ioff + 8, y, (c.instr & 15) as usize * 8, 8, color);
+        } else {
+            patt_char_out3(v, ioff, y, c.instr >> 4, color);
+            patt_char_out3(v, ioff + 4, y, c.instr & 15, color);
+        }
     } else {
-        patt_char_out3(v, ix, y, c.instr >> 4, color);
-        patt_char_out3(v, ix + 4, y, c.instr & 15, color);
+        let chr1 = c.instr >> 4;
+        let chr2 = c.instr & 15;
+        if chr1 > 0 {
+            if ifont4 {
+                font4_glyph(v, ioff, y, chr1 as usize * 8, 8, color);
+            } else {
+                patt_char_out3(v, ioff, y, chr1, color);
+            }
+        }
+        if chr1 > 0 || chr2 > 0 {
+            if ifont4 {
+                font4_glyph(v, ioff + ipitch, y, chr2 as usize * 8, 8, color);
+            } else {
+                patt_char_out3(v, ioff + ipitch, y, chr2, color);
+            }
+        }
     }
-    // volume column
-    let vx = x + 43;
+    // volume column (C showVolEfx): font4 at +91/+51, font3 at +43
+    let (vfont4, voff, vzchar) = if chans <= 4 {
+        (true, x + 91, 39u8)
+    } else if chans <= 6 {
+        (true, x + 51, 39)
+    } else {
+        (false, x + 43, 42)
+    };
     if c.vol == 0 {
-        v.px(vx + 1, y + 3, color);
-        v.px(vx + 5, y + 3, color);
+        v.px(voff + 1, y + 3, color);
+        v.px(voff + 5, y + 3, color);
     } else {
-        let v1 = VOL2CHAR_TAB2[(c.vol >> 4) as usize];
-        let v2 = if c.vol < 0x10 { 42 } else { c.vol & 15 };
-        patt_char_out3(v, vx, y, v1, color);
-        patt_char_out3(v, vx + 4, y, v2, color);
+        let tab = if vfont4 { VOL2CHAR_TAB1 } else { VOL2CHAR_TAB2 };
+        let v1 = tab[(c.vol >> 4) as usize];
+        let v2 = if c.vol < 0x10 { vzchar } else { c.vol & 15 };
+        if vfont4 {
+            font4_glyph(v, voff, y, v1 as usize * 8, 8, color);
+            font4_glyph(v, voff + 8, y, v2 as usize * 8, 8, color);
+        } else {
+            patt_char_out3(v, voff, y, v1, color);
+            patt_char_out3(v, voff + 4, y, v2, color);
+        }
     }
-    // effect + data
-    let ex = x + 55;
-    if c.efx == 0 && c.efx_data == 0 {
-        v.px(ex + 1, y + 3, color);
-        v.px(ex + 5, y + 3, color);
-        v.px(ex + 9, y + 3, color);
+    // effect + data (C showEfx): font4 at +115/+67, font3 at +55
+    let (efont4, eoff, epitch) = if chans <= 4 {
+        (true, x + 115, 8usize)
+    } else if chans <= 6 {
+        (true, x + 67, 8)
     } else {
-        patt_char_out3(v, ex, y, c.efx, color);
-        patt_char_out3(v, ex + 4, y, c.efx_data >> 4, color);
-        patt_char_out3(v, ex + 8, y, c.efx_data & 15, color);
+        (false, x + 55, 4)
+    };
+    if c.efx == 0 && c.efx_data == 0 {
+        v.px(eoff + 1, y + 3, color);
+        v.px(eoff + 5, y + 3, color);
+        v.px(eoff + 9, y + 3, color);
+    } else {
+        if efont4 {
+            font4_glyph(v, eoff, y, c.efx as usize * 8, 8, color);
+            font4_glyph(v, eoff + epitch, y, (c.efx_data >> 4) as usize * 8, 8, color);
+            font4_glyph(v, eoff + epitch * 2, y, (c.efx_data & 15) as usize * 8, 8, color);
+        } else {
+            patt_char_out3(v, eoff, y, c.efx, color);
+            patt_char_out3(v, eoff + epitch, y, c.efx_data >> 4, color);
+            patt_char_out3(v, eoff + epitch * 2, y, c.efx_data & 15, color);
+        }
     }
 }
 
@@ -312,6 +375,16 @@ pub struct PatternState<'a> {
     pub cursor_ch: usize,
     /// ui.channelOffset: first visible channel column (channel scrollbar).
     pub chan_offset: usize,
+    /// config.ptnStretch: 11-px rows with C's stretch coord row
+    pub stretch: bool,
+    /// config.ptnInstrZero: leading-zero instrument digits
+    pub show_zeroes: bool,
+    /// config.ptnLineLight: every 4th row number dimmer
+    pub line_colors: bool,
+    /// config.ptnChnNumbers: channel numbering row
+    pub chan_nums: bool,
+    /// config.maxChansShown: visible channel columns (4/6/8/12)
+    pub max_chans: u8,
     /// pattMark (markX1, markX2, markY1, markY2); markY1 == markY2 = no mark
     pub mark: [i32; 4],
     /// rect of the mouse-held button (transpose screen buttons)
@@ -477,7 +550,7 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
     draw_framework(v, 0, 92, 291, 81, true);
     // C's drawScopes uses song.numChannels directly (not the clamped
     // visible-channel count), so >16-channel modules get 11 scopes per row.
-    let chans = s.num_channels.max(2);
+    let chans = (s.max_chans as usize).clamp(4, 12);
     let chans_per_row = chans / 2;
     let lens = &SCOPE_LENS[(chans_per_row - 1).min(15)];
     for row in 0..2 {
@@ -560,15 +633,21 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
         return;
     }
     draw_scopes_region(v, s);
-    let chans = s.num_channels.max(2);
+    // C: the editor columns and the scope row follow ui.numChannelsShown
+    let chans = (s.max_chans as usize).clamp(4, 12);
 
     // ---- pattern borders ----
     // Channel scroll shown when more channels than fit (ft2_pattern_ed.c:2723).
     let chan_scroll = s.num_channels > 8;
     let (frm_upper_y, frm_lower_y, frm_h, rows_text_upper, mid_text_y, lower_text_y, num_upper, num_lower) =
-        if chan_scroll {
-            // pattCoordTable[0][1][0] / pattCoord2Table[0][1][0]
+        // pattCoordTable[stretch][chanScroll][0]: frm = C coords - 1,
+        // frm_h = (lowerRowsY - upperRowsY) - 9 (the row band)
+        if chan_scroll && s.stretch {
+            (175, 284, 100, 177, 276, 286, 9, 9)
+        } else if chan_scroll {
             (175, 284, 100, 177, 276, 286, 12, 12)
+        } else if s.stretch {
+            (176, 285, 100, 178, 277, 288, 9, 10)
         } else {
             (175, 291, 107, 177, 283, 293, 13, 13)
         };
@@ -616,7 +695,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
 
     // current-row band
     // C fills the current-row band at lowerRowsY - 9 (284/291), height 9.
-let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
+let band_y = frm_lower_y - 9;
     v.fill_rect(2, band_y, 628, 9, PAL_DESKTOP);
 
     // row number boxes
@@ -626,7 +705,7 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
     draw_framework(v, 604, frm_lower_y as u16, 26, frm_h as u16, false);
 
     // channel columns: pattern editor shows min(numChannels, 8) columns
-    let chans_vis = chans.min(8);
+    let chans_vis = chans;
     let chan_width = (CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize) + 2;
     let step = chan_width + 1; // patternChannelWidth
     let mut xoffs = 28usize;
@@ -660,19 +739,22 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
             num_lower as i32,
         );
     }
-    draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
+    if s.chan_nums {
+        draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
+    }
     let mut row = curr - num_upper as i32;
+    let row_height = if s.stretch { 11 } else { 8 };
     let mut text_y = rows_text_upper as i32;
     for _ in 0..(num_upper + 1 + num_lower) {
         if row >= 0 && (row as usize) < s.num_rows {
             let color = if row == curr { PAL_FORGRND } else { PAL_PATTEXT };
-            draw_row_nums(v, text_y as usize, row as u8, row == curr);
+            draw_row_nums(v, text_y as usize, row as u8, row == curr, s.line_colors);
             for j in 0..chans_vis {
                 let idx = row as usize * 32 + s.chan_offset + j;
                 if idx >= s.notes.len() {
                     break;
                 }
-                draw_cell(v, 29 + j * step, text_y as usize, &s.notes[idx], color);
+                draw_cell(v, 29 + j * step, text_y as usize, &s.notes[idx], color, chans, s.show_zeroes);
             }
         }
         row += 1;
@@ -684,7 +766,7 @@ let band_y = if chan_scroll { 284 - 9 } else { 291 - 9 };
         } else if row == curr + 1 {
             text_y = lower_text_y as i32;
         } else {
-            text_y += 8;
+            text_y += row_height;
         }
     }
 

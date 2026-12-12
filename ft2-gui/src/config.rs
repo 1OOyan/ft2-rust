@@ -64,6 +64,10 @@ pub struct ConfigState {
     pub scope: u8,
     pub mouse: u8,
     pub mouse_busy: u8,
+    /// CB_CONF_SOFTWARE_MOUSE (default checked: no HARDWARE_MOUSE flag)
+    pub software_mouse: bool,
+    /// CB_CONF_ENABLE_CUSTOM_POINTER (default checked: no USE_OS_MOUSE_POINTER)
+    pub custom_pointer: bool,
     pub pal_entries: u8,
     /// C palTable[PAL_USER_DEFINED] as edited by the palette editor
     pub user_pal: [[u8; 3]; 16],
@@ -166,6 +170,8 @@ impl Default for ConfigState {
             scope: 0,
             mouse: 0,
             mouse_busy: 0,
+            software_mouse: true,
+            custom_pointer: true,
             pal_entries: 0,
             user_pal: crate::gfxdata::PAL_TABLE11,
             pal_edit_sel: 0,
@@ -476,18 +482,18 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
     let checks = [
         (113, 14, st.patt_stretch),
         (113, 27, st.hex_lines),
+        (113, 40, st.accidental),
         (113, 53, st.show_zeroes),
         (113, 66, st.framework),
         (113, 79, st.line_colors),
         (113, 92, st.chan_nums),
         (255, 14, st.show_vol_col),
-        (237, 108, st.mouse == 3),
+        (237, 108, st.custom_pointer),
+        (255, 158, st.software_mouse),
     ];
     for (x, y, on) in checks {
         blit_checkbox(v, x, y, on);
     }
-    // accidental checkbox has no label column match; keep table order
-    blit_checkbox(v, 113, 40, false);
     let radios = [
         (115, 120, st.mouse == 0),
         (178, 120, st.mouse == 1),

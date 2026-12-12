@@ -821,6 +821,8 @@ impl Ft2App {
             }
             // Layout page widgets (C ft2_checkboxes.c / ft2_radiobuttons.c)
             if st.screen == config::SCREEN_LAYOUT {
+                if inrect(237, 108, 13, 12) { st.custom_pointer = !st.custom_pointer; }
+                if inrect(255, 158, 111, 12) { st.software_mouse = !st.software_mouse; }
                 for (i, r) in [
                     (113, 14, 108, 12),
                     (113, 27, 117, 12),
@@ -2124,6 +2126,11 @@ impl eframe::App for Ft2App {
             cursor_ch: self.cursor_ch,
             cursor_slot: self.cursor_slot,
             chan_offset: self.chan_offset,
+            stretch: self.config_state.patt_stretch,
+            show_zeroes: self.config_state.show_zeroes,
+            line_colors: self.config_state.line_colors,
+            chan_nums: self.config_state.chan_nums,
+            max_chans: self.config_state.max_chans,
             mark: self.patt_mark,
             held_btn: self.held_btn,
             scopes: scope_snap.as_mut(),
@@ -3933,6 +3940,11 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             cursor_ch: std::env::var("FT2_DUMP_CURSOR").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             cursor_slot: 0,
             chan_offset: 0,
+            stretch: false,
+            show_zeroes: false,
+            line_colors: true,
+            chan_nums: true,
+            max_chans: 8,
             mark: [0; 4],
             held_btn: None,
             scopes: None,
