@@ -7345,6 +7345,40 @@ mod btn_tests {
     }
 
     #[test]
+    fn block_cut_copy_paste_via_alt_f3_f4_f5_keys() {
+        let mut a = app();
+        // select a block with the alt+arrow mark keys
+        a.cursor_ch = 1;
+        a.cursor_row = 4;
+        a.keyb_patt_mark_up();
+        // right extends x2 and steps the cursor channel like C
+        a.keyb_patt_mark_right();
+        assert_eq!(a.patt_mark, [1, 2, 4, 5]);
+        assert_eq!(a.cursor_ch, 2);
+        {
+            let m = a.module.as_mut().unwrap();
+            let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
+            p.notes[4 * 32 + 1] = PatternNote { note: 40, instr: 1, ..Default::default() };
+        }
+        // alt+F4 copies the marked block
+        a.check_modified_key(egui::Key::F4, false, false, true);
+        assert!(a.block_copied);
+        assert_eq!(a.mark_x_size, 1);
+        assert_eq!(a.mark_y_size, 1);
+        // alt+F3 cuts it: the cells are zeroed and stay in the buffer
+        a.check_modified_key(egui::Key::F3, false, false, true);
+        assert_eq!(cell(&a, 7, 4, 1).note, 0);
+        assert_eq!(cell(&a, 7, 4, 2).note, 0);
+        // mark_up wrapped the cursor row up (C rowOneUpWrap); put it back
+        // where the paste should land
+        a.cursor_row = 4;
+        // alt+F5 pastes at the cursor (ch 2, row 4): C's cursor-relative
+        // buffer indexing puts the source (1,4) note at (2,4)
+        a.check_modified_key(egui::Key::F5, false, false, true);
+        assert_eq!(cell(&a, 7, 4, 2).note, 40);
+    }
+
+    #[test]
     fn f1_f2_modifier_keys_transpose_per_c_scopes() {
         let mut a = app();
         // track scope: shift+F2 shifts the cursor channel column up
