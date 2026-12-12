@@ -349,7 +349,7 @@ const fn pb(x: u16, y: u16, w: u16, h: u16, cap1: &'static str) -> PushButton {
 }
 
 /// C showInstEditor's 46 pushbuttons, in draw order.
-pub const INST_BUTTONS: [PushButton; 47] = [
+pub static INST_BUTTONS: [PushButton; 47] = [
     pb(200, 175, 23, 12, "\x05"), pb(222, 175, 24, 12, "\x06"), pb(245, 175, 24, 12, "\x07"),
     pb(268, 175, 24, 12, "\x08"), pb(291, 175, 24, 12, "\x09"), pb(314, 175, 24, 12, "\x0a"),
     pb(200, 262, 23, 12, "\x05"), pb(222, 262, 24, 12, "\x06"), pb(245, 262, 24, 12, "\x07"),
@@ -644,7 +644,7 @@ fn draw_checkbox(v: &mut Video, x: usize, y: usize, checked: bool) {
     }
 }
 
-fn draw_radio(v: &mut Video, x: usize, y: usize, checked: bool) {
+pub fn draw_radio(v: &mut Video, x: usize, y: usize, checked: bool) {
     let base = if checked { 1 } else { 0 };
     for row in 0..RADIOBUTTON_H {
         for col in 0..RADIOBUTTON_W {
@@ -706,6 +706,7 @@ pub fn draw_inst_editor(
     cur_smp: u8,
     sel: [u8; 2],
     active: &[bool; 96],
+    held: Option<[u16; 4]>,
 ) {
     // frameworks (C showInstEditor drawFramework calls)
     draw_framework(v, 0, 173, 438, 87, true);
@@ -767,7 +768,7 @@ pub fn draw_inst_editor(
 
     // pushbuttons
     for b in INST_BUTTONS.iter() {
-        draw_push_button(v, b, false);
+        draw_push_button(v, b, crate::framework::btn_is_held(held, b));
     }
 
     // checkboxes
@@ -1422,7 +1423,7 @@ mod tests {
     fn draws_without_panic_and_marks_pixels() {
         let m = test_module();
         let mut v = Video::new();
-        draw_inst_editor(&mut v, &m, 1, 0, [0, 0], &[false; 96]);
+        draw_inst_editor(&mut v, &m, 1, 0, [0, 0], &[false; 96], None);
         // envelope dot at point (0,64): 7+0=7, 64-64=0 +189 => (7,189)
         assert_eq!(v.fb[189 * 632 + 7], PAL_BLCKTXT);
         // checkbox gfx pixel (0,0) of the checked VENV box at (3,175)

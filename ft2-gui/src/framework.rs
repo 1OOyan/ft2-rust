@@ -43,7 +43,7 @@ pub const ABOUT_MENU: PushButton = pb(294, 2, 59, 16, "About");
 pub const EXIT_ABOUT: PushButton = pb(4, 153, 59, 16, "Exit");
 /// Transpose screen buttons (ft2_pushbuttons.c TRANSPOSE table): four scope
 /// rows (track/pattern/song/block) x cur-ins/all-ins x up/dn/12up/12dn.
-pub const TRANSP_BUTTONS: [PushButton; 32] = [
+pub static TRANSP_BUTTONS: [PushButton; 32] = [
     pb(56, 110, 21, 16, "up"), pb(76, 110, 21, 16, "dn"), pb(98, 110, 36, 16, "12up"), pb(133, 110, 36, 16, "12dn"),
     pb(175, 110, 21, 16, "up"), pb(195, 110, 21, 16, "dn"), pb(217, 110, 36, 16, "12up"), pb(252, 110, 36, 16, "12dn"),
     pb(56, 125, 21, 16, "up"), pb(76, 125, 21, 16, "dn"), pb(98, 125, 36, 16, "12up"), pb(133, 125, 36, 16, "12dn"),
@@ -107,7 +107,7 @@ pub const SAMPLE_LIST_DOWN: PushButton = pb(566, 140, 18, 13, "\x02");
 pub const SWAP_BANK: PushButton = PushButton { x: 590, y: 144, w: 39, h: 27, cap1: "Swap", cap2: Some("Bank") };
 
 /// Instrument bank buttons (01-08 .. 79-80), two columns of eight.
-pub const BANK_BUTTONS: [PushButton; 16] = [
+pub static BANK_BUTTONS: [PushButton; 16] = [
     pb(590, 2, 39, 16, "01-08"),
     pb(590, 19, 39, 16, "09-10"),
     pb(590, 36, 39, 16, "11-18"),
@@ -153,6 +153,8 @@ pub struct ChromeState<'a> {
     /// editor.instrBankOffset / sampleBankOffset (which bank the lists show)
     pub instr_bank_offset: u16,
     pub sample_bank_offset: u16,
+    /// rect of the mouse-held button (C pushbutton pressed state)
+    pub held_btn: Option<[u16; 4]>,
 }
 
 /// C `drawFramework` (src/ft2_gui.c:922).
@@ -333,7 +335,7 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
         &POSED_POS_UP, &POSED_POS_DOWN, &POSED_INS, &POSED_PATT_UP, &POSED_PATT_DOWN,
         &POSED_DEL, &POSED_LEN_UP, &POSED_LEN_DOWN, &POSED_REP_UP, &POSED_REP_DOWN,
     ] {
-        draw_push_button(v, b, false);
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
     // runtime end = song length (static table value 5 is overwritten at draw time)
     // C: setScrollBarEnd(SB_POS_ED, (song.songLength - 1) + 5)
@@ -353,7 +355,7 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
         &ABOUT, &NIBBLES, &ZAP, &TRIM, &EXTEND_VIEW, &TRANSPOSE, &INST_ED_EXT,
         &SMP_ED_EXT, &ADV_EDIT, &ADD_CHANNELS, &SUB_CHANNELS,
     ] {
-        draw_push_button(v, b, false);
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
 
     // song/pattern box
@@ -363,7 +365,7 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
         &BPM_UP, &BPM_DOWN, &SPEED_UP, &SPEED_DOWN, &ADD_UP, &ADD_DOWN, &PATT_UP,
         &PATT_DOWN, &PATTLEN_UP, &PATTLEN_DOWN, &PATT_EXPAND, &PATT_SHRINK,
     ] {
-        draw_push_button(v, b, false);
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
     v.text_out_shadow(Font::Font1, 116, 36, PAL_FORGRND, PAL_DSKTOP2, "BPM");
     v.text_out_shadow(Font::Font1, 116, 50, PAL_FORGRND, PAL_DSKTOP2, "Spd.");
@@ -394,7 +396,7 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
         &PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED,
         &SMP_ED, &CONFIG, &HELP,
     ] {
-        draw_push_button(v, b, false);
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
 
     // instrument switcher
@@ -410,8 +412,8 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     v.fill_rect(445, 3, 142, 91, PAL_BCKGRND);
     v.fill_rect(421, 97, 21, 58, PAL_BCKGRND);
     v.fill_rect(445, 97, 118, 58, PAL_BCKGRND);
-    draw_push_button(v, &SAMPLE_LIST_UP, false);
-    draw_push_button(v, &SAMPLE_LIST_DOWN, false);
+    draw_push_button(v, &SAMPLE_LIST_UP, btn_is_held(s.held_btn, &SAMPLE_LIST_UP));
+    draw_push_button(v, &SAMPLE_LIST_DOWN, btn_is_held(s.held_btn, &SAMPLE_LIST_DOWN));
     draw_scrollbar_v(v, 566, 112, 18, 28, 5, 16, 0);
 
     // instrument list (C non-extended branch, src/ft2_pattern_ed.c:2298+)
@@ -457,12 +459,49 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     }
 
     for b in BANK_BUTTONS.iter().take(8) {
-        draw_push_button(v, b, false);
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
-    draw_push_button(v, &SWAP_BANK, false);
+    draw_push_button(v, &SWAP_BANK, btn_is_held(s.held_btn, &SWAP_BANK));
 
     // song name
     draw_framework(v, 421, 155, 166, 18, true);
     draw_framework(v, 423, 157, 162, 14, false);
     v.text_out(Font::Font1, 426, 159, PAL_FORGRND, s.song_name);
+}
+/// Every clickable pushbutton in the app, for pressed-state hit-testing.
+pub static ALL_BUTTONS: [&'static PushButton; 157] = [
+    &POSED_POS_UP, &POSED_POS_DOWN, &POSED_INS, &POSED_PATT_UP, &POSED_PATT_DOWN, &POSED_DEL, &POSED_LEN_UP,
+    &POSED_LEN_DOWN, &POSED_REP_UP, &POSED_REP_DOWN, &TRANSPS_MENU, &INST_ED_MENU, &ABOUT_MENU, &EXIT_ABOUT,
+    &ADD_CHAN, &SUB_CHAN, &ADD_ROW_UP, &ADD_ROW_DOWN, &EDIT_PATT_UP, &EDIT_PATT_DOWN, &PTN_LEN_UP,
+    &PTN_LEN_DOWN, &EXPAND_PATT, &SHRINK_PATT, &BPM_UP, &BPM_DOWN, &SPEED_UP, &SPEED_DOWN, &ADD_UP,
+    &ADD_DOWN, &PATT_UP, &PATT_DOWN, &PATTLEN_UP, &PATTLEN_DOWN, &PATT_EXPAND, &PATT_SHRINK, &ABOUT,
+    &NIBBLES, &ZAP, &TRIM, &EXTEND_VIEW, &TRANSPOSE, &INST_ED_EXT, &SMP_ED_EXT, &ADV_EDIT, &ADD_CHANNELS,
+    &SUB_CHANNELS, &PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED, &SMP_ED,
+    &CONFIG, &HELP, &SAMPLE_LIST_UP, &SAMPLE_LIST_DOWN, &BANK_BUTTONS[0], &BANK_BUTTONS[1], &BANK_BUTTONS[2],
+    &BANK_BUTTONS[3], &BANK_BUTTONS[4], &BANK_BUTTONS[5], &BANK_BUTTONS[6], &BANK_BUTTONS[7],
+    &BANK_BUTTONS[8], &BANK_BUTTONS[9], &BANK_BUTTONS[10], &BANK_BUTTONS[11], &BANK_BUTTONS[12],
+    &BANK_BUTTONS[13], &BANK_BUTTONS[14], &BANK_BUTTONS[15], &TRANSP_BUTTONS[0], &TRANSP_BUTTONS[1],
+    &TRANSP_BUTTONS[2], &TRANSP_BUTTONS[3], &TRANSP_BUTTONS[4], &TRANSP_BUTTONS[5], &TRANSP_BUTTONS[6],
+    &TRANSP_BUTTONS[7], &TRANSP_BUTTONS[8], &TRANSP_BUTTONS[9], &TRANSP_BUTTONS[10], &TRANSP_BUTTONS[11],
+    &TRANSP_BUTTONS[12], &TRANSP_BUTTONS[13], &TRANSP_BUTTONS[14], &TRANSP_BUTTONS[15], &TRANSP_BUTTONS[16],
+    &TRANSP_BUTTONS[17], &TRANSP_BUTTONS[18], &TRANSP_BUTTONS[19], &TRANSP_BUTTONS[20], &TRANSP_BUTTONS[21],
+    &TRANSP_BUTTONS[22], &TRANSP_BUTTONS[23], &TRANSP_BUTTONS[24], &TRANSP_BUTTONS[25], &TRANSP_BUTTONS[26],
+    &TRANSP_BUTTONS[27], &TRANSP_BUTTONS[28], &TRANSP_BUTTONS[29], &TRANSP_BUTTONS[30], &TRANSP_BUTTONS[31],
+    &crate::inst_ed::INST_BUTTONS[0], &crate::inst_ed::INST_BUTTONS[1], &crate::inst_ed::INST_BUTTONS[2], &crate::inst_ed::INST_BUTTONS[3], &crate::inst_ed::INST_BUTTONS[4],
+    &crate::inst_ed::INST_BUTTONS[5], &crate::inst_ed::INST_BUTTONS[6], &crate::inst_ed::INST_BUTTONS[7], &crate::inst_ed::INST_BUTTONS[8], &crate::inst_ed::INST_BUTTONS[9],
+    &crate::inst_ed::INST_BUTTONS[10], &crate::inst_ed::INST_BUTTONS[11], &crate::inst_ed::INST_BUTTONS[12], &crate::inst_ed::INST_BUTTONS[13], &crate::inst_ed::INST_BUTTONS[14],
+    &crate::inst_ed::INST_BUTTONS[15], &crate::inst_ed::INST_BUTTONS[16], &crate::inst_ed::INST_BUTTONS[17], &crate::inst_ed::INST_BUTTONS[18], &crate::inst_ed::INST_BUTTONS[19],
+    &crate::inst_ed::INST_BUTTONS[20], &crate::inst_ed::INST_BUTTONS[21], &crate::inst_ed::INST_BUTTONS[22], &crate::inst_ed::INST_BUTTONS[23], &crate::inst_ed::INST_BUTTONS[24],
+    &crate::inst_ed::INST_BUTTONS[25], &crate::inst_ed::INST_BUTTONS[26], &crate::inst_ed::INST_BUTTONS[27], &crate::inst_ed::INST_BUTTONS[28], &crate::inst_ed::INST_BUTTONS[29],
+    &crate::inst_ed::INST_BUTTONS[30], &crate::inst_ed::INST_BUTTONS[31], &crate::inst_ed::INST_BUTTONS[32], &crate::inst_ed::INST_BUTTONS[33], &crate::inst_ed::INST_BUTTONS[34],
+    &crate::inst_ed::INST_BUTTONS[35], &crate::inst_ed::INST_BUTTONS[36], &crate::inst_ed::INST_BUTTONS[37], &crate::inst_ed::INST_BUTTONS[38], &crate::inst_ed::INST_BUTTONS[39],
+    &crate::inst_ed::INST_BUTTONS[40], &crate::inst_ed::INST_BUTTONS[41], &crate::inst_ed::INST_BUTTONS[42], &crate::inst_ed::INST_BUTTONS[43], &crate::inst_ed::INST_BUTTONS[44],
+    &crate::inst_ed::INST_BUTTONS[45], &crate::inst_ed::INST_BUTTONS[46],
+    &crate::help::HELP_EXIT, &crate::help::HELP_SCROLL_UP, &crate::help::HELP_SCROLL_DOWN,
+];
+
+/// Pressed-state test: C pushbuttons stay visually pressed while
+/// the mouse is held over them.
+pub fn btn_is_held(held: Option<[u16; 4]>, b: &PushButton) -> bool {
+    held == Some([b.x, b.y, b.w, b.h])
 }

@@ -341,6 +341,8 @@ pub struct PatternState<'a> {
     pub chan_offset: usize,
     /// pattMark (markX1, markX2, markY1, markY2); markY1 == markY2 = no mark
     pub mark: [i32; 4],
+    /// rect of the mouse-held button (transpose screen buttons)
+    pub held_btn: Option<[u16; 4]>, 
     /// Shared scope state (None in dump mode): active scopes plot their raw
     /// PCM window instead of the flat line.
     pub scopes: Option<&'a mut ft2_core::scope::Scopes>,
@@ -491,7 +493,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
         shadow_text(v, 4, 144, "Song");
         shadow_text(v, 4, 159, "Block");
         for b in &crate::framework::TRANSP_BUTTONS {
-            crate::framework::draw_push_button(v, b, false);
+            crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(s.held_btn, b));
         }
         return;
     }

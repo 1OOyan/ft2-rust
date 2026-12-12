@@ -16,6 +16,8 @@ mod about;
 mod about_logo;
 mod framework;
 mod gfxdata;
+mod help;
+mod help_data;
 mod inst_ed;
 mod pattern;
 mod video;
@@ -90,6 +92,13 @@ struct Ft2App {
     dragging_smp_sb: bool,
     /// pattMark (markX1, markX2, markY1, markY2); alt+UP/DOWN extend it
     patt_mark: [i32; 4],
+    /// help screen shown (C ui.helpScreenShown)
+    help_shown: bool,
+    help_state: help::HelpState,
+    /// rect of the button held by the mouse (C pushbutton pressed state)
+    held_btn: Option<[u16; 4]>,
+    dragging_chan: bool,
+    dragging_help_sb: bool,
     /// runtime copy of C's config.std* Predef. presets (left-click reads,
     /// right-click stores)
     std_presets: [inst_ed::StdPreset; 6],
@@ -161,6 +170,14 @@ impl Ft2App {
             instr_bank_swapped: false,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
+            help_shown: std::env::var_os("FT2_HELP").is_some(),
+            help_state: {
+                let v = video::Video::new();
+                help::HelpState::new(&v)
+            },
+            held_btn: None,
+            dragging_chan: false,
+            dragging_help_sb: false,
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
             about_state: about::AboutState::new(),
             dragging_pos: false,
@@ -980,6 +997,7 @@ impl eframe::App for Ft2App {
             cur_smp: self.cur_smp as u16,
             instr_bank_offset: self.instr_bank_offset as u16,
             sample_bank_offset: self.sample_bank_offset as u16,
+            held_btn: self.held_btn,
         };
 
         let (notes, num_rows) = match module.patterns.get(edit_pattern) {
@@ -1005,6 +1023,7 @@ impl eframe::App for Ft2App {
             cursor_ch: self.cursor_ch,
             chan_offset: self.chan_offset,
             mark: self.patt_mark,
+            held_btn: self.held_btn,
             scopes: scope_snap.as_mut(),
             transpose: self.transpose_shown,
             about: self.about_shown,
@@ -1015,9 +1034,21 @@ impl eframe::App for Ft2App {
             self.video.rgb_overlay.fill(0);
             let text3 = format!("v{} (rust)", env!("CARGO_PKG_VERSION"));
             about::draw_about_screen(&mut self.video, &mut self.about_state, &text3);
-            framework::draw_push_button(&mut self.video, &framework::EXIT_ABOUT, false);
+            framework::draw_push_button(
+                &mut self.video,
+                &framework::EXIT_ABOUT,
+                framework::btn_is_held(self.held_btn, &framework::EXIT_ABOUT),
+            );
         } else {
-            framework::draw_main_chrome(&mut self.video, &state);
+            if self.help_shown {
+                // C showHelpScreen hides the top screen; the pattern editor
+                // stays visible below
+                help::draw_help_screen(&mut self.video, &mut self.help_state, self.held_btn);
+            } else {
+                let mut state = state;
+                state.held_btn = self.held_btn;
+                framework::draw_main_chrome(&mut self.video, &state);
+            }
             if self.inst_ed_shown {
                 // C showInstEditor hides the pattern editor (scopes included)
                 if let Some(m) = self.module.as_ref() {
@@ -1038,6 +1069,7 @@ impl eframe::App for Ft2App {
                         self.cur_smp,
                         self.inst_ed_state.sel_point,
                         &active,
+                        self.held_btn,
                     );
                 }
             } else {
@@ -1264,8 +1296,79 @@ impl eframe::App for Ft2App {
         // push buttons + scrollbar drags (C push buttons / scrollbars)
         if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
             let pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
+            let released_primary =
+                ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
             let local = (pos - panel_resp.inner.rect.min) / 2.0;
             let (lx, ly) = (local.x as usize, local.y as usize);
+            // C pushbutton pressed state: remember the held button's rect so
+            // the draw passes pressed=true, clear on release
+            if pressed {
+                self.held_btn = framework::ALL_BUTTONS
+                    .iter()
+                    .find(|b| {
+                        lx >= b.x as usize
+                            && lx < (b.x + b.w) as usize
+                            && ly >= b.y as usize
+                            && ly < (b.y + b.h) as usize
+                    })
+                    .map(|b| [b.x, b.y, b.w, b.h]);
+            } else if released_primary {
+                self.held_btn = None;
+            }
+            // help screen controls
+            if self.help_shown {
+                let inrect = |x: i32, y: i32, w: i32, h: i32| {
+                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+                };
+                if pressed {
+                    if inrect(3, 155, 59, 16) {
+                        self.help_shown = false;
+                    } else if inrect(611, 2, 18, 13) {
+                        help::help_scroll_up(&mut self.help_state);
+                    } else if inrect(611, 158, 18, 13) {
+                        help::help_scroll_down(&mut self.help_state);
+                    } else {
+                        for i in 0..6usize {
+                            let (rx, ry, rw) = help::HELP_RADIOS[i];
+                            if inrect(rx as i32, ry as i32, rw as i32, 11) {
+                                help::set_help_subject(&mut self.help_state, i);
+                            }
+                        }
+                    }
+                }
+                // subject scrollbar drag (611,15,18,143, page 15, end subjLen)
+                if lx >= 611 && lx < 629 && ly >= 15 && ly < 158 {
+                    if pressed {
+                        self.dragging_help_sb = true;
+                    }
+                    if self.dragging_help_sb {
+                        let subj_len = self
+                            .help_state
+                            .recs
+                            .get(self.help_state.subj)
+                            .map(|r| r.len())
+                            .unwrap_or(0) as u32;
+                        let (h, y0) = (143usize, 15usize);
+                        let page = 15u32;
+                        let end = subj_len.max(page);
+                        let thumb_h =
+                            ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
+                        let span = h - thumb_h;
+                        if span > 0 && end > page {
+                            let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0)
+                                * (end as f32 - page as f32))
+                                / span as f32)
+                                .round() as i32;
+                            help::help_scroll_set_pos(
+                                &mut self.help_state,
+                                newp.clamp(0, (end - page) as i32),
+                            );
+                        }
+                    }
+                } else if pressed {
+                    self.dragging_help_sb = false;
+                }
+            }
             // position scrollbar (55,15,18,21): drag seeks the song position
             if lx >= 55 && lx < 73 && ly >= 15 && ly < 36 {
                 if pressed {
@@ -1292,8 +1395,16 @@ impl eframe::App for Ft2App {
             } else if pressed {
                 self.dragging_pos = false;
             }
-            // channel scrollbar (28,385,576,13): drag scrolls the channel window
+            // channel scrollbar (28,385,576,13): drag scrolls the channel
+            // window (C handleScrollBarsWhileMouseDown gates on mouse-down)
             if lx >= 28 && lx < 604 && ly >= 385 && ly < 398 {
+                if pressed {
+                    self.dragging_chan = true;
+                }
+            } else if pressed {
+                self.dragging_chan = false;
+            }
+            if self.dragging_chan && lx >= 28 && lx < 604 && ly >= 385 && ly < 398 {
                 if let Some(m) = self.module.as_ref() {
                     let end = m.song.num_channels as u32;
                     let page = 8u32;
@@ -1310,6 +1421,25 @@ impl eframe::App for Ft2App {
                             0
                         };
                         self.chan_offset = newo.clamp(0, (end - page) as i32) as usize;
+                    }
+                }
+            }
+            // channel scroll arrows (3,385,25,13) / (604,385,25,13):
+            // C scrollChannelLeft/Right = scrollBarScroll Left/Right 1
+            if pressed && ly >= 385 && ly < 398 {
+                if let Some(m) = self.module.as_ref() {
+                    let end = m.song.num_channels as u32;
+                    let page = 8u32;
+                    if end > page {
+                        let max_off = (end - page) as i32;
+                        if lx >= 3 && lx < 28 {
+                            self.chan_offset = (self.chan_offset as i32 - 1).max(0) as usize;
+                        } else if lx >= 604 && lx < 629 {
+                            self.chan_offset =
+                                ((self.chan_offset as i32 + 1).min(max_off)) as usize;
+                        }
+                    } else {
+                        self.chan_offset = 0;
                     }
                 }
             }
@@ -1702,6 +1832,8 @@ impl eframe::App for Ft2App {
                 let hit = [
                     ("play_song", &framework::PLAY_SONG),
                     ("play_patt", &framework::PLAY_PATT),
+                    ("rec_sng", &framework::REC_SONG),
+                    ("rec_patt", &framework::REC_PATT),
                     ("stop", &framework::STOP),
                     ("pos_up", &framework::POSED_POS_UP),
                     ("pos_down", &framework::POSED_POS_DOWN),
@@ -1725,6 +1857,7 @@ impl eframe::App for Ft2App {
                     ("about", &framework::ABOUT_MENU),
                     ("insted", &framework::INST_ED_MENU),
                     ("insted_exit", &inst_ed::INST_BUTTONS[inst_ed::INST_EXIT_IDX]),
+                    ("help", &framework::HELP),
                     ("add_chan", &framework::ADD_CHAN),
                     ("sub_chan", &framework::SUB_CHAN),
                     ("rowadd_up", &framework::ADD_ROW_UP),
@@ -1741,6 +1874,18 @@ impl eframe::App for Ft2App {
                 })
                 .map(|(id, _)| *id);
                 match hit {
+                    Some("rec_sng") | Some("rec_patt") => {
+                        if let Some(p) = self.player.as_ref() {
+                            let mode = if hit == Some("rec_sng") {
+                                ft2_core::consts::PLAYMODE_RECSONG
+                            } else {
+                                ft2_core::consts::PLAYMODE_RECPATT
+                            };
+                            let row = self.position.map_or(0, |(_, _, r)| r);
+                            p.play_mode(mode, row as i16);
+                            self.playing = true;
+                        }
+                    }
                     Some("play_song") | Some("play_patt") => {
                         if let Some(p) = self.player.as_ref() {
                             let mode = if hit == Some("play_song") {
@@ -1766,6 +1911,9 @@ impl eframe::App for Ft2App {
                         if self.inst_ed_shown {
                             self.inst_ed_shown = false;
                         }
+                    }
+                    Some("help") => {
+                        self.help_shown = !self.help_shown;
                     }
                     Some("add_chan") | Some("sub_chan") => {
                         self.song_nudge_chan_add(hit == Some("add_chan"));
@@ -2130,6 +2278,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             cur_smp: 0,
             instr_bank_offset: 0,
             sample_bank_offset: 0,
+            held_btn: None,
         }
     } else {
         ChromeState {
@@ -2155,6 +2304,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             cur_smp: 0,
             instr_bank_offset: 0,
             sample_bank_offset: 0,
+            held_btn: None,
         }
     };
     framework::draw_main_chrome(&mut v, &state);
@@ -2192,6 +2342,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             cursor_ch: std::env::var("FT2_DUMP_CURSOR").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             chan_offset: 0,
             mark: [0; 4],
+            held_btn: None,
             scopes: None,
             transpose: false,
             about: false,
@@ -2333,6 +2484,14 @@ mod btn_tests {
             instr_bank_swapped: false,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
+            help_shown: std::env::var_os("FT2_HELP").is_some(),
+            help_state: {
+                let v = video::Video::new();
+                help::HelpState::new(&v)
+            },
+            held_btn: None,
+            dragging_chan: false,
+            dragging_help_sb: false,
             about_shown: false,
             about_state: about::AboutState::new(),
             dragging_pos: false,
@@ -2439,7 +2598,6 @@ mod btn_tests {
     }
 
     #[test]
-    #[test]
     fn patt_mark_keys_and_block_transpose() {
         let mut a = app();
         // empty mark: block transpose is a no-op (C guard)
@@ -2485,6 +2643,7 @@ mod btn_tests {
         }
     }
 
+    #[test]
     fn digit_entry_fills_slots_per_c_testeditkeys() {
         let mut a = app();
         a.edit_mode = true;
