@@ -3143,9 +3143,9 @@ impl Ft2App {
         v.fill_rect(0, 174, 632, 154, 0);
         let mul = PREVIEW_SAMPLES as f64 / 632.0;
         if stereo {
-            let (lc, rc) = (213i32, 289i32); // SAMPLE_L_CENTER / SAMPLE_R_CENTER
-            v.h_line(0, 213, 632, video::PAL_DESKTOP);
-            v.h_line(0, 289, 632, video::PAL_DESKTOP);
+            let (lc, rc) = (212i32, 288i32); // SAMPLE_L_CENTER / SAMPLE_R_CENTER
+            v.h_line(0, 212, 632, video::PAL_DESKTOP);
+            v.h_line(0, 288, 632, video::PAL_DESKTOP);
             let h = 77i32; // STEREO_SAMPLE_HEIGHT
             let mut old_min_l = lc;
             let mut old_max_l = lc;
@@ -3190,8 +3190,8 @@ impl Ft2App {
                 old_max_r = max;
             }
         } else {
-            let center = 251i32; // SAMPLE_AREA_Y_CENTER
-            v.h_line(0, 251, 632, video::PAL_DESKTOP);
+            let center = 250i32; // SAMPLE_AREA_Y_CENTER
+            v.h_line(0, 250, 632, video::PAL_DESKTOP);
             let h = 154i32; // MONO_SAMPLE_HEIGHT
             let mut old_min = center;
             let mut old_max = center;
@@ -8121,7 +8121,7 @@ mod btn_tests {
 
     #[test]
     fn sfx_amp_undo_and_hp_filter_per_c() {
-        let mut a = app();
+        let a = app();
         let mut smp = ft2_core::data::Sample::new_empty();
         smp.length = 4;
         smp.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
@@ -8215,17 +8215,81 @@ mod btn_tests {
     }
 
     #[test]
+    fn sample_editor_draws_waveform_of_real_data_per_c() {
+        let mut a = app();
+        // instrument 1 of camelmag carries empty samples; give the current
+        // slot a sine so the zoomed-in path has data to draw
+        if let Some(m) = a.module.as_mut() {
+            if let Some(ins) = m
+                .instruments
+                .get_mut(a.cur_instr as usize)
+                .and_then(|o| o.as_mut())
+            {
+                if let Some(s) = ins.samples.get_mut(a.cur_smp as usize) {
+                    let data: Vec<i16> = (0..1024)
+                        .map(|i| ((32767.0 * ((i as f64) * 0.05).sin()) as i32) as i16)
+                        .collect();
+                    s.length = 1024;
+                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
+                        &data,
+                    )));
+                }
+            }
+        }
+        a.samp_ed_last = (0, 255); // force the change path to resync state
+        a.samp_ed_shown = true;
+        let mut st = std::mem::replace(
+            &mut a.samp_ed_state,
+            samp_ed::SampEdState::default(),
+        );
+        st.on_sample_change(
+            a.module
+                .as_ref()
+                .and_then(|m| m.instruments.get(a.cur_instr as usize))
+                .and_then(|o| o.as_ref())
+                .and_then(|i| i.samples.get(a.cur_smp as usize)),
+        );
+        st.view_size = 512; // zoomed-in view of the first half
+        samp_ed::draw_sample_editor(
+            &mut a.video,
+            &mut st,
+            a.module.as_ref().unwrap(),
+            a.cur_instr.into(),
+            a.cur_smp,
+            None,
+            None,
+        );
+        a.samp_ed_state = st;
+        // C writeWaveform: center line in PAL_DESKTOP over a cleared area;
+        // at x=0 the sine starts at the center so the waveform overwrites
+        // it there, a quarter-period over the center line stays visible
+        // C writeWaveform: center line in PAL_DESKTOP at y 250; at x=16 the
+        // sine is away from the center so the line stays visible there
+        assert_eq!(a.video.px_get(16, 250), video::PAL_DESKTOP);
+        assert_eq!(a.video.px_get(32, 250), video::PAL_DESKTOP);
+        assert_ne!(a.video.px_get(0, 250), video::PAL_DESKTOP);
+        let mut lit = 0usize;
+        for y in 174..328 {
+            for x in 0..632 {
+                if a.video.px_get(x, y) != 0 {
+                    lit += 1;
+                }
+            }
+        }
+        assert!(lit > 1000, "waveform band only {lit} lit pixels");
+    }
+
+    #[test]
     fn sampling_preview_draws_center_lines_per_c() {
         let mut a = app();
         // a DC-offset window puts the waveform away from the center line so
         // C's hLine stays visible there
         let win = vec![32767i16; ft2_core::sampling::PREVIEW_SAMPLES];
         a.draw_sampling_preview(false, &win, &win);
-        assert_eq!(a.video.px_get(0, 251), video::PAL_DESKTOP);
-        assert_eq!(a.video.px_get(300, 251), video::PAL_DESKTOP);
+        assert_eq!(a.video.px_get(0, 250), video::PAL_DESKTOP);
+        assert_eq!(a.video.px_get(300, 250), video::PAL_DESKTOP);
         // full scale maps to one half-height above the center (>>16 shift)
-        assert_ne!(a.video.px_get(0, 174), video::PAL_DESKTOP);
-        assert_eq!(a.video.px_get(0, 251), video::PAL_DESKTOP);
+        assert_ne!(a.video.px_get(0, 173), video::PAL_DESKTOP);
     }
 
     #[test]
