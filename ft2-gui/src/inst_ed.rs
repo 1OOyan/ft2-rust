@@ -497,7 +497,7 @@ fn envelope_vert_line(v: &mut Video, env_num: i32, x: i32, y: i32, pal: u8) {
 
 /// C writeEnvelope(envNum): dotted grid, optional center line, points,
 /// markers and segment lines for one envelope.
-fn write_envelope(v: &mut Video, module: &Module, env_num: i32, cur_instr: u16) {
+fn write_envelope(v: &mut Video, module: &Module, env_num: i32, cur_instr: u16, sel: u8) {
     let off = env_y_off(env_num);
     if env_num == 0 {
         v.fill_rect(5, 189, 333, 67, PAL_BCKGRND);
@@ -567,7 +567,7 @@ fn write_envelope(v: &mut Video, module: &Module, env_num: i32, cur_instr: u16) 
         if raw_x <= 324 {
             envelope_dot(v, env_num, 7 + x, 64 - y);
 
-            if i == 0 {
+            if i == sel as i32 {
                 // selected point (editor.currVolEnvPoint starts at 0)
                 envelope_line(v, env_num, 5 + x, 64 - y, 5 + x, 66 - y, PAL_BLCKTXT);
                 envelope_line(v, env_num, 11 + x, 64 - y, 11 + x, 66 - y, PAL_BLCKTXT);
@@ -696,7 +696,7 @@ fn sample_c4_hz(module: &Module, rel_note: i8, finetune: i8) -> i32 {
 
 /// Draw the instrument editor surface for instrument `cur_instr` (C
 /// editor.curInstr; sample 0 always in v1).
-pub fn draw_inst_editor(v: &mut Video, module: &Module, cur_instr: u16) {
+pub fn draw_inst_editor(v: &mut Video, module: &Module, cur_instr: u16, sel: [u8; 2]) {
     // frameworks (C showInstEditor drawFramework calls)
     draw_framework(v, 0, 173, 438, 87, true);
     draw_framework(v, 0, 260, 438, 87, true);
@@ -787,8 +787,8 @@ pub fn draw_inst_editor(v: &mut Video, module: &Module, cur_instr: u16) {
     }
 
     // envelope graphs
-    write_envelope(v, module, 0, cur_instr);
-    write_envelope(v, module, 1, cur_instr);
+    write_envelope(v, module, 0, cur_instr, sel[0]);
+    write_envelope(v, module, 1, cur_instr, sel[1]);
 
     // numeric readouts
     if let Some(s) = smp {
@@ -918,6 +918,234 @@ pub fn draw_piano(v: &mut Video, module: &Module, cur_instr: u16, active: &[bool
     }
 }
 
+// ---------------------------------------------------------------------------
+// Edit operations (C volEnvAdd/Del/SusUp/.../RepSUp/.../RepEUp/... and the
+// pan mirrors; C ft2_inst_ed.c:836-1210). The GUI module copy is edited and
+// the result synced to the audio thread via Player::sync_instr.
+// ---------------------------------------------------------------------------
+
+/// GUI-side editor state: C editor.currVolEnvPoint/currPanEnvPoint plus the
+/// drag bookkeeping (lastMouseX/Y, saveMouseX/Y).
+#[derive(Default)]
+pub struct EdState {
+    pub sel_point: [u8; 2],
+    pub drag_env: u8,
+    pub drag: Option<(i32, i32, i32, i32)>,
+}
+
+fn env_of(ins: &mut ft2_core::data::Instrument, env: u8) -> (&mut ft2_core::data::Envelope, u8) {
+    if env == 0 {
+        (&mut ins.vol_env, 64)
+    } else {
+        (&mut ins.pan_env, 63)
+    }
+}
+
+/// C volEnvAdd / panEnvAdd.
+pub fn env_add(ins: &mut ft2_core::data::Instrument, env: u8, sel: u8) {
+    let (e, _y) = env_of(ins, env);
+    let ant = e.length;
+    if ant >= 12 {
+        return;
+    }
+    let mut i = sel as i32;
+    if i < 0 || i >= ant as i32 {
+        i = (ant as i32 - 1).max(0);
+    }
+    if i < ant as i32 - 1
+        && e.points[i as usize + 1].0 - e.points[i as usize].0 < 2
+    {
+        return;
+    }
+    if e.points[i as usize].0 >= 323 {
+        return;
+    }
+    for j in (i as usize + 1..ant as usize).rev() {
+        e.points[j] = e.points[j - 1];
+    }
+    if (e.sustain as i32) > i {
+        e.sustain += 1;
+    }
+    if (e.loop_start as i32) > i {
+        e.loop_start += 1;
+    }
+    if (e.loop_end as i32) > i {
+        e.loop_end += 1;
+    }
+    if (i as i32) < ant as i32 - 1 {
+        e.points[i as usize + 1].0 =
+            (e.points[i as usize].0 + e.points[i as usize + 2].0) / 2;
+        e.points[i as usize + 1].1 =
+            (e.points[i as usize].1 + e.points[i as usize + 2].1) / 2;
+    } else {
+        e.points[i as usize + 1].0 = e.points[i as usize].0 + 10;
+        e.points[i as usize + 1].1 = e.points[i as usize].1;
+    }
+    if e.points[i as usize + 1].0 > 324 {
+        e.points[i as usize + 1].0 = 324;
+    }
+    e.length += 1;
+}
+
+/// C volEnvDel / panEnvDel.
+pub fn env_del(ins: &mut ft2_core::data::Instrument, env: u8, sel: u8) {
+    let (e, _y) = env_of(ins, env);
+    if e.length <= 2 {
+        return;
+    }
+    let i = sel as usize;
+    if i >= e.length as usize {
+        return;
+    }
+    for j in i..e.length as usize {
+        e.points[j] = e.points[j + 1];
+    }
+    if e.sustain > sel {
+        e.sustain -= 1;
+    }
+    if e.loop_start > sel {
+        e.loop_start -= 1;
+    }
+    if e.loop_end > sel {
+        e.loop_end -= 1;
+    }
+    e.points[0].0 = 0;
+    e.length -= 1;
+    if e.sustain >= e.length {
+        e.sustain = e.length - 1;
+    }
+    if e.loop_start >= e.length {
+        e.loop_start = e.length - 1;
+    }
+    if e.loop_end >= e.length {
+        e.loop_end = e.length - 1;
+    }
+}
+
+/// C volEnvSusUp/Down, RepSUp/Down, RepEUp/Down (+ pan mirrors).
+pub fn env_sus_up(ins: &mut ft2_core::data::Instrument, env: u8) {
+    let (e, _) = env_of(ins, env);
+    if (e.sustain as i32) < e.length as i32 - 1 {
+        e.sustain += 1;
+    }
+}
+pub fn env_sus_down(ins: &mut ft2_core::data::Instrument, env: u8) {
+    let (e, _) = env_of(ins, env);
+    if e.sustain > 0 {
+        e.sustain -= 1;
+    }
+}
+pub fn env_reps_up(ins: &mut ft2_core::data::Instrument, env: u8) {
+    let (e, _) = env_of(ins, env);
+    if e.loop_start < e.loop_end {
+        e.loop_start += 1;
+    }
+}
+pub fn env_reps_down(ins: &mut ft2_core::data::Instrument, env: u8) {
+    let (e, _) = env_of(ins, env);
+    if e.loop_start > 0 {
+        e.loop_start -= 1;
+    }
+}
+pub fn env_repe_up(ins: &mut ft2_core::data::Instrument, env: u8) {
+    let (e, _) = env_of(ins, env);
+    if (e.loop_end as i32) < e.length as i32 - 1 {
+        e.loop_end += 1;
+    }
+}
+pub fn env_repe_down(ins: &mut ft2_core::data::Instrument, env: u8) {
+    let (e, _) = env_of(ins, env);
+    if e.loop_end > e.loop_start {
+        e.loop_end -= 1;
+    }
+}
+
+/// C testInstrVolEnvMouseDown / testInstrPanEnvMouseDown, release branch:
+/// region check + 5x5 point hit-test + drag bookkeeping.
+pub fn env_mouse_release(
+    st: &mut EdState,
+    ins: &mut ft2_core::data::Instrument,
+    env: u8,
+    mx: i32,
+    my: i32,
+) -> bool {
+    let (y0, y1, y_max) = if env == 0 {
+        (189i32, 256i32, 64i32)
+    } else {
+        (277i32, 343i32, 63i32)
+    };
+    if my < y0 || my > y1 || mx < 7 || mx > 334 {
+        return false;
+    }
+    let (e, _) = env_of(ins, env);
+    if e.length == 0 {
+        return true;
+    }
+    let ant = (e.length as i32).min(12);
+    let draw_y0 = if env == 0 { 190 } else { 277 };
+    for i in 0..ant {
+        let x = 8 + e.points[i as usize].0 as i32;
+        let y = draw_y0 + (y_max - e.points[i as usize].1 as i32);
+        if mx >= x - 2 && mx <= x + 2 && my >= y - 2 && my <= y + 2 {
+            st.sel_point[env as usize] = i as u8;
+            st.drag = Some((mx, my, 8 + (mx - x), draw_y0 + (my - y)));
+            break;
+        }
+    }
+    true
+}
+
+/// C drag branch (button held, mouse moved): x clamped between neighbours,
+/// y mirrored into envelope units.
+pub fn env_mouse_drag(
+    st: &mut EdState,
+    ins: &mut ft2_core::data::Instrument,
+    env: u8,
+    mx: i32,
+    my: i32,
+) -> bool {
+    let (last_mx, last_my, save_mx, save_my) = match st.drag {
+        Some(d) => d,
+        None => return false,
+    };
+    let (e, y_max) = env_of(ins, env);
+    let ant = (e.length as i32).min(12);
+    let sel = st.sel_point[env as usize] as i32;
+    let mut changed = false;
+    let mut last_mx = last_mx;
+    let mut last_my = last_my;
+
+    if mx != last_mx {
+        last_mx = mx;
+        if ant > 1 && sel > 0 {
+            let mut mx2 = mx - save_mx;
+            mx2 = mx2.clamp(0, 324);
+            let (min_x, max_x) = if sel == ant - 1 {
+                (e.points[sel as usize - 1].0 as i32 + 1, 324i32)
+            } else {
+                (
+                    e.points[sel as usize - 1].0 as i32 + 1,
+                    e.points[sel as usize + 1].0 as i32 - 1,
+                )
+            };
+            let min_x = min_x.clamp(0, 324);
+            let max_x = max_x.clamp(0, 324);
+            e.points[sel as usize].0 = mx2.clamp(min_x, max_x) as i16;
+            changed = true;
+        }
+    }
+    if my != last_my {
+        last_my = my;
+        let mut my2 = my - save_my;
+        my2 = (y_max as i32) - my2.clamp(0, y_max as i32);
+        e.points[sel as usize].1 = my2 as i16;
+        changed = true;
+    }
+
+    st.drag = Some((last_mx, last_my, save_mx, save_my));
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -948,7 +1176,7 @@ mod tests {
     fn draws_without_panic_and_marks_pixels() {
         let m = test_module();
         let mut v = Video::new();
-        draw_inst_editor(&mut v, &m, 1);
+        draw_inst_editor(&mut v, &m, 1, [0, 0]);
         // envelope dot at point (0,64): 7+0=7, 64-64=0 +189 => (7,189)
         assert_eq!(v.fb[189 * 632 + 7], PAL_BLCKTXT);
         // checkbox gfx pixel (0,0) of the checked VENV box at (3,175)
@@ -968,5 +1196,40 @@ mod tests {
         // rel 0, ftune 0 -> note 48 -> period AMIGA_PERIOD_LUT[768] = 4x C4
         let hz = sample_c4_hz(&m, 0, 0);
         assert!(hz > 8000 && hz < 8700, "hz={}", hz);
+    }
+
+    #[test]
+    fn env_edit_ops_match_c_semantics() {
+        let mut m = test_module();
+        let ins = m.instruments[1].as_mut().unwrap();
+        // Add at point 0: midpoint insert, markers shift, length grows
+        env_add(ins, 0, 0);
+        assert_eq!(ins.vol_env.length, 5);
+        assert_eq!(ins.vol_env.points[1].0, 5);
+        assert_eq!(ins.vol_env.sustain, 3);
+        assert_eq!(ins.vol_env.loop_start, 2);
+        // Del at point 0 reverses it
+        env_del(ins, 0, 0);
+        assert_eq!(ins.vol_env.length, 4);
+        assert_eq!(ins.vol_env.sustain, 2);
+        // nudges
+        env_sus_down(ins, 0);
+        assert_eq!(ins.vol_env.sustain, 1);
+        env_reps_down(ins, 0);
+        assert_eq!(ins.vol_env.loop_start, 0);
+        // release selects point 0 (drawn at 8, 190) and starts a drag
+        let mut st = EdState::default();
+        assert!(env_mouse_release(&mut st, ins, 0, 8, 190));
+        assert_eq!(st.sel_point[0], 0);
+        assert!(st.drag.is_some());
+        // drag y moves the point; x is frozen for point 0 (C's sel>0 guard)
+        let before = ins.vol_env.points[0];
+        assert!(env_mouse_drag(&mut st, ins, 0, 8, 200));
+        assert_ne!(ins.vol_env.points[0], before);
+        assert_eq!(ins.vol_env.points[0].1, 64 - (200 - 190));
+        assert_eq!(ins.vol_env.points[0].0, before.0);
+        // outside region: no selection
+        let mut st2 = EdState::default();
+        assert!(!env_mouse_release(&mut st2, ins, 0, 400, 100));
     }
 }

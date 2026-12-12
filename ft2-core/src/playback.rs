@@ -42,6 +42,8 @@ pub enum Command {
     },
     /// GUI pattern edits (length nudges, expand/shrink): whole-pattern replace.
     PatternEdit { patt: u16, num_rows: i16, notes: Vec<crate::data::PatternNote> },
+    /// GUI instrument edits: whole-instrument replace on the audio thread.
+    SyncInstr { idx: u8, ins: Box<crate::data::Instrument> },
     /// Advance the scope state by one GUI frame's elapsed time (64 Hz scope
     /// thread equivalent).
     ScopeAdvance { dt_ms: u32 },
@@ -163,6 +165,13 @@ impl Player {
                             }
                             if idx < e.module.pattern_num_rows.len() {
                                 e.module.pattern_num_rows[idx] = num_rows;
+                            }
+                        }
+                    }
+                    Ok(Command::SyncInstr { idx, ins }) => {
+                        if let Some(e) = engine.as_mut() {
+                            if (idx as usize) < e.module.instruments.len() {
+                                e.module.instruments[idx as usize] = Some(*ins);
                             }
                         }
                     }
@@ -310,6 +319,11 @@ impl Player {
     /// Overwrite one pattern cell on the audio thread (GUI editor).
     pub fn edit(&self, patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote) {
         let _ = self.cmd_tx.send(Command::Edit { patt, row, ch, cell });
+    }
+
+    /// Replace one instrument on the audio thread (GUI instrument editor).
+    pub fn sync_instr(&self, idx: u8, ins: &crate::data::Instrument) {
+        let _ = self.cmd_tx.send(Command::SyncInstr { idx, ins: Box::new(ins.clone()) });
     }
 
     /// Push GUI song-level edits (pos editor nudges, BPM/speed) to the audio thread.

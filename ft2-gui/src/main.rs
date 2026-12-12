@@ -75,6 +75,8 @@ struct Ft2App {
     transpose_shown: bool,
     /// instrument editor screen shown (C ui.instEditorShown)
     inst_ed_shown: bool,
+    /// instrument editor GUI state (selected envelope point, drag bookkeeping)
+    inst_ed_state: inst_ed::EdState,
     /// about screen shown (C ui.aboutScreenShown): replaces the top region
     about_shown: bool,
     /// about-screen starfield state
@@ -132,6 +134,7 @@ impl Ft2App {
             last_frame: std::time::Instant::now(),
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
             inst_ed_shown: std::env::var_os("FT2_INSTED").is_some(),
+            inst_ed_state: inst_ed::EdState::default(),
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
             about_state: about::AboutState::new(),
             dragging_pos: false,
@@ -789,7 +792,7 @@ impl eframe::App for Ft2App {
             if self.inst_ed_shown {
                 // C showInstEditor hides the pattern editor (scopes included)
                 if let Some(m) = self.module.as_ref() {
-                    inst_ed::draw_inst_editor(&mut self.video, m, self.cur_instr as u16);
+                    inst_ed::draw_inst_editor(&mut self.video, m, self.cur_instr as u16, self.inst_ed_state.sel_point);
                 }
             } else {
                 pattern::draw_pattern_region(&mut self.video, &mut pstate);
@@ -1055,6 +1058,123 @@ impl eframe::App for Ft2App {
                             0
                         };
                         self.chan_offset = newo.clamp(0, (end - page) as i32) as usize;
+                    }
+                }
+            }
+            // instrument editor: envelope point selection/drag and the env
+            // pushbutton/checkbox/radio clicks (C testInstrVolEnvMouseDown,
+            // testInstrPanEnvMouseDown and the showInstEditor widgets)
+            if self.inst_ed_shown {
+                let released =
+                    ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
+                let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+                let (mx, my) = (lx as i32, ly as i32);
+
+                if released {
+                    for env in 0..2u8 {
+                        let hit = match self.module.as_mut() {
+                            Some(m) => match m.instrument_mut(self.cur_instr as usize) {
+                                Some(ins) => inst_ed::env_mouse_release(
+                                    &mut self.inst_ed_state,
+                                    ins,
+                                    env,
+                                    mx,
+                                    my,
+                                ),
+                                None => false,
+                            },
+                            None => false,
+                        };
+                        if hit {
+                            self.inst_ed_state.drag_env = env;
+                            break;
+                        }
+                    }
+                }
+
+                if held && self.inst_ed_state.drag.is_some() {
+                    let env = self.inst_ed_state.drag_env;
+                    let changed = match self.module.as_mut() {
+                        Some(m) => match m.instrument_mut(self.cur_instr as usize) {
+                            Some(ins) => inst_ed::env_mouse_drag(
+                                &mut self.inst_ed_state,
+                                ins,
+                                env,
+                                mx,
+                                my,
+                            ),
+                            None => false,
+                        },
+                        None => false,
+                    };
+                    if changed {
+                        if let (Some(p), Some(m)) =
+                            (self.player.as_ref(), self.module.as_ref())
+                        {
+                            if let Some(ins) = m.instrument(self.cur_instr as usize) {
+                                p.sync_instr(self.cur_instr, ins);
+                            }
+                        }
+                    }
+                }
+
+                if pressed {
+                    self.inst_ed_state.drag = None;
+                    let inrect = |x: i32, y: i32, w: i32, h: i32| {
+                        mx >= x && mx < x + w && my >= y && my < y + h
+                    };
+                    let mut edited = false;
+                    if let Some(m) = self.module.as_mut() {
+                        if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
+                            let sel = self.inst_ed_state.sel_point;
+                            macro_rules! act {
+                                ($cond:expr, $expr:expr) => {
+                                    if $cond {
+                                        $expr;
+                                        edited = true;
+                                    }
+                                };
+                            }
+                            // volume envelope buttons
+                            act!(inrect(341, 175, 47, 16), inst_ed::env_add(ins, 0, sel[0]));
+                            act!(inrect(389, 175, 46, 16), inst_ed::env_del(ins, 0, sel[0]));
+                            act!(inrect(398, 204, 19, 13), inst_ed::env_sus_up(ins, 0));
+                            act!(inrect(416, 204, 19, 13), inst_ed::env_sus_down(ins, 0));
+                            act!(inrect(398, 231, 19, 13), inst_ed::env_reps_up(ins, 0));
+                            act!(inrect(416, 231, 19, 13), inst_ed::env_reps_down(ins, 0));
+                            act!(inrect(398, 245, 19, 13), inst_ed::env_repe_up(ins, 0));
+                            act!(inrect(416, 245, 19, 13), inst_ed::env_repe_down(ins, 0));
+                            // panning envelope buttons
+                            act!(inrect(341, 262, 47, 16), inst_ed::env_add(ins, 1, sel[1]));
+                            act!(inrect(389, 262, 46, 16), inst_ed::env_del(ins, 1, sel[1]));
+                            act!(inrect(398, 291, 19, 13), inst_ed::env_sus_up(ins, 1));
+                            act!(inrect(416, 291, 19, 13), inst_ed::env_sus_down(ins, 1));
+                            act!(inrect(398, 318, 19, 13), inst_ed::env_reps_up(ins, 1));
+                            act!(inrect(416, 318, 19, 13), inst_ed::env_reps_down(ins, 1));
+                            act!(inrect(398, 332, 19, 13), inst_ed::env_repe_up(ins, 1));
+                            act!(inrect(416, 332, 19, 13), inst_ed::env_repe_down(ins, 1));
+                            // checkboxes (clickable width includes the label)
+                            act!(inrect(3, 175, 118, 12), ins.vol_env.flags ^= 1);
+                            act!(inrect(341, 192, 64, 12), ins.vol_env.flags ^= 2);
+                            act!(inrect(341, 217, 70, 12), ins.vol_env.flags ^= 4);
+                            act!(inrect(3, 262, 123, 12), ins.pan_env.flags ^= 1);
+                            act!(inrect(341, 279, 64, 12), ins.pan_env.flags ^= 2);
+                            act!(inrect(341, 304, 70, 12), ins.pan_env.flags ^= 4);
+                            // auto-vibrato waveform radios
+                            act!(inrect(442, 279, 25, 11), ins.auto_vib.typ = 0);
+                            act!(inrect(472, 279, 25, 11), ins.auto_vib.typ = 1);
+                            act!(inrect(502, 279, 25, 11), ins.auto_vib.typ = 2);
+                            act!(inrect(532, 279, 25, 11), ins.auto_vib.typ = 3);
+                        }
+                    }
+                    if edited {
+                        if let (Some(p), Some(m)) =
+                            (self.player.as_ref(), self.module.as_ref())
+                        {
+                            if let Some(ins) = m.instrument(self.cur_instr as usize) {
+                                p.sync_instr(self.cur_instr, ins);
+                            }
+                        }
                     }
                 }
             }
@@ -1719,6 +1839,7 @@ mod btn_tests {
             last_frame: std::time::Instant::now(),
             transpose_shown: false,
             inst_ed_shown: false,
+            inst_ed_state: inst_ed::EdState::default(),
             about_shown: false,
             about_state: about::AboutState::new(),
             dragging_pos: false,
