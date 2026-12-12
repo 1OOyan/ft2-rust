@@ -13,7 +13,7 @@ diskop_button). Statuses: DONE / PARTIAL / DEAD (drawn, no handler) / MISSING.
 | 1 | Extended pattern editor | ft2_pattern_ed.c `patternEditorExtended`, menu button "Extend" at (294,70) | DEAD button (`EXTEND_VIEW` const exists, no dispatch entry) + no extended draw path |
 | 2 | Trim screen | ft2_trim.c (~1100 lines), pbTrimCalc/pbTrimDoTrim + trim fields | MISSING |
 | 3 | Wav. Render screen | ft2_wav_renderer.c, pbWavRender/pbWavExit + freq/amp/song-start/song-end arrow pairs | MISSING |
-| 4 | Extended sample editor operations | 12 buttons (clear copybuf, convert, echo, backwards, conv w, morph, copy ins, copy smp, xchg ins, xchg smp, resample, mix sample) | DRAWN (pattern.rs:673) but DEAD (no dispatch) |
+| 4 | Extended sample editor operations | 12 buttons: Clr. c.bf, Sign, Backw., B. swap, Fix DC, Copy ins., Copy smp., Xchg ins., Xchg smp. are wired (Sign/Backw./B.swap/Fix DC corrected to C's exact semantics: sign-bit XOR, marked-range reversal, byte-pair swap with C's 8-bit confirmation request, rounded-mean DC subtraction over the marked range, pads/taps refixed like C's fixSample). remaining: Echo, Resample and Mix smp. open C's modal boxes (ft2_sample_ed_features.c:757/303/1061) and are still no-ops |
 | 5 | MIDI input subsystem | ft2_midi.c + rtmpidi; instrument MIDI enable, mute computer, transmit channel, program, bender range | MISSING in engine; the instrument-editor extension widgets are drawn (pattern.rs:657) but dead |
 
 ## 2. Drawn but not wired (dead controls)

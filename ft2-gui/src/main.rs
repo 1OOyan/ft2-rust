@@ -280,6 +280,8 @@ enum SysAction {
     DiskOpSave(u8, std::path::PathBuf, String),
     /// C saveRange overwrite confirmation: yes writes the range
     SaveRange(std::path::PathBuf, i32, i32),
+    /// C byte-swap 8-bit confirmation: yes runs the operation
+    ExtOp(u8),
     None,
 }
 
@@ -3596,6 +3598,125 @@ impl Ft2App {
         }
     }
 
+    /// C sample-editor extension data operations (ft2_sample_ed.c): Sign
+    /// XORs the sign bit, Backw. reverses the marked range (or all), B. swap
+    /// swaps byte pairs (with C's 8-bit confirmation request), Fix DC
+    /// subtracts the rounded mean over the marked range (or all); pads and
+    /// loop taps are refixed like C's fixSample
+    fn samp_ext_op(&mut self, op: u8) {
+        let (len, is16) = self
+            .module
+            .as_ref()
+            .and_then(|m| {
+                m.instruments
+                    .get(self.cur_instr as usize)
+                    .and_then(|o| o.as_ref())
+                    .and_then(|i| i.samples.get(self.cur_smp as usize))
+                    .map(|s| (s.length.max(0), s.pcm.as_ref().map(|p| p.is_16bit()).unwrap_or(false)))
+            })
+            .unwrap_or((0, false));
+        if len <= 0 {
+            return;
+        }
+        if op == 2 && len < 2 {
+            return;
+        }
+        if op == 3 && !is16 {
+            self.open_sysreq(
+                vec!["Yes", "No"],
+                SysAction::ExtOp(op),
+                "System request",
+                "Byte swapping rarely makes sense on an 8-bit sample. Continue?",
+            );
+            return;
+        }
+        self.samp_ext_apply(op, len);
+    }
+
+    fn samp_ext_apply(&mut self, op: u8, len: i32) {
+        let marked = self.samp_ed_state.rx1 != self.samp_ed_state.rx2;
+        let r1 = if marked { self.samp_ed_state.rx1.max(0) } else { 0 };
+        let r2 = if marked { self.samp_ed_state.rx2.min(len) } else { len };
+        if r2 <= r1 {
+            return;
+        }
+        let pad = ft2_core::consts::SMP_LEFT_PAD;
+        if let Some(m) = self.module.as_mut() {
+            if let Some(ins) = m
+                .instruments
+                .get_mut(self.cur_instr as usize)
+                .and_then(|o| o.as_mut())
+            {
+                if let Some(smp) = ins.samples.get_mut(self.cur_smp as usize) {
+                    let mut pcm = match smp.pcm.take() {
+                        Some(arc) => (*arc).clone(),
+                        None => return,
+                    };
+                    match &mut pcm {
+                        ft2_core::data::SamplePcm::I16(b) => {
+                            let rng = &mut b[pad + r1 as usize..pad + r2 as usize];
+                            match op {
+                                // C: ptr16[i] ^= 0x8000
+                                1 => rng.iter_mut().for_each(|v| *v = (*v as u16 ^ 0x8000) as i16),
+                                2 => rng.reverse(),
+                                3 => rng.iter_mut().for_each(|v| *v = v.swap_bytes()),
+                                // C fixDC 16-bit: subtract the rounded mean
+                                5 => {
+                                    let n = (r2 - r1) as i64;
+                                    let sum: i64 = rng.iter().map(|&v| v as i64).sum();
+                                    let avg = (sum + (n >> 1)) / n;
+                                    for v in rng.iter_mut() {
+                                        *v = (*v as i32 - avg as i32).clamp(-32768, 32767) as i16;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        ft2_core::data::SamplePcm::I8(b) => {
+                            if op == 3 {
+                                // C: swap adjacent byte pairs over the whole
+                                // logical buffer (length >> 1 pairs)
+                                let pairs = (len as usize) / 2;
+                                let rng = &mut b[pad..pad + pairs * 2];
+                                for i in (0..pairs * 2).step_by(2) {
+                                    rng.swap(i, i + 1);
+                                }
+                            } else {
+                                let rng = &mut b[pad + r1 as usize..pad + r2 as usize];
+                                match op {
+                                    // C: ptr8[i] ^= 0x80
+                                    1 => rng.iter_mut().for_each(|v| *v = (*v as u8 ^ 0x80) as i8),
+                                    2 => rng.reverse(),
+                                    // C fixDC 8-bit
+                                    5 => {
+                                        let n = (r2 - r1) as i64;
+                                        let sum: i64 = rng.iter().map(|&v| v as i64).sum();
+                                        let avg = (sum + (n >> 1)) / n;
+                                        for v in rng.iter_mut() {
+                                            *v = (*v as i32 - avg as i32).clamp(-128, 127) as i8;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    // C fixSample: left/right taps and loop-edge taps
+                    smp.left_edge_taps = ft2_core::data::fix_sample_edges(
+                        &mut pcm,
+                        smp.length,
+                        smp.loop_start,
+                        smp.loop_length,
+                        smp.flags,
+                    );
+                    smp.pcm = Some(std::sync::Arc::new(pcm));
+                }
+            }
+        }
+        self.sync_cur_instrument();
+        self.refresh_samp_ed_state();
+    }
+
     fn refresh_samp_ed_state(&mut self) {
         if let Some(m) = self.module.as_ref() {
             let s = m
@@ -5862,61 +5983,7 @@ impl eframe::App for Ft2App {
                     }
                 }
                 if op != 0 && op != 4 && op != 6 && op != 7 && op != 8 && op != 9 {
-                    let ins_idx = self.cur_instr as usize;
-                    let smp_idx = self.cur_smp as usize;
-                    if let Some(m) = self.module.as_mut() {
-                        if let Some(Some(ins)) = m.instruments.get_mut(ins_idx) {
-                            if let Some(smp) = ins.samples.get_mut(smp_idx) {
-                                if let Some(arc) = smp.pcm.as_mut() {
-                                    if let Some(pcm) = std::sync::Arc::get_mut(arc) {
-                                        let len =
-                                            (smp.length.max(0) as usize).min(1 << 20);
-                                        match pcm {
-                                            ft2_core::data::SamplePcm::I8(b) => {
-                                                let pad = ft2_core::consts::SMP_LEFT_PAD;
-                                                let rng = &mut b[pad..pad + len];
-                                                match op {
-                                                    1 => rng.iter_mut().for_each(|v| *v = v.wrapping_neg()),
-                                                    2 => rng.reverse(),
-                                                    // C fixDC 8-bit path
-                                                    5 => {
-                                                        let sum: i64 =
-                                                            rng.iter().map(|&v| v as i64).sum();
-                                                        let avg =
-                                                            (sum + (len as i64 >> 1)) / (len as i64).max(1);
-                                                        for v in rng.iter_mut() {
-                                                            *v = (*v as i32 - avg as i32).clamp(-128, 127) as i8;
-                                                        }
-                                                    }
-                                                    _ => {}
-                                                }
-                                            }
-                                            ft2_core::data::SamplePcm::I16(b) => {
-                                                let pad = ft2_core::consts::SMP_LEFT_PAD;
-                                                let rng = &mut b[pad..pad + len];
-                                                match op {
-                                                    1 => rng.iter_mut().for_each(|v| *v = v.wrapping_neg()),
-                                                    2 => rng.reverse(),
-                                                    3 => rng.iter_mut().for_each(|v| *v = v.swap_bytes()),
-                                                    // C fixDC: subtract the rounded mean
-                                                    5 => {
-                                                        let sum: i64 =
-                                                            rng.iter().map(|&v| v as i64).sum();
-                                                        let avg =
-                                                            (sum + (len as i64 >> 1)) / (len as i64).max(1);
-                                                        for v in rng.iter_mut() {
-                                                            *v = (*v as i32 - avg as i32).clamp(-32768, 32767) as i16;
-                                                        }
-                                                    }
-                                                    _ => {}
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    self.samp_ext_op(op);
                 }
             }
             // C advanced edit widgets: remap buttons + masking checkboxes
@@ -7144,6 +7211,23 @@ impl Ft2App {
                 if choice == 1 {
                     let (item, path, name) = (*item, path.clone(), name.clone());
                     self.diskop_write(item, path, name);
+                }
+            }
+            SysAction::ExtOp(op) => {
+                if choice == 1 {
+                    if let Some(len) = self
+                        .module
+                        .as_ref()
+                        .and_then(|m| {
+                            m.instruments
+                                .get(self.cur_instr as usize)
+                                .and_then(|o| o.as_ref())
+                                .and_then(|i| i.samples.get(self.cur_smp as usize))
+                                .map(|s| s.length.max(0))
+                        })
+                    {
+                        self.samp_ext_apply(*op, len);
+                    }
                 }
             }
             SysAction::SaveRange(path, r1, r2) => {
@@ -8714,6 +8798,101 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn samp_ext_ops_match_c_semantics() {
+        let mut a = app();
+        if let Some(m) = a.module.as_mut() {
+            if let Some(ins) = m
+                .instruments
+                .get_mut(a.cur_instr as usize)
+                .and_then(|o| o.as_mut())
+            {
+                if let Some(s) = ins.samples.get_mut(a.cur_smp as usize) {
+                    s.length = 8;
+                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
+                        &[0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0007, 0x0008],
+                    )));
+                }
+            }
+        }
+        // Sign: C XORs 0x8000, not negation
+        a.samp_ext_apply(1, 8);
+        let buf = {
+            let m = a.module.as_ref().unwrap();
+            let s = m
+                .instruments
+                .get(a.cur_instr as usize)
+                .and_then(|o| o.as_ref())
+                .and_then(|i| i.samples.get(a.cur_smp as usize))
+                .unwrap();
+            s.pcm.as_ref().unwrap().as_i16()[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + 2].to_vec()
+        };
+        assert_eq!(buf[0], (0x0001u16 ^ 0x8000) as i16);
+        // Backw. over the marked range only
+        a.samp_ed_state.rx1 = 0;
+        a.samp_ed_state.rx2 = 4;
+        a.samp_ext_apply(2, 8);
+        let buf = {
+            let m = a.module.as_ref().unwrap();
+            let s = m
+                .instruments
+                .get(a.cur_instr as usize)
+                .and_then(|o| o.as_ref())
+                .and_then(|i| i.samples.get(a.cur_smp as usize))
+                .unwrap();
+            s.pcm.as_ref().unwrap().as_i16()[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + 4].to_vec()
+        };
+        assert_eq!(buf, vec![(0x0004u16 ^ 0x8000) as i16, (0x0003u16 ^ 0x8000) as i16, (0x0002u16 ^ 0x8000) as i16, (0x0001u16 ^ 0x8000) as i16]);
+        // Fix DC over the marked range subtracts the rounded mean of the
+        // (already sign-flipped) values: mean(-32764..-32767) = -32765
+        a.samp_ed_state.rx1 = 0;
+        a.samp_ed_state.rx2 = 4;
+        a.samp_ext_apply(5, 8);
+        let buf = {
+            let m = a.module.as_ref().unwrap();
+            let s = m
+                .instruments
+                .get(a.cur_instr as usize)
+                .and_then(|o| o.as_ref())
+                .and_then(|i| i.samples.get(a.cur_smp as usize))
+                .unwrap();
+            s.pcm.as_ref().unwrap().as_i16()[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + 2].to_vec()
+        };
+        assert_eq!(buf[0] as i32, 1);
+        assert_eq!(buf[1] as i32, 0);
+        // 8-bit byte swap asks C's confirmation first
+        a.samp_ed_state.rx1 = 0;
+        a.samp_ed_state.rx2 = 0;
+        if let Some(m) = a.module.as_mut() {
+            if let Some(ins) = m
+                .instruments
+                .get_mut(a.cur_instr as usize)
+                .and_then(|o| o.as_mut())
+            {
+                if let Some(s) = ins.samples.get_mut(a.cur_smp as usize) {
+                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(
+                        &[1, 2, 3, 4],
+                    )));
+                }
+            }
+        }
+        a.samp_ext_op(3);
+        assert!(a.sysreq.is_some());
+        let action = a.sysreq.as_ref().unwrap().action.clone();
+        a.run_sysreq_action(&action, 1);
+        let buf = {
+            let m = a.module.as_ref().unwrap();
+            let s = m
+                .instruments
+                .get(a.cur_instr as usize)
+                .and_then(|o| o.as_ref())
+                .and_then(|i| i.samples.get(a.cur_smp as usize))
+                .unwrap();
+            s.pcm.as_ref().unwrap().as_i8()[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + 4].to_vec()
+        };
+        assert_eq!(buf, vec![2i8, 1, 4, 3]);
     }
 
     #[test]
