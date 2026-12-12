@@ -278,6 +278,8 @@ enum SysAction {
     DiskOpDelete(i32),
     /// C overwrite confirmation before writing the saved item
     DiskOpSave(u8, std::path::PathBuf, String),
+    /// C saveRange overwrite confirmation: yes writes the range
+    SaveRange(std::path::PathBuf, i32, i32),
     None,
 }
 
@@ -967,7 +969,42 @@ impl Ft2App {
                 self.samp_play(st.scr_pos, st.view_size);
             }
             10 => self.start_sampling_request(),
-            13 => {} // C saveRange: no file dialog in this GUI
+            13 => {
+                // C saveRange: filename input box, then the save flow
+                let ok = self
+                    .module
+                    .as_ref()
+                    .map(|m| {
+                        m.instruments
+                            .get(self.cur_instr as usize)
+                            .and_then(|o| o.as_ref())
+                            .and_then(|i| i.samples.get(self.cur_smp as usize))
+                            .map(|s| s.pcm.is_some() && s.length > 0)
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if ok {
+                    let st = &self.samp_ed_state;
+                    if st.rx1 == st.rx2 {
+                        self.open_sysreq(
+                            vec!["OK"],
+                            SysAction::None,
+                            "System message",
+                            "No range specified!",
+                        );
+                    } else {
+                        self.sfx_input = Some(smpfx::SfxInput {
+                            prompt: "Enter filename:",
+                            buf: String::new(),
+                            action: 10,
+                            min: 0,
+                            max: 0,
+                            even: false,
+                            text: true,
+                        });
+                    }
+                }
+            }
             14 => self.samp_copy_range(true),
             15 => self.samp_copy_range(false),
             16 => self.samp_paste(),
@@ -3735,6 +3772,47 @@ impl Ft2App {
                             "Couldn't rename file: Access denied, or file already exists!"
                         },
                     );
+                }
+            }
+            10 => {
+                // C saveRange: validate, extension, overwrite, write the range
+                if let Some(msg) = validate_filename(&inp.buf) {
+                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
+                    return;
+                }
+                let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
+                let fname = wav_path_for(&inp.buf);
+                let path = std::env::current_dir()
+                    .map(|d| d.join(&fname))
+                    .unwrap_or(std::path::PathBuf::from(&fname));
+                if path.exists() {
+                    let msg = format!("Overwrite file \"{}\"?", fname);
+                    self.sfx_input = None;
+                    self.open_sysreq(
+                        vec!["Yes", "No"],
+                        SysAction::SaveRange(path, rx1, rx2),
+                        "System request",
+                        &msg,
+                    );
+                    return;
+                }
+                let res = self.module.as_ref().and_then(|m| {
+                    m.instruments
+                        .get(self.cur_instr as usize)
+                        .and_then(|o| o.as_ref())
+                        .and_then(|i| i.samples.get(self.cur_smp as usize))
+                        .map(|s| write_wav_range(&path, s, Some((rx1, rx2))))
+                });
+                match res {
+                    Some(Err(_)) => {
+                        self.open_sysreq(
+                            vec!["OK"],
+                            SysAction::None,
+                            "System message",
+                            "General I/O error during saving! Is the file in use?",
+                        );
+                    }
+                    _ => {}
                 }
             }
             _ => {}
@@ -7068,6 +7146,25 @@ impl Ft2App {
                     self.diskop_write(item, path, name);
                 }
             }
+            SysAction::SaveRange(path, r1, r2) => {
+                if choice == 1 {
+                    let res = self.module.as_ref().and_then(|m| {
+                        m.instruments
+                            .get(self.cur_instr as usize)
+                            .and_then(|o| o.as_ref())
+                            .and_then(|i| i.samples.get(self.cur_smp as usize))
+                            .map(|s| write_wav_range(path, s, Some((*r1, *r2))))
+                    });
+                    if matches!(res, Some(Err(_))) {
+                        self.open_sysreq(
+                            vec!["OK"],
+                            SysAction::None,
+                            "System message",
+                            "General I/O error during saving! Is the file in use?",
+                        );
+                    }
+                }
+            }
             SysAction::Zap => {
                 if choice == 1 {
                     self.zap_song();
@@ -8620,6 +8717,49 @@ mod btn_tests {
     }
 
     #[test]
+    fn save_range_writes_wav_with_c_validation_per_c() {
+        let mut a = app();
+        // give the current sample data
+        if let Some(m) = a.module.as_mut() {
+            if let Some(ins) = m
+                .instruments
+                .get_mut(a.cur_instr as usize)
+                .and_then(|o| o.as_mut())
+            {
+                if let Some(s) = ins.samples.get_mut(a.cur_smp as usize) {
+                    s.length = 64;
+                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
+                        &vec![1000i16; 64],
+                    )));
+                }
+            }
+        }
+        // C: empty range refuses
+        a.samp_ed_state.rx1 = 4;
+        a.samp_ed_state.rx2 = 4;
+        a.samp_ed_press(13);
+        assert!(a.sysreq.as_ref().unwrap().text == "No range specified!");
+        a.sysreq = None;
+        a.samp_ed_state.rx1 = 8;
+        a.samp_ed_state.rx2 = 24;
+        a.samp_ed_press(13);
+        assert!(a.sfx_input.is_some());
+        type_text(&mut a, "rngtest");
+        a.sfx_input_key(egui::Key::Enter);
+        let path = std::env::current_dir().unwrap().join("rngtest.wav");
+        assert!(path.exists());
+        // overwrite request fires on the second save
+        a.samp_ed_press(13);
+        type_text(&mut a, "rngtest");
+        a.sfx_input_key(egui::Key::Enter);
+        let sr = a.sysreq.as_ref().unwrap();
+        assert!(sr.text.starts_with("Overwrite file"));
+        let action = sr.action.clone();
+        a.run_sysreq_action(&action, 1);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
     fn set_sample_c4_hz_roundtrip_per_c() {
         let mut s = ft2_core::data::Sample::new_empty();
         smpfx::set_sample_c4_hz(&mut s, 44100.0);
@@ -9538,26 +9678,61 @@ mod btn_tests {
     }
 }
 
+/// C's filename validation chain: empty, leading dot, illegal characters
+fn validate_filename(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        return Some("Filename can't be empty!");
+    }
+    if name.starts_with('.') {
+        return Some("The very first character in the filename can't be '.' (dot)!");
+    }
+    if name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
+        return Some("The filename can't contain the following characters: \\ / : * ? \" < > |");
+    }
+    None
+}
+
+/// C changeFilenameExt for the sample save modes: the extension is replaced
+/// by the save format's (WAV unless the config says otherwise)
+fn wav_path_for(name: &str) -> String {
+    let stem = match name.rfind('.') {
+        Some(dot) if !name[..dot].contains('/') => &name[..dot],
+        _ => name,
+    };
+    format!("{stem}.wav")
+}
+
 /// C saveSample's WAV container: 16-bit PCM or 8-bit PCM from the sample's
-/// logical data region
+/// logical data region; range limits the written span like SAVE_RANGE
 fn write_wav(path: &std::path::Path, s: &ft2_core::data::Sample) -> std::io::Result<()> {
+    write_wav_range(path, s, None)
+}
+
+fn write_wav_range(
+    path: &std::path::Path,
+    s: &ft2_core::data::Sample,
+    range: Option<(i32, i32)>,
+) -> std::io::Result<()> {
     use std::io::Write;
-    let len = s.length.max(0) as usize;
+    let full = s.length.max(0) as usize;
+    let (r1, r2) = range.unwrap_or((0, s.length.max(0)));
+    let len = (r2 - r1).max(0) as usize;
     let is16 = s.pcm.as_ref().map(|p| p.is_16bit()).unwrap_or(false);
     let mut bytes: Vec<u8> = Vec::new();
     if let Some(pcm) = s.pcm.as_ref() {
         if is16 {
             let src = pcm.as_i16();
-            for v in &src[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + len] {
+            for v in &src[ft2_core::consts::SMP_LEFT_PAD + r1 as usize..ft2_core::consts::SMP_LEFT_PAD + r1 as usize + len] {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
         } else {
             let src = pcm.as_i8();
-            for v in &src[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + len] {
+            for v in &src[ft2_core::consts::SMP_LEFT_PAD + r1 as usize..ft2_core::consts::SMP_LEFT_PAD + r1 as usize + len] {
                 bytes.push(*v as u8);
             }
         }
     }
+    let _ = full;
     let bits = if is16 { 16u16 } else { 8u16 };
     let mut f = std::fs::File::create(path)?;
     let data_len = bytes.len() as u32;
