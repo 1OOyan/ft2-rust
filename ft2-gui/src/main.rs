@@ -185,6 +185,8 @@ struct Ft2App {
     /// C handleScrollBars grab state for the I.E.Ext. MIDI scrollbars:
     /// (scrollbar index, grab bias in px)
     ie_sb: Option<(usize, i32)>,
+    /// C textBox editing (ft2_textboxes.c)
+    text_edit: Option<TextEdit>,
     dragging_help_sb: bool,
     /// C handlePatternDataMouseDown: left drag marks a block (pattMark)
     dragging_mark: bool,
@@ -335,6 +337,46 @@ fn sysreq_draw(v: &mut video::Video, sr: &SysReq, held: Option<[u16; 4]>) {
     }
 }
 
+/// Active C text-box edit: instrument/sample/song name
+#[derive(Clone, Copy)]
+struct TextEdit {
+    kind: u8, // 0 instrument, 1 sample, 2 song
+    idx: usize,
+    caret: usize,
+}
+
+/// C text-buffer edits on the char list: insert at the caret (maxc cap)
+fn text_insert(buf: &mut Vec<char>, caret: &mut usize, c: char, maxc: usize) {
+    if buf.len() >= maxc {
+        return;
+    }
+    buf.insert(*caret, c);
+    *caret += 1;
+}
+
+/// C: Backspace deletes the char before the caret
+fn text_delete(buf: &mut Vec<char>, caret: &mut usize) {
+    if *caret == 0 {
+        return;
+    }
+    buf.remove(*caret - 1);
+    *caret -= 1;
+}
+
+/// C cursorPos from the click x: first char whose right edge passes x
+fn caret_from_x(buf: &str, x: usize) -> usize {
+    // C moveTextCursorToMouseX: char cell i spans [cum_i - 1, cum_i + cw - 1)
+    let mut tx = -1i32;
+    for (i, c) in buf.chars().enumerate() {
+        let cw = crate::video::text_width(crate::video::Font::Font1, &c.to_string()) as i32;
+        if (x as i32) >= tx && (x as i32) < tx + cw {
+            return i;
+        }
+        tx += cw;
+    }
+    buf.chars().count()
+}
+
 /// C handleScrollBars fixed-thumb horizontal mapping: pos =
 /// round(clamp(mouse.x - bias - x, 0, w) * end / (w - thumbW)), thumbW 15
 fn ie_sb_pos(lx: i32, bias: i32, end: u32) -> usize {
@@ -459,6 +501,7 @@ impl Ft2App {
             samp_ed_last: (0, 0),
             dragging_chan: false,
             ie_sb: None,
+            text_edit: None,
             dragging_help_sb: false,
             dragging_mark: false,
             mark_anchor: (0, 0),
@@ -3666,6 +3709,151 @@ impl Ft2App {
         }
     }
 
+    /// C textBox rects: (x, y, w, h, tx, maxc); the instrument rows follow
+    /// the switcher layout (ext uses C's two-column placement)
+    fn text_rect(&self, kind: u8, idx: usize) -> (usize, usize, usize, usize, usize, usize) {
+        match kind {
+            0 => {
+                if self.extended {
+                    if idx < 4 {
+                        (406, 5 + idx * 11, 99, 10, 1, 22)
+                    } else {
+                        (529, 5 + (idx - 4) * 11, 99, 10, 1, 22)
+                    }
+                } else {
+                    (446, 5 + idx * 11, 140, 10, 1, 22)
+                }
+            }
+            1 => (446, 99 + idx * 11, 116, 10, 1, 22),
+            _ => (424, 158, 160, 12, 2, 20),
+        }
+    }
+
+    fn text_buf(&self, kind: u8, idx: usize) -> String {
+        let Some(m) = self.module.as_ref() else {
+            return String::new();
+        };
+        match kind {
+            0 => m
+                .instruments
+                .get(idx)
+                .and_then(|i| i.as_ref())
+                .map(|i| cstr(&i.name))
+                .unwrap_or_default(),
+            1 => m
+                .instruments
+                .get(self.cur_instr as usize)
+                .and_then(|i| i.as_ref())
+                .and_then(|i| i.samples.get(idx))
+                .map(|s| cstr(&s.name))
+                .unwrap_or_default(),
+            _ => cstr(&m.song.name),
+        }
+    }
+
+    fn text_set(&mut self, kind: u8, idx: usize, s: &str) {
+        let Some(m) = self.module.as_mut() else { return };
+        match kind {
+            0 => {
+                if let Some(Some(i)) = m.instruments.get_mut(idx) {
+                    let mut n = [0u8; 22];
+                    for (j, b) in s.bytes().take(22).enumerate() {
+                        n[j] = b;
+                    }
+                    i.name = n;
+                }
+            }
+            1 => {
+                if let Some(Some(i)) = m.instruments.get_mut(self.cur_instr as usize) {
+                    if let Some(smp) = i.samples.get_mut(idx) {
+                        let mut n = [0u8; 22];
+                        for (j, b) in s.bytes().take(22).enumerate() {
+                            n[j] = b;
+                        }
+                        smp.name = n;
+                    }
+                }
+            }
+            _ => {
+                let mut n = [0u8; 20];
+                for (j, b) in s.bytes().take(20).enumerate() {
+                    n[j] = b;
+                }
+                m.song.name = n;
+            }
+        }
+    }
+
+    /// C testTextBoxes: instrument/sample names activate on right click
+    /// (rmb = true in the textBox table), the song name on left click; any
+    /// press outside the active box ends the edit
+    fn text_click(&mut self, lx: usize, ly: usize, right: bool) {
+        if let Some(te) = self.text_edit {
+            let (x, y, w, h, _, _) = self.text_rect(te.kind, te.idx);
+            if !(lx >= x && lx < x + w && ly >= y && ly < y + h) {
+                self.text_edit = None;
+            }
+        }
+        if right {
+            for i in 0..8 {
+                let (x, y, w, h, tx, _) = self.text_rect(0, i);
+                if lx >= x && lx < x + w && ly >= y && ly < y + h {
+                    let buf = self.text_buf(0, i);
+                    let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
+                    self.text_edit = Some(TextEdit { kind: 0, idx: i, caret });
+                    return;
+                }
+            }
+            for i in 0..5 {
+                let (x, y, w, h, tx, _) = self.text_rect(1, i);
+                if lx >= x && lx < x + w && ly >= y && ly < y + h {
+                    let buf = self.text_buf(1, i);
+                    let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
+                    self.text_edit = Some(TextEdit { kind: 1, idx: i, caret });
+                    return;
+                }
+            }
+        } else {
+            let (x, y, w, h, tx, _) = self.text_rect(2, 0);
+            if lx >= x && lx < x + w && ly >= y && ly < y + h {
+                let buf = self.text_buf(2, 0);
+                let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
+                self.text_edit = Some(TextEdit { kind: 2, idx: 0, caret });
+            }
+        }
+    }
+
+    /// C handleTextEditControl + handleTextEditInputChar: the keys while a
+    /// text box is active; Enter/Escape end the edit, the rest edit in place
+    fn text_edit_keys(&mut self, k: egui::Key, mods: egui::Modifiers) {
+        let Some(te) = self.text_edit else { return };
+        let (kind, idx, mut caret) = (te.kind, te.idx, te.caret);
+        let maxc = self.text_rect(kind, idx).5;
+        let mut chars: Vec<char> = self.text_buf(kind, idx).chars().collect();
+        match k {
+            egui::Key::Enter | egui::Key::Escape => {
+                self.text_edit = None;
+                return;
+            }
+            egui::Key::Backspace => text_delete(&mut chars, &mut caret),
+            egui::Key::ArrowLeft => caret = caret.saturating_sub(1),
+            egui::Key::ArrowRight => caret = (caret + 1).min(chars.len()),
+            _ => {
+                if let Some(c) = key_to_char(k) {
+                    if !mods.ctrl && !mods.alt {
+                        text_insert(&mut chars, &mut caret, c, maxc);
+                    } else {
+                        return;
+                    }
+                } else {
+                    return;
+                }
+            }
+        }
+        self.text_set(kind, idx, &chars.into_iter().collect::<String>());
+        self.text_edit = Some(TextEdit { kind, idx, caret });
+    }
+
     /// C wav-renderer widgets: arrows, radios, checkbox, Export/Exit
     fn wav_click(&mut self, lx: usize, ly: usize) {
         let inrect = |x: u16, y: u16, w: u16, h: u16| {
@@ -5777,6 +5965,17 @@ impl eframe::App for Ft2App {
                 } else {
                     framework::draw_main_chrome(&mut self.video, &state);
                 }
+                // C SPRITE_TEXT_CURSOR caret blit; drawn as a 1px bar
+                if let Some(te) = self.text_edit {
+                    let (x, y, _w, _h, tx, _m) = self.text_rect(te.kind, te.idx);
+                    let buf = self.text_buf(te.kind, te.idx);
+                    let prefix: String = buf.chars().take(te.caret).collect();
+                    let cx = x
+                        + tx
+                        + crate::video::text_width(crate::video::Font::Font1, &prefix);
+                    self.video
+                        .fill_rect(cx, y + usize::from(te.kind == 2), 1, 8, crate::video::PAL_FORGRND);
+                }
             }
             if self.samp_ed_shown {
                 // C: the scope band (0,92,291,81) stays visible while the
@@ -6348,6 +6547,11 @@ impl eframe::App for Ft2App {
                 ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
             let local = (pos - panel_resp.inner.rect.min) / 2.0;
             let (mut lx, mut ly) = (local.x as usize, local.y as usize);
+            let pressed_r = ui
+                .input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
+            if (pressed || pressed_r) && !self.sysreq.is_some() {
+                self.text_click(lx, ly, pressed_r);
+            }
             // C okBox is modal: the dialog consumes the click, everything
             // else behind it is swallowed
             let sysreq_open = self.sysreq.is_some();
@@ -7672,7 +7876,9 @@ impl eframe::App for Ft2App {
                 let right = |side: egui::Key, pk: Option<egui::Key>| {
                     k == side || pk == Some(side)
                 };
-                if self.smp_tool != 0 {
+                if self.text_edit.is_some() {
+                    self.text_edit_keys(k, mods);
+                } else if self.smp_tool != 0 {
                     if k == egui::Key::Enter {
                         self.tool_apply();
                     }
@@ -8775,6 +8981,7 @@ mod btn_tests {
             samp_ed_last: (0, 0),
             dragging_chan: false,
             ie_sb: None,
+            text_edit: None,
             dragging_help_sb: false,
             dragging_mark: false,
             mark_anchor: (0, 0),
@@ -9444,6 +9651,45 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn text_box_edits_match_c_semantics() {
+        let mut buf: Vec<char> = Vec::new();
+        let mut caret = 0;
+        for c in "Abc".chars() {
+            text_insert(&mut buf, &mut caret, c, 22);
+        }
+        assert_eq!(buf.iter().collect::<String>(), "Abc");
+        assert_eq!(caret, 3);
+        text_insert(&mut buf, &mut caret, 'X', 4);
+        assert_eq!(buf.iter().collect::<String>(), "AbcX");
+        text_insert(&mut buf, &mut caret, 'Y', 4);
+        assert_eq!(buf.iter().collect::<String>(), "AbcX"); // maxc caps
+        caret = 1;
+        text_insert(&mut buf, &mut caret, 'Z', 22);
+        assert_eq!(buf.iter().collect::<String>(), "AZbcX");
+        text_delete(&mut buf, &mut caret);
+        assert_eq!(buf.iter().collect::<String>(), "AbcX");
+        assert_eq!(caret, 1);
+        caret = 0;
+        text_delete(&mut buf, &mut caret); // no-op at 0
+        assert_eq!(buf.iter().collect::<String>(), "AbcX");
+        // C cursorPos from the click x
+        assert_eq!(caret_from_x("Abc", 0), 0);
+        assert_eq!(caret_from_x("Abc", 3), 0); // inside the 'A' cell
+        assert_eq!(caret_from_x("Abc", 6), 1); // just past 'A'
+        assert_eq!(caret_from_x("Abc", 99), 3);
+        // rects per C's textBox table
+        let a = app();
+        assert_eq!(a.text_rect(0, 0), (446, 5, 140, 10, 1, 22));
+        assert_eq!(a.text_rect(1, 4), (446, 143, 116, 10, 1, 22));
+        assert_eq!(a.text_rect(2, 0), (424, 158, 160, 12, 2, 20));
+        // song-name edit round-trips into the module
+        let mut a = app();
+        a.text_edit = Some(TextEdit { kind: 2, idx: 0, caret: 0 });
+        a.text_set(2, 0, "Hi");
+        assert_eq!(cstr(&a.module.as_ref().unwrap().song.name), "Hi");
     }
 
     #[test]
