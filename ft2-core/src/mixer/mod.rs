@@ -192,6 +192,7 @@ impl Engine {
     }
 
     fn voice_trigger(&mut self, ch_idx: usize, position: i32) {
+
         let instr_num = self.channels[ch_idx].instr_num as usize;
         let smp_num = self.channels[ch_idx].smp_num as usize;
         // scope trigger data extracted before the mutable scope write
@@ -220,10 +221,12 @@ impl Engine {
                 }
             },
             None => {
+
                 self.voices[ch_idx].active = false;
                 return;
             }
         };
+
 
         let s = self
             .module
@@ -238,6 +241,7 @@ impl Engine {
         let mut loop_type = get_loop_type(s.flags);
 
         if length < 1 {
+
             self.voices[ch_idx].active = false;
             return;
         }
@@ -262,10 +266,12 @@ impl Engine {
         v.position_frac = 0;
 
         if v.position >= v.sample_end {
+
             v.active = false;
             return;
         }
         v.active = true;
+
     }
 
     // ------------------------------------------------------------------

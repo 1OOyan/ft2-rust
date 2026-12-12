@@ -1287,6 +1287,18 @@ impl eframe::App for Ft2App {
         }
         let mut scope_snap = self.scopes.as_ref().map(|s| s.lock().unwrap().clone());
 
+        // Instrument/sample editor edits (envelope points, loop pins, loop
+        // flags) live in the GUI's module copy; the audio thread runs its own
+        // engine copy, so push the edited instrument over every frame the
+        // editor is open (C edits the single shared module in-process)
+        if self.inst_ed_shown || self.samp_ed_shown {
+            if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+                if let Some(ins) = m.instruments.get(self.cur_instr as usize).and_then(|o| o.as_ref()) {
+                    p.sync_instr(self.cur_instr, ins);
+                }
+            }
+        }
+
         // C's pattern window follows editor.row, which tracks the song row
         // only while playing (ft2_pattern_ed.c row sync)
         let view_row = if self.playing {
