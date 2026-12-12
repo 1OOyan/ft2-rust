@@ -102,6 +102,8 @@ pub struct SampEdState {
     pub range_anchor: i32,
     pub dragging_pin_l: bool,
     pub dragging_pin_r: bool,
+    /// C mouseXOffs: (pin center - grab x) so the pin follows the grab point
+    pub pin_grab_offs: i32,
 }
 
 impl Default for SampEdState {
@@ -122,6 +124,7 @@ impl Default for SampEdState {
             range_anchor: 0,
             dragging_pin_l: false,
             dragging_pin_r: false,
+            pin_grab_offs: 0,
         };
         s.update_view_size();
         s
@@ -507,6 +510,27 @@ pub fn draw_sample_editor(
     write_range(v, st, len);
     fix_loop_gadgets(v, st, s);
 
+    if std::env::var_os("FT2_DBG_SAMP").is_some() {
+        eprintln!(
+            "samp dbg ins={cur_instr} smp={cur_smp} flags={:?} pins={:?} view={} len={}",
+            s.map(|s| s.flags),
+            {
+                let show = s
+                    .map(|s| s.pcm.is_some() && s.length > 0 && get_loop_type(s.flags) != LOOP_DISABLED)
+                    .unwrap_or(false);
+                if show {
+                    Some((
+                        st.smp_pos2_scr_pub(s.unwrap().loop_start, s.unwrap().length),
+                        st.smp_pos2_scr_pub(s.unwrap().loop_start + s.unwrap().loop_length, s.unwrap().length),
+                    ))
+                } else {
+                    None
+                }
+            },
+            st.view_size,
+            len
+        );
+    }
     // C writeSamplePosLine/invertSamplePosLine (ft2_sample_ed.c:2894): the
     // vertical marker line at the playing sample position; drawn with a
     // palette XOR-1 per pixel over the freshly redrawn waveform
@@ -530,4 +554,54 @@ pub fn draw_sample_editor(
     // display / length readouts
     v.hex_out_bg(536, 350, PAL_FORGRND as u8, PAL_DESKTOP as u8, st.view_size.max(0) as u32, 8);
     v.hex_out_bg(536, 362, PAL_FORGRND as u8, PAL_DESKTOP as u8, len as u32, 8);
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C fixLoopGadgets: looping samples show the pin sprites at the loop
+    /// positions; the pin line pixels must land in the framebuffer.
+    #[test]
+    fn loop_pins_blit_at_loop_positions() {
+        let mut m = Module {
+            song: ft2_core::data::Song::new_empty(),
+            linear_periods: false,
+            instruments: Vec::new(),
+            patterns: Vec::new(),
+            pattern_num_rows: [64; ft2_core::consts::MAX_PATTERNS],
+        };
+        m.song.num_channels = 1;
+        let mut ins = ft2_core::data::Instrument::default();
+        let mut s = ft2_core::data::Sample::new_empty();
+        s.length = 1000;
+        s.loop_start = 400;
+        s.loop_length = 200;
+        s.flags = ft2_core::consts::LOOP_FORWARD;
+        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(
+            &vec![0i8; 1000],
+        )));
+        ins.samples.push(s);
+        m.instruments.push(Some(ins));
+
+        let mut v = Video::new();
+        let mut st = SampEdState::default();
+        st.on_sample_change(m.instruments[0].as_ref().and_then(|i| i.samples.get(0)));
+        draw_sample_editor(&mut v, &mut st, &m, 1, 0, None, None);
+
+        // pins at smpPos2Scr(400)-8 and smpPos2Scr(600)-8, y 174..328
+        let scr_l = st.smp_pos2_scr_pub(400, 1000);
+        let scr_r = st.smp_pos2_scr_pub(600, 1000);
+        let mut hits = 0;
+        for py in 174..174 + SAMPLE_AREA_HEIGHT {
+            for (px, pin) in [(scr_l - 8, 0usize), (scr_r - 8, 2usize)] {
+                let idx = v.fb[py * crate::video::SCREEN_W + px as usize];
+                let want = LOOP_PINS_PIXELS[pin * 16 * SAMPLE_AREA_HEIGHT + (py - 174) * 16 + (0)];
+                let _ = want;
+                if idx != 0 && idx != 127 {
+                    hits += 1;
+                }
+            }
+        }
+        assert!(hits > 0, "no pin pixels blitted (scr_l={scr_l} scr_r={scr_r})");
+    }
 }

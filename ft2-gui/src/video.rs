@@ -60,13 +60,17 @@ pub fn default_palette(pal_num: usize) -> Vec<u32> {
         let [r, g, b] = table[i];
         pal[i] = ((color6_to_8(r) as u32) << 16) | ((color6_to_8(g) as u32) << 8) | color6_to_8(b) as u32;
     }
-    // ft2-clone custom entries (src/ft2_palette.c setPalette)
-    let [r, g, b] = table[PAL_PATTEXT as usize];
+    // ft2-clone custom entries (src/ft2_palette.c setPalette): the loop pin
+    // color subtracts LOOP_PIN_COL_SUB in 8-bit space AFTER the 6->8-bit
+    // conversion (C reads RGB32_R of video.palette[PAL_PATTEXT])
+    let [r6, g6, b6] = table[PAL_PATTEXT as usize];
+    let r8 = color6_to_8(r6) as i32;
+    let g8 = color6_to_8(g6) as i32;
+    let b8 = color6_to_8(b6) as i32;
     let sub = 96i32; // LOOP_PIN_COL_SUB
-    let lr = (r as i32 - sub).clamp(0, 63) as u8;
-    let lg = (g as i32 - sub).clamp(0, 63) as u8;
-    let lb = (b as i32 - sub).clamp(0, 63) as u8;
-    pal[16] = ((color6_to_8(lr) as u32) << 16) | ((color6_to_8(lg) as u32) << 8) | color6_to_8(lb) as u32;
+    pal[16] = (((r8 - sub).clamp(0, 255) as u32) << 16)
+        | (((g8 - sub).clamp(0, 255) as u32) << 8)
+        | ((b8 - sub).clamp(0, 255) as u32);
     pal[17] = 0x0078D7; // TEXT_MARK_COLOR
     pal[18] = 0x7F7F7F; // BOX_SELECT_COLOR
     pal
