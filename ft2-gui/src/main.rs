@@ -462,14 +462,9 @@ impl Ft2App {
         let drag_l = self.samp_ed_state.dragging_pin_l;
         let drag_r = self.samp_ed_state.dragging_pin_r;
         let offs = self.samp_ed_state.pin_grab_offs;
-        let mut new_ls: Option<i32> = None;
-        let mut new_ll: Option<i32> = None;
-        if drag_l {
-            new_ls = Some(self.samp_ed_scr2smp(lx + offs).max(0));
-        } else if drag_r {
-            let end = self.samp_ed_scr2smp(lx + offs);
-            new_ll = Some(end);
-        }
+        // compute the dragged end's sample pos first: scr2SmpPos borrows
+        // self immutably, the pin write below borrows it mutably
+        let x = self.samp_ed_scr2smp(lx + offs);
         if let Some(ins) = self
             .module
             .as_mut()
@@ -477,16 +472,37 @@ impl Ft2App {
             .and_then(|o| o.as_mut())
         {
             if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
-                if let Some(ls) = new_ls {
-                    // C: loopStart moves, loopEnd (start+length) stays
-                    let end = (s.loop_start + s.loop_length).max(ls + 1);
-                    s.loop_start = ls.min(s.length.saturating_sub(1));
-                    s.loop_length = (end - s.loop_start).clamp(1, s.length - s.loop_start);
-                }
-                if let Some(ll) = new_ll {
-                    // C: loopEnd moves, loopStart stays
-                    let end = ll.clamp(s.loop_start + 1, s.length);
-                    s.loop_length = (end - s.loop_start).max(1);
+                let len = s.length;
+                if drag_l {
+                    // C setLeftLoopPinPos (ft2_sample_ed.c:2969): the grabbed
+                    // end moves to scr2SmpPos(x), the other end stays put
+                    let new_pos = x - s.loop_start;
+                    let mut loop_start = s.loop_start + new_pos;
+                    let mut loop_length = s.loop_length - new_pos;
+                    if loop_start < 0 {
+                        loop_length += loop_start;
+                        loop_start = 0;
+                    }
+                    if loop_length < 0 {
+                        loop_length = 0;
+                        loop_start = s.loop_start + s.loop_length;
+                    }
+                    s.loop_start = loop_start;
+                    s.loop_length = loop_length;
+                } else if drag_r {
+                    // C setRightLoopPinPos (ft2_sample_ed.c:2998): the right
+                    // end moves, loopStart stays
+                    let mut loop_length = x - s.loop_start;
+                    if loop_length < 0 {
+                        loop_length = 0;
+                    }
+                    if loop_length + s.loop_start > len {
+                        loop_length = len - s.loop_start;
+                    }
+                    if loop_length < 0 {
+                        loop_length = 0;
+                    }
+                    s.loop_length = loop_length;
                 }
             }
         }
@@ -1870,15 +1886,26 @@ impl eframe::App for Ft2App {
                 // waveform area: loop pin drag or range selection (C
                 // handleSampleDataMouseDown: left pin grabbed in the my<183
                 // band at [pinPos, pinPos+16], right pin in my>318)
+                // C ft2_sample_ed.c:3193: while the button is not held every
+                // pin/range drag state resets, so a released drag stops dead
+                let held_primary =
+                    ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+                if !held_primary {
+                    self.samp_ed_state.dragging_pin_l = false;
+                    self.samp_ed_state.dragging_pin_r = false;
+                    self.samp_ed_state.dragging_range = false;
+                    self.samp_ed_state.pin_grab_offs = 0;
+                }
                 if ly >= 174 && ly < 328 {
                     if pressed {
                         let pins = self.samp_ed_pin_scr();
                         let lx_i = lx as i32;
                         if let Some((pl, pr)) = pins {
-                            if ly < 183 && lx_i >= pl && lx_i < pl + 16 {
+                            // C grab zones: mx in [pinPos, pinPos+16] inclusive
+                            if ly < 183 && lx_i >= pl && lx_i <= pl + 16 {
                                 self.samp_ed_state.dragging_pin_l = true;
                                 self.samp_ed_state.pin_grab_offs = (pl + 8) - lx_i;
-                            } else if ly > 318 && lx_i >= pr && lx_i < pr + 16 {
+                            } else if ly > 318 && lx_i >= pr && lx_i <= pr + 16 {
                                 self.samp_ed_state.dragging_pin_r = true;
                                 self.samp_ed_state.pin_grab_offs = (pr + 8) - lx_i;
                             } else {
@@ -1891,18 +1918,17 @@ impl eframe::App for Ft2App {
                             self.samp_ed_state.range_anchor = self.samp_ed_scr2smp(lx as i32);
                         }
                     }
-                    if self.samp_ed_state.dragging_pin_l || self.samp_ed_state.dragging_pin_r {
-                        self.samp_ed_drag_pins(lx as i32);
-                    } else if self.samp_ed_state.dragging_range {
-                        let cur = self.samp_ed_scr2smp(lx as i32);
-                        let a = self.samp_ed_state.range_anchor;
-                        self.samp_ed_state.rx1 = a.min(cur);
-                        self.samp_ed_state.rx2 = a.max(cur);
+                    if held_primary {
+                        if self.samp_ed_state.dragging_pin_l || self.samp_ed_state.dragging_pin_r
+                        {
+                            self.samp_ed_drag_pins(lx as i32);
+                        } else if self.samp_ed_state.dragging_range {
+                            let cur = self.samp_ed_scr2smp(lx as i32);
+                            let a = self.samp_ed_state.range_anchor;
+                            self.samp_ed_state.rx1 = a.min(cur);
+                            self.samp_ed_state.rx2 = a.max(cur);
+                        }
                     }
-                } else if pressed {
-                    self.samp_ed_state.dragging_range = false;
-                    self.samp_ed_state.dragging_pin_l = false;
-                    self.samp_ed_state.dragging_pin_r = false;
                 }
             }
             // wheel over the pattern editor steps the cursor row per notch
@@ -3305,6 +3331,48 @@ mod btn_tests {
         // scr2SmpPos truncates like C, so the moved end lands near but not
         // exactly on the target pos; the left end must stay put
         assert!((180..=210).contains(&ll), "loop_length follows the right pin: {ll}");
+    }
+
+    /// C setLeftLoopPinPos clamps (ft2_sample_ed.c:2979-2989): dragging the
+    /// left pin past the right end collapses the loop to length 0 with the
+    /// start parked on the old right end.
+    #[test]
+    fn left_pin_drag_past_right_end_collapses_loop() {
+        let mut a = app();
+        let len = a
+            .module
+            .as_ref()
+            .and_then(|m| m.instruments.get(1).and_then(|i| i.as_ref()))
+            .and_then(|i| i.samples.get(0))
+            .map(|s| s.length);
+        a.samp_ed_state.on_sample_change(
+            a.module
+                .as_ref()
+                .and_then(|m| m.instruments.get(1).and_then(|o| o.as_ref()))
+                .and_then(|i| i.samples.get(0)),
+        );
+        // screen x past the right pin (pos 200)
+        let far = a
+            .samp_ed_state
+            .smp_pos2_scr_pub((len.unwrap_or(0) * 3) / 4, len.unwrap_or(0));
+        let (ls0, ll0) = a
+            .module
+            .as_ref()
+            .and_then(|m| m.instruments.get(1).and_then(|o| o.as_ref()))
+            .map(|i| (i.samples[0].loop_start, i.samples[0].loop_length))
+            .unwrap();
+        a.samp_ed_state.dragging_pin_l = true;
+        a.samp_ed_state.pin_grab_offs = 0;
+        a.samp_ed_drag_pins(far);
+        let (ls, ll) = a
+            .module
+            .as_ref()
+            .and_then(|m| m.instruments.get(1).and_then(|o| o.as_ref()))
+            .map(|i| (i.samples[0].loop_start, i.samples[0].loop_length))
+            .unwrap();
+        // C: loop_length < 0 -> length 0 and start = old start + old length
+        assert_eq!(ll, 0, "loop length collapses to 0 like C");
+        assert_eq!(ls, ls0 + ll0, "loop start parks on the old right end");
     }
 
     fn digit_entry_fills_slots_per_c_testeditkeys() {
