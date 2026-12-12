@@ -385,6 +385,9 @@ pub struct PatternState<'a> {
     pub chan_nums: bool,
     /// config.maxChansShown: visible channel columns (4/6/8/12)
     pub max_chans: u8,
+    /// ui.helpScreenShown: C handleRedrawing (ft2_video.c:1018) skips
+    /// drawScopes while the help panel is up, so the scope band stays clear
+    pub help: bool,
     /// pattMark (markX1, markX2, markY1, markY2); markY1 == markY2 = no mark
     pub mark: [i32; 4],
     /// rect of the mouse-held button (transpose screen buttons)
@@ -789,7 +792,9 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     if std::env::var_os("FT2_NOPATTERN").is_some() {
         return;
     }
-    draw_scopes_region(v, s);
+    if !s.help {
+        draw_scopes_region(v, s);
+    }
     // C: the editor columns and the scope row follow ui.numChannelsShown
     let chans = (s.max_chans as usize).clamp(4, 12);
 

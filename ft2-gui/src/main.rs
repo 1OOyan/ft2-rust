@@ -4025,6 +4025,7 @@ impl eframe::App for Ft2App {
             curr_row: view_row,
             notes,
             num_rows,
+            help: self.help_shown,
             muted: &self.muted,
             rec: &self.rec,
             cursor_ch: self.cursor_ch,
@@ -4111,7 +4112,10 @@ impl eframe::App for Ft2App {
             if self.samp_ed_shown {
                 // C: the scope band (0,92,291,81) stays visible while the
                 // sample editor is open; only the pattern grid is replaced
-                pattern::draw_scopes_region(&mut self.video, &mut pstate);
+                // (C handleRedrawing skips it entirely under the help panel)
+                if !self.help_shown {
+                    pattern::draw_scopes_region(&mut self.video, &mut pstate);
+                }
                 if let Some(m) = self.module.as_ref() {
                     let key = (self.cur_instr as u16, self.cur_smp);
                     if self.samp_ed_last != key {
@@ -4168,8 +4172,11 @@ impl eframe::App for Ft2App {
                 }
             } else if self.inst_ed_shown {
                 // C showInstEditor hides the pattern editor; the scope band
-                // stays (only the Ext editors hide it)
-                pattern::draw_scopes_region(&mut self.video, &mut pstate);
+                // stays (only the Ext editors hide it); C handleRedrawing
+                // skips it under the help panel
+                if !self.help_shown {
+                    pattern::draw_scopes_region(&mut self.video, &mut pstate);
+                }
                 if let Some(m) = self.module.as_ref() {
                     let mut active = [false; 96];
                     if let Some(sh) = self.piano.as_ref() {
@@ -6535,6 +6542,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
     pattern::draw_pattern_region(
         &mut v,
         &mut pattern::PatternState {
+            help: false,
             num_channels: module_owned.as_ref().map(|m| m.song.num_channels).unwrap_or(8),
             // matches the C reference capture state: argv load auto-plays and
             // the capture was stopped with the pattern cursor at row 2
@@ -7404,6 +7412,71 @@ mod btn_tests {
         assert_eq!(cell(&a, 7, 4, 1).note, 41);
         assert_eq!(cell(&a, 7, 5, 1).note, 43);
         assert_eq!(cell(&a, 7, 3, 1).note, 0);
+    }
+
+    #[test]
+    fn help_screen_clears_scope_band_per_c() {
+        let module =
+            ft2_core::loader::load_module_auto(&std::fs::read("/tmp/xmtest/camelmag.xm").unwrap())
+                .unwrap();
+        let notes: &[ft2_core::data::PatternNote] =
+            &module.patterns[module.song.orders[0] as usize].as_ref().unwrap().notes;
+        let muted = [false; 32];
+        let rec = [false; 32];
+        let distinct = |help: bool| -> usize {
+            let mut v = video::Video::new();
+            pattern::draw_pattern_region(
+                &mut v,
+                &mut pattern::PatternState {
+                    help,
+                    num_channels: module.song.num_channels,
+                    curr_row: 0,
+                    notes,
+                    num_rows: 64,
+                    muted: &muted,
+                    rec: &rec,
+                    cursor_ch: 0,
+                    cursor_slot: 0,
+                    chan_offset: 0,
+                    stretch: false,
+                    show_zeroes: false,
+                    line_colors: true,
+                    chan_nums: true,
+                    max_chans: 8,
+                    mark: [0; 4],
+                    held_btn: None,
+                    scopes: None,
+                    transpose: false,
+                    adv_edit: false,
+                    inst_ext: false,
+                    ie_midi_on: false,
+                    ie_mute: false,
+                    ie_ch: 0,
+                    ie_prg: 0,
+                    ie_bend: 0,
+                    se_ext: false,
+                    adv_src_instr: 1,
+                    adv_cur_instr: 1,
+                    adv_mask_enable: false,
+                    adv_copy_mask: [false; 5],
+                    adv_paste_mask: [false; 5],
+                    adv_transp_mask: [false; 5],
+                    about: false,
+                },
+            );
+            let mut set = std::collections::HashSet::new();
+            for y in 95..173 {
+                for x in 0..632 {
+                    set.insert(v.px_get(x, y));
+                }
+            }
+            set.len()
+        };
+        // C handleRedrawing (ft2_video.c:1018) skips drawScopes while the
+        // help panel is up, so the band stays clear; without help the scope
+        // frameworks draw pixels there
+        assert_eq!(distinct(true), 1);
+        assert!(distinct(false) > 1);
     }
 
     #[test]
