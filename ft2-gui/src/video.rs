@@ -164,6 +164,10 @@ impl Video {
         self.palette[idx as usize] & 0xFF_FFFF
     }
 
+    pub fn px_get(&self, x: usize, y: usize) -> u8 {
+        self.fb[y * super::video::SCREEN_W + x]
+    }
+
     pub fn px(&mut self, x: usize, y: usize, idx: u8) {
         if x < SCREEN_W && y < SCREEN_H {
             self.fb[y * SCREEN_W + x] = idx;

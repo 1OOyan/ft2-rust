@@ -177,6 +177,41 @@ pub fn draw_framework(v: &mut Video, x: u16, y: u16, w: u16, h: u16, type1: bool
     }
 }
 
+/// C `drawScrollBar` dynamic horizontal thumb (ft2_scrollbars.c:198-257).
+pub fn draw_scrollbar_h(
+    v: &mut Video,
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+    pos: u32,
+    page: u32,
+    end: u32,
+) {
+    v.fill_rect(x, y, w, h, PAL_BCKGRND); // clearRect
+    let thumb_y = y + 1;
+    let thumb_h = h - 2;
+    let scroll_end = x + w;
+    let orig = if end > 0 {
+        ((((w as f64 / end as f64) * page as f64) + 0.5) as i32).clamp(1, w as i32) as usize
+    } else {
+        1
+    };
+    let mut thumb_w = orig.max(5); // MIN_THUMB_SIZE
+    let mut thumb_x = if end > page {
+        let length = w - thumb_w;
+        let span = end - page;
+        x + ((length as f64 / span as f64) * pos as f64 + 0.5) as usize
+    } else {
+        x
+    };
+    thumb_x = thumb_x.clamp(x, scroll_end - 1);
+    if thumb_x + thumb_w > scroll_end {
+        thumb_w = scroll_end - thumb_x;
+    }
+    v.fill_rect(thumb_x, thumb_y, thumb_w, thumb_h, PAL_PATTEXT);
+}
+
 /// C `drawScrollBar` dynamic vertical thumb (src/ft2_scrollbars.c:258+).
 pub fn draw_scrollbar_v(v: &mut Video, x: usize, y: usize, w: usize, h: usize, page: u32, end: u32, pos: u32) {
     v.fill_rect(x, y, w, h, PAL_BCKGRND); // clearRect

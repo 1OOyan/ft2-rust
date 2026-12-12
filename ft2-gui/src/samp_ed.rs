@@ -1,0 +1,520 @@
+//! Sample editor screen (C ft2_sample_ed.c draw surface: showSampleEditor +
+//! writeWaveform/writeRange/fixLoopGadgets/updateSampleEditor).
+//!
+//! Geometry mirrors C exactly: frameworks and the 27 pushbuttons from
+//! ft2_pushbuttons.c "SAMPLE EDITOR PUSHBUTTONS", radio groups from
+//! ft2_radiobuttons.c, scrollbar SB_SAMP_SCROLL (26,331,580,13) from
+//! ft2_scrollbars.c, waveform area 632x154 at y=174 with center line 250.
+
+use ft2_core::consts::{get_loop_type, SMP_LEFT_PAD, LOOP_DISABLED};
+use ft2_core::data::{Module, Sample};
+
+use crate::gfxdata::LOOP_PINS_PIXELS;
+use crate::video::{
+    Video, Font, PAL_BCKGRND, PAL_DESKTOP, PAL_DSKTOP2, PAL_FORGRND,
+    PAL_PATTEXT,
+};
+
+/// SAMPLE_AREA_WIDTH / HEIGHT / Y_CENTER (ft2_sample_ed.h)
+pub const SAMPLE_AREA_WIDTH: usize = 632;
+pub const SAMPLE_AREA_HEIGHT: usize = 154;
+pub const SAMPLE_AREA_Y_CENTER: i32 = 250;
+
+const SHARP_NOTE1: [char; 12] = ['C', 'C', 'D', 'D', 'E', 'F', 'F', 'G', 'G', 'A', 'A', 'B'];
+const SHARP_NOTE2: [char; 12] = ['-', '#', '-', '#', '-', '-', '#', '-', '#', '-', '#', '-'];
+
+/// Pushbuttons (x, y, w, h, caption) from C's table; caption bytes < 32 are
+/// sprite glyphs handled by draw_push_button.
+pub const SAMP_BUTTONS: [PushButton; 27] = [
+    pb(3, 331, 23, 13, "\x03"),      // scroll left (ARROW_LEFT)
+    pb(606, 331, 23, 13, "\x04"),    // scroll right (ARROW_RIGHT)
+    pb(38, 356, 18, 13, "\x01"),     // play note up
+    pb(38, 368, 18, 13, "\x02"),     // play note down
+    pb(3, 382, 53, 16, "Stop"),
+    pb(57, 348, 55, 16, "Wave"),
+    pb(57, 365, 55, 16, "Range"),
+    pb(57, 382, 55, 16, "Display"),
+    pb(118, 348, 63, 16, "Show r."),
+    pb(118, 365, 63, 16, "Range all"),
+    pb(118, 382, 63, 16, "Sample"),
+    pb(182, 348, 63, 16, "Zoom out"),
+    pb(182, 365, 63, 16, "Show all"),
+    pb(182, 382, 63, 16, "Save rng."),
+    pb(251, 348, 43, 16, "Cut"),
+    pb(251, 365, 43, 16, "Copy"),
+    pb(251, 382, 43, 16, "Paste"),
+    pb(300, 348, 50, 16, "Crop"),
+    pb(300, 365, 50, 16, "Volume"),
+    pb(300, 382, 50, 16, "Effects"),
+    pb(430, 348, 54, 16, "Exit"),
+    pb(594, 348, 35, 13, "Clr S."),
+    pb(594, 360, 35, 13, "Min."),
+    pb(594, 373, 18, 13, "\x01"),    // repeat up
+    pb(611, 373, 18, 13, "\x02"),    // repeat down
+    pb(594, 385, 18, 13, "\x01"),    // replen up
+    pb(611, 385, 18, 13, "\x02"),    // replen down
+];
+
+const fn pb(x: u16, y: u16, w: u16, h: u16, caption: &'static str) -> PushButton {
+    PushButton {
+        x,
+        y,
+        w,
+        h,
+        cap1: caption,
+        cap2: None,
+    }
+}
+
+use crate::framework::PushButton;
+
+pub const SB_X: i32 = 26;
+pub const SB_W: i32 = 580;
+pub const SB_Y: i32 = 331;
+pub const SB_H: i32 = 13;
+
+/// Radio buttons: (x, y, w) loop group 0..2, depth group 3..4
+/// (ft2_radiobuttons.c)
+pub const RADIOS: [(i32, i32, i32); 5] = [
+    (357, 351, 58),
+    (357, 368, 62),
+    (357, 385, 67),
+    (431, 368, 44),
+    (431, 383, 50),
+];
+
+/// Screen state: C's smpEd_* globals + smpEd drag helpers.
+pub struct SampEdState {
+    pub scr_pos: i32,
+    pub view_size: i32,
+    pub rx1: i32,
+    pub rx2: i32,
+    pub note_nr: u32,
+    pub old_view_size: i32,
+    pub old_smp_scr_pos: i32,
+    // derived (updateViewSize / updateScrPos)
+    d_pos2scr_mul: f64,
+    d_scr_pos_scaled: f64,
+    d_scr2smp_mul: f64,
+    // drag state (C handleMouse/scrollbars while mouse down)
+    pub dragging_sb: bool,
+    pub dragging_range: bool,
+    pub range_anchor: i32,
+    pub dragging_pin_l: bool,
+    pub dragging_pin_r: bool,
+}
+
+impl Default for SampEdState {
+    fn default() -> Self {
+        let mut s = Self {
+            scr_pos: 0,
+            view_size: 0,
+            rx1: 0,
+            rx2: 0,
+            note_nr: 1 + 48, // C editor.smpEd_NoteNr = 1 + NOTE_C4
+            old_view_size: 0,
+            old_smp_scr_pos: -1,
+            d_pos2scr_mul: 1.0,
+            d_scr_pos_scaled: 0.0,
+            d_scr2smp_mul: 0.0,
+            dragging_sb: false,
+            dragging_range: false,
+            range_anchor: 0,
+            dragging_pin_l: false,
+            dragging_pin_r: false,
+        };
+        s.update_view_size();
+        s
+    }
+}
+
+impl SampEdState {
+    fn update_view_size(&mut self) {
+        self.d_pos2scr_mul = if self.view_size == 0 {
+            1.0
+        } else {
+            SAMPLE_AREA_WIDTH as f64 / self.view_size as f64
+        };
+        self.d_scr2smp_mul = self.view_size as f64 * (1.0 / SAMPLE_AREA_WIDTH as f64);
+    }
+
+    fn update_scr_pos(&mut self) {
+        self.d_scr_pos_scaled = (self.scr_pos as f64 * self.d_pos2scr_mul).floor();
+    }
+
+    /// C updateSampleEditorSample: called when the selected sample changes.
+    pub fn on_sample_change(&mut self, s: Option<&Sample>) {
+        self.rx1 = 0;
+        self.rx2 = 0;
+        self.scr_pos = 0;
+        self.update_scr_pos();
+        self.view_size = s.map(|s| s.length.max(0)).unwrap_or(0);
+        self.update_view_size();
+    }
+
+    pub fn update_view_size_pub(&mut self) {
+        self.update_view_size();
+    }
+
+    pub fn update_scr_pos_pub(&mut self) {
+        self.update_scr_pos();
+    }
+
+    pub fn smp_pos2_scr_pub(&self, pos: i32, len: i32) -> i32 {
+        self.smp_pos2_scr(pos, len)
+    }
+
+    /// C sanitize: clamp scr_pos/view_size against the sample length.
+    pub fn sanitize(&mut self, len: i32) {
+        if self.scr_pos + self.view_size > len {
+            self.scr_pos = len - self.view_size;
+            self.update_scr_pos();
+        }
+        if self.scr_pos < 0 {
+            self.scr_pos = 0;
+            self.update_scr_pos();
+            if self.view_size > len {
+                self.view_size = len;
+                self.update_view_size();
+            }
+        }
+        if self.rx1 > self.rx2 {
+            std::mem::swap(&mut self.rx1, &mut self.rx2);
+        }
+        self.rx1 = self.rx1.clamp(0, len);
+        self.rx2 = self.rx2.clamp(0, len);
+    }
+
+    /// C smpPos2Scr
+    pub fn smp_pos2_scr(&self, pos: i32, len: i32) -> i32 {
+        if self.view_size <= 0 {
+            return -1;
+        }
+        let pos = pos.min(len);
+        let mut d = (pos as f64 * self.d_pos2scr_mul) + 0.5;
+        d -= self.d_scr_pos_scaled;
+        d as i32
+    }
+
+    /// C scr2SmpPos
+    pub fn scr2_smp_pos(&self, x: i32, len: i32) -> i32 {
+        if self.view_size <= 0 {
+            return 0;
+        }
+        let x = x.max(0);
+        let d = (self.d_scr_pos_scaled + x as f64) * self.d_scr2smp_mul;
+        (d as i32).min(len)
+    }
+}
+
+/// C getSampleDataPeak over the logical [index, index+length) range; returns
+/// (min_y, max_y) already scaled to the waveform area.
+fn sample_peak(s: &Sample, index: i32, length: i32) -> (i32, i32) {
+    if length == 0 {
+        return (SAMPLE_AREA_Y_CENTER, SAMPLE_AREA_Y_CENTER);
+    }
+    let Some(pcm) = s.pcm.as_ref() else {
+        return (SAMPLE_AREA_Y_CENTER, SAMPLE_AREA_Y_CENTER);
+    };
+    let base = SMP_LEFT_PAD as i32 + index;
+    let mut min: i32 = i32::MAX;
+    let mut max: i32 = i32::MIN;
+    for k in 0..length {
+        let v = pcm.at((base + k) as i64).unwrap_or(0);
+        if v < min {
+            min = v;
+        }
+        if v > max {
+            max = v;
+        }
+    }
+    let (sh, shift) = if s.is_16bit() {
+        (SAMPLE_AREA_HEIGHT as i32, 16u32)
+    } else {
+        (SAMPLE_AREA_HEIGHT as i32, 8u32)
+    };
+    (
+        SAMPLE_AREA_Y_CENTER - ((min * sh) >> shift),
+        SAMPLE_AREA_Y_CENTER - ((max * sh) >> shift),
+    )
+}
+
+/// C getScaledSample
+fn scaled_sample(s: &Sample, index: i32) -> i32 {
+    if index < 0 || index >= s.length {
+        return 0;
+    }
+    let Some(pcm) = s.pcm.as_ref() else {
+        return 0;
+    };
+    let v = pcm.at((SMP_LEFT_PAD as i32 + index) as i64).unwrap_or(0);
+    let sample = if s.is_16bit() {
+        (v * SAMPLE_AREA_HEIGHT as i32) >> 16
+    } else {
+        (v * SAMPLE_AREA_HEIGHT as i32) >> 8
+    };
+    // C casts to int8_t before subtracting
+    let sample = sample as i8 as i32;
+    SAMPLE_AREA_Y_CENTER - sample
+}
+
+/// C sampleLine: Bresenham with C's color-inversion rule (DESKTOP pixels
+/// become FORGRND, anything else becomes PATTEXT; FORGRND stays).
+pub fn sample_line(v: &mut Video, x1: i32, x2: i32, y1: i32, y2: i32) {
+    let dx = x2 - x1;
+    let ax = (dx.unsigned_abs() * 2) as i32;
+    let sx = dx.signum();
+    let dy = y2 - y1;
+    let ay = (dy.unsigned_abs() * 2) as i32;
+    let sy = dy.signum();
+    let mut x = x1;
+    let mut y = y1;
+    let pal1 = PAL_DESKTOP as u8;
+    let pal2 = PAL_FORGRND as u8;
+    let pix_val = PAL_PATTEXT as u8;
+    let mut d;
+    if ax > ay {
+        d = ay - (ax >> 1);
+        loop {
+            let cur = v.px_get(x as usize, y as usize);
+            if cur != pal2 {
+                v.px(x as usize, y as usize, if cur == pal1 { pal2 } else { pix_val });
+            }
+            if x == x2 {
+                break;
+            }
+            if d >= 0 {
+                d -= ax;
+                y += sy;
+            }
+            x += sx;
+            d += ay;
+        }
+    } else {
+        d = ax - (ay >> 1);
+        loop {
+            let cur = v.px_get(x as usize, y as usize);
+            if cur != pal2 {
+                v.px(x as usize, y as usize, if cur == pal1 { pal2 } else { pix_val });
+            }
+            if y == y2 {
+                break;
+            }
+            if d >= 0 {
+                d -= ay;
+                x += sx;
+            }
+            y += sy;
+            d += ax;
+        }
+    }
+}
+
+/// C writeWaveform
+pub fn write_waveform(v: &mut Video, st: &SampEdState, s: Option<&Sample>) {
+    // clear sample data area (C memsets the palette-index buffer to 0)
+    v.fill_rect(0, 174, SAMPLE_AREA_WIDTH, SAMPLE_AREA_HEIGHT, 0);
+    v.h_line(0, SAMPLE_AREA_Y_CENTER as usize, SAMPLE_AREA_WIDTH, PAL_DESKTOP as u8);
+    let Some(s) = s else { return };
+    if s.pcm.is_none() || s.length <= 0 || st.view_size == 0 {
+        return;
+    }
+    let len = s.length;
+    if st.view_size <= SAMPLE_AREA_WIDTH as i32 {
+        // zoomed in (or 1:1)
+        for x in 0..=(SAMPLE_AREA_WIDTH as i32) {
+            let mut curr = st.scr2_smp_pos(x, len);
+            let mut next = st.scr2_smp_pos(x + 1, len);
+            if curr >= len {
+                curr = len - 1;
+            }
+            if next >= len {
+                next = len - 1;
+            }
+            let mut x1 = st.smp_pos2_scr(curr, len);
+            let mut x2 = st.smp_pos2_scr(next, len);
+            let y1 = scaled_sample(s, curr);
+            let y2 = scaled_sample(s, next);
+            x1 = x1.clamp(0, SAMPLE_AREA_WIDTH as i32 - 1);
+            x2 = x2.clamp(0, SAMPLE_AREA_WIDTH as i32 - 1);
+            if x == SAMPLE_AREA_WIDTH as i32 {
+                x2 = SAMPLE_AREA_WIDTH as i32 - 1;
+            }
+            sample_line(v, x1, x2, y1, y2);
+        }
+    } else {
+        // zoomed out: per-column min/max envelope
+        let first = scaled_sample(s, st.scr2_smp_pos(0, len));
+        let mut old_min = first;
+        let mut old_max = first;
+        for x in 0..SAMPLE_AREA_WIDTH as i32 {
+            let smp_idx = st.scr2_smp_pos(x, len);
+            let mut smp_num = st.scr2_smp_pos(x + 1, len) - smp_idx;
+            if smp_idx + smp_num > len {
+                smp_num = len - smp_idx;
+            }
+            if smp_num > 0 {
+                let (min, max) = sample_peak(s, smp_idx, smp_num);
+                if x != 0 {
+                    if min > old_max {
+                        sample_line(v, x - 1, x, old_max, min);
+                    }
+                    if max < old_min {
+                        sample_line(v, x - 1, x, old_min, max);
+                    }
+                }
+                sample_line(v, x, x, max, min);
+                old_min = min;
+                old_max = max;
+            }
+        }
+    }
+}
+
+/// C writeRange: XOR-2 the palette index over the selected range.
+pub fn write_range(v: &mut Video, st: &SampEdState, len: i32) {
+    if st.view_size == 0 || (st.rx1 == 0 && st.rx2 == 0) {
+        return;
+    }
+    let start_raw = st.smp_pos2_scr(st.rx1, len);
+    if start_raw >= SAMPLE_AREA_WIDTH as i32 {
+        return;
+    }
+    let end_raw = st.smp_pos2_scr(st.rx2, len);
+    if end_raw < 0 {
+        return;
+    }
+    let start = start_raw.clamp(0, SAMPLE_AREA_WIDTH as i32 - 1) as usize;
+    let end = end_raw.clamp(0, SAMPLE_AREA_WIDTH as i32 - 1) as usize;
+    let range_len = end + 1 - start;
+    for y in 174..174 + SAMPLE_AREA_HEIGHT {
+        for x in start..start + range_len {
+            let cur = v.px_get(x, y);
+            v.px(x, y, cur ^ 2);
+        }
+    }
+}
+
+/// C fixLoopGadgets: loop pins + repeat/replen readouts.
+fn fix_loop_gadgets(v: &mut Video, st: &SampEdState, s: Option<&Sample>) {
+    if let Some(s) = s {
+        v.hex_out_bg(536, 375, PAL_FORGRND as u8, PAL_DESKTOP as u8, s.loop_start.max(0) as u32, 8);
+        v.hex_out_bg(
+            536,
+            387,
+            PAL_FORGRND as u8,
+            PAL_DESKTOP as u8,
+            s.loop_length.max(0) as u32,
+            8,
+        );
+    }
+    let show_pins = s
+        .map(|s| s.pcm.is_some() && s.length > 0 && get_loop_type(s.flags) != LOOP_DISABLED)
+        .unwrap_or(false);
+    if !show_pins {
+        return;
+    }
+    let s = s.unwrap();
+    let len = s.length;
+    let loop_start = st.smp_pos2_scr(s.loop_start, len);
+    let loop_end = st.smp_pos2_scr(s.loop_start + s.loop_length, len);
+    // frame 0/1 = left normal/clicked, 2/3 = right normal/clicked
+    let lframe = if st.dragging_pin_l { 1 } else { 0 };
+    let rframe = if st.dragging_pin_r { 3 } else { 2 };
+    if loop_start >= -8 && loop_start <= SAMPLE_AREA_WIDTH as i32 + 8 {
+        blit_pin(v, loop_start - 8, 174, lframe);
+    }
+    if loop_end >= -8 && loop_end <= SAMPLE_AREA_WIDTH as i32 + 8 {
+        blit_pin(v, loop_end - 8, 174, rframe);
+    }
+}
+
+fn blit_pin(v: &mut Video, x: i32, y: i32, frame: usize) {
+    for py in 0..SAMPLE_AREA_HEIGHT {
+        for px in 0..16 {
+            let idx = LOOP_PINS_PIXELS[frame * 16 * SAMPLE_AREA_HEIGHT + py * 16 + px];
+            if idx != 127 {
+                let sx = x + px as i32;
+                if sx >= 0 && (sx as usize) < SAMPLE_AREA_WIDTH {
+                    v.px(sx as usize, (y + py as i32) as usize, idx);
+                }
+            }
+        }
+    }
+}
+
+/// C showSampleEditor draw surface + updateSampleEditor readouts.
+pub fn draw_sample_editor(
+    v: &mut Video,
+    st: &mut SampEdState,
+    module: &Module,
+    cur_instr: u16,
+    cur_smp: u8,
+    held: Option<[u16; 4]>,
+) {
+    let s = module
+        .instruments
+        .get(cur_instr as usize)
+        .and_then(|o| o.as_ref())
+        .and_then(|i| i.samples.get(cur_smp as usize));
+
+    // frameworks (C showSampleEditor)
+    crate::framework::draw_framework(v, 0, 329, 632, 17, true);
+    crate::framework::draw_framework(v, 0, 346, 115, 54, true);
+    crate::framework::draw_framework(v, 115, 346, 133, 54, true);
+    crate::framework::draw_framework(v, 248, 346, 49, 54, true);
+    crate::framework::draw_framework(v, 297, 346, 56, 54, true);
+    crate::framework::draw_framework(v, 353, 346, 74, 54, true);
+    crate::framework::draw_framework(v, 427, 346, 205, 54, true);
+    crate::framework::draw_framework(v, 2, 366, 34, 15, false);
+
+    v.text_out_shadow(Font::Font1, 5, 352, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Play:");
+    v.text_out_shadow(Font::Font1, 371, 352, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "No loop");
+    v.text_out_shadow(Font::Font1, 371, 369, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Forward");
+    v.text_out_shadow(Font::Font1, 371, 386, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Pingpong");
+    v.text_out_shadow(Font::Font1, 446, 369, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "8-bit");
+    v.text_out_shadow(Font::Font1, 445, 384, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "16-bit");
+    v.text_out_shadow(Font::Font1, 488, 350, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Display");
+    v.text_out_shadow(Font::Font1, 488, 362, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Length");
+    v.text_out_shadow(Font::Font1, 488, 375, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Repeat");
+    v.text_out_shadow(Font::Font1, 488, 387, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Replen.");
+
+    for b in SAMP_BUTTONS.iter() {
+        crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(held, b));
+    }
+
+    // radio groups: loop type + bit depth
+    let loop_type = s.map(|s| get_loop_type(s.flags)).unwrap_or(0);
+    let is16 = s.map(|s| s.is_16bit()).unwrap_or(false);
+    crate::inst_ed::draw_radio(v, RADIOS[0].0 as usize, RADIOS[0].1 as usize, loop_type == LOOP_DISABLED as u8);
+    crate::inst_ed::draw_radio(
+        v,
+        RADIOS[1].0 as usize,
+        RADIOS[1].1 as usize,
+        loop_type == ft2_core::consts::LOOP_FORWARD as u8,
+    );
+    crate::inst_ed::draw_radio(v, RADIOS[2].0 as usize, RADIOS[2].1 as usize, loop_type != LOOP_DISABLED as u8 && loop_type != ft2_core::consts::LOOP_FORWARD as u8);
+    crate::inst_ed::draw_radio(v, RADIOS[3].0 as usize, RADIOS[3].1 as usize, !is16);
+    crate::inst_ed::draw_radio(v, RADIOS[4].0 as usize, RADIOS[4].1 as usize, is16);
+
+    // sample data scrollbar (26,331,580,13, dynamic thumb)
+    let len = s.map(|s| s.length.max(0)).unwrap_or(0);
+    crate::framework::draw_scrollbar_h(v, SB_X as usize, SB_Y as usize, SB_W as usize, SB_H as usize, st.scr_pos.max(0) as u32, st.view_size.max(0) as u32, len as u32);
+
+    // waveform + range + pins
+    write_waveform(v, st, s);
+    write_range(v, st, len);
+    fix_loop_gadgets(v, st, s);
+
+    // play note readout (updateSampleEditor)
+    let note_nr = st.note_nr as i32 - 1;
+    let note = note_nr % 12;
+    let octave = note_nr / 12;
+    v.char_out_bg(Font::Font1, 7, 369, PAL_FORGRND as u8, PAL_BCKGRND as u8, SHARP_NOTE1[note as usize] as u8);
+    v.char_out_bg(Font::Font1, 15, 369, PAL_FORGRND as u8, PAL_BCKGRND as u8, SHARP_NOTE2[note as usize] as u8);
+    v.char_out_bg(Font::Font1, 23, 369, PAL_FORGRND as u8, PAL_BCKGRND as u8, b'0' + octave as u8);
+
+    // display / length readouts
+    v.hex_out_bg(536, 350, PAL_FORGRND as u8, PAL_DESKTOP as u8, st.view_size.max(0) as u32, 8);
+    v.hex_out_bg(536, 362, PAL_FORGRND as u8, PAL_DESKTOP as u8, len as u32, 8);
+}

@@ -607,7 +607,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
         let thumb_x = if end > page {
             let length = sw - thumb_w;
             let span = end - page;
-            sx + ((length as f64 / span as f64) * 0.0 + 0.5) as usize
+            sx + ((length as f64 / span as f64) * s.chan_offset as f64 + 0.5) as usize
         } else {
             sx
         };

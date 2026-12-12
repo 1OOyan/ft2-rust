@@ -19,6 +19,7 @@ mod gfxdata;
 mod help;
 mod help_data;
 mod inst_ed;
+mod samp_ed;
 mod pattern;
 mod video;
 
@@ -97,6 +98,11 @@ struct Ft2App {
     help_state: help::HelpState,
     /// rect of the button held by the mouse (C pushbutton pressed state)
     held_btn: Option<[u16; 4]>,
+    /// sample editor shown (C ui.sampleEditorShown)
+    samp_ed_shown: bool,
+    samp_ed_state: samp_ed::SampEdState,
+    /// last (instr, smp) fed to the sample editor state
+    samp_ed_last: (u16, u8),
     dragging_chan: bool,
     dragging_help_sb: bool,
     /// runtime copy of C's config.std* Predef. presets (left-click reads,
@@ -176,6 +182,9 @@ impl Ft2App {
                 help::HelpState::new(&v)
             },
             held_btn: None,
+            samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
+            samp_ed_state: samp_ed::SampEdState::default(),
+            samp_ed_last: (0, 0),
             dragging_chan: false,
             dragging_help_sb: false,
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
@@ -240,6 +249,240 @@ impl Ft2App {
 
     /// C incCurIns (ft2_replayer.c:3332): bump, auto-swap bank across the
     /// 0x40 boundary, rebase the bank offset.
+    /// C scrollSampleDataLeft/Right: scroll = view/32 (min 1)
+    fn samp_ed_scroll(&mut self, dir: i32) {
+        let len = self
+            .module
+            .as_ref()
+            .and_then(|m| m.instruments.get(self.cur_instr as usize))
+            .and_then(|o| o.as_ref())
+            .and_then(|i| i.samples.get(self.cur_smp as usize))
+            .map(|s| s.length.max(0))
+            .unwrap_or(0);
+        let st = &mut self.samp_ed_state;
+        if st.view_size == 0 || st.view_size == len {
+            return;
+        }
+        let amt = (st.view_size / 32).max(1);
+        st.scr_pos += dir * amt;
+        if st.scr_pos < 0 {
+            st.scr_pos = 0;
+        }
+        if st.scr_pos + st.view_size > len {
+            st.scr_pos = len - st.view_size;
+        }
+        st.update_scr_pos_pub();
+    }
+
+    /// C showRange / rangeAll / showAll / zoomOut view operations
+    fn samp_ed_view_op(&mut self, op: usize) {
+        let len = self
+            .module
+            .as_ref()
+            .and_then(|m| m.instruments.get(self.cur_instr as usize))
+            .and_then(|o| o.as_ref())
+            .and_then(|i| i.samples.get(self.cur_smp as usize))
+            .map(|s| s.length.max(0))
+            .unwrap_or(0);
+        let st = &mut self.samp_ed_state;
+        match op {
+            // Show r.
+            8 => {
+                if st.rx1 < st.rx2 {
+                    st.view_size = (st.rx2 - st.rx1).max(2);
+                    st.update_view_size_pub();
+                    st.scr_pos = st.rx1;
+                    st.update_scr_pos_pub();
+                }
+            }
+            // Range all
+            9 => {
+                st.rx1 = st.scr_pos;
+                st.rx2 = st.scr_pos + st.view_size;
+            }
+            // Zoom out
+            11 => {
+                if st.old_view_size == len {
+                    return;
+                }
+                let mut tmp = st.old_view_size + 1;
+                tmp >>= 1;
+                let mut scr = st.old_smp_scr_pos - tmp;
+                if scr < 0 {
+                    scr = 0;
+                }
+                let mut view = st.old_view_size * 2;
+                if view < st.old_view_size {
+                    view = len;
+                    scr = 0;
+                } else if view + scr > len {
+                    view = len - scr;
+                }
+                st.view_size = view;
+                st.scr_pos = scr;
+                st.update_view_size_pub();
+                st.update_scr_pos_pub();
+            }
+            // Show all
+            12 => {
+                st.scr_pos = 0;
+                st.view_size = len;
+                st.update_view_size_pub();
+                st.update_scr_pos_pub();
+            }
+            _ => {}
+        }
+    }
+
+    /// Pushbutton dispatch for the sample editor screen (C funcOnDown/Up).
+    fn samp_ed_press(&mut self, i: usize) {
+        match i {
+            0 => self.samp_ed_scroll(-1),
+            1 => self.samp_ed_scroll(1),
+            2 => {
+                if self.samp_ed_state.note_nr < 96 {
+                    self.samp_ed_state.note_nr += 1;
+                }
+            }
+            3 => {
+                if self.samp_ed_state.note_nr > 1 {
+                    self.samp_ed_state.note_nr -= 1;
+                }
+            }
+            20 => self.samp_ed_shown = false,
+            _ => self.samp_ed_view_op(i),
+        }
+    }
+
+    fn samp_ed_set_loop_type(&mut self, t: usize) {
+        if let Some(ins) = self
+            .module
+            .as_mut()
+            .and_then(|m| m.instruments.get_mut(self.cur_instr as usize))
+            .and_then(|o| o.as_mut())
+        {
+            if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
+                s.flags = (s.flags & !3) | match t {
+                    1 => ft2_core::consts::LOOP_FORWARD,
+                    2 => ft2_core::consts::LOOP_PINGPONG,
+                    _ => 0,
+                };
+                // C sanitize: loop fields only meaningful with a loop
+                if t == 0 {
+                    s.loop_start = 0;
+                    s.loop_length = 0;
+                }
+            }
+        }
+    }
+
+    /// C rbSample8bit/rbSample16bit: rescale the PCM between depths
+    fn samp_ed_set_depth(&mut self, is16: bool) {
+        if let Some(ins) = self
+            .module
+            .as_mut()
+            .and_then(|m| m.instruments.get_mut(self.cur_instr as usize))
+            .and_then(|o| o.as_mut())
+        {
+            if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
+                let cur16 = s.is_16bit();
+                if cur16 != is16 {
+                    if let Some(pcm) = s.pcm.as_mut() {
+                        if is16 {
+                            let old = pcm.as_i8();
+                            let n = old.len().saturating_sub(
+                                ft2_core::consts::SMP_LEFT_PAD + ft2_core::consts::SMP_RIGHT_PAD,
+                            );
+                            let data: Vec<i16> =
+                                old[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + n]
+                                    .iter()
+                                    .map(|&v| (v as i16) << 8)
+                                    .collect();
+                            *pcm = std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&data));
+                        } else {
+                            let old = pcm.as_i16();
+                            let n = old.len().saturating_sub(
+                                ft2_core::consts::SMP_LEFT_PAD + ft2_core::consts::SMP_RIGHT_PAD,
+                            );
+                            let data: Vec<i8> =
+                                old[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + n]
+                                    .iter()
+                                    .map(|&v| (v >> 8) as i8)
+                                    .collect();
+                            *pcm = std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(&data));
+                        }
+                    }
+                    s.flags = if is16 { s.flags | 16 } else { s.flags & !16 };
+                }
+            }
+        }
+    }
+
+    /// Screen x of the left/right loop pin (C fixLoopGadgets), if looping
+    fn samp_ed_pin_scr(&self) -> Option<(i32, i32)> {
+        let m = self.module.as_ref()?;
+        let s = m.instruments.get(self.cur_instr as usize)?.as_ref()?;
+        let s = s.samples.get(self.cur_smp as usize)?;
+        if s.pcm.is_none() || s.length <= 0 {
+            return None;
+        }
+        if ft2_core::consts::get_loop_type(s.flags) == ft2_core::consts::LOOP_DISABLED {
+            return None;
+        }
+        let st = &self.samp_ed_state;
+        Some((
+            st.smp_pos2_scr_pub(s.loop_start, s.length) - 8,
+            st.smp_pos2_scr_pub(s.loop_start + s.loop_length, s.length) - 8,
+        ))
+    }
+
+    fn samp_ed_scr2smp(&self, x: i32) -> i32 {
+        let len = self
+            .module
+            .as_ref()
+            .and_then(|m| m.instruments.get(self.cur_instr as usize))
+            .and_then(|o| o.as_ref())
+            .and_then(|i| i.samples.get(self.cur_smp as usize))
+            .map(|s| s.length.max(0))
+            .unwrap_or(0);
+        self.samp_ed_state.scr2_smp_pos(x, len)
+    }
+
+    /// Drag a loop pin: C adjusts loop start/end while keeping the loop type
+    fn samp_ed_drag_pins(&mut self, lx: i32) {
+        let drag_l = self.samp_ed_state.dragging_pin_l;
+        let drag_r = self.samp_ed_state.dragging_pin_r;
+        let mut new_ls: Option<i32> = None;
+        let mut new_ll: Option<i32> = None;
+        if drag_l {
+            new_ls = Some(self.samp_ed_scr2smp(lx + 8).max(0));
+        } else if drag_r {
+            let end = self.samp_ed_scr2smp(lx + 8);
+            new_ll = Some((end - self.samp_ed_state.scr_pos).max(1));
+        }
+        if let Some(ins) = self
+            .module
+            .as_mut()
+            .and_then(|m| m.instruments.get_mut(self.cur_instr as usize))
+            .and_then(|o| o.as_mut())
+        {
+            if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
+                if let Some(ls) = new_ls {
+                    s.loop_start = ls.min(s.length.saturating_sub(1));
+                    s.loop_length = (s.loop_start + s.loop_length).clamp(1, s.length - s.loop_start);
+                }
+                if let Some(ll) = new_ll {
+                    let end = s.loop_start + ll;
+                    if end > s.length {
+                        s.loop_length = s.length - s.loop_start;
+                    } else {
+                        s.loop_length = ll.max(1);
+                    }
+                }
+            }
+        }
+    }
+
     fn inc_cur_ins(&mut self) {
         if self.cur_instr >= ft2_core::consts::MAX_INST as u8 {
             return;
@@ -1030,8 +1273,10 @@ impl eframe::App for Ft2App {
         };
 
         self.video.fb.fill(video::PAL_BCKGRND);
+        // the RGB overlay (about screen stars/logo) must not leak into other
+        // screens: clear it every frame
+        self.video.rgb_overlay.fill(0);
         if self.about_shown {
-            self.video.rgb_overlay.fill(0);
             let text3 = format!("v{} (rust)", env!("CARGO_PKG_VERSION"));
             about::draw_about_screen(&mut self.video, &mut self.about_state, &text3);
             framework::draw_push_button(
@@ -1049,7 +1294,33 @@ impl eframe::App for Ft2App {
                 state.held_btn = self.held_btn;
                 framework::draw_main_chrome(&mut self.video, &state);
             }
-            if self.inst_ed_shown {
+            if self.samp_ed_shown {
+                if let Some(m) = self.module.as_ref() {
+                    let key = (self.cur_instr as u16, self.cur_smp);
+                    if self.samp_ed_last != key {
+                        self.samp_ed_last = key;
+                        let smp = m
+                            .instruments
+                            .get(key.0 as usize)
+                            .and_then(|o| o.as_ref())
+                            .and_then(|i| i.samples.get(key.1 as usize));
+                        self.samp_ed_state.on_sample_change(smp);
+                    }
+                    let mut st = std::mem::replace(&mut self.samp_ed_state, samp_ed::SampEdState::default());
+                    let smp = m
+                        .instruments
+                        .get(key.0 as usize)
+                        .and_then(|o| o.as_ref())
+                        .and_then(|i| i.samples.get(key.1 as usize));
+                    let len = smp.map(|s| s.length.max(0)).unwrap_or(0);
+                    st.sanitize(len);
+                    samp_ed::draw_sample_editor(&mut self.video, &mut st, m, key.0, key.1, self.held_btn);
+                    self.samp_ed_state = st;
+                    // C writeSample: old_* track the last drawn view
+                    self.samp_ed_state.old_view_size = self.samp_ed_state.view_size;
+                    self.samp_ed_state.old_smp_scr_pos = self.samp_ed_state.scr_pos;
+                }
+            } else if self.inst_ed_shown {
                 // C showInstEditor hides the pattern editor (scopes included)
                 if let Some(m) = self.module.as_ref() {
                     let mut active = [false; 96];
@@ -1394,6 +1665,101 @@ impl eframe::App for Ft2App {
                 }
             } else if pressed {
                 self.dragging_pos = false;
+            }
+            // sample editor interactions (C showSampleEditor mouse handlers)
+            if self.samp_ed_shown && !self.help_shown && !self.about_shown {
+                let inrect = |x: i32, y: i32, w: i32, h: i32| {
+                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+                };
+                if pressed {
+                    for (i, b) in samp_ed::SAMP_BUTTONS.iter().enumerate() {
+                        if inrect(b.x as i32, b.y as i32, b.w as i32, b.h as i32) {
+                            self.samp_ed_press(i);
+                            break;
+                        }
+                    }
+                    // radio groups: loop type + bit depth
+                    for i in 0..3usize {
+                        let (rx, ry, rw) = samp_ed::RADIOS[i];
+                        if inrect(rx, ry, rw, 11) {
+                            self.samp_ed_set_loop_type(i);
+                        }
+                    }
+                    for i in 3..5usize {
+                        let (rx, ry, rw) = samp_ed::RADIOS[i];
+                        if inrect(rx, ry, rw, 11) {
+                            self.samp_ed_set_depth(i == 4);
+                        }
+                    }
+                }
+                // sample data scrollbar (26,331,580,13, dynamic thumb)
+                if lx >= 26 && lx < 606 && ly >= 331 && ly < 344 {
+                    if pressed {
+                        self.samp_ed_state.dragging_sb = true;
+                    }
+                    if self.samp_ed_state.dragging_sb {
+                        if let Some(m) = self.module.as_ref() {
+                            let len = m
+                                .instruments
+                                .get(self.cur_instr as usize)
+                                .and_then(|o| o.as_ref())
+                                .and_then(|i| i.samples.get(self.cur_smp as usize))
+                                .map(|s| s.length.max(0))
+                                .unwrap_or(0);
+                            let end = len as u32;
+                            let page = self.samp_ed_state.view_size.max(0) as u32;
+                            if end > page {
+                                let sw = 580usize;
+                                let thumb_w =
+                                    ((((sw as f32 / end as f32) * page as f32) + 0.5) as usize).max(5);
+                                let span = sw - thumb_w;
+                                if span > 0 {
+                                    let newp = (((lx as f32 - 26.0 - thumb_w as f32 / 2.0)
+                                        * (end as f32 - page as f32))
+                                        / span as f32)
+                                        .round() as i32;
+                                    self.samp_ed_state.scr_pos =
+                                        newp.clamp(0, (end - page) as i32);
+                                    self.samp_ed_state.update_scr_pos_pub();
+                                }
+                            }
+                        }
+                    }
+                } else if pressed {
+                    self.samp_ed_state.dragging_sb = false;
+                }
+                // waveform area: loop pin drag or range selection
+                if ly >= 174 && ly < 328 {
+                    if pressed {
+                        let pins = self.samp_ed_pin_scr();
+                        if let Some((pl, pr)) = pins {
+                            if (lx as i32) >= pl - 8 && (lx as i32) < pl + 8 {
+                                self.samp_ed_state.dragging_pin_l = true;
+                            } else if (lx as i32) >= pr - 8 && (lx as i32) < pr + 8 {
+                                self.samp_ed_state.dragging_pin_r = true;
+                            } else {
+                                self.samp_ed_state.dragging_range = true;
+                                self.samp_ed_state.range_anchor =
+                                    self.samp_ed_scr2smp(lx as i32);
+                            }
+                        } else {
+                            self.samp_ed_state.dragging_range = true;
+                            self.samp_ed_state.range_anchor = self.samp_ed_scr2smp(lx as i32);
+                        }
+                    }
+                    if self.samp_ed_state.dragging_pin_l || self.samp_ed_state.dragging_pin_r {
+                        self.samp_ed_drag_pins(lx as i32);
+                    } else if self.samp_ed_state.dragging_range {
+                        let cur = self.samp_ed_scr2smp(lx as i32);
+                        let a = self.samp_ed_state.range_anchor;
+                        self.samp_ed_state.rx1 = a.min(cur);
+                        self.samp_ed_state.rx2 = a.max(cur);
+                    }
+                } else if pressed {
+                    self.samp_ed_state.dragging_range = false;
+                    self.samp_ed_state.dragging_pin_l = false;
+                    self.samp_ed_state.dragging_pin_r = false;
+                }
             }
             // channel scrollbar (28,385,576,13): drag scrolls the channel
             // window (C handleScrollBarsWhileMouseDown gates on mouse-down)
@@ -1858,6 +2224,7 @@ impl eframe::App for Ft2App {
                     ("insted", &framework::INST_ED_MENU),
                     ("insted_exit", &inst_ed::INST_BUTTONS[inst_ed::INST_EXIT_IDX]),
                     ("help", &framework::HELP),
+                    ("sampled", &framework::SMP_ED),
                     ("add_chan", &framework::ADD_CHAN),
                     ("sub_chan", &framework::SUB_CHAN),
                     ("rowadd_up", &framework::ADD_ROW_UP),
@@ -1914,6 +2281,13 @@ impl eframe::App for Ft2App {
                     }
                     Some("help") => {
                         self.help_shown = !self.help_shown;
+                    }
+                    Some("sampled") => {
+                        // C showSampleEditor: hides inst editor + pattern editor
+                        if self.inst_ed_shown {
+                            self.inst_ed_shown = false;
+                        }
+                        self.samp_ed_shown = !self.samp_ed_shown;
                     }
                     Some("add_chan") | Some("sub_chan") => {
                         self.song_nudge_chan_add(hit == Some("add_chan"));
@@ -2490,6 +2864,9 @@ mod btn_tests {
                 help::HelpState::new(&v)
             },
             held_btn: None,
+            samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
+            samp_ed_state: samp_ed::SampEdState::default(),
+            samp_ed_last: (0, 0),
             dragging_chan: false,
             dragging_help_sb: false,
             about_shown: false,

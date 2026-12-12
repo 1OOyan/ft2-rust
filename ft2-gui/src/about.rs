@@ -16,8 +16,7 @@ pub const ABOUT_SCREEN_X: i32 = 3;
 pub const ABOUT_SCREEN_Y: i32 = 3;
 pub const ABOUT_SCREEN_W: i32 = 626;
 pub const ABOUT_SCREEN_H: i32 = 167;
-pub const ABOUT_LOGO_W: usize = 541;
-pub const ABOUT_LOGO_H: usize = 78;
+pub use crate::about_logo::{ABOUT_LOGO_H, ABOUT_LOGO_W};
 const BG_COLORKEY: u32 = 0;
 const STAR_PIXEL_ID: u32 = 0xFE00_0000;
 const STAR_Z_SPEED: i32 = 3;
@@ -240,6 +239,10 @@ pub fn draw_about_screen(v: &mut Video, st: &mut AboutState, text3: &str) {
                 let r = ABOUT_LOGO_RGB[src] as u32;
                 let g = ABOUT_LOGO_RGB[src + 1] as u32;
                 let b = ABOUT_LOGO_RGB[src + 2] as u32;
+                // C blit32 skips the 0x00FF00 colorkey pixels (ft2_gui.c:742)
+                if (r << 16) | (g << 8) | b == 0x00FF00 {
+                    continue;
+                }
                 ov[((30 + y as i32) * 632) as usize + ((632 - ABOUT_LOGO_W) / 2) + x] =
                     (r << 16) | (g << 8) | b;
             }
