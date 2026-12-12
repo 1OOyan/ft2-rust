@@ -105,6 +105,7 @@ struct Ft2App {
     samp_ed_last: (u16, u8),
     dragging_chan: bool,
     dragging_help_sb: bool,
+    tick: u64,
     /// C handlePatternDataMouseDown: left drag marks a block (pattMark)
     dragging_mark: bool,
     mark_anchor: (i32, i32),
@@ -190,6 +191,7 @@ impl Ft2App {
             samp_ed_last: (0, 0),
             dragging_chan: false,
             dragging_help_sb: false,
+            tick: 0,
             dragging_mark: false,
             mark_anchor: (0, 0),
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
@@ -1143,6 +1145,11 @@ impl Ft2App {
         }
     }
 
+    fn frame_tick(&mut self) -> u64 {
+        self.tick += 1;
+        self.tick
+    }
+
     fn poll_player(&mut self) {
         if let Some(p) = self.player.as_ref() {
             if !p.is_running() && self.playing {
@@ -1171,6 +1178,12 @@ impl eframe::App for Ft2App {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         }
 
+        if std::env::var_os("FT2_DBG_MARK2").is_some() && self.frame_tick() % 30 == 0 {
+            eprintln!(
+                "mark2 dbg mark={:?} playing={} pos={:?}",
+                self.patt_mark, self.playing, self.position
+            );
+        }
         let Some(module) = self.module.as_ref() else {
             ui.centered_and_justified(|ui| {
                 ui.label("No module loaded. Launch as: ft2-gui song.xm");
@@ -2476,6 +2489,7 @@ impl eframe::App for Ft2App {
                         self.edit_row_skip = if self.edit_row_skip == 0 { 16 } else { self.edit_row_skip - 1 };
                     }
                     Some("stop") => {
+                        eprintln!("stop dbg fired");
                         if let Some(p) = self.player.as_ref() {
                             p.stop();
                         }
