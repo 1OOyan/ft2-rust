@@ -112,6 +112,8 @@ struct Ft2App {
     dragging_smp_sb: bool,
     /// pattMark (markX1, markX2, markY1, markY2); alt+UP/DOWN extend it
     patt_mark: [i32; 4],
+    /// editor.ptnJumpPos: the four F9..F12 pattern-jump rows
+    ptn_jump_pos: [u8; 4],
     /// C playMode (0 idle, 1 edit, 2 song, 3 patt, 4 rec sng, 5 rec patt)
     play_mode: u8,
     /// C config.id_FastLogo / id_TritonProd: logo + badge sprite variants
@@ -313,6 +315,7 @@ impl Ft2App {
             instr_bank_swapped: false,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
+            ptn_jump_pos: [0; 4],
             play_mode: 0,
             logo_type: 0,
             badge_type: 0,
@@ -713,6 +716,64 @@ impl Ft2App {
             }
         }
         self.sync_pattern(ep);
+    }
+
+    /// C handleEditKeys SDL_DELETE (ft2_edit.c:572): clear the cell under
+    /// the cursor; shift deletes the whole cell, ctrl the volume column +
+    /// effect, alt the effect, bare the note + instrument (or just the
+    /// volume column when the cursor sits on a VOL slot). Edit and record
+    /// modes only; C's killPatternIfUnused is skipped (the GUI keeps its
+    /// display copy of the pattern allocated). Edit mode advances the row
+    /// by editRowSkip like the note-entry path.
+    fn delete_cell(&mut self, shift: bool, ctrl: bool, alt: bool) {
+        let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
+            || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+        if !self.edit_mode && !recmode {
+            return;
+        }
+        let Some(ep) = self.patt_idx() else { return };
+        // C editor.row follows the playback row while playing
+        let row = if self.playing {
+            self.position.map_or(self.cursor_row, |(_, _, r)| r as u16)
+        } else {
+            self.cursor_row
+        } as i32;
+        let ch = self.cursor_ch;
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(ep) {
+                let idx = (row as usize) * 32 + ch;
+                if idx < p.notes.len() {
+                    if shift {
+                        p.notes[idx] = ft2_core::data::PatternNote::default();
+                    } else if ctrl {
+                        p.notes[idx].vol = 0;
+                        p.notes[idx].efx = 0;
+                        p.notes[idx].efx_data = 0;
+                    } else if alt {
+                        p.notes[idx].efx = 0;
+                        p.notes[idx].efx_data = 0;
+                    } else if self.cursor_slot == 3 || self.cursor_slot == 4 {
+                        // C: cursor on VOL1/VOL2 deletes the volume column
+                        p.notes[idx].vol = 0;
+                    } else {
+                        p.notes[idx].note = 0;
+                        p.notes[idx].instr = 0;
+                    }
+                }
+            }
+        }
+        self.sync_pattern(ep);
+        // C: row advance only in edit mode
+        if self.edit_mode {
+            let nrows = self
+                .module
+                .as_ref()
+                .and_then(|m| m.patterns.get(ep))
+                .and_then(|o| o.as_ref())
+                .map(|p| p.num_rows.max(1))
+                .unwrap_or(1);
+            self.cursor_row = (((row as usize) + self.edit_row_skip) % nrows) as u16;
+        }
     }
 
     /// C deletePatternLine (ft2_edit.c:821): step the cursor up, shift every
@@ -1478,6 +1539,434 @@ impl Ft2App {
         }
     }
 
+    /// C jumpToChannel (ft2_pattern_ed.c:1471): alt+q..k channel jump with
+    /// channel-scroll follow; ignored while the sample/instrument editors
+    /// are open.
+    fn jump_to_channel(&mut self, ch_nr: u8) {
+        if self.samp_ed_shown || self.inst_ed_shown {
+            return;
+        }
+        let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+        if nch == 0 {
+            return;
+        }
+        let ch = ch_nr % nch as u8;
+        if self.cursor_ch == ch as usize {
+            return;
+        }
+        let chans_vis = nch.min(8);
+        if chans_vis < nch {
+            // C pattChanScrollShown: scroll the channel window to the target
+            if ch as usize >= self.chan_offset + chans_vis {
+                self.chan_offset = (ch as usize + 1).saturating_sub(chans_vis);
+            } else if (ch as usize) < self.chan_offset {
+                self.chan_offset = ch as usize;
+            }
+        }
+        self.cursor_ch = ch as usize;
+    }
+
+    /// C chanLeft/chanRight (ft2_pattern_ed.c:414): channel step with the
+    /// cursor forced back to the NOTE slot.
+    fn chan_left(&mut self) {
+        let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+        if nch == 0 {
+            return;
+        }
+        let chans_vis = nch.min(8);
+        if self.cursor_ch == 0 {
+            self.cursor_ch = nch - 1;
+            self.chan_offset = nch.saturating_sub(chans_vis);
+        } else {
+            self.cursor_ch -= 1;
+            if self.chan_offset > 0 && self.cursor_ch < self.chan_offset {
+                self.chan_offset -= 1;
+            }
+        }
+        self.cursor_slot = 0;
+    }
+
+    fn chan_right(&mut self) {
+        let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+        if nch == 0 {
+            return;
+        }
+        let chans_vis = nch.min(8);
+        if self.cursor_ch + 1 >= nch {
+            self.cursor_ch = 0;
+            self.chan_offset = 0;
+        } else {
+            self.cursor_ch += 1;
+            if self.cursor_ch >= self.chan_offset + chans_vis {
+                self.chan_offset += 1;
+            }
+        }
+        self.cursor_slot = 0;
+    }
+
+    /// C keybPattMarkLeft (ft2_pattern_ed.c:1115).
+    fn keyb_patt_mark_left(&mut self) {
+        let x = self.cursor_ch as i32;
+        let row = self.cursor_row as i32;
+        if row != self.patt_mark[2] - 1 && row != self.patt_mark[3] {
+            self.patt_mark[2] = row - 1;
+            self.patt_mark[3] = row;
+        }
+        if x == self.patt_mark[0] {
+            self.patt_mark[0] = x - 1;
+        } else if x == self.patt_mark[1] {
+            self.patt_mark[1] = x - 1;
+        } else if x != self.patt_mark[0] && x != self.patt_mark[1] {
+            self.patt_mark[0] = x - 1;
+            self.patt_mark[1] = x;
+            self.patt_mark[2] = row - 1;
+            self.patt_mark[3] = row;
+        }
+        self.check_mark_limits();
+        self.chan_left();
+    }
+
+    /// C keybPattMarkRight (ft2_pattern_ed.c:1155).
+    fn keyb_patt_mark_right(&mut self) {
+        let x = self.cursor_ch as i32;
+        let row = self.cursor_row as i32;
+        if row != self.patt_mark[2] - 1 && row != self.patt_mark[3] {
+            self.patt_mark[2] = row - 1;
+            self.patt_mark[3] = row;
+        }
+        if x == self.patt_mark[1] {
+            self.patt_mark[1] = x + 1;
+        } else if x == self.patt_mark[0] {
+            self.patt_mark[0] = x + 1;
+        } else if x != self.patt_mark[0] && x != self.patt_mark[1] {
+            self.patt_mark[0] = x;
+            self.patt_mark[1] = x + 1;
+            self.patt_mark[2] = row - 1;
+            self.patt_mark[3] = row;
+        }
+        self.check_mark_limits();
+        self.chan_right();
+    }
+
+    /// C grave key (ft2_keyboard.c:331): plain cycles editRowSkip up with a
+    /// 16->0 wrap, shift cycles down with a 0->16 wrap.
+    fn bump_edit_skip(&mut self, up: bool) {
+        if up {
+            self.edit_row_skip = if self.edit_row_skip == 16 { 0 } else { self.edit_row_skip + 1 };
+        } else {
+            self.edit_row_skip = if self.edit_row_skip == 0 { 16 } else { self.edit_row_skip - 1 };
+        }
+    }
+
+    /// C F9..F12 pattern-jump keys: plain seeks the row, shift stores the
+    /// cursor row into the jump slot, ctrl starts pattern playback from it
+    /// (ft2_keyboard.c:499/728).
+    fn jump_key(&mut self, slot: usize, shift: bool, ctrl: bool) {
+        if shift {
+            self.ptn_jump_pos[slot] = self.cursor_row as u8;
+        } else if ctrl {
+            if let Some(p) = self.player.as_ref() {
+                p.play_mode(ft2_core::consts::PLAYMODE_PATT, self.ptn_jump_pos[slot] as i16);
+                self.play_mode = ft2_core::consts::PLAYMODE_PATT as u8;
+                self.playing = true;
+            }
+        } else {
+            let nrows = self
+                .module
+                .as_ref()
+                .map(|m| {
+                    let ep = self.patt_idx().unwrap_or(0);
+                    m.patterns
+                        .get(ep)
+                        .and_then(|o| o.as_ref())
+                        .map(|p| p.num_rows as u8)
+                        .unwrap_or(64)
+                })
+                .unwrap_or(64);
+            let row = (self.ptn_jump_pos[slot] as u16).min(nrows as u16 - 1);
+            if self.playing {
+                if let Some(p) = self.player.as_ref() {
+                    p.set_song_row(row);
+                }
+            } else {
+                self.cursor_row = row;
+            }
+        }
+    }
+
+    /// C checkModifiedKeys (ft2_keyboard.c:703): the modifier-combo table,
+    /// consulted before general key handling whenever any modifier is held.
+    /// Ops without a Rust counterpart (macros, sample-editor cut/copy/paste,
+    /// scale-fade volume, trim, extended pattern editor, FPS counter,
+    /// fullscreen) are no-ops here.
+    fn check_modified_key(&mut self, k: egui::Key, shift: bool, ctrl: bool, alt: bool) {
+        match k {
+            egui::Key::Enter => {
+                if ctrl && !alt {
+                    if shift {
+                        self.insert_pattern_line();
+                    } else {
+                        self.insert_pattern_note();
+                    }
+                }
+            }
+            egui::Key::F9 => self.jump_key(0, shift, ctrl),
+            // C F6 sets the octave unconditionally (no modifier branch)
+            egui::Key::F6 => self.cur_octave = 5,
+            egui::Key::F10 => self.jump_key(1, shift, ctrl),
+            egui::Key::F11 => self.jump_key(2, shift, ctrl),
+            egui::Key::F12 => self.jump_key(3, shift, ctrl),
+            // C F1..F8 modifier variants (ft2_keyboard.c:434..): transpose /
+            // cut / copy / paste at track, pattern and block scope; the
+            // cut/copy/paste family has no Rust engine counterpart yet.
+            egui::Key::F1 => {
+                if shift {
+                    self.transpose_notes(0, -1, true);
+                } else if ctrl {
+                    self.transpose_notes(1, -1, true);
+                } else if alt {
+                    self.transpose_notes(3, -1, true);
+                }
+            }
+            egui::Key::F2 => {
+                if shift {
+                    self.transpose_notes(0, 1, true);
+                } else if ctrl {
+                    self.transpose_notes(1, 1, true);
+                } else if alt {
+                    self.transpose_notes(3, 1, true);
+                }
+            }
+            egui::Key::F7 => {
+                if shift {
+                    self.transpose_notes(0, -1, false);
+                } else if ctrl {
+                    self.transpose_notes(1, -1, false);
+                } else if alt {
+                    self.transpose_notes(3, -1, false);
+                }
+            }
+            egui::Key::F8 => {
+                if shift {
+                    self.transpose_notes(0, 1, false);
+                } else if ctrl {
+                    self.transpose_notes(1, 1, false);
+                } else if alt {
+                    self.transpose_notes(3, 1, false);
+                }
+            }
+            egui::Key::ArrowLeft => {
+                if shift {
+                    // C decSongPos (ft2_replayer.c:3282)
+                    if let Some(m) = self.module.as_ref() {
+                        if m.song.song_pos > 0 {
+                            let r = self.position.map_or(0, |(_, _, r)| r) as i16;
+                            self.seek(m.song.song_pos - 1, r);
+                        }
+                    }
+                } else if ctrl {
+                    self.song_nudge(Some("edit_patt_down"));
+                } else if alt {
+                    self.keyb_patt_mark_left();
+                }
+            }
+            egui::Key::ArrowRight => {
+                if shift {
+                    // C incSongPos (ft2_replayer.c:3298)
+                    if let Some(m) = self.module.as_ref() {
+                        if (m.song.song_pos as i16) < (m.song.song_length as i16 - 1) {
+                            let r = self.position.map_or(0, |(_, _, r)| r) as i16;
+                            self.seek(m.song.song_pos + 1, r);
+                        }
+                    }
+                } else if ctrl {
+                    self.song_nudge(Some("edit_patt_up"));
+                } else if alt {
+                    self.keyb_patt_mark_right();
+                }
+            }
+            egui::Key::A => {
+                if ctrl {
+                    self.adv_edit_shown = true;
+                } else if alt {
+                    self.jump_to_channel(8);
+                }
+            }
+            egui::Key::B => {
+                if ctrl {
+                    self.about_shown = true;
+                }
+            }
+            egui::Key::C => {
+                if alt {
+                    // C: mark the current track column (non-FT2 feature)
+                    let nrows = self
+                        .module
+                        .as_ref()
+                        .map(|m| {
+                            let ep = self.patt_idx().unwrap_or(0);
+                            m.patterns
+                                .get(ep)
+                                .and_then(|o| o.as_ref())
+                                .map(|p| p.num_rows as i32)
+                                .unwrap_or(64)
+                        })
+                        .unwrap_or(64);
+                    self.patt_mark = [self.cursor_ch as i32, self.cursor_ch as i32, 0, nrows];
+                } else if ctrl {
+                    self.config_shown = true;
+                }
+            }
+            egui::Key::D => {
+                if alt {
+                    self.jump_to_channel(10);
+                } else if ctrl {
+                    self.disk_op_shown = true;
+                }
+            }
+            egui::Key::E => {
+                if alt {
+                    self.jump_to_channel(2);
+                } else if ctrl {
+                    self.about_shown = false;
+                    self.config_shown = false;
+                    self.help_shown = false;
+                    self.nibbles_shown = false;
+                    self.se_ext_shown = true;
+                }
+            }
+            egui::Key::F => {
+                if alt {
+                    self.jump_to_channel(11);
+                }
+            }
+            egui::Key::G => {
+                if alt {
+                    self.jump_to_channel(12);
+                }
+            }
+            egui::Key::H => {
+                if alt {
+                    self.jump_to_channel(13);
+                } else if ctrl {
+                    self.help_shown = true;
+                }
+            }
+            egui::Key::I => {
+                if alt {
+                    self.jump_to_channel(7);
+                } else if ctrl {
+                    self.inst_ed_shown = true;
+                }
+            }
+            egui::Key::J => {
+                if alt {
+                    self.jump_to_channel(14);
+                }
+            }
+            egui::Key::K => {
+                if alt {
+                    self.jump_to_channel(15);
+                }
+            }
+            egui::Key::M => {
+                if ctrl {
+                    self.about_shown = false;
+                    self.config_shown = false;
+                    self.help_shown = false;
+                    self.nibbles_shown = false;
+                    self.inst_ext_shown = true;
+                }
+            }
+            egui::Key::N => {
+                if ctrl {
+                    self.nibbles_shown = true;
+                }
+            }
+            egui::Key::P => {
+                if ctrl {
+                    // C: back to the pattern editor from an editor screen
+                    self.samp_ed_shown = false;
+                    self.se_ext_shown = false;
+                    self.inst_ed_shown = false;
+                    self.inst_ext_shown = false;
+                }
+            }
+            egui::Key::Q => {
+                if alt {
+                    self.jump_to_channel(0);
+                }
+            }
+            egui::Key::R => {
+                if alt {
+                    self.jump_to_channel(3);
+                }
+            }
+            egui::Key::S => {
+                if alt {
+                    self.jump_to_channel(9);
+                } else if ctrl {
+                    self.samp_ed_shown = true;
+                }
+            }
+            egui::Key::T => {
+                if alt {
+                    self.jump_to_channel(4);
+                } else if ctrl {
+                    self.transpose_shown = true;
+                }
+            }
+            egui::Key::U => {
+                if alt {
+                    self.jump_to_channel(6);
+                }
+            }
+            egui::Key::W => {
+                if alt {
+                    self.jump_to_channel(1);
+                }
+            }
+            egui::Key::X => {
+                if ctrl {
+                    // C: hide every screen, back to top+bottom+pattern
+                    self.config_shown = false;
+                    self.disk_op_shown = false;
+                    self.help_shown = false;
+                    self.about_shown = false;
+                    self.nibbles_shown = false;
+                    self.transpose_shown = false;
+                    self.adv_edit_shown = false;
+                    self.inst_ext_shown = false;
+                    self.se_ext_shown = false;
+                    self.inst_ed_shown = false;
+                    self.samp_ed_shown = false;
+                }
+            }
+            egui::Key::Y => {
+                if alt {
+                    self.jump_to_channel(5);
+                }
+            }
+            k if matches!(
+                k,
+                egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4
+            ) => {
+                // C: config screen tab n-1 (tab 4 is MIDI-only in C)
+                if ctrl {
+                    let n = match k {
+                        egui::Key::Num1 => 0u8,
+                        egui::Key::Num2 => 1,
+                        egui::Key::Num3 => 2,
+                        _ => 3,
+                    };
+                    self.config_shown = true;
+                    self.config_state.screen = n;
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// C pbSwapInstrBank (ft2_pattern_ed.c:2427).
     fn swap_instr_bank(&mut self) {
         self.instr_bank_swapped = !self.instr_bank_swapped;
@@ -1766,7 +2255,7 @@ impl Ft2App {
             egui::Key::F5 => Some(4),
             egui::Key::F6 => Some(5),
             egui::Key::F7 => Some(6),
-            egui::Key::F8 => Some(7),
+            egui::Key::F8 => Some(6), // C quirk: F8 plain also sets octave 6
             _ => None,
         };
         if let Some(o) = oct {
@@ -2709,6 +3198,11 @@ impl eframe::App for Ft2App {
                 } else {
                     self.delete_pattern_note();
                 }
+            }
+            // C handleEditKeys SDL_DELETE: modifier-sensitive cell clear
+            if pat_keys && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+                let mods = ui.input(|i| i.modifiers);
+                self.delete_cell(mods.shift, mods.ctrl, mods.alt);
             }
             // SPACE: edit mode when idle, stop otherwise (C ft2_keyboard.c)
             if ui.input(|i| i.key_pressed(egui::Key::Space)) {
@@ -4100,9 +4594,48 @@ impl eframe::App for Ft2App {
                 egui::Event::Key { key, pressed: true, .. } => Some(*key),
                 _ => None,
             }));
+            let mods = ui.input(|i| i.modifiers);
             if let Some(k) = pressed_key {
-                self.note_entry(k);
-                self.digit_entry(k);
+                if mods.shift || mods.ctrl || mods.alt {
+                    // C checkModifiedKeys (ft2_keyboard.c:703) consumes the
+                    // combo before general handling whenever a modifier is
+                    // held; note/digit entry stays modifier-free in C too
+                    self.check_modified_key(k, mods.shift, mods.ctrl, mods.alt);
+                    // C frKeybHack (ft2_keyboard.c:637): shift-only main-row
+                    // digits still enter hex digits (French layout kludge)
+                    if mods.shift
+                        && !mods.ctrl
+                        && !mods.alt
+                        && matches!(
+                            k,
+                            egui::Key::Num0
+                                | egui::Key::Num1
+                                | egui::Key::Num2
+                                | egui::Key::Num3
+                                | egui::Key::Num4
+                                | egui::Key::Num5
+                                | egui::Key::Num6
+                                | egui::Key::Num7
+                                | egui::Key::Num8
+                                | egui::Key::Num9
+                        )
+                    {
+                        self.digit_entry(k);
+                    }
+                } else {
+                    self.note_entry(k);
+                    self.digit_entry(k);
+                    // C grave (ft2_keyboard.c:331) edit-skip cycle and the
+                    // plain F9..F12 pattern-jump rows
+                    match k {
+                        egui::Key::Backtick => self.bump_edit_skip(true),
+                        egui::Key::F9 => self.jump_key(0, false, false),
+                        egui::Key::F10 => self.jump_key(1, false, false),
+                        egui::Key::F11 => self.jump_key(2, false, false),
+                        egui::Key::F12 => self.jump_key(3, false, false),
+                        _ => {}
+                    }
+                }
             }
             // C testNoteKeysRelease on key-up (ft2_keyboard.c:99)
             let released_key = ui.input(|i| i.events.iter().find_map(|e| match e {
@@ -4975,6 +5508,7 @@ mod btn_tests {
             instr_bank_swapped: false,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
+            ptn_jump_pos: [0; 4],
             play_mode: 0,
             help_shown: std::env::var_os("FT2_HELP").is_some(),
             help_state: {
@@ -5074,6 +5608,125 @@ mod btn_tests {
         let patt = m.song.orders[0] as usize;
         let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
         assert_eq!(p.notes[3].note, 49);
+    }
+
+    #[test]
+    fn delete_cell_bare_clears_note_and_instr_only() {
+        let mut a = app();
+        a.edit_mode = true;
+        let ep = a.patt_idx().unwrap();
+        {
+            let m = a.module.as_mut().unwrap();
+            let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
+            p.notes[0] = ft2_core::data::PatternNote {
+                note: 49, instr: 2, vol: 0x10, efx: 0x0C, efx_data: 1,
+            };
+        }
+        a.delete_cell(false, false, false);
+        let m = a.module.as_ref().unwrap();
+        let p = m.patterns.get(ep).unwrap().as_ref().unwrap();
+        assert_eq!(p.notes[0].note, 0);
+        assert_eq!(p.notes[0].instr, 0);
+        assert_eq!(p.notes[0].vol, 0x10); // volume column untouched
+        assert_eq!(p.notes[0].efx, 0x0C);
+        // C edit mode: the row advances by editRowSkip
+        assert_eq!(a.cursor_row, 1);
+    }
+
+    #[test]
+    fn delete_cell_modifiers_clear_per_c_handle_edit_keys() {
+        let mut a = app();
+        a.edit_mode = true;
+        let ep = a.patt_idx().unwrap();
+        {
+            let m = a.module.as_mut().unwrap();
+            let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
+            for i in 0..4 {
+                p.notes[i * 32] = ft2_core::data::PatternNote {
+                    note: 49, instr: 2, vol: 0x10, efx: 0x0C, efx_data: 1,
+                };
+            }
+        }
+        a.delete_cell(true, false, false); // shift: whole cell
+        a.delete_cell(false, true, false); // ctrl: volume column + effect
+        a.delete_cell(false, false, true); // alt: effect only
+        a.cursor_slot = 3; // VOL1 slot
+        a.delete_cell(false, false, false);
+        let m = a.module.as_ref().unwrap();
+        let p = m.patterns.get(ep).unwrap().as_ref().unwrap();
+        assert_eq!(p.notes[0], ft2_core::data::PatternNote::default());
+        assert_eq!(p.notes[32].note, 49);
+        assert_eq!(p.notes[32].vol, 0);
+        assert_eq!(p.notes[32].efx, 0);
+        assert_eq!(p.notes[64].note, 49);
+        assert_eq!(p.notes[64].vol, 0x10);
+        assert_eq!(p.notes[64].efx, 0);
+        assert_eq!(p.notes[96].note, 49);
+        assert_eq!(p.notes[96].vol, 0);
+    }
+
+    #[test]
+    fn delete_cell_needs_edit_or_record_mode() {
+        let mut a = app();
+        let ep = a.patt_idx().unwrap();
+        {
+            let m = a.module.as_mut().unwrap();
+            let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
+            p.notes[0] = ft2_core::data::PatternNote { note: 49, ..Default::default() };
+        }
+        a.delete_cell(false, false, false);
+        let m = a.module.as_ref().unwrap();
+        let p = m.patterns.get(ep).unwrap().as_ref().unwrap();
+        assert_eq!(p.notes[0].note, 49); // idle mode: C returns false
+    }
+
+    #[test]
+    fn jump_to_channel_scrolls_and_wraps_per_c() {
+        let mut a = app();
+        let nch = a.module.as_ref().unwrap().song.num_channels; // 22
+        assert!(nch > 8);
+        a.jump_to_channel(20);
+        assert_eq!(a.cursor_ch, 20);
+        // C scrolls the window so the target is visible: offset + 8 > 20
+        assert!(a.chan_offset + 8 > 20);
+        a.jump_to_channel(0);
+        assert_eq!(a.cursor_ch, 0);
+        assert_eq!(a.chan_offset, 0);
+        // wrap: channel 25 % 22 = 3
+        a.jump_to_channel(25);
+        assert_eq!(a.cursor_ch, 3);
+    }
+
+    #[test]
+    fn grave_cycles_edit_row_skip_with_wraps() {
+        let mut a = app();
+        a.edit_row_skip = 1;
+        a.bump_edit_skip(true);
+        assert_eq!(a.edit_row_skip, 2);
+        a.edit_row_skip = 16;
+        a.bump_edit_skip(true);
+        assert_eq!(a.edit_row_skip, 0);
+        a.bump_edit_skip(false);
+        assert_eq!(a.edit_row_skip, 16);
+    }
+
+    #[test]
+    fn f8_plain_sets_octave_six_like_c() {
+        let mut a = app();
+        a.edit_mode = true;
+        a.note_entry(egui::Key::F8);
+        assert_eq!(a.cur_octave, 6); // C quirk: F8 plain also gives 6
+    }
+
+    #[test]
+    fn mark_left_extends_and_steps_channel() {
+        let mut a = app();
+        a.cursor_ch = 2;
+        a.cursor_row = 3;
+        a.keyb_patt_mark_left();
+        // C keybPattMarkLeft from a fresh mark: [x-1, x, row-1, row]
+        assert_eq!(a.patt_mark, [1, 2, 2, 3]);
+        assert_eq!(a.cursor_ch, 1); // chanLeft steps the cursor
     }
 
     #[test]

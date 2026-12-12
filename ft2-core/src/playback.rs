@@ -28,6 +28,9 @@ pub enum Command {
     Stop,
     /// Jump to a song position / row.
     Seek { song_pos: i16, row: i16 },
+    /// C song.row write from the pattern-jump keys (F9..F12, Page/Home/End
+    /// while playing): move the play row without resetting the tick.
+    SetSongRow { row: u16 },
     /// C setChannelMute (scopes/ft2_scopes.c:65): channel_off + zeroed
     /// effect/volume state so a muted channel goes silent immediately.
     SetMute { ch: u8, off: bool },
@@ -168,6 +171,11 @@ impl Player {
                     Ok(Command::Seek { song_pos, row }) => {
                         if let Some(e) = engine.as_mut() {
                             e.set_song_pos(song_pos, row, true);
+                        }
+                    }
+                    Ok(Command::SetSongRow { row }) => {
+                        if let Some(e) = engine.as_mut() {
+                            e.module.song.row = row as i16;
                         }
                     }
                     Ok(Command::SetMute { ch, off }) => {
@@ -457,6 +465,12 @@ impl Player {
     /// Current song tick (C song.tick), mirrored from the audio callback.
     pub fn tick(&self) -> u16 {
         self.tick.load(Ordering::Relaxed) as u16
+    }
+
+    /// C song.row write (pattern-jump keys while playing): move the row
+    /// without resetting the tick.
+    pub fn set_song_row(&self, row: u16) {
+        let _ = self.cmd_tx.send(Command::SetSongRow { row });
     }
 
     /// C playTone (jam variant): trigger a live voice on a channel from the
