@@ -1070,6 +1070,43 @@ impl eframe::App for Ft2App {
                 let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
                 let (mx, my) = (lx as i32, ly as i32);
 
+                // refresh scrollbar positions from the module every frame
+                if let Some(m) = self.module.as_ref() {
+                    if let Some(ins) = m.instrument(self.cur_instr as usize) {
+                        for i in 0..7 {
+                            self.inst_ed_state.sb_pos[i] = inst_ed::field_pos(ins, i);
+                        }
+                    }
+                }
+
+                // scrollbar grab (C handleScrollBarsWhileMouseDown press side)
+                if pressed {
+                    let _ = inst_ed::sb_press(&mut self.inst_ed_state, mx, my);
+                }
+                if held && self.inst_ed_state.sb_drag.is_some() {
+                    let mut sb_changed = false;
+                    if let Some(m) = self.module.as_mut() {
+                        if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
+                            if let Some((idx, pos)) = inst_ed::sb_drag(&self.inst_ed_state, mx) {
+                                if pos != self.inst_ed_state.sb_pos[idx] {
+                                    inst_ed::set_field(ins, idx, pos);
+                                    self.inst_ed_state.sb_pos[idx] = pos;
+                                    sb_changed = true;
+                                }
+                            }
+                        }
+                    }
+                    if sb_changed {
+                        if let (Some(p), Some(m)) =
+                            (self.player.as_ref(), self.module.as_ref())
+                        {
+                            if let Some(ins) = m.instrument(self.cur_instr as usize) {
+                                p.sync_instr(self.cur_instr, ins);
+                            }
+                        }
+                    }
+                }
+
                 if released {
                     for env in 0..2u8 {
                         let hit = match self.module.as_mut() {
@@ -1126,6 +1163,46 @@ impl eframe::App for Ft2App {
                     let mut edited = false;
                     if let Some(m) = self.module.as_mut() {
                         if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
+                            // field arrows (C volDown/.../vibSweepUp)
+                            let arrows: [(i32, i32, i32, usize, i32); 14] = [
+                                (521, 175, 23, 0, -1), (606, 175, 23, 0, 1),
+                                (521, 189, 23, 1, -1), (606, 189, 23, 1, 1),
+                                (521, 203, 23, 2, -1), (606, 203, 23, 2, 1),
+                                (521, 220, 23, 3, -1), (606, 220, 23, 3, 1),
+                                (521, 234, 23, 4, -1), (606, 234, 23, 4, 1),
+                                (521, 248, 23, 5, -1), (606, 248, 23, 5, 1),
+                                (521, 262, 23, 6, -1), (606, 262, 23, 6, 1),
+                            ];
+                            for &(ax, ay, aw, field, dir) in arrows.iter() {
+                                if inrect(ax, ay, aw, 13) {
+                                    let end = inst_ed::INST_SCROLL_ENDS[field];
+                                    let np = inst_ed::field_scroll(
+                                        self.inst_ed_state.sb_pos[field],
+                                        end,
+                                        dir,
+                                    );
+                                    inst_ed::set_field(ins, field, np);
+                                    self.inst_ed_state.sb_pos[field] = np;
+                                    edited = true;
+                                    break;
+                                }
+                            }
+                            // relative-note buttons
+                            if !edited {
+                                if inrect(441, 312, 94, 16) {
+                                    inst_ed::rel_oct_up(ins);
+                                    edited = true;
+                                } else if inrect(536, 312, 93, 16) {
+                                    inst_ed::rel_up(ins);
+                                    edited = true;
+                                } else if inrect(441, 329, 94, 16) {
+                                    inst_ed::rel_oct_down(ins);
+                                    edited = true;
+                                } else if inrect(536, 329, 93, 16) {
+                                    inst_ed::rel_down(ins);
+                                    edited = true;
+                                }
+                            }
                             let sel = self.inst_ed_state.sel_point;
                             macro_rules! act {
                                 ($cond:expr, $expr:expr) => {

@@ -397,6 +397,9 @@ pub const INST_RADIOS: [(u16, u16); 4] = [
     (442, 279), (472, 279), (502, 279), (532, 279),
 ];
 
+/// C setScrollBarEnd values for the seven instrument-editor bars.
+pub const INST_SCROLL_ENDS: [u32; 7] = [64, 255, 255, 0xfff, 0x3f, 0xf, 0xff];
+
 const FIXED_THUMB_SIZE: usize = 15;
 const CHECKBOX_W: usize = 13;
 const CHECKBOX_H: usize = 12;
@@ -931,6 +934,147 @@ pub struct EdState {
     pub sel_point: [u8; 2],
     pub drag_env: u8,
     pub drag: Option<(i32, i32, i32, i32)>,
+    /// (scrollbar index, grab bias) while a fixed-thumb bar is dragged
+    pub sb_drag: Option<(usize, i32)>,
+    /// last-known scrollbar positions, refreshed from the module every frame
+    /// (mirror of C updateInstEditor's setScrollBarPos inputs)
+    pub sb_pos: [u32; 7],
+}
+
+/// C scrollBarScrollLeft/Right amount 1: left stops at 0, right at end.
+pub fn field_scroll(cur: u32, end: u32, dir: i32) -> u32 {
+    if dir < 0 {
+        if cur == 0 {
+            0
+        } else {
+            cur - 1
+        }
+    } else {
+        (cur + 1).min(end)
+    }
+}
+
+/// C setVolumeScroll/setPanningScroll/setFinetuneScroll/setFadeoutScroll/
+/// setVibSpeedScroll/setVibDepthScroll/setVibSweepScroll, field order
+/// 0..6 = vol, pan, ftune, fadeout, vib speed, vib depth, vib sweep.
+pub fn set_field(ins: &mut ft2_core::data::Instrument, field: usize, pos: u32) {
+    match field {
+        0 => {
+            if let Some(s) = ins.samples.first_mut() {
+                s.volume = pos as u8;
+            }
+        }
+        1 => {
+            if let Some(s) = ins.samples.first_mut() {
+                s.panning = pos as u8;
+            }
+        }
+        2 => {
+            if let Some(s) = ins.samples.first_mut() {
+                s.finetune = (pos as i32 - 128) as i8;
+            }
+        }
+        3 => ins.fadeout = pos as u16,
+        4 => ins.auto_vib.rate = pos as u8,
+        5 => ins.auto_vib.depth = pos as u8,
+        _ => ins.auto_vib.sweep = pos as u8,
+    }
+}
+
+/// Current scrollbar position for a field (mirror of updateInstEditor's
+/// setScrollBarPos inputs).
+pub fn field_pos(ins: &ft2_core::data::Instrument, field: usize) -> u32 {
+    match field {
+        0 => ins.samples.first().map_or(0, |s| s.volume as u32),
+        1 => ins.samples.first().map_or(0, |s| s.panning as u32),
+        2 => (128i32 + ins.samples.first().map_or(0, |s| s.finetune as i32)) as u32,
+        3 => ins.fadeout as u32,
+        4 => ins.auto_vib.rate as u32,
+        5 => ins.auto_vib.depth as u32,
+        _ => ins.auto_vib.sweep as u32,
+    }
+}
+
+/// C relativeNoteOctUp/OctDown/Up/Down on the current sample.
+pub fn rel_oct_up(ins: &mut ft2_core::data::Instrument) {
+    if let Some(s) = ins.samples.first_mut() {
+        if s.relative_note <= 71 - 12 {
+            s.relative_note += 12;
+        } else {
+            s.relative_note = 71;
+        }
+    }
+}
+pub fn rel_oct_down(ins: &mut ft2_core::data::Instrument) {
+    if let Some(s) = ins.samples.first_mut() {
+        if s.relative_note >= -48 + 12 {
+            s.relative_note -= 12;
+        } else {
+            s.relative_note = -48;
+        }
+    }
+}
+pub fn rel_up(ins: &mut ft2_core::data::Instrument) {
+    if let Some(s) = ins.samples.first_mut() {
+        if s.relative_note < 71 {
+            s.relative_note += 1;
+        }
+    }
+}
+pub fn rel_down(ins: &mut ft2_core::data::Instrument) {
+    if let Some(s) = ins.samples.first_mut() {
+        if s.relative_note > -48 {
+            s.relative_note -= 1;
+        }
+    }
+}
+
+/// Fixed-thumb x for bar `idx` at `pos` (mirror of draw_scrollbar_h).
+fn thumb_x_for(idx: usize, pos: u32) -> usize {
+    let (x, _y, w, _h, end) = INST_SCROLLBARS[idx];
+    let x = x as usize;
+    let w = w as usize;
+    let end = end as u32;
+    if end == 0 {
+        return x + 1;
+    }
+    let pos = pos.min(end);
+    let length = (w - FIXED_THUMB_SIZE) as f64;
+    let d = (length / end as f64) * pos as f64;
+    (x + (d + 0.5) as usize).min(x + w - FIXED_THUMB_SIZE)
+}
+
+/// C scrollbar press: grab bias = offset into the thumb when clicked on it,
+/// thumbW/2 when clicked on the track (C scrollBar mouse-down branch).
+pub fn sb_press(st: &mut EdState, mx: i32, my: i32) -> bool {
+    for (idx, &(x, y, w, h, _end)) in INST_SCROLLBARS.iter().enumerate() {
+        let (x, y, w, h) = (x as i32, y as i32, w as i32, h as i32);
+        if my < y || my >= y + h || mx < x || mx >= x + w {
+            continue;
+        }
+        let pos = st.sb_pos[idx];
+        let tx = thumb_x_for(idx, pos) as i32;
+        let bias = if mx >= tx && mx < tx + FIXED_THUMB_SIZE as i32 {
+            mx - tx
+        } else {
+            (FIXED_THUMB_SIZE / 2) as i32
+        };
+        st.sb_drag = Some((idx, bias));
+        return true;
+    }
+    false
+}
+
+/// C handleScrollBarsWhileMouseDown horizontal branch: pos =
+/// (clamp(mx - bias - x, 0, w) * end / (w - thumbW) + 0.5).
+pub fn sb_drag(st: &EdState, mx: i32) -> Option<(usize, u32)> {
+    let (idx, bias) = st.sb_drag?;
+    let (x, _y, w, _h, end) = INST_SCROLLBARS[idx];
+    let (x, w) = (x as i32, w as i32);
+    let sp = (mx - bias - x).clamp(0, w) as f64;
+    let length = ((w - FIXED_THUMB_SIZE as i32).max(1)) as f64;
+    let pos = (sp * end as f64 / length + 0.5) as u32;
+    Some((idx, pos.min(end)))
 }
 
 fn env_of(ins: &mut ft2_core::data::Instrument, env: u8) -> (&mut ft2_core::data::Envelope, u8) {
@@ -1162,12 +1306,11 @@ mod tests {
         ins.vol_env.flags = ENV_ENABLED | ENV_SUSTAIN | ENV_LOOP;
         ins.auto_vib = ft2_core::data::AutoVibrato { typ: 2, sweep: 40, depth: 8, rate: 12 };
         ins.fadeout = 300;
-        let mut smp = ft2_core::data::Sample::new_empty();
-        smp.volume = 50;
-        smp.panning = 200;
-        smp.finetune = -6;
-        smp.relative_note = 2;
-        ins.samples.push(smp);
+        // new_empty() pre-fills 16 samples: configure sample 0 in place
+        ins.samples[0].volume = 50;
+        ins.samples[0].panning = 200;
+        ins.samples[0].finetune = -6;
+        ins.samples[0].relative_note = 2;
         m.instruments[1] = Some(ins);
         m
     }
@@ -1231,5 +1374,56 @@ mod tests {
         // outside region: no selection
         let mut st2 = EdState::default();
         assert!(!env_mouse_release(&mut st2, ins, 0, 400, 100));
+    }
+
+    #[test]
+    fn field_and_scrollbar_ops_match_c() {
+        let mut m = test_module();
+        let ins = m.instruments[1].as_mut().unwrap();
+        // field_scroll: left stops at 0, right stops at end
+        assert_eq!(field_scroll(0, 64, -1), 0);
+        assert_eq!(field_scroll(3, 64, -1), 2);
+        assert_eq!(field_scroll(64, 64, 1), 64);
+        assert_eq!(field_scroll(63, 64, 1), 64);
+        // setters: vol/pan/ftune on the sample, rest on the instrument
+        set_field(ins, 0, 40);
+        set_field(ins, 1, 200);
+        set_field(ins, 2, 130);
+        set_field(ins, 3, 300);
+        set_field(ins, 4, 12);
+        assert_eq!(ins.samples[0].volume, 40);
+        assert_eq!(ins.samples[0].panning, 200);
+        assert_eq!(ins.samples[0].finetune, 2);
+        assert_eq!(ins.fadeout, 300);
+        assert_eq!(ins.auto_vib.rate, 12);
+        // relative note clamps per C (71 / -48 bounds)
+        rel_oct_up(ins);
+        assert_eq!(ins.samples[0].relative_note, 14);
+        rel_oct_up(ins);
+        assert_eq!(ins.samples[0].relative_note, 26);
+        rel_oct_up(ins);
+        assert_eq!(ins.samples[0].relative_note, 38);
+        rel_oct_up(ins);
+        assert_eq!(ins.samples[0].relative_note, 50);
+        rel_oct_up(ins);
+        assert_eq!(ins.samples[0].relative_note, 62);
+        rel_oct_up(ins);
+        assert_eq!(ins.samples[0].relative_note, 71);
+        rel_down(ins);
+        assert_eq!(ins.samples[0].relative_note, 70);
+        // scrollbar press/drag: grab on the track biases by thumbW/2 and the
+        // track position maps linearly into the range
+        let mut st = EdState::default();
+        st.sb_pos[0] = 50;
+        assert!(sb_press(&mut st, 560, 180));
+        assert!(st.sb_drag.is_some());
+        let (idx, pos) = sb_drag(&st, 560).unwrap();
+        assert_eq!(idx, 0);
+        assert!(pos < 50, "left of the old pos: pos={}", pos);
+        let (_, pos_hi) = sb_drag(&st, 605).unwrap();
+        assert_eq!(pos_hi, 64, "right edge saturates at end");
+        // outside all bars: no grab
+        let mut st2 = EdState::default();
+        assert!(!sb_press(&mut st2, 100, 100));
     }
 }
