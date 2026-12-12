@@ -49,7 +49,8 @@ pub struct ConfigState {
     pub mouse: u8,
     pub mouse_busy: u8,
     pub pal_entries: u8,
-    pub pal_preset: u8,
+    /// C config.cfg_StdPalNum: the active GUI palette (preset index 0..11)
+    pub active_pal: usize,
     // --- Misc page ---
     pub dir_sort: u8,
     pub samp_cut: bool,
@@ -146,7 +147,7 @@ impl Default for ConfigState {
             mouse: 0,
             mouse_busy: 0,
             pal_entries: 0,
-            pal_preset: 0,
+            active_pal: crate::gfxdata::DEFAULT_PAL_NUM,
             dir_sort: 0,
             samp_cut: true,
             patt_cut: true,
@@ -500,7 +501,7 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
     for i in 0..12usize {
         let x = if i % 2 == 0 { 399 } else { 512 };
         let y = 89 + (i / 2) * 14;
-        blit_radio(v, x, y, st.pal_preset as usize == i);
+        blit_radio(v, x, y, st.active_pal == i);
         let lx = if i % 2 == 0 { 414 } else { 528 };
         v.text_out_shadow(Font::Font1, lx, 90 + (i / 2) * 14, PAL_FORGRND, PAL_DESKTOP, presets[i]);
     }

@@ -22,6 +22,7 @@ mod inst_ed;
 mod samp_ed;
 mod diskop;
 mod config;
+mod nibbles;
 mod pattern;
 mod video;
 
@@ -145,6 +146,10 @@ struct Ft2App {
     cfg_held: Option<[u16; 4]>,
     /// config scrollbar being dragged (0 out, 1 in, 2 amp, 3 master vol)
     cfg_sb: Option<u8>,
+    /// Nibbles game screen state
+    nibbles_shown: bool,
+    nibbles: nibbles::NibblesState,
+    nib_held: Option<[u16; 4]>,
     /// GUI-visible scope buffer shared with the audio thread
     scopes: Option<ft2_core::scope::SharedScopes>,
     /// last frame timestamp for the 64 Hz scope advance
@@ -203,6 +208,9 @@ impl Ft2App {
             },
             cfg_held: None,
             cfg_sb: None,
+            nibbles_shown: false,
+            nibbles: nibbles::NibblesState::default(),
+            nib_held: None,
             scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
@@ -650,6 +658,48 @@ impl Ft2App {
         self.sync_pattern(ep);
     }
 
+    /// Nibbles setup clicks (C testNibblesScreen widget tables) and the
+    /// in-game direction keys (C SDL arrow / WASD -> nibblesAddBuffer).
+    fn nibbles_input(&mut self, lx: usize, ly: usize, pressed: bool, released: bool) {
+        let inrect = |x: i32, y: i32, w: i32, h: i32| {
+            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+        };
+        if pressed {
+            let st = &mut self.nibbles;
+            if inrect(4, 105, 61, 11) { st.num_players = 0; }
+            if inrect(4, 119, 68, 11) { st.num_players = 1; }
+            for (i, r) in [(79, 117, 55), (79, 131, 63), (79, 145, 34), (79, 159, 50)].iter().enumerate() {
+                if inrect(r.0, r.1, r.2, 11) { st.speed = i as u8; break; }
+            }
+            if inrect(3, 133, 70, 12) { st.surround = !st.surround; }
+            if inrect(3, 146, 40, 12) { st.grid = !st.grid; }
+            if inrect(3, 159, 45, 12) { st.wrap = !st.wrap; }
+            for (name, r) in [
+                ("play", [568u16, 104, 61, 16]),
+                ("help", [568, 121, 61, 16]),
+                ("highs", [568, 138, 61, 16]),
+                ("exit", [568, 155, 61, 16]),
+            ] {
+                if inrect(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32) {
+                    self.nib_held = Some(r);
+                    match name {
+                        "play" => nibbles::new_game(&mut self.nibbles),
+                        "exit" => {
+                            self.nibbles_shown = false;
+                            self.nib_held = None;
+                        }
+                        // help / high screens not ported yet
+                        _ => {}
+                    }
+                    break;
+                }
+            }
+        }
+        if released {
+            self.nib_held = None;
+        }
+    }
+
     /// Config screen input (C testConfigScreen widget tables).
     fn config_input(&mut self, ui: &egui::Ui, lx: usize, ly: usize, pressed: bool, released: bool) {
         let inrect = |x: i32, y: i32, w: i32, h: i32| {
@@ -815,8 +865,14 @@ impl Ft2App {
                 for i in 0..6u8 {
                     if inrect(399, 2 + i as i32 * 14, 90, 11) { st.pal_entries = i; break; }
                 }
-                if inrect(399, 89, 50, 11) { st.pal_preset = 0; }
-                if inrect(512, 89, 81, 11) { st.pal_preset = 1; }
+                for i in 0..12usize {
+                    let x = if i % 2 == 0 { 399 } else { 512 };
+                    let w = if i % 2 == 0 { 100 } else { 90 };
+                    if inrect(x, 89 + (i / 2) as i32 * 14, w, 11) {
+                        st.active_pal = i;
+                        break;
+                    }
+                }
             }
             // Misc page widgets + nudge arrows (C ft2_config.c testConfigScreen)
             if st.screen == config::SCREEN_MISC {
@@ -1966,13 +2022,16 @@ impl eframe::App for Ft2App {
         if let Some(p) = self.player.as_ref() {
             p.scope_advance(dt);
         }
+        if self.nibbles_shown && self.nibbles.playing {
+            nibbles::game_update(&mut self.nibbles, dt);
+        }
         let mut scope_snap = self.scopes.as_ref().map(|s| s.lock().unwrap().clone());
 
         // config screen values follow the GUI state every frame
         if self.config_shown {
             // C setPalette(palTable[cfg_StdPalNum]) on config change: the
             // theme preset swaps the whole GUI palette
-            let want = self.config_state.pal_preset as usize;
+            let want = self.config_state.active_pal;
             if self.video.palette != crate::video::default_palette(want) {
                 self.video.palette = crate::video::default_palette(want);
             }
@@ -2148,6 +2207,10 @@ impl eframe::App for Ft2App {
                     self.config_state.held = self.cfg_held;
                     config::draw_config(&mut self.video, &self.config_state);
                 }
+                if self.nibbles_shown {
+                    self.nibbles.held = self.nib_held;
+                    nibbles::draw_nibbles(&mut self.video, &self.nibbles);
+                }
             }
         }
 
@@ -2196,6 +2259,35 @@ impl eframe::App for Ft2App {
                     i.key_pressed(egui::Key::ArrowDown),
                 )
             });
+            // Nibbles in-game keys (C ft2_nibbles.c:978: P1 arrows, P2 WASD)
+            if self.nibbles_shown && self.nibbles.playing {
+                let dir = ui.input(|i| {
+                    if i.key_pressed(egui::Key::ArrowRight) { Some(0) }
+                    else if i.key_pressed(egui::Key::ArrowUp) { Some(1) }
+                    else if i.key_pressed(egui::Key::ArrowLeft) { Some(2) }
+                    else if i.key_pressed(egui::Key::ArrowDown) { Some(3) }
+                    else if i.key_pressed(egui::Key::D) { Some(0) }
+                    else if i.key_pressed(egui::Key::W) { Some(1) }
+                    else if i.key_pressed(egui::Key::A) { Some(2) }
+                    else if i.key_pressed(egui::Key::S) { Some(3) }
+                    else { None }
+                });
+                if let Some(d) = dir {
+                    let st = &mut self.nibbles;
+                    let p2_key = dir.map_or(false, |_| {
+                        ui.input(|i| i.key_pressed(egui::Key::D) || i.key_pressed(egui::Key::W) || i.key_pressed(egui::Key::A) || i.key_pressed(egui::Key::S))
+                    });
+                    if p2_key && st.num_players == 1 {
+                        if st.p2_queue.len() < 4 {
+                            st.p2_queue.push(d);
+                        }
+                    } else {
+                        if st.p1_queue.len() < 4 {
+                            st.p1_queue.push(d);
+                        }
+                    }
+                }
+            }
             // arrows step the cursor slot (C cursorLeft/cursorRight); channel
             // movement lives on TAB (C cursorTabLeft/cursorTabRight)
             let (nch, chans_vis) = self
@@ -2476,10 +2568,15 @@ impl eframe::App for Ft2App {
             // the Disk Op screen consumes input over its 632x173 region
             let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
             let cfg_swallowed = self.config_shown && ly < 173;
+            let nib_swallowed = self.nibbles_shown && ly < 173;
+            if nib_swallowed {
+                self.nibbles_input(lx, ly, pressed, released_primary);
+            }
+            let swallowed = dp_swallowed || cfg_swallowed || nib_swallowed;
             if cfg_swallowed {
                 self.config_input(ui, lx, ly, pressed, released_primary);
             }
-            let swallowed = dp_swallowed || cfg_swallowed;
+            // (swallowed defined above with the nibbles term)
             // C scrollbars/drag gates: only a held primary button drives them
             let held_primary =
                 ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
@@ -3179,6 +3276,7 @@ impl eframe::App for Ft2App {
                     ("logo", &framework::PB_LOGO),
                     ("badge", &framework::PB_BADGE),
                     ("config", &framework::CONFIG),
+                    ("nibbles", &framework::NIBBLES),
                     ("play_song", &framework::PLAY_SONG),
                     ("play_patt", &framework::PLAY_PATT),
                     ("rec_sng", &framework::REC_SONG),
@@ -3292,6 +3390,12 @@ impl eframe::App for Ft2App {
                     }
                     Some("rowadd_down") => {
                         self.edit_row_skip = if self.edit_row_skip == 0 { 16 } else { self.edit_row_skip - 1 };
+                    }
+                    Some("nibbles") => {
+                        self.nibbles_shown = !self.nibbles_shown;
+                        if self.nibbles_shown {
+                            self.nibbles = nibbles::NibblesState::default();
+                        }
                     }
                     Some("config") => {
                         self.config_shown = !self.config_shown;
@@ -3889,6 +3993,9 @@ mod btn_tests {
     fn app() -> Ft2App {
         let m = ft2_core::loader::load_module_auto(&std::fs::read("/tmp/xmtest/camelmag.xm").unwrap()).unwrap();
         Ft2App {
+            nibbles_shown: false,
+            nibbles: nibbles::NibblesState::default(),
+            nib_held: None,
             logo_type: 0,
             badge_type: 0,
             player: None,
