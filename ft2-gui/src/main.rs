@@ -5808,6 +5808,8 @@ impl eframe::App for Ft2App {
                 if k == egui::Key::ControlRight {
                     // C SDLK_RCTRL transport (extended to start/stop)
                     self.toggle_transport();
+                } else if self.side_transport_key(k, mods.ctrl) {
+                    // C side-key transports consumed the event
                 } else if mods.shift || mods.ctrl || mods.alt {
                     // C checkModifiedKeys (ft2_keyboard.c:703) consumes the
                     // combo before general handling whenever a modifier is
@@ -6090,6 +6092,38 @@ impl Ft2App {
         // the engine playing the whole old song)
         if let Some(p) = &mut self.player {
             p.zap_song();
+        }
+    }
+
+    /// C side-key transport bindings (ft2_keyboard.c:382-400): right Alt
+    /// plays the pattern (PLAYMODE_PATT loops it), right Shift records it
+    /// (PLAYMODE_RECPATT); the RALT branch mirrors C's "not under left ctrl"
+    /// guard. Returns true when the key was consumed. egui-winit drops
+    /// AltGraph keycodes, so right Alt only arrives as AltRight on layouts
+    /// where winit reports it side-aware.
+    fn side_transport_key(&mut self, k: egui::Key, ctrl_held: bool) -> bool {
+        if k == egui::Key::AltRight && !ctrl_held {
+            self.start_transport_mode(ft2_core::consts::PLAYMODE_PATT, 0);
+            true
+        } else if k == egui::Key::ShiftRight {
+            self.start_transport_mode(ft2_core::consts::PLAYMODE_RECPATT, 0);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// C startPlaying for the side-key transports: set the play mode and go
+    fn start_transport_mode(&mut self, mode: i8, row: i16) {
+        if let Some(p) = self.player.as_ref() {
+            p.play_mode(mode, row);
+            self.play_mode = mode as u8;
+            self.playing = true;
+            if mode == ft2_core::consts::PLAYMODE_RECSONG
+                || mode == ft2_core::consts::PLAYMODE_RECPATT
+            {
+                self.edit_mode = false;
+            }
         }
     }
 
@@ -7158,6 +7192,30 @@ mod btn_tests {
         assert_eq!(p.num_rows, 64);
         assert_eq!(p.notes.len(), 64 * 32);
         assert!(p.notes.iter().all(|n| n.note == 0 && n.instr == 0));
+    }
+
+    #[test]
+    fn side_keys_start_pattern_and_rec_per_c() {
+        let mut a = app();
+        a.open_file("/tmp/xmtest/camelmag.xm");
+        if a.player.is_none() {
+            return;
+        }
+        a.edit_mode = true;
+        // right Alt: pattern playback loops the pattern
+        assert!(a.side_transport_key(egui::Key::AltRight, false));
+        assert_eq!(a.play_mode as i8, ft2_core::consts::PLAYMODE_PATT as i8);
+        assert!(a.playing);
+        assert!(a.edit_mode);
+        // right Shift: record pattern, edit mode off like the rec buttons
+        assert!(a.side_transport_key(egui::Key::ShiftRight, false));
+        assert_eq!(a.play_mode as i8, ft2_core::consts::PLAYMODE_RECPATT as i8);
+        assert!(!a.edit_mode);
+        // C's RALT guard: left ctrl held suppresses the pattern play
+        a.edit_mode = true;
+        a.playing = false;
+        assert!(!a.side_transport_key(egui::Key::AltRight, true));
+        assert!(!a.playing);
     }
 
     #[test]
