@@ -1295,6 +1295,9 @@ impl eframe::App for Ft2App {
                 framework::draw_main_chrome(&mut self.video, &state);
             }
             if self.samp_ed_shown {
+                // C: the scope band (0,92,291,81) stays visible while the
+                // sample editor is open; only the pattern grid is replaced
+                pattern::draw_scopes_region(&mut self.video, &mut pstate);
                 if let Some(m) = self.module.as_ref() {
                     let key = (self.cur_instr as u16, self.cur_smp);
                     if self.samp_ed_last != key {
@@ -1350,7 +1353,9 @@ impl eframe::App for Ft2App {
                     self.samp_ed_state.old_smp_scr_pos = self.samp_ed_state.scr_pos;
                 }
             } else if self.inst_ed_shown {
-                // C showInstEditor hides the pattern editor (scopes included)
+                // C showInstEditor hides the pattern editor; the scope band
+                // stays (only the Ext editors hide it)
+                pattern::draw_scopes_region(&mut self.video, &mut pstate);
                 if let Some(m) = self.module.as_ref() {
                     let mut active = [false; 96];
                     if let Some(sh) = self.piano.as_ref() {

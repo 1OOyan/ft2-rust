@@ -470,11 +470,10 @@ pub fn scope_rects(num_channels: usize) -> Vec<(usize, usize, usize, usize)> {
     out
 }
 
-/// Scopes region + pattern structure + cell content.
-pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
-    if std::env::var_os("FT2_NOPATTERN").is_some() {
-        return;
-    }
+/// Scopes region only (C drawScopes + drawScopeFramework): stays visible
+/// while the instrument/sample editors are open (C only hides it in the Ext
+/// editors and the transpose screen).
+pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
     // ---- scopes (drawScopes / drawScopeFramework) ----
     if s.transpose {
         // transpose screen (C drawTranspose / showTranspose): scopes hidden,
@@ -568,6 +567,16 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
             xoffs += len + 3;
         }
     }
+
+}
+
+/// Scopes region + pattern structure + cell content.
+pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
+    if std::env::var_os("FT2_NOPATTERN").is_some() {
+        return;
+    }
+    draw_scopes_region(v, s);
+    let chans = s.num_channels.max(2);
 
     // ---- pattern borders ----
     // Channel scroll shown when more channels than fit (ft2_pattern_ed.c:2723).
