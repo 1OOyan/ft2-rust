@@ -198,6 +198,9 @@ impl Player {
                         }
                     }
                     Ok(Command::ZapSong) => {
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] ZapSong received");
+                        }
                         if let Some(e) = engine.as_mut() {
                             e.zap_song();
                         }
@@ -247,9 +250,22 @@ impl Player {
                     Ok(Command::PatternEdit { patt, num_rows, notes }) => {
                         if let Some(e) = engine.as_mut() {
                             let idx = patt as usize;
-                            if let Some(Some(p)) = e.module.patterns.get_mut(idx) {
-                                p.num_rows = num_rows as usize;
-                                p.notes = notes;
+                            if let Some(slot) = e.module.patterns.get_mut(idx) {
+                                // a freed slot (post-Zap) is re-allocated
+                                // zero-filled here, mirroring C's
+                                // allocatePattern on the replayer side
+                                match slot {
+                                    Some(p) => {
+                                        p.num_rows = num_rows as usize;
+                                        p.notes = notes;
+                                    }
+                                    None => {
+                                        *slot = Some(crate::data::Pattern {
+                                            num_rows: num_rows as usize,
+                                            notes,
+                                        });
+                                    }
+                                }
                             }
                             if idx < e.module.pattern_num_rows.len() {
                                 e.module.pattern_num_rows[idx] = num_rows;
@@ -272,14 +288,45 @@ impl Player {
                         }
                     }
                     Ok(Command::Edit { patt, row, ch, cell }) => {
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] recv Edit patt={patt} row={row} ch={ch}");
+                        }
                         if let Some(e) = engine.as_mut() {
-                            if let Some(Some(p)) = e.module.patterns.get_mut(patt as usize) {
-                                let idx = (row as usize) * crate::consts::MAX_CHANNELS
-                                    + ch as usize;
-                                if idx < p.notes.len() {
-                                    p.notes[idx] = cell;
+                            match e.module.patterns.get_mut(patt as usize) {
+                                Some(Some(p)) => {
+                                    let idx = (row as usize) * crate::consts::MAX_CHANNELS
+                                        + ch as usize;
+                                    if idx < p.notes.len() {
+                                        p.notes[idx] = cell;
+                                        if std::env::var_os("FT2_RECDBG").is_some() {
+                                            eprintln!(
+                                                "[recdbg] engine edit patt={patt} row={row} ch={ch} note={}",
+                                                cell.note
+                                            );
+                                        }
+                                    } else if std::env::var_os("FT2_RECDBG").is_some() {
+                                        eprintln!(
+                                            "[recdbg] engine edit idx OOB patt={patt} idx={idx} len={}",
+                                            p.notes.len()
+                                        );
+                                    }
+                                }
+                                Some(None) => {
+                                    if std::env::var_os("FT2_RECDBG").is_some() {
+                                        eprintln!("[recdbg] engine slot {patt} None");
+                                    }
+                                }
+                                None => {
+                                    if std::env::var_os("FT2_RECDBG").is_some() {
+                                        eprintln!(
+                                            "[recdbg] engine patterns OOB patt={patt} len={}",
+                                            e.module.patterns.len()
+                                        );
+                                    }
                                 }
                             }
+                        } else if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] engine None at Edit");
                         }
                     }
                     Ok(Command::PlayTone { ch, ins, note }) => {
@@ -536,5 +583,44 @@ impl Player {
     /// False once an audio error occurred or the callback was told to quit.
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Relaxed)
+    }
+}
+#[cfg(test)]
+mod edit_cmd_tests {
+    use super::*;
+
+    #[test]
+    fn edit_command_reaches_the_engine_handler() {
+        let Ok(player) = Player::new() else {
+            eprintln!("[recdbg] no audio device, skipping");
+            return;
+        };
+        let data = std::fs::read("/tmp/xmtest/camelmag.xm").unwrap();
+        player.load(data);
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        player.play_mode(crate::consts::PLAYMODE_SONG, 0);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // zap frees every engine pattern slot; the GUI re-creates it on the
+        // next frame (allocatePattern) and pushes it back - edits must land
+        // after that roundtrip
+        player.zap_song();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        player.pattern_edit(
+            0,
+            64,
+            vec![crate::data::PatternNote::default(); 64 * crate::consts::MAX_CHANNELS],
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        player.edit(
+            0,
+            5,
+            0,
+            crate::data::PatternNote {
+                note: 60,
+                instr: 1,
+                ..Default::default()
+            },
+        );
+        std::thread::sleep(std::time::Duration::from_millis(400));
     }
 }

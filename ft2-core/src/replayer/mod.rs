@@ -970,6 +970,12 @@ impl Engine {
 
             for i in 0..num_channels {
                 let p = row_notes[i];
+                if std::env::var_os("FT2_RECDBG").is_some() && p.note != 0 {
+                    eprintln!(
+                        "[recdbg] row read patt={patt_num} row={row} ch={i} note={}",
+                        p.note
+                    );
+                }
                 self.get_new_note(i, &p);
                 self.update_vol_pan_auto_vib(i);
             }

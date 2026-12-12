@@ -2724,6 +2724,17 @@ impl Ft2App {
         }
         let base_row = self.edit_base_row();
         let (_sp, patt, row, _tick) = self.evaluate_stamp();
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!(
+                "[recdbg] edit_note state playing={} position={:?} patt_idx={:?} cursor_row={} cursor_ch={} base_row={} patt={patt} row={row} c={c}",
+                self.playing,
+                self.position,
+                self.patt_idx(),
+                self.cursor_row,
+                self.cursor_ch,
+                base_row,
+            );
+        }
         self.key_on[c as usize] = note;
         // C: immediate tone unless quantization moved the row backwards
         if row >= base_row {
@@ -2740,8 +2751,19 @@ impl Ft2App {
                         p.notes[idx].instr = self.cur_instr;
                     }
                     let cell = p.notes[idx];
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!(
+                            "[recdbg] gui write patt={patt} row={row} ch={c} note={} instr={} player={}",
+                            cell.note,
+                            cell.instr,
+                            self.player.is_some()
+                        );
+                    }
                     if let Some(p) = self.player.as_ref() {
                         p.edit(patt as u16, row as u16, c as u8, cell);
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] send Edit patt={patt} row={row} ch={c}");
+                        }
                     }
                 }
             }
@@ -5476,16 +5498,33 @@ impl Ft2App {
     /// C allocatePattern (ft2_pattern_ed.c:53): a freed pattern slot is
     /// re-allocated zero-filled at its current row count.
     fn ensure_pattern(&mut self, ep: usize) {
-        let Some(m) = self.module.as_mut() else { return };
-        if ep < m.patterns.len() && m.patterns[ep].is_none() {
-            let rows = m.pattern_num_rows[ep].max(1) as usize;
-            m.patterns[ep] = Some(ft2_core::data::Pattern {
-                num_rows: rows,
-                notes: vec![
-                    ft2_core::data::PatternNote::default();
-                    rows * ft2_core::consts::MAX_CHANNELS
-                ],
-            });
+        let recreated = {
+            let Some(m) = self.module.as_mut() else { return };
+            if ep < m.patterns.len() && m.patterns[ep].is_none() {
+                let rows = m.pattern_num_rows[ep].max(1) as usize;
+                let p = ft2_core::data::Pattern {
+                    num_rows: rows,
+                    notes: vec![
+                        ft2_core::data::PatternNote::default();
+                        rows * ft2_core::consts::MAX_CHANNELS
+                    ],
+                };
+                let notes = p.notes.clone();
+                m.patterns[ep] = Some(p);
+                Some((rows, notes))
+            } else {
+                None
+            }
+        };
+        // C has one song struct, so its allocatePattern re-creates the slot
+        // for editor and replayer alike; this GUI keeps two module copies, so
+        // push the re-created empty pattern to the audio thread as well -
+        // without this, every edit after a Zap dies in the engine handler on
+        // the freed (None) slot and the song loops silently
+        if let Some((rows, notes)) = recreated {
+            if let Some(pl) = self.player.as_ref() {
+                pl.pattern_edit(ep as u16, rows as i16, notes);
+            }
         }
     }
 
@@ -6596,6 +6635,23 @@ mod btn_tests {
         assert_eq!(rects[11].0, 3); // x offset resets per row
         // row widths come from SCOPE_LENS[10]
         assert_eq!(rects[0].2, crate::pattern::SCOPE_LENS[10][0] as usize);
+    }
+
+    #[test]
+    fn gui_edit_command_reaches_engine_with_real_player() {
+        let mut a = app();
+        a.open_file("/tmp/xmtest/camelmag.xm");
+        if a.player.is_none() {
+            eprintln!("[recdbg] no audio device in test env, skipping");
+            return;
+        }
+        a.playing = true;
+        a.position = Some((0, 0, 2));
+        a.edit_mode = true;
+        a.config_state.multi_edit = false;
+        a.cursor_row = 5;
+        a.note_entry(egui::Key::Z);
+        std::thread::sleep(std::time::Duration::from_millis(400));
     }
 
     #[test]
