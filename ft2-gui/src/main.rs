@@ -80,6 +80,15 @@ struct Ft2App {
     chan_offset: usize,
     /// editor.curOctave (F1..F8 set 0..7); note keys add cur_octave*12
     cur_octave: usize,
+    /// cursor.object (C ft2_replayer.h): NOTE/INST1/INST2/VOL1/VOL2/EFX0/1/2;
+    /// arrows step slots, TAB steps channels (C cursorLeft/Right/Tab*)
+    cursor_slot: usize,
+    /// playMode == PLAYMODE_EDIT (SPACE toggles); gates cell editing
+    edit_mode: bool,
+    /// editor.editRowSkip: row advance after note entry (Add buttons)
+    edit_row_skip: usize,
+    /// editor.curInstr: instrument written with edited notes
+    cur_instr: u8,
     /// pos-scrollbar drag in progress
     dragging_pos: bool,
 }
@@ -100,6 +109,10 @@ impl Ft2App {
             cursor_row: 0,
             chan_offset: 0,
             cur_octave: 4,
+            cursor_slot: 0,
+            edit_mode: false,
+            edit_row_skip: 1,
+            cur_instr: 1,
             dragging_pos: false,
             rec: [true, true, true, true, true, false, false, false, false, false,
                   false, false, false, false, false, false, false, false, false, false,
@@ -354,9 +367,22 @@ impl Ft2App {
     /// Note entry + octave keys at the editor cursor (C ft2_edit.c
     /// testNoteKeys + ft2_keyboard.c F1..F8 octave handling).
     fn note_entry(&mut self, k: egui::Key) {
+        // C gates cell writes on edit mode (playMode == PLAYMODE_EDIT); the
+        // jam-along-while-playing path is out of scope for this GUI slice
+        if !self.edit_mode {
+            return;
+        }
         if let Some(off) = egui_key_note_offset(k) {
             let note = off as usize + self.cur_octave * 12;
             if (1..=96).contains(&note) {
+                let nrows = match self.module.as_ref() {
+                    Some(m) => {
+                        let sp = m.song.song_pos.max(0) as usize;
+                        let patt = m.song.orders[sp] as usize;
+                        m.pattern_num_rows[patt].max(1) as usize
+                    }
+                    None => 64,
+                };
                 if let Some(m) = self.module.as_mut() {
                     let sp = m.song.song_pos.max(0) as usize;
                     let patt = m.song.orders[sp] as usize;
@@ -365,7 +391,14 @@ impl Ft2App {
                         let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
                         if idx < p.notes.len() {
                             p.notes[idx].note = note as u8;
+                            // C recordNote: curInstr > 0 overwrites instr
+                            if self.cur_instr > 0 {
+                                p.notes[idx].instr = self.cur_instr;
+                            }
                             let cell = p.notes[idx];
+                            // C recordNote edit mode: row += editRowSkip, mod numRows
+                            self.cursor_row =
+                                ((self.cursor_row as usize + self.edit_row_skip) % nrows) as u16;
                             if let Some(p) = self.player.as_ref() {
                                 p.edit(patt as u16, row as u16, ch as u8, cell);
                             }
@@ -388,6 +421,92 @@ impl Ft2App {
         };
         if let Some(o) = oct {
             self.cur_octave = o;
+        }
+    }
+
+    /// Hex-digit slot entry (C ft2_edit.c testEditKeys + key2HexTab):
+    /// digits 0-9 / a-f fill the slot the cursor sits on.
+    fn digit_entry(&mut self, k: egui::Key) {
+        if !self.edit_mode {
+            return;
+        }
+        if self.cursor_slot == 0 {
+            return; // note slot is served by note_entry
+        }
+        let i = match k {
+            egui::Key::Num0 => 0u8,
+            egui::Key::Num1 => 1,
+            egui::Key::Num2 => 2,
+            egui::Key::Num3 => 3,
+            egui::Key::Num4 => 4,
+            egui::Key::Num5 => 5,
+            egui::Key::Num6 => 6,
+            egui::Key::Num7 => 7,
+            egui::Key::Num8 => 8,
+            egui::Key::Num9 => 9,
+            egui::Key::A => 0xA,
+            egui::Key::B => 0xB,
+            egui::Key::C => 0xC,
+            egui::Key::D => 0xD,
+            egui::Key::E => 0xE,
+            egui::Key::F => 0xF,
+            _ => return,
+        };
+        let Some(m) = self.module.as_mut() else { return };
+        let sp = m.song.song_pos.max(0) as usize;
+        let patt = m.song.orders[sp] as usize;
+        let (row, ch) = (self.cursor_row as usize, self.cursor_ch);
+        let Some(Some(p)) = m.patterns.get_mut(patt) else { return };
+        let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
+        if idx >= p.notes.len() {
+            return;
+        }
+        match self.cursor_slot {
+            1 => {
+                // INST1: high nibble, clamped to MAX_INST
+                p.notes[idx].instr = (p.notes[idx].instr & 0x0F) | (i << 4);
+                if p.notes[idx].instr > ft2_core::consts::MAX_INST as u8 {
+                    p.notes[idx].instr = ft2_core::consts::MAX_INST as u8;
+                }
+            }
+            2 => {
+                // INST2: low nibble
+                p.notes[idx].instr = (p.notes[idx].instr & 0xF0) | i;
+            }
+            3 => {
+                // VOL1: high nibble, volume 1..64 (0x11..0x50)
+                p.notes[idx].vol = (p.notes[idx].vol & 0x0F) | ((i + 1) << 4);
+                if (0x51..=0x5F).contains(&p.notes[idx].vol) {
+                    p.notes[idx].vol = 0x50;
+                }
+            }
+            4 => {
+                // VOL2: low nibble (or whole byte when empty)
+                if p.notes[idx].vol < 0x10 {
+                    p.notes[idx].vol = 0x10 + i;
+                } else {
+                    p.notes[idx].vol = (p.notes[idx].vol & 0xF0) | i;
+                }
+                if (0x51..=0x5F).contains(&p.notes[idx].vol) {
+                    p.notes[idx].vol = 0x50;
+                }
+            }
+            5 => {
+                // EFX0: effect number
+                p.notes[idx].efx = i;
+            }
+            6 => {
+                // EFX1: efx_data high nibble
+                p.notes[idx].efx_data = (p.notes[idx].efx_data & 0x0F) | (i << 4);
+            }
+            _ => {
+                // EFX2: efx_data low nibble
+                p.notes[idx].efx_data = (p.notes[idx].efx_data & 0xF0) | i;
+            }
+        }
+        let cell = p.notes[idx];
+        if let Some(p) = self.player.as_ref() {
+            p.edit(patt as u16, row as u16, ch as u8, cell);
         }
     }
 
@@ -537,11 +656,82 @@ impl eframe::App for Ft2App {
                     i.key_pressed(egui::Key::ArrowDown),
                 )
             });
-            if keys.0 && self.cursor_ch > 0 {
-                self.cursor_ch -= 1;
+            // arrows step the cursor slot (C cursorLeft/cursorRight); channel
+            // movement lives on TAB (C cursorTabLeft/cursorTabRight)
+            let (nch, chans_vis) = self
+                .module
+                .as_ref()
+                .map(|m| (m.song.num_channels, m.song.num_channels.min(8)))
+                .unwrap_or((32, 8));
+            if keys.0 {
+                if self.cursor_slot == 0 {
+                    self.cursor_slot = 7; // wrap to EFX2, step channel left
+                    if self.cursor_ch == 0 {
+                        self.cursor_ch = nch - 1;
+                        self.chan_offset = nch.saturating_sub(chans_vis);
+                    } else {
+                        self.cursor_ch -= 1;
+                        if self.chan_offset > 0 && self.cursor_ch < self.chan_offset {
+                            self.chan_offset -= 1;
+                        }
+                    }
+                } else {
+                    self.cursor_slot -= 1;
+                }
             }
-            if keys.1 && self.module.as_ref().map_or(true, |m| self.cursor_ch + 1 < m.song.num_channels) {
-                self.cursor_ch += 1;
+            if keys.1 {
+                if self.cursor_slot == 7 {
+                    self.cursor_slot = 0; // wrap to NOTE, step channel right
+                    if self.cursor_ch + 1 >= nch {
+                        self.cursor_ch = 0;
+                        self.chan_offset = 0;
+                    } else {
+                        self.cursor_ch += 1;
+                        if self.cursor_ch >= self.chan_offset + chans_vis {
+                            self.chan_offset += 1;
+                        }
+                    }
+                } else {
+                    self.cursor_slot += 1;
+                }
+            }
+            // TAB / shift+TAB move the channel and reset the slot to NOTE
+            let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
+            let shift = ui.input(|i| i.modifiers.shift);
+            if tab {
+                if shift {
+                    if self.cursor_slot == 0 {
+                        if self.cursor_ch == 0 {
+                            self.cursor_ch = nch - 1;
+                            self.chan_offset = nch.saturating_sub(chans_vis);
+                        } else {
+                            self.cursor_ch -= 1;
+                        }
+                    }
+                    self.cursor_slot = 0;
+                } else {
+                    if self.cursor_ch + 1 >= nch {
+                        self.cursor_ch = 0;
+                        self.chan_offset = 0;
+                    } else {
+                        self.cursor_ch += 1;
+                        if self.cursor_ch >= self.chan_offset + chans_vis {
+                            self.chan_offset += 1;
+                        }
+                    }
+                    self.cursor_slot = 0;
+                }
+            }
+            // SPACE: edit mode when idle, stop otherwise (C ft2_keyboard.c)
+            if ui.input(|i| i.key_pressed(egui::Key::Space)) {
+                if self.playing {
+                    if let Some(p) = self.player.as_ref() {
+                        p.stop();
+                    }
+                    self.playing = false;
+                } else {
+                    self.edit_mode = true;
+                }
             }
             let nrows = match self.module.as_ref() {
                 Some(m) => {
@@ -665,6 +855,8 @@ impl eframe::App for Ft2App {
                     ("edit_patt_down", &framework::EDIT_PATT_DOWN),
                     ("ptn_len_up", &framework::PTN_LEN_UP),
                     ("ptn_len_down", &framework::PTN_LEN_DOWN),
+                    ("rowadd_up", &framework::ADD_ROW_UP),
+                    ("rowadd_down", &framework::ADD_ROW_DOWN),
                     ("expand", &framework::EXPAND_PATT),
                     ("shrink", &framework::SHRINK_PATT),
                 ]
@@ -688,6 +880,12 @@ impl eframe::App for Ft2App {
                             p.play_mode(mode, row as i16);
                             self.playing = true;
                         }
+                    }
+                    Some("rowadd_up") => {
+                        self.edit_row_skip = if self.edit_row_skip == 16 { 0 } else { self.edit_row_skip + 1 };
+                    }
+                    Some("rowadd_down") => {
+                        self.edit_row_skip = if self.edit_row_skip == 0 { 16 } else { self.edit_row_skip - 1 };
                     }
                     Some("stop") => {
                         if let Some(p) = self.player.as_ref() {
@@ -717,6 +915,7 @@ impl eframe::App for Ft2App {
             }));
             if let Some(k) = pressed_key {
                 self.note_entry(k);
+                self.digit_entry(k);
             }
         }
 
@@ -1218,6 +1417,10 @@ mod btn_tests {
             cursor_row: 0,
             chan_offset: 0,
             cur_octave: 4,
+            cursor_slot: 0,
+            edit_mode: false,
+            edit_row_skip: 1,
+            cur_instr: 1,
             dragging_pos: false,
         }
     }
@@ -1225,17 +1428,14 @@ mod btn_tests {
     #[test]
     fn note_entry_writes_cell_and_octave_keys_set_cur_octave() {
         let mut a = app();
+        a.edit_mode = true;
         a.note_entry(egui::Key::Z); // 0x01 + octave 4*12 = 49
-        let m = a.module.as_ref().unwrap();
-        let patt = m.song.orders[0] as usize;
-        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
-        assert_eq!(p.notes[0].note, 49);
+        assert_eq!(cell0(&a).note, 49);
         a.note_entry(egui::Key::F6);
         assert_eq!(a.cur_octave, 5);
+        a.cursor_row = 0; // note entry advanced the row by edit_row_skip
         a.note_entry(egui::Key::Z); // 0x01 + 5*12 = 61
-        let m = a.module.as_ref().unwrap();
-        let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
-        assert_eq!(p.notes[0].note, 61);
+        assert_eq!(cell0(&a).note, 61);
     }
 
     #[test]
@@ -1248,6 +1448,48 @@ mod btn_tests {
         assert_eq!(egui_key_note_offset(egui::Key::Equals), Some(0x1F));
         assert_eq!(egui_key_note_offset(egui::Key::Space), None);
         assert_eq!(egui_key_note_offset(egui::Key::A), None);
+    }
+
+    #[test]
+    fn digit_entry_fills_slots_per_c_testeditkeys() {
+        let mut a = app();
+        a.edit_mode = true;
+        a.cursor_slot = 1; // INST1: high nibble
+        a.digit_entry(egui::Key::Num1);
+        assert_eq!(cell0(&a).instr, 0x10);
+        a.cursor_slot = 2; // INST2: low nibble completes the byte
+        a.digit_entry(egui::Key::Num2);
+        assert_eq!(cell0(&a).instr, 0x12);
+        a.cursor_slot = 3; // VOL1: (i+1)<<4 exactly as C computes it
+        a.digit_entry(egui::Key::Num5);
+        assert_eq!(cell0(&a).vol, 0x60);
+        a.cursor_slot = 4; // VOL2 low nibble
+        a.digit_entry(egui::Key::Num3);
+        assert_eq!(cell0(&a).vol & 0x0F, 3);
+        a.cursor_slot = 5; // EFX0
+        a.digit_entry(egui::Key::A);
+        assert_eq!(cell0(&a).efx, 0xA);
+        a.cursor_slot = 6; // EFX1 high nibble
+        a.digit_entry(egui::Key::Num4);
+        a.cursor_slot = 7; // EFX2 low nibble
+        a.digit_entry(egui::Key::C);
+        assert_eq!(cell0(&a).efx_data, 0x4C);
+    }
+
+    #[test]
+    fn edit_mode_gates_entry() {
+        let mut a = app();
+        a.note_entry(egui::Key::Z); // not in edit mode: ignored
+        a.digit_entry(egui::Key::Num1);
+        assert_eq!(cell0(&a).note, 0);
+        assert_eq!(cell0(&a).instr, 0);
+    }
+
+    /// Cell 0 of the current edit pattern, copied out of the borrow chain.
+    fn cell0(a: &Ft2App) -> ft2_core::data::PatternNote {
+        let m = a.module.as_ref().unwrap();
+        let patt = m.song.orders[0] as usize;
+        m.patterns.get(patt).unwrap().as_ref().unwrap().notes[0].clone()
     }
 
     #[test]
