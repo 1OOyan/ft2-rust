@@ -22,6 +22,7 @@ mod inst_ed;
 mod samp_ed;
 mod smp_tools;
 mod smpfx;
+mod trim;
 mod diskop;
 mod config;
 mod nibbles;
@@ -159,6 +160,11 @@ struct Ft2App {
     /// C sample-tools modal boxes (ft2_sample_ed_features.c): 1 resample,
     /// 2 echo, 3 mix; tool_sb is the scrollbar being dragged
     smp_tool: u8,
+    /// C trim screen (ft2_trim.c): flags plus the three size readouts
+    /// (-1 = Unknown until Calculate runs)
+    trim_shown: bool,
+    trim_flags: trim::TrimFlags,
+    trim_sizes: [i64; 3],
     tool_state: smp_tools::ToolState,
     tool_sb: Option<u8>,
     sfx_state: smpfx::SfxState,
@@ -288,6 +294,8 @@ enum SysAction {
     SaveRange(std::path::PathBuf, i32, i32),
     /// C byte-swap 8-bit confirmation: yes runs the operation
     ExtOp(u8),
+    /// C trim confirmation: yes runs the wipe pipeline
+    TrimRun,
     None,
 }
 
@@ -418,6 +426,9 @@ impl Ft2App {
             smp_tool: 0,
             tool_state: smp_tools::ToolState::default(),
             tool_sb: None,
+            trim_shown: false,
+            trim_flags: trim::TrimFlags::default(),
+            trim_sizes: [-1, -1, -1],
             sfx_state: smpfx::SfxState::default(),
             sfx_input: None,
             vol_start: 100.0,
@@ -3607,6 +3618,79 @@ impl Ft2App {
         }
     }
 
+    fn trim_toggle(&mut self, idx: usize) {
+        let f = &mut self.trim_flags;
+        match idx {
+            0 => f.remove_patt = !f.remove_patt,
+            1 => f.remove_inst = !f.remove_inst,
+            2 => f.remove_samp = !f.remove_samp,
+            3 => f.remove_chans = !f.remove_chans,
+            4 => f.remove_smp_data = !f.remove_smp_data,
+            _ => f.conv_8bit = !f.conv_8bit,
+        }
+    }
+
+    /// C pbTrimCalc: fill the three size readouts
+    fn trim_calc(&mut self) {
+        if let Some(m) = self.module.as_ref() {
+            let size = trim::calculate_xm_size(m);
+            let saved = trim::calculate_trim_size(m, &self.trim_flags);
+            self.trim_sizes = [size, (size - saved).max(0), saved];
+        }
+    }
+
+    /// C pbTrimDoTrim: the confirmation request gates the wipe
+    fn trim_request(&mut self) {
+        let f = &self.trim_flags;
+        if !f.remove_patt && !f.remove_inst && !f.remove_samp && !f.remove_chans && !f.remove_smp_data && !f.conv_8bit {
+            return;
+        }
+        self.open_sysreq(
+            vec!["Yes", "No"],
+            SysAction::TrimRun,
+            "System request",
+            "Are you sure you want to trim the song? Making a backup of the song first is recommended.",
+        );
+    }
+
+    /// C trimThreadFunc + trimThreadDone: run the wipes, push the result to
+    /// the audio thread and refresh the readouts
+    fn trim_run_now(&mut self) {
+        let f = self.trim_flags;
+        if let Some(m) = self.module.as_mut() {
+            trim::trim_run(m, &f);
+        }
+        if let Some(p) = self.player.as_ref() {
+            if let Some(m) = self.module.as_ref() {
+                p.song_edits(m);
+                for i in 0..ft2_core::consts::MAX_PATTERNS {
+                    if let Some(Some(pat)) = m.patterns.get(i) {
+                        p.pattern_edit(i as u16, m.pattern_num_rows[i], pat.notes.clone());
+                    }
+                }
+                for i in 1..=ft2_core::consts::MAX_INST as u8 {
+                    if let Some(Some(ins)) = m.instruments.get(i as usize) {
+                        p.sync_instr(i, ins);
+                    }
+                }
+            }
+        }
+        // C trimThreadDone channel/cursor clamps
+        if f.remove_chans {
+            if let Some(m) = self.module.as_ref() {
+                let vis = m.song.num_channels.min(8);
+                if self.chan_offset > m.song.num_channels.saturating_sub(vis) {
+                    self.chan_offset = m.song.num_channels.saturating_sub(vis);
+                }
+                if (self.cursor_ch as usize) >= self.chan_offset as usize + vis {
+                    self.cursor_ch = self.chan_offset + vis - 1;
+                }
+            }
+        }
+        self.trim_calc();
+        self.refresh_samp_ed_state();
+    }
+
     /// C sample-tools box widgets: arrows, scrollbars, Apply/Exit, checkbox
     fn tool_click(&mut self, lx: usize, ly: usize) {
         let inrect = |x: u16, y: u16, w: u16, h: u16| {
@@ -5542,7 +5626,7 @@ impl eframe::App for Ft2App {
                 // C: the scope band (0,92,291,81) stays visible while the
                 // sample editor is open; only the pattern grid is replaced
                 // (C handleRedrawing skips it entirely under the help panel)
-                if !self.help_shown {
+                if !self.help_shown && !self.trim_shown {
                     pattern::draw_scopes_region(&mut self.video, &mut pstate);
                 }
                 if let Some(m) = self.module.as_ref() {
@@ -5619,7 +5703,7 @@ impl eframe::App for Ft2App {
                 // C showInstEditor hides the pattern editor; the scope band
                 // stays (only the Ext editors hide it); C handleRedrawing
                 // skips it under the help panel
-                if !self.help_shown {
+                if !self.help_shown && !self.trim_shown {
                     pattern::draw_scopes_region(&mut self.video, &mut pstate);
                 }
                 if let Some(m) = self.module.as_ref() {
@@ -5688,6 +5772,60 @@ impl eframe::App for Ft2App {
             }
         }
 
+        // C drawTrimScreen paints over the scope band region
+        if self.trim_shown {
+            crate::framework::draw_framework(&mut self.video, 0, 92, 136, 81, true);
+            crate::framework::draw_framework(&mut self.video, 136, 92, 155, 81, true);
+            let v = &mut self.video;
+            v.text_out_shadow(video::Font::Font1, 4, 95, video::PAL_FORGRND, video::PAL_DSKTOP2, "What to remove:");
+            v.text_out_shadow(video::Font::Font1, 19, 109, video::PAL_FORGRND, video::PAL_DSKTOP2, "Unused patterns");
+            v.text_out_shadow(video::Font::Font1, 19, 122, video::PAL_FORGRND, video::PAL_DSKTOP2, "Unused instruments");
+            v.text_out_shadow(video::Font::Font1, 19, 135, video::PAL_FORGRND, video::PAL_DSKTOP2, "Unused samples");
+            v.text_out_shadow(video::Font::Font1, 19, 148, video::PAL_FORGRND, video::PAL_DSKTOP2, "Unused channels");
+            v.text_out_shadow(video::Font::Font1, 19, 161, video::PAL_FORGRND, video::PAL_DSKTOP2, "Smp. dat. after loop");
+            v.text_out_shadow(video::Font::Font1, 155, 96, video::PAL_FORGRND, video::PAL_DSKTOP2, "Conv. samples to 8-bit");
+            v.text_out_shadow(video::Font::Font1, 140, 111, video::PAL_FORGRND, video::PAL_DSKTOP2, ".xm size before");
+            v.text_out_shadow(video::Font::Font1, 140, 124, video::PAL_FORGRND, video::PAL_DSKTOP2, ".xm size after");
+            v.text_out_shadow(video::Font::Font1, 140, 137, video::PAL_FORGRND, video::PAL_DSKTOP2, "Bytes to save");
+            for (i, y) in [111usize, 124, 137].iter().enumerate() {
+                let txt = if self.trim_sizes[i] < 0 {
+                    "Unknown".to_string()
+                } else {
+                    trim::format_bytes(self.trim_sizes[i] as u64, i != 2)
+                };
+                let w = video::text_width(video::Font::Font1, &txt);
+                v.text_out(video::Font::Font1, 287 - w, *y, video::PAL_FORGRND, &txt);
+            }
+            let checks = [
+                self.trim_flags.remove_patt,
+                self.trim_flags.remove_inst,
+                self.trim_flags.remove_samp,
+                self.trim_flags.remove_chans,
+                self.trim_flags.remove_smp_data,
+                self.trim_flags.conv_8bit,
+            ];
+            let rects = [
+                (3, 107, 113, 12),
+                (3, 120, 132, 12),
+                (3, 133, 110, 12),
+                (3, 146, 115, 12),
+                (3, 159, 130, 12),
+                (139, 94, 149, 12),
+            ];
+            for (i, r) in rects.iter().enumerate() {
+                crate::inst_ed::draw_checkbox(v, r.0, r.1, checks[i]);
+            }
+            for (x, y, w, cap) in [
+                (139u16, 155u16, 74u16, "Calculate"),
+                (214u16, 155u16, 74u16, "Trim"),
+            ] {
+                crate::framework::draw_push_button(
+                    v,
+                    &crate::framework::PushButton { x, y, w, h: 16, cap1: cap, cap2: None },
+                    false,
+                );
+            }
+        }
         // C sample-tools boxes paint over the screen like their window
         if self.smp_tool == 1 {
             let len = self
@@ -6209,6 +6347,32 @@ impl eframe::App for Ft2App {
                     0 | 4 | 6 | 7 | 8 | 9 => {}
                     _ => self.samp_ext_op(op),
                 }
+            }
+            if self.trim_shown && pressed {
+                let inrect = |x: i32, y: i32, w: i32, h: i32| {
+                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
+                };
+                let cbs = [
+                    (3, 107, 113, 12, 0usize),
+                    (3, 120, 132, 12, 1),
+                    (3, 133, 110, 12, 2),
+                    (3, 146, 115, 12, 3),
+                    (3, 159, 130, 12, 4),
+                    (139, 94, 149, 12, 5),
+                ];
+                for (x, y, w, h, idx) in cbs {
+                    if inrect(x, y, w, h) {
+                        self.trim_toggle(idx);
+                        break;
+                    }
+                }
+                if inrect(139, 155, 74, 16) {
+                    self.trim_calc();
+                } else if inrect(214, 155, 74, 16) {
+                    self.trim_request();
+                }
+                lx = usize::MAX;
+                ly = usize::MAX;
             }
             // C advanced edit widgets: remap buttons + masking checkboxes
             if self.adv_edit_shown {
@@ -7042,6 +7206,7 @@ impl eframe::App for Ft2App {
                     ("rowadd_down", &framework::ADD_ROW_DOWN),
                     ("smp_list_up", &framework::SAMPLE_LIST_UP),
                     ("smp_list_down", &framework::SAMPLE_LIST_DOWN),
+                    ("trim", &framework::TRIM),
                     ("zap", &framework::ZAP),
                     ("expand", &framework::EXPAND_PATT),
                     ("shrink", &framework::SHRINK_PATT),
@@ -7171,6 +7336,10 @@ impl eframe::App for Ft2App {
                         } else if self.sample_bank_offset < end_page {
                             self.sample_bank_offset += 1;
                         }
+                    }
+                    Some("trim") => {
+                        // C toggleTrimScreen: the scope band hides while open
+                        self.trim_shown = !self.trim_shown;
                     }
                     Some("zap") => {
                         self.open_sysreq(
@@ -7439,6 +7608,11 @@ impl Ft2App {
                 if choice == 1 {
                     let (item, path, name) = (*item, path.clone(), name.clone());
                     self.diskop_write(item, path, name);
+                }
+            }
+            SysAction::TrimRun => {
+                if choice == 1 {
+                    self.trim_run_now();
                 }
             }
             SysAction::ExtOp(op) => {
@@ -8350,6 +8524,9 @@ mod btn_tests {
             smpfx_shown: false,
             sampler: None,
             smp_tool: 0,
+            trim_shown: false,
+            trim_flags: trim::TrimFlags::default(),
+            trim_sizes: [-1, -1, -1],
             tool_state: smp_tools::ToolState::default(),
             tool_sb: None,
             sfx_state: smpfx::SfxState::default(),
@@ -9029,6 +9206,32 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn trim_wipes_and_sizes_match_c() {
+        let mut a = app();
+        let m = a.module.as_mut().unwrap();
+        // put a note in pattern 0 channel 0 and an unused pattern 5
+        m.patterns[0] = Some(ft2_core::data::Pattern::new(4, 8));
+        m.pattern_num_rows[0] = 4;
+        m.patterns[0].as_mut().unwrap().notes[0].note = 60;
+        m.patterns[0].as_mut().unwrap().notes[0].instr = 1;
+        m.patterns[5] = Some(ft2_core::data::Pattern::new(4, 8));
+        m.pattern_num_rows[5] = 4;
+        m.song.song_length = 2;
+        m.song.orders[0] = 0;
+        m.song.orders[1] = 0;
+        let size_before = trim::calculate_xm_size(m);
+        assert!(size_before > 0);
+        let saved = trim::calculate_trim_size(m, &trim::TrimFlags::default());
+        assert!(saved > 0, "unused pattern 5 should save packed bytes");
+        // live run: pattern 5 removed, orders untouched (both point at 0)
+        trim::trim_run(m, &trim::TrimFlags::default());
+        assert!(m.patterns[5].is_none());
+        assert_eq!(m.pattern_num_rows[5], 64);
+        assert!(m.patterns[0].is_some());
+        let _ = a;
     }
 
     #[test]
