@@ -12,6 +12,8 @@ use ft2_core::loader::load_module_auto;
 use ft2_core::playback::Player;
 use ft2_core::tables::note_to_name;
 
+mod about;
+mod about_logo;
 mod framework;
 mod gfxdata;
 mod pattern;
@@ -70,6 +72,10 @@ struct Ft2App {
     video: video::Video,
     /// transpose screen shown (C ui.transposeShown): replaces the scope region
     transpose_shown: bool,
+    /// about screen shown (C ui.aboutScreenShown): replaces the top region
+    about_shown: bool,
+    /// about-screen starfield state
+    about_state: about::AboutState,
     /// editor.channelMuted (scope click toggles)
     muted: [bool; 32],
     /// config.multiRecChn (armed channels show the rec symbol)
@@ -122,6 +128,8 @@ impl Ft2App {
             scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
+            about_shown: std::env::var_os("FT2_ABOUT").is_some(),
+            about_state: about::AboutState::new(),
             dragging_pos: false,
             rec: [true, true, true, true, true, false, false, false, false, false,
                   false, false, false, false, false, false, false, false, false, false,
@@ -763,10 +771,18 @@ impl eframe::App for Ft2App {
             chan_offset: self.chan_offset,
             scopes: scope_snap.as_mut(),
             transpose: self.transpose_shown,
+            about: self.about_shown,
         };
 
         self.video.fb.fill(video::PAL_BCKGRND);
-        framework::draw_main_chrome(&mut self.video, &state);
+        if self.about_shown {
+            self.video.rgb_overlay.fill(0);
+            let text3 = format!("v{} (rust)", env!("CARGO_PKG_VERSION"));
+            about::draw_about_screen(&mut self.video, &mut self.about_state, &text3);
+            framework::draw_push_button(&mut self.video, &framework::EXIT_ABOUT, false);
+        } else {
+            framework::draw_main_chrome(&mut self.video, &state);
+        }
         pattern::draw_pattern_region(&mut self.video, &mut pstate);
 
         // write the draw loop's wrap state back (C mutates scope[] in place)
@@ -1031,6 +1047,16 @@ impl eframe::App for Ft2App {
                     }
                 }
             }
+            if pressed && self.about_shown {
+                let b = &framework::EXIT_ABOUT;
+                if lx >= b.x as usize
+                    && lx < b.x as usize + b.w as usize
+                    && ly >= b.y as usize
+                    && ly < b.y as usize + b.h as usize
+                {
+                    self.about_shown = false;
+                }
+            }
             if pressed && self.transpose_shown {
                 // transpose screen buttons take the click while the screen is up
                 let tr = framework::TRANSP_BUTTONS
@@ -1087,6 +1113,7 @@ impl eframe::App for Ft2App {
                     ("ptn_len_up", &framework::PTN_LEN_UP),
                     ("ptn_len_down", &framework::PTN_LEN_DOWN),
                     ("transps", &framework::TRANSPS_MENU),
+                    ("about", &framework::ABOUT_MENU),
                     ("add_chan", &framework::ADD_CHAN),
                     ("sub_chan", &framework::SUB_CHAN),
                     ("rowadd_up", &framework::ADD_ROW_UP),
@@ -1117,6 +1144,9 @@ impl eframe::App for Ft2App {
                     }
                     Some("transps") => {
                         self.transpose_shown = !self.transpose_shown;
+                    }
+                    Some("about") => {
+                        self.about_shown = !self.about_shown;
                     }
                     Some("add_chan") | Some("sub_chan") => {
                         self.song_nudge_chan_add(hit == Some("add_chan"));
@@ -1540,6 +1570,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             chan_offset: 0,
             scopes: None,
             transpose: false,
+            about: false,
         },
     );
 
@@ -1666,6 +1697,8 @@ mod btn_tests {
             scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: false,
+            about_shown: false,
+            about_state: about::AboutState::new(),
             dragging_pos: false,
         }
     }
@@ -1712,6 +1745,27 @@ mod btn_tests {
         b.module.as_mut().unwrap().song.num_channels = 2;
         b.song_nudge_chan_add(false);
         assert_eq!(b.module.as_ref().unwrap().song.num_channels, 2);
+    }
+
+    #[test]
+    fn about_screen_draws_logo_and_stars() {
+        let mut v = video::Video::new();
+        let mut st = about::AboutState::new();
+        about::draw_about_screen(&mut v, &mut st, "v0 (test)");
+        // logo region non-empty
+        let logo_x = (632 - about::ABOUT_LOGO_W) / 2;
+        let any_logo = v.rgb_overlay[30 * 632 + logo_x..30 * 632 + logo_x + about::ABOUT_LOGO_W]
+            .iter()
+            .any(|&p| p != 0);
+        assert!(any_logo);
+        // starfield leaves markers somewhere in the region
+        let region_start = (3 * 632 + 3) as usize;
+        let region_end = region_start + about::ABOUT_SCREEN_H as usize * 632;
+        let region = &v.rgb_overlay[region_start..region_end];
+        let any_star = region.iter().any(|&p| p & 0xFF00_0000 == 0xFE00_0000);
+        assert!(any_star);
+        // a second frame erases old stars without panicking
+        about::draw_about_screen(&mut v, &mut st, "v0 (test)");
     }
 
     #[test]

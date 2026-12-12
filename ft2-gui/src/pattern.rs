@@ -344,6 +344,9 @@ pub struct PatternState<'a> {
     pub scopes: Option<&'a mut ft2_core::scope::Scopes>,
     /// C ui.transposeShown: the transpose screen replaces the scope region.
     pub transpose: bool,
+    /// C ui.aboutScreenShown: the about screen replaces the top region
+    /// (scopes included), drawn by main.
+    pub about: bool,
 }
 
 /// C textOutShadow with font1 (charOutShadow).
@@ -418,6 +421,9 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
         for b in &crate::framework::TRANSP_BUTTONS {
             crate::framework::draw_push_button(v, b, false);
         }
+        return;
+    }
+    if s.about {
         return;
     }
     draw_framework(v, 0, 92, 291, 81, true);

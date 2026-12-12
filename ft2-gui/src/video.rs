@@ -140,6 +140,9 @@ pub fn text_width(font: Font, text: &str) -> usize {
 pub struct Video {
     pub fb: Vec<u8>,
     pub palette: Vec<u32>,
+    /// RGB32 overlay for screens that write direct RGB (the About screen's
+    /// starfield/logo); 0 = transparent (palette path).
+    pub rgb_overlay: Vec<u32>,
 }
 
 impl Video {
@@ -147,6 +150,7 @@ impl Video {
         Video {
             fb: vec![PAL_BCKGRND; SCREEN_W * SCREEN_H],
             palette: default_palette(DEFAULT_PAL_NUM),
+            rgb_overlay: vec![0; SCREEN_W * SCREEN_H],
         }
     }
 
@@ -339,8 +343,9 @@ impl Video {
     /// Expand the framebuffer to 24-bit RGB rows.
     pub fn to_rgb(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.fb.len() * 3);
-        for &idx in &self.fb {
-            let c = self.rgb(idx);
+        for (i, &idx) in self.fb.iter().enumerate() {
+            let ov = self.rgb_overlay.get(i).copied().unwrap_or(0);
+            let c = if ov != 0 { ov } else { self.rgb(idx) };
             out.push(((c >> 16) & 0xFF) as u8);
             out.push(((c >> 8) & 0xFF) as u8);
             out.push((c & 0xFF) as u8);
