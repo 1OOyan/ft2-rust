@@ -38,6 +38,7 @@ pub const POSED_REP_DOWN: PushButton = pb(91, 62, 18, 13, "\x02");
 
 // ------ SONG/PATTERN ------
 pub const TRANSPS_MENU: PushButton = pb(294, 70, 59, 16, "Transps.");
+pub const INST_ED_MENU: PushButton = pb(359, 104, 59, 16, "Instr. Ed.");
 pub const ABOUT_MENU: PushButton = pb(294, 2, 59, 16, "About");
 pub const EXIT_ABOUT: PushButton = pb(4, 153, 59, 16, "Exit");
 /// Transpose screen buttons (ft2_pushbuttons.c TRANSPOSE table): four scope

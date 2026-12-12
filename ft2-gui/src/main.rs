@@ -16,6 +16,7 @@ mod about;
 mod about_logo;
 mod framework;
 mod gfxdata;
+mod inst_ed;
 mod pattern;
 mod video;
 
@@ -72,6 +73,8 @@ struct Ft2App {
     video: video::Video,
     /// transpose screen shown (C ui.transposeShown): replaces the scope region
     transpose_shown: bool,
+    /// instrument editor screen shown (C ui.instEditorShown)
+    inst_ed_shown: bool,
     /// about screen shown (C ui.aboutScreenShown): replaces the top region
     about_shown: bool,
     /// about-screen starfield state
@@ -128,6 +131,7 @@ impl Ft2App {
             scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: std::env::var_os("FT2_TRANSPOSE").is_some(),
+            inst_ed_shown: std::env::var_os("FT2_INSTED").is_some(),
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
             about_state: about::AboutState::new(),
             dragging_pos: false,
@@ -782,8 +786,15 @@ impl eframe::App for Ft2App {
             framework::draw_push_button(&mut self.video, &framework::EXIT_ABOUT, false);
         } else {
             framework::draw_main_chrome(&mut self.video, &state);
+            if self.inst_ed_shown {
+                // C showInstEditor hides the pattern editor (scopes included)
+                if let Some(m) = self.module.as_ref() {
+                    inst_ed::draw_inst_editor(&mut self.video, m, self.cur_instr as u16);
+                }
+            } else {
+                pattern::draw_pattern_region(&mut self.video, &mut pstate);
+            }
         }
-        pattern::draw_pattern_region(&mut self.video, &mut pstate);
 
         // write the draw loop's wrap state back (C mutates scope[] in place)
         if let (Some(shared), Some(snap)) = (self.scopes.as_ref(), scope_snap.as_mut()) {
@@ -1114,6 +1125,8 @@ impl eframe::App for Ft2App {
                     ("ptn_len_down", &framework::PTN_LEN_DOWN),
                     ("transps", &framework::TRANSPS_MENU),
                     ("about", &framework::ABOUT_MENU),
+                    ("insted", &framework::INST_ED_MENU),
+                    ("insted_exit", &inst_ed::INST_BUTTONS[inst_ed::INST_EXIT_IDX]),
                     ("add_chan", &framework::ADD_CHAN),
                     ("sub_chan", &framework::SUB_CHAN),
                     ("rowadd_up", &framework::ADD_ROW_UP),
@@ -1147,6 +1160,14 @@ impl eframe::App for Ft2App {
                     }
                     Some("about") => {
                         self.about_shown = !self.about_shown;
+                    }
+                    Some("insted") => {
+                        self.inst_ed_shown = !self.inst_ed_shown;
+                    }
+                    Some("insted_exit") => {
+                        if self.inst_ed_shown {
+                            self.inst_ed_shown = false;
+                        }
                     }
                     Some("add_chan") | Some("sub_chan") => {
                         self.song_nudge_chan_add(hit == Some("add_chan"));
@@ -1697,6 +1718,7 @@ mod btn_tests {
             scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: false,
+            inst_ed_shown: false,
             about_shown: false,
             about_state: about::AboutState::new(),
             dragging_pos: false,
