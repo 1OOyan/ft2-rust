@@ -130,7 +130,9 @@ impl Engine {
         engine.log_tab = calc_log_table();
         engine.panning_table = calc_panning_table();
         engine.calc_misc_replayer_vars();
-        engine.set_audio_amp(engine.boost_level, engine.master_vol, engine.bit_depth_32);
+        // the cpal device stream is float32: C's float-stream branch uses
+        // the multiplier without the 16-bit 32768 factor
+        engine.set_audio_amp(engine.boost_level, engine.master_vol, true);
         engine.calc_replayer_vars(FT2_REF_AUDIO_RATE, audio_freq as i32);
         engine.set_mixer_bpm(engine.module.song.bpm);
         engine

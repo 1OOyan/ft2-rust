@@ -2729,7 +2729,12 @@ impl Ft2App {
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         let name = name.as_str();
-        match ft2_core::loader::detect_sample(&bytes) {
+        let fmt = if name == "brr" && ft2_core::loader::smp_load::detect_brr(&bytes, path.to_string_lossy().as_ref()) {
+            "brr"
+        } else {
+            ft2_core::loader::detect_sample(&bytes)
+        };
+        match fmt {
             "raw" => match ft2_core::loader::load_raw(&bytes) {
                 Ok(s) => {
                     let mut out = ft2_core::loader::smp_load::SmpOut {
@@ -2761,6 +2766,17 @@ impl Ft2App {
                     Err(msg) => self.smp_load_err(msg),
                 }
             }
+            "brr" => match ft2_core::loader::smp_load::load_brr(&bytes) {
+                Ok(s) => {
+                    let mut out = ft2_core::loader::smp_load::SmpOut {
+                        sample: s,
+                        name_set: false,
+                        stereo: false,
+                    };
+                    self.diskop_install_sample(&mut out, path)
+                }
+                Err(msg) => self.smp_load_err(msg),
+            },
             "flac" | "ogg" | "mp3" | "aiff" => {
                 if ft2_core::loader::smp_load::compressed_is_stereo(&bytes, name) {
                     self.open_sysreq(
@@ -10891,6 +10907,51 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn brr_loader_matches_c_decode_and_detect() {
+        // 18-byte BRR: two 9-byte blocks, no loop word (18 % 9 == 0)
+        let mut b: Vec<u8> = vec![0xC0; 18];
+        for i in 1..9 {
+            b[i] = 0;
+        }
+        for i in 10..18 {
+            b[i] = 0;
+        }
+        assert!(ft2_core::loader::smp_load::detect_brr(&b, "x.brr"));
+        assert!(!ft2_core::loader::smp_load::detect_brr(&b, "x.ogg"));
+        let s = ft2_core::loader::smp_load::load_brr(&b).unwrap();
+        assert_eq!(s.length, 32); // 18*16/9
+        assert!(s.flags & ft2_core::consts::SAMPLE_16BIT != 0);
+        let pcm = s.pcm.as_ref().unwrap();
+        assert_eq!(pcm.at(0).unwrap(), 0);
+        // a 15 in the high nybble clips to the 15-bit range and scales x2
+        b[1] = 0xF0;
+        let s = ft2_core::loader::smp_load::load_brr(&b).unwrap();
+        let pcm = s.pcm.as_ref().unwrap();
+        assert_ne!(pcm.at(0).unwrap(), 0);
+        assert_eq!(pcm.at(1).unwrap(), 0);
+        // loop bit sets LOOP_FORWARD with the loop word's start
+        let mut l: Vec<u8> = vec![4, 0]; // loopStartBlock 4 -> 4*16/9 = 7
+        l.push(0xC0);
+        for i in 0..8 {
+            l.push(0);
+        }
+        // C overwrites loopFlag from every block header, so the last block
+        // decides: put the loop bit there
+        l.push(0xC2);
+        for i in 0..8 {
+            l.push(0);
+        }
+        assert_eq!(l.len() % 9, 2);
+        let s = ft2_core::loader::smp_load::load_brr(&l).unwrap();
+        assert!(s.flags & ft2_core::consts::LOOP_FORWARD != 0);
+        assert_eq!(s.loop_start, 7);
+        // bad shift is refused by detection
+        let mut bad = b.clone();
+        bad[0] = 0xE0; // shift 14
+        assert!(!ft2_core::loader::smp_load::detect_brr(&bad, "x.brr"));
     }
 
     #[test]

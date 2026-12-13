@@ -303,7 +303,9 @@ impl Player {
                     Ok(Command::Config { interp, amp, master_vol, bit_depth32, vol_ramp, precise_bpm }) => {
                         if let Some(e) = engine.as_mut() {
                             e.set_interpolation(interp);
-                            e.set_audio_amp(amp, master_vol, bit_depth32);
+                            // float device stream: C's float-scaling branch
+                            let _ = bit_depth32;
+                            e.set_audio_amp(amp, master_vol, true);
                             e.set_volume_ramping(vol_ramp);
                             e.precise_bpm = precise_bpm;
                         }

@@ -294,6 +294,127 @@ pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'
     })
 }
 
+/// C detectBRR (ft2_load_brr.c:24): extension-gated block structure test
+pub fn detect_brr(bytes: &[u8], filename: &str) -> bool {
+    if filename.len() < 4 || !filename[filename.len() - 4..].eq_ignore_ascii_case(".brr") {
+        return false;
+    }
+    let filesize = bytes.len();
+    if filesize < 11 || filesize > 65536 {
+        return false;
+    }
+    let m9 = filesize % 9;
+    if m9 != 0 && m9 != 2 {
+        return false;
+    }
+    let mut pos = if m9 == 2 { 2 } else { 0 };
+    let block_bytes = filesize - pos;
+    let num_blocks = block_bytes / 9;
+    let mut header = bytes[pos];
+    if header & 1 != 0 {
+        return false;
+    }
+    let blocks_to_test = 8.min(num_blocks);
+    for _ in 0..blocks_to_test {
+        if header >> 4 > 13 {
+            return false;
+        }
+        pos += 8;
+        if pos >= bytes.len() {
+            return false;
+        }
+        header = bytes[pos];
+    }
+    true
+}
+
+/// C decodeSample (ft2_load_brr.c:82): 4-bit ADPCM with the three filters and
+/// the 15-bit clip/shuffle
+fn brr_decode_sample(nybble: i32, shift: i32, filter: i32, s1: &mut i32, s2: &mut i32) -> i32 {
+    let mut smp = (nybble << shift) >> 1;
+    if shift >= 13 {
+        smp &= !2047;
+    }
+    match filter {
+        1 => smp += (*s1 * 15) >> 4,
+        2 => {
+            smp += (*s1 * 61) >> 5;
+            smp -= (*s2 * 15) >> 4;
+        }
+        3 => {
+            smp += (*s1 * 115) >> 6;
+            smp -= (*s2 * 13) >> 4;
+        }
+        _ => {}
+    }
+    smp = smp.clamp(-32768, 32767);
+    if smp & 16384 != 0 {
+        smp |= !16383;
+    } else {
+        smp &= 16383;
+    }
+    *s2 = *s1;
+    *s1 = smp;
+    smp << 1
+}
+
+/// C loadBRR (ft2_load_brr.c:134): 9-byte blocks, 8 payload bytes each
+pub fn load_brr(bytes: &[u8]) -> Result<Sample, &'static str> {
+    let filesize = bytes.len();
+    let m9 = filesize % 9;
+    let mut pos = 0usize;
+    let mut loop_start: i32 = 0;
+    let mut block_bytes = filesize;
+    if m9 == 2 {
+        if filesize < 2 {
+            return Err("General I/O error during loading! Is the file in use?");
+        }
+        let loop_block = u16::from_le_bytes([bytes[0], bytes[1]]) as i32;
+        loop_start = (loop_block * 16) / 9;
+        pos = 2;
+        block_bytes -= 2;
+    }
+    let mut sample_length = ((block_bytes as i32) * 16) / 9;
+    let mut shift: i32 = 0;
+    let mut filter: i32 = 0;
+    let mut loop_flag = false;
+    let mut end_flag = false;
+    let mut s1: i32 = 0;
+    let mut s2: i32 = 0;
+    let mut data: Vec<i16> = Vec::with_capacity(sample_length as usize);
+    for i in 0..block_bytes {
+        let block_offset = i % 9;
+        let byte = *bytes.get(pos + i).unwrap_or(&0);
+        if block_offset == 0 {
+            shift = (byte >> 4) as i32;
+            filter = ((byte & 0x0C) >> 2) as i32;
+            loop_flag = byte & 0x02 != 0;
+            end_flag = byte & 0x01 != 0;
+            continue;
+        }
+        let hi = (byte as i8 >> 4) as i32;
+        let lo = ((byte << 4) as i8 >> 4) as i32;
+        data.push(brr_decode_sample(hi, shift, filter, &mut s1, &mut s2) as i16);
+        data.push(brr_decode_sample(lo, shift, filter, &mut s1, &mut s2) as i16);
+        if end_flag && block_offset == 8 {
+            sample_length = ((i as i32 + 1) * 16) / 9;
+            break;
+        }
+    }
+    let mut s = Sample::new_empty();
+    s.volume = 64;
+    s.panning = 128;
+    s.flags |= crate::consts::SAMPLE_16BIT;
+    s.length = sample_length;
+    if loop_flag {
+        s.flags |= crate::consts::LOOP_FORWARD;
+        s.loop_start = loop_start;
+        s.loop_length = sample_length - loop_start;
+    }
+    s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(data)));
+    Ok(s)
+}
+
 /// C wavIsStereo: the fmt chunk's channel count
 pub fn wav_is_stereo(bytes: &[u8]) -> bool {
     let mut pos = 12usize;
