@@ -140,6 +140,16 @@ jobs:
           # since zstd landed on the runner (endpoint_compliance release.yml carries
           # the same flag on all three of its restores)
           enableCrossOsArchive: true
+      - name: Windows Installer service for the ICE validators
+        shell: powershell
+        run: |
+          # light.exe's ICE validators talk to msiapi, and tiny11 ships without
+          # the service registered at all: the guest carries it auto-start now
+          # (measured 2026-12-13: demand-start died between sessions) and this
+          # step re-ensures it inside the job shell
+          sc.exe config msiserver start= auto | Out-Null
+          Start-Service msiserver -ErrorAction SilentlyContinue
+          Get-Service msiserver | Format-Table Name,Status -AutoSize | Out-String
       - name: the version without its v
         shell: bash
         run: echo "FT2_MSI_VERSION=${TAG#v}" >> "$GITHUB_ENV"
