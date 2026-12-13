@@ -2670,7 +2670,11 @@ impl Ft2App {
             py0 -= 6;
         } else {
             sheet = &crate::gfxdata::MOUSE_CURSORS;
-            let mode = (self.diskop_mode.min(2)) as usize;
+            // the delete/rename cursor glyphs only apply inside the disk-op
+            // screen; a mode left over from a closed diskop (its close paths
+            // do not all reset it) stuck the text-entry sprite on the main
+            // screen, so the mode is zeroed whenever the screen is down
+            let mode = if self.disk_op_shown { (self.diskop_mode.min(2)) as usize } else { 0 };
             offs = (mode * 4 + (self.config_state.mouse.min(3)) as usize) * 26 * 23;
         }
         for y in 0..23usize {
