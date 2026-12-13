@@ -17,7 +17,7 @@ use ft2_core::engine::Engine;
 const SMP_LEN: i32 = 22050; // 0.5 s at 44100 Hz
 const RATE: u32 = 44100;
 
-fn make_module(loop_flags: u8, vol_env: bool) -> Module {
+fn test_instrument(loop_flags: u8, vol_env: bool) -> Instrument {
     // constant DC sample so any window peak is unambiguous
     let mut buf = vec![0i8; SMP_LEFT_PAD + SMP_LEN as usize + 16];
     for i in 0..SMP_LEN as usize {
@@ -47,6 +47,12 @@ fn make_module(loop_flags: u8, vol_env: bool) -> Module {
         ins.vol_env.length = 2;
         ins.vol_env.flags |= 1; // ENV_ENABLED
     }
+
+    ins
+}
+
+fn make_module(loop_flags: u8, vol_env: bool) -> Module {
+    let ins = test_instrument(loop_flags, vol_env);
 
     let mut pat = Pattern::new(64, 1);
     pat.notes[0] = PatternNote {
@@ -92,32 +98,69 @@ fn peaks_row(loop_flags: u8, vol_env: bool, row: Option<usize>, secs: f32, w: [(
 
 /// Same, with an optional looping sustain volume envelope instead of the
 /// fade-to-silence envelope make_module installs.
+fn apply_sustain_env(m: &mut Module) {
+    let Some(ins) = m.instruments.get_mut(1).and_then(|o| o.as_mut()) else {
+        panic!("inst 1 missing");
+    };
+    ins.vol_env.points[0] = (0, 64);
+    ins.vol_env.points[1] = (1, 64);
+    ins.vol_env.length = 2;
+    ins.vol_env.sustain = 0;
+    ins.vol_env.loop_start = 0;
+    ins.vol_env.loop_end = 1;
+    ins.vol_env.flags |= 1 | ft2_core::consts::ENV_SUSTAIN | ft2_core::consts::ENV_LOOP;
+}
+
+fn apply_note_off(m: &mut Module, row: usize) {
+    let Some(p0) = m.patterns.get_mut(0).and_then(|o| o.as_mut()) else {
+        panic!("pat 0 missing");
+    };
+    p0.notes[row * 32] = PatternNote {
+        note: ft2_core::consts::NOTE_OFF,
+        instr: 1,
+        vol: 0,
+        efx: 0,
+        efx_data: 0,
+    };
+}
+
+fn dbg_dump(eng: &Engine) {
+    eprintln!(
+        "DBG pos={:?} playing={} tick={} ch0 instr={} smp={} per={} vol={} v0 active={} pos={} end={} delta={} pcm={}",
+        eng.position(),
+        eng.song_playing,
+        eng.module.song.tick,
+        eng.channels[0].instr_num,
+        eng.channels[0].smp_num,
+        eng.channels[0].out_period,
+        eng.channels[0].out_vol,
+        eng.voices[0].active,
+        eng.voices[0].position,
+        eng.voices[0].sample_end,
+        eng.voices[0].delta,
+        eng.voices[0].pcm.is_some()
+    );
+    eprintln!("DBG2 active: {:?}", eng.voices.iter().map(|v| v.active).collect::<Vec<_>>());
+    eprintln!("DBG2 pcm: {:?}", eng.voices.iter().map(|v| v.pcm.is_some()).collect::<Vec<_>>());
+    eprintln!(
+        "DBG3 row={} patt={} note_num={} status={:#x} dont_render={} curr_rows={}",
+        eng.module.song.row,
+        eng.module.song.patt_num,
+        eng.channels[0].note_num,
+        eng.channels[0].status,
+        eng.channels[0].dont_render_this_channel,
+        eng.module.song.curr_num_rows
+    );
+}
+
 fn peaks_row_env(loop_flags: u8, vol_env: bool, row: Option<usize>, secs: f32, w: [(f32, f32); 2], sustain_env: bool) -> [f32; 2] {
     let mut eng = Engine::new(RATE);
     let mut m = make_module(loop_flags, vol_env);
     if sustain_env {
-        let Some(ins) = m.instruments.get_mut(1).and_then(|o| o.as_mut()) else {
-            panic!("inst 1 missing");
-        };
-        ins.vol_env.points[0] = (0, 64);
-        ins.vol_env.points[1] = (1, 64);
-        ins.vol_env.length = 2;
-        ins.vol_env.sustain = 0;
-        ins.vol_env.loop_start = 0;
-        ins.vol_env.loop_end = 1;
-        ins.vol_env.flags |= 1 | ft2_core::consts::ENV_SUSTAIN | ft2_core::consts::ENV_LOOP;
+        apply_sustain_env(&mut m);
     }
     if let Some(row) = row {
-        let Some(p0) = m.patterns.get_mut(0).and_then(|o| o.as_mut()) else {
-            panic!("pat 0 missing");
-        };
-        p0.notes[row * 32] = PatternNote {
-            note: ft2_core::consts::NOTE_OFF,
-            instr: 1,
-            vol: 0,
-            efx: 0,
-            efx_data: 0,
-        };
+        apply_note_off(&mut m, row);
     }
     eng.load_module(m);
     eng.start_playing(PLAYMODE_SONG, 0);
@@ -130,32 +173,7 @@ fn peaks_row_env(loop_flags: u8, vol_env: bool, row: Option<usize>, secs: f32, w
     while done < total {
         eng.render_stereo(&mut l, &mut r);
         if done == 0 {
-            eprintln!(
-                "DBG pos={:?} playing={} tick={} ch0 instr={} smp={} per={} vol={} v0 active={} pos={} end={} delta={} pcm={}",
-                eng.position(),
-                eng.song_playing,
-                eng.module.song.tick,
-                eng.channels[0].instr_num,
-                eng.channels[0].smp_num,
-                eng.channels[0].out_period,
-                eng.channels[0].out_vol,
-                eng.voices[0].active,
-                eng.voices[0].position,
-                eng.voices[0].sample_end,
-                eng.voices[0].delta,
-                eng.voices[0].pcm.is_some()
-            );
-            eprintln!("DBG2 active: {:?}", eng.voices.iter().map(|v| v.active).collect::<Vec<_>>());
-            eprintln!("DBG2 pcm: {:?}", eng.voices.iter().map(|v| v.pcm.is_some()).collect::<Vec<_>>());
-            eprintln!(
-                "DBG3 row={} patt={} note_num={} status={:#x} dont_render={} curr_rows={}",
-                eng.module.song.row,
-                eng.module.song.patt_num,
-                eng.channels[0].note_num,
-                eng.channels[0].status,
-                eng.channels[0].dont_render_this_channel,
-                eng.module.song.curr_num_rows
-            );
+            dbg_dump(&eng);
         }
         for (i, (s, _)) in l.iter().zip(r.iter()).enumerate() {
             let t = (done + i) as f32 / RATE as f32;

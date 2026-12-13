@@ -14,10 +14,10 @@ fn pad(s: &[u8], n: usize) -> Vec<u8> {
     v
 }
 
-fn build_test_xm() -> Vec<u8> {
+fn xm_header() -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
     let mut out = Vec::new();
 
-    // ---- header (336 bytes) ----
     out.extend_from_slice(b"Extended Module: "); // 0..17
     out.extend_from_slice(&pad(b"TESTMODULE", 20)); // 17..37 name
     out.push(0x1A); // 37
@@ -35,12 +35,14 @@ fn build_test_xm() -> Vec<u8> {
     out.extend_from_slice(&[0u8; 256]); // orders[256] (order 0 = pattern 0)
     assert_eq!(out.len(), 336);
 
+    out
+}
+
+fn xm_pattern(num_rows: usize, num_channels: usize, note: u8) -> Vec<u8> {
+    let mut out = Vec::new();
     // ---- pattern (v1.04: patterns come before instruments) ----
-    let num_rows = 4usize;
-    let num_channels = 1usize;
-    let note = 49u8; // a middle-range note
-                     // uncompressed cells: [note, inst, vol, efx, efxdata] per channel per row
-    let mut packed = Vec::new();
+    // uncompressed cells: [note, inst, vol, efx, efxdata] per channel per row
+    let mut packed: Vec<u8> = Vec::new();
     for _ in 0..num_rows {
         for _ in 0..num_channels {
             packed.push(note); // note (bit7 = 0 -> uncompressed)
@@ -56,6 +58,11 @@ fn build_test_xm() -> Vec<u8> {
     out.extend_from_slice(&(packed.len() as u16).to_le_bytes()); // packed data size
     out.extend_from_slice(&packed);
 
+    out
+}
+
+fn xm_instrument(sample_len: i32) -> Vec<u8> {
+    let mut out = Vec::new();
     // ---- instrument ----
     // instrument header (263 bytes)
     out.extend_from_slice(&263u32.to_le_bytes()); // instrSize
@@ -91,8 +98,13 @@ fn build_test_xm() -> Vec<u8> {
     out.extend_from_slice(b"TESTSMP");
     out.extend_from_slice(&[0u8; 15]); // pad name to 22
 
+    out
+}
+
+fn test_pcm_bytes(sample_len: i32) -> Vec<u8> {
+    let mut out = Vec::new();
     // sample data: 8-bit square wave, delta-encoded
-    let pcm: Vec<i8> = (0..sample_len)
+    let pcm: Vec<i8> = (0..sample_len as usize)
         .map(|i| {
             // 16-sample period: 8 samples high, 8 low; amplitude 60
             if (i % 16) < 8 {
@@ -108,6 +120,15 @@ fn build_test_xm() -> Vec<u8> {
         prev = p;
     }
 
+    out
+}
+
+fn build_test_xm() -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&xm_header());
+    out.extend_from_slice(&xm_pattern(4, 1, 49));
+    out.extend_from_slice(&xm_instrument(64));
+    out.extend_from_slice(&test_pcm_bytes(64));
     out
 }
 
