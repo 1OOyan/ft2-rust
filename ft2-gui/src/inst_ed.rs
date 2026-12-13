@@ -1237,6 +1237,50 @@ pub fn draw_env_coords(v: &mut Video, module: &Module, cur_instr: u16, sel: [u8;
     }
 }
 
+/// C's piano key tables (ft2_inst_ed.c:96-103).
+pub static MX2PIANOKEY: [u8; 77] = [
+    0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8,
+    8, 8, 8, 8, 8, 9, 9, 9, 9, 10, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 11, 11,
+];
+static WHITE_KEY_INDEX: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
+
+/// C testPianoKeysMouseDown key math: press region y 351..396 / x 8..623,
+/// held presses clamp inside it; top half (my < 378) walks the white+black
+/// table, the bottom half the white-key index.
+pub fn piano_note_at(mx: i32, my: i32, held: bool) -> Option<u8> {
+    let (mx, my) = if held {
+        (mx.clamp(8, 623), my.clamp(351, 396))
+    } else {
+        if my < 351 || my > 396 || mx < 8 || mx > 623 {
+            return None;
+        }
+        (mx, my)
+    };
+    let mx = mx - 8;
+    let quotient = mx / 77;
+    let remainder = mx % 77;
+    let key = if my < 378 {
+        MX2PIANOKEY[remainder as usize]
+    } else {
+        WHITE_KEY_INDEX[((remainder / 11) as usize).min(6)]
+    };
+    Some(((quotient as u8) * 12) + key)
+}
+
+/// C writePianoNumber's side effect: the clicked key assigns the current
+/// sample to that note in the instrument LUT.
+pub fn piano_write_lut(ins: &mut ft2_core::data::Instrument, note: u8, smp: u8) -> bool {
+    if note > 95 {
+        return false;
+    }
+    if ins.note2sample_lut[note as usize] != smp {
+        ins.note2sample_lut[note as usize] = smp;
+        true
+    } else {
+        false
+    }
+}
+
 /// C config.std* Predef. presets, dumped from loadConfigOrSetDefaults.
 #[derive(Clone, Copy)]
 pub struct StdPreset {
@@ -1702,6 +1746,29 @@ mod tests {
         m2.instruments[1].as_mut().unwrap().pan_env.length = 0;
         draw_env_coords(&mut v2, &m2, 1, [0, 0]);
         assert_eq!(v2.px_get(327, 288), Video::new().px_get(327, 288));
+    }
+
+    #[test]
+    fn piano_key_clicks_assign_the_lut_per_c() {
+        // C testPianoKeysMouseDown key math
+        assert_eq!(piano_note_at(8, 360, false), Some(0));
+        assert_eq!(piano_note_at(85, 360, false), Some(12));
+        assert_eq!(piano_note_at(623, 360, false), Some(95));
+        // bottom row: white keys only
+        assert_eq!(piano_note_at(8, 390, false), Some(0));
+        assert_eq!(piano_note_at(19, 390, false), Some(2));
+        // outside the strip: not consumed
+        assert_eq!(piano_note_at(7, 360, false), None);
+        assert_eq!(piano_note_at(300, 340, false), None);
+        // held presses clamp into the strip
+        assert_eq!(piano_note_at(5, 300, true), Some(0));
+        // the click writes the current sample into the LUT once
+        let mut m = test_module();
+        let ins = m.instruments[1].as_mut().unwrap();
+        assert!(piano_write_lut(ins, 12, 3));
+        assert_eq!(ins.note2sample_lut[12], 3);
+        assert!(!piano_write_lut(ins, 12, 3));
+        assert!(!piano_write_lut(ins, 96, 3));
     }
 
     #[test]

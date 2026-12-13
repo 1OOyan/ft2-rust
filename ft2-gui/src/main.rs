@@ -124,6 +124,8 @@ struct Ft2App {
     adv_transp_mask: [bool; 5],
     /// instrument editor screen shown (C ui.instEditorShown)
     inst_ed_shown: bool,
+    /// piano drag bookkeeping (C mouse.lastUsedObjectType == OBJECT_PIANO)
+    piano_drag: bool,
     /// instrument editor GUI state (selected envelope point, drag bookkeeping)
     inst_ed_state: inst_ed::EdState,
     /// per-channel piano snapshot from the audio thread
@@ -525,6 +527,7 @@ impl Ft2App {
             adv_paste_mask: [false; 5],
             adv_transp_mask: [false; 5],
             inst_ed_shown: std::env::var_os("FT2_INSTED").is_some(),
+            piano_drag: false,
             inst_ed_state: inst_ed::EdState::default(),
             std_presets: inst_ed::STD_PRESETS,
             piano: None,
@@ -8409,6 +8412,39 @@ impl eframe::App for Ft2App {
                     }
                 }
 
+                // C testPianoKeysMouseDown: a press (or a held drag across
+                // keys, OBJECT_PIANO) assigns the current sample to the note
+                // under the key in the instrument LUT
+                if pressed {
+                    self.piano_drag = self.cur_instr != 0 && inst_ed::piano_note_at(mx, my, false).is_some();
+                }
+                if released {
+                    self.piano_drag = false;
+                }
+                if (pressed || (held && self.piano_drag)) && self.cur_instr != 0 {
+                    let note = if pressed {
+                        inst_ed::piano_note_at(mx, my, false)
+                    } else {
+                        inst_ed::piano_note_at(mx, my, true)
+                    };
+                    if let Some(note) = note {
+                        let mut changed = false;
+                        if let Some(m) = self.module.as_mut() {
+                            if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
+                                changed = inst_ed::piano_write_lut(ins, note, self.cur_smp);
+                            }
+                        }
+                        if changed {
+                            self.song_modified = true;
+                            if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+                                if let Some(ins) = m.instrument(self.cur_instr as usize) {
+                                    p.sync_instr(self.cur_instr, ins);
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if pressed {
                     for env in 0..2u8 {
                         let hit = match self.module.as_mut() {
@@ -10357,6 +10393,7 @@ mod btn_tests {
             adv_paste_mask: [false; 5],
             adv_transp_mask: [false; 5],
             inst_ed_shown: false,
+            piano_drag: false,
             inst_ed_state: inst_ed::EdState::default(),
             std_presets: inst_ed::STD_PRESETS,
             piano: None,
