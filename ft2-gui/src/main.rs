@@ -762,6 +762,16 @@ impl Ft2App {
     /// C sampCopy / sampCut (ft2_sample_ed.c:1863/1832): copy the marked
     /// range into the copy buffer (cut additionally zeroes it); a whole-
     /// sample copy also saves the sample meta (C smpCopySample).
+    /// C diskOpGoParent: the disk-op list walks one level up
+    fn diskop_parent(&mut self) {
+        if let Some(st) = self.disk_op_state.as_mut() {
+            if let Some(p) = st.cur_path.parent() {
+                st.cur_path = p.to_path_buf();
+            }
+            st.refresh();
+        }
+    }
+
     fn samp_copy_range(&mut self, cut: bool) {
         let st = &self.samp_ed_state;
         let rx1 = st.rx1;
@@ -1368,6 +1378,11 @@ impl Ft2App {
         if num_rows < 2 {
             return;
         }
+        // C ft2_edit.c:754: setPatternLen(len + config.recTrueInsert) runs
+        // before the row shift, so the default config shifts without growing
+        let add = if self.config_state.rec_true_insert { 1 } else { 0 };
+        self.set_pattern_len(ep, num_rows as u16 + add);
+        let num_rows = self.pattern_num_rows_of(ep);
         if let Some(m) = self.module.as_mut() {
             if let Some(Some(p)) = m.patterns.get_mut(ep) {
                 for i in (row..num_rows as i32 - 1).rev() {
@@ -1494,7 +1509,8 @@ impl Ft2App {
         self.cursor_row = (row - 1) as u16;
         if let Some(m) = self.module.as_mut() {
             if let Some(Some(p)) = m.patterns.get_mut(ep) {
-                for i in (row - 1)..num_rows as i32 - 1 {
+                // C ft2_edit.c:831: the shift starts at the cursor row
+                for i in row..num_rows as i32 - 1 {
                     for j in 0..32 {
                         let src = p.notes[(i + 1) as usize * 32 + j];
                         p.notes[i as usize * 32 + j] = src;
@@ -1504,6 +1520,10 @@ impl Ft2App {
                     p.notes[(num_rows - 1) * 32 + j] = ft2_core::data::PatternNote::default();
                 }
             }
+        }
+        // C ft2_edit.c:858: the row count shrinks only under recTrueInsert
+        if self.config_state.rec_true_insert && num_rows > 1 {
+            self.set_pattern_len(ep, num_rows as u16 - 1);
         }
         self.sync_pattern(ep);
     }
@@ -2536,14 +2556,7 @@ impl Ft2App {
                 });
             }
             "save" => self.diskop_save(),
-            "parent" => {
-                if let Some(st) = self.disk_op_state.as_mut() {
-                    if let Some(p) = st.cur_path.parent() {
-                        st.cur_path = p.to_path_buf();
-                    }
-                    st.refresh();
-                }
-            }
+            "parent" => self.diskop_parent(),
             "root" => {
                 if let Some(st) = self.disk_op_state.as_mut() {
                     st.cur_path = std::path::PathBuf::from("/");
@@ -7427,6 +7440,16 @@ impl eframe::App for Ft2App {
                     }
                 }
                 self.cursor_slot = 0;
+            }
+            // C ft2_keyboard.c:582: Backspace in the disk-op list goes to
+            // the parent directory before the pattern-edit gates apply
+            if self.disk_op_shown && ui.input(|i| i.key_pressed(egui::Key::Backspace)) {
+                self.diskop_parent();
+            }
+            // C ft2_keyboard.c:371: Delete in the sample editor cuts the
+            // marked range (the Cut button runs the same sampCut path)
+            if self.samp_ed_shown && ui.input(|i| i.key_pressed(egui::Key::Delete)) {
+                self.samp_copy_range(true);
             }
             // INSERT / BACKSPACE (C ft2_keyboard.c:573/582): shift variants
             // insert/delete a whole pattern line, plain variants work on the
@@ -12800,6 +12823,58 @@ mod btn_tests {
         let m = a.module.as_ref().unwrap();
         assert_eq!(m.song.song_length, len0 - 1);
         assert!(m.song.song_loop_start < m.song.song_length);
+    }
+
+    #[test]
+    fn key_matrix_matches_c_for_grave_jump_insert_and_diskop() {
+        let mut a = app();
+        // C ft2_keyboard.c:331 grave: plain cycles editRowSkip up wrapping
+        // 16->0, shift cycles down wrapping 0->16
+        a.edit_row_skip = 16;
+        a.bump_edit_skip(false);
+        assert_eq!(a.edit_row_skip, 15);
+        a.bump_edit_skip(true);
+        assert_eq!(a.edit_row_skip, 16); // 15 -> 16
+        a.bump_edit_skip(true);
+        assert_eq!(a.edit_row_skip, 0); // 16 wraps to 0
+        a.bump_edit_skip(false);
+        assert_eq!(a.edit_row_skip, 16); // shift-down wraps 0 -> 16
+                                         // C F9..F12 jump slots: shift stores the cursor row, ctrl starts
+                                         // pattern playback from the slot
+        a.cursor_row = 9;
+        a.jump_key(0, true, false);
+        a.jump_key(2, true, false);
+        assert_eq!(a.ptn_jump_pos[0], 9);
+        assert_eq!(a.ptn_jump_pos[2], 9);
+        a.jump_key(1, true, false);
+        a.jump_key(1, false, false); // plain seeks the row of the slot
+        assert_eq!(a.cursor_row, 9);
+        // C insertPatternLine / deletePatternLine on the edited pattern
+        // (both are edit-mode operations like C)
+        a.edit_mode = true;
+        let ep = a.patt_idx().unwrap_or(0);
+        let rows0 = a.pattern_num_rows_of(ep);
+        // C's default recTrueInsert 0: the row count stays, the rows shift
+        a.insert_pattern_line();
+        assert_eq!(a.pattern_num_rows_of(ep), rows0);
+        a.config_state.rec_true_insert = true;
+        a.insert_pattern_line();
+        assert_eq!(a.pattern_num_rows_of(ep), rows0 + 1);
+        a.delete_pattern_line();
+        assert_eq!(a.pattern_num_rows_of(ep), rows0);
+        // C ft2_keyboard.c:582 diskOpGoParent and :371 sampCut
+        a.disk_op_shown = true;
+        a.disk_op_state = Some(diskop::DiskOpState::new(std::path::PathBuf::from("/tmp/xmtest")));
+        a.diskop_parent();
+        assert_eq!(a.disk_op_state.as_ref().unwrap().cur_path, std::path::PathBuf::from("/tmp"));
+        a.disk_op_shown = false;
+        a.samp_ed_shown = true;
+        a.samp_ed_state.rx1 = 0;
+        a.samp_ed_state.rx2 = 16;
+        a.samp_copy_range(true);
+        let s = a.samp_cur().unwrap();
+        assert!(a.samp_copy.len() >= 16);
+        assert_eq!(Ft2App::samp_get16(s, 0), 0);
     }
 
     #[test]
