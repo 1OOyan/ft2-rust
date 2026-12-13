@@ -13,3 +13,4 @@ playback = ["dep:cpal"]
 [dependencies]
 # Core engine: zero external dependencies (pure). XM is parsed manually.
 cpal = { version = "0.18.2", optional = true }
+symphonia = { version = "0.6", default-features = false, features = ["flac", "vorbis", "ogg", "mp3", "aiff"] }

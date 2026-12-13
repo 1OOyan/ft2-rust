@@ -171,6 +171,129 @@ pub fn load_iff(bytes: &[u8]) -> Result<SmpOut, &'static str> {
     })
 }
 
+/// C's compressed loaders (miniflac/minimp3/minivorbis) all end in signed
+/// 16-bit with the same stereo request; symphonia replaces the decoders and
+/// copies the decoded PCM into i16 for us
+fn probe_audio(bytes: &[u8], ext: &str) -> Option<(usize, u32)> {
+    let cursor = std::io::Cursor::new(bytes.to_vec());
+    let mss = symphonia::core::io::MediaSourceStream::new(Box::new(cursor), Default::default());
+    let mut hint = symphonia::core::formats::probe::Hint::new();
+    hint.with_extension(ext);
+    let fmt_opts: symphonia::core::formats::FormatOptions = Default::default();
+    let meta_opts: symphonia::core::meta::MetadataOptions = Default::default();
+    let format = symphonia::default::get_probe()
+        .probe(&hint, mss, fmt_opts, meta_opts)
+        .ok()?;
+    let tracks = format.tracks();
+    for t in tracks.iter() {
+        let cp = t.codec_params.as_ref()?;
+        let audio = cp.audio()?;
+        let nch = audio.channels.as_ref()?.count();
+        let rate = audio.sample_rate?;
+        return Some((nch, rate));
+    }
+    None
+}
+
+pub fn compressed_is_stereo(bytes: &[u8], ext: &str) -> bool {
+    probe_audio(bytes, ext).map(|(nch, _)| nch == 2).unwrap_or(false)
+}
+
+pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'static str> {
+    let unsupported = match ext {
+        "flac" => "Error loading sample: Only mono/stereo FLACs are supported!",
+        "ogg" => "Error loading sample: Only mono/stereo OGGs are supported!",
+        _ => "Error loading sample: The sample is not supported!",
+    };
+    let cursor = std::io::Cursor::new(bytes.to_vec());
+    let mss = symphonia::core::io::MediaSourceStream::new(Box::new(cursor), Default::default());
+    let mut hint = symphonia::core::formats::probe::Hint::new();
+    hint.with_extension(ext);
+    let fmt_opts: symphonia::core::formats::FormatOptions = Default::default();
+    let meta_opts: symphonia::core::meta::MetadataOptions = Default::default();
+    let mut format = symphonia::default::get_probe()
+        .probe(&hint, mss, fmt_opts, meta_opts)
+        .map_err(|_| unsupported)?;
+    let tracks = format.tracks();
+    let track = tracks
+        .iter()
+        .find(|t| t.codec_params.as_ref().and_then(|c| c.audio()).is_some())
+        .ok_or(unsupported)?;
+    let track_id = track.id;
+    let audio = track
+        .codec_params
+        .as_ref()
+        .and_then(|c| c.audio())
+        .ok_or(unsupported)?;
+    let nch = audio.channels.as_ref().ok_or(unsupported)?.count();
+    if !(1..=2).contains(&nch) {
+        return Err(unsupported);
+    }
+    let sample_rate = audio.sample_rate.ok_or(unsupported)?;
+    if std::env::var_os("FT2_SMPDBG").is_some() {
+        eprintln!("[smp] ext={ext} nch={nch} rate={sample_rate}");
+    }
+    let dec_opts: symphonia::core::codecs::audio::AudioDecoderOptions = Default::default();
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(audio, &dec_opts)
+        .map_err(|_| unsupported)?;
+    let mut data: Vec<i16> = Vec::new();
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id != track_id {
+            continue;
+        }
+        if let Ok(audio_buf) = decoder.decode(&packet) {
+            let mut tmp: Vec<i16> = vec![0; audio_buf.samples_interleaved()];
+            audio_buf.copy_to_slice_interleaved(&mut tmp);
+            data.extend_from_slice(&tmp);
+        }
+    }
+    let mut length = (data.len() / nch) as i32;
+    if nch == 2 {
+        let half = (data.len() / 2) as usize;
+        match action {
+            STEREO_LEFT => {
+                for i in 1..half {
+                    data[i] = data[i * 2];
+                }
+            }
+            STEREO_RIGHT => {
+                for i in 0..half {
+                    data[i] = data[i * 2 + 1];
+                }
+                if half < data.len() {
+                    data[half] = 0;
+                }
+            }
+            _ => {
+                for i in 0..half {
+                    data[i] = ((data[i * 2] as i32 + data[i * 2 + 1] as i32) >> 1) as i16;
+                }
+                if half < data.len() {
+                    data[half] = 0;
+                }
+            }
+        }
+        data.truncate(half);
+        length = half as i32;
+    }
+    if length > MAX_SAMPLE_LEN {
+        length = MAX_SAMPLE_LEN;
+    }
+    let mut s = Sample::new_empty();
+    s.flags |= crate::consts::SAMPLE_16BIT;
+    s.length = length;
+    s.volume = 64;
+    s.panning = 128;
+    s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(data)));
+    set_sample_c4_hz(&mut s, sample_rate as i32);
+    Ok(SmpOut {
+        sample: s,
+        name_set: false,
+        stereo: nch == 2,
+    })
+}
+
 /// C wavIsStereo: the fmt chunk's channel count
 pub fn wav_is_stereo(bytes: &[u8]) -> bool {
     let mut pos = 12usize;

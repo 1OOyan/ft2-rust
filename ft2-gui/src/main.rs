@@ -2724,6 +2724,11 @@ impl Ft2App {
     /// C loadSampleThread's per-format dispatch; the stereo request defers
     /// the WAV load until the channel choice arrives
     fn diskop_load_sample_bytes(&mut self, bytes: Vec<u8>, path: &std::path::Path) {
+        let name = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let name = name.as_str();
         match ft2_core::loader::detect_sample(&bytes) {
             "raw" => match ft2_core::loader::load_raw(&bytes) {
                 Ok(s) => {
@@ -2756,7 +2761,21 @@ impl Ft2App {
                     Err(msg) => self.smp_load_err(msg),
                 }
             }
-            // FLAC/OGG/MP3/BRR/AIFF decoders are not ported yet
+            "flac" | "ogg" | "mp3" | "aiff" => {
+                if ft2_core::loader::smp_load::compressed_is_stereo(&bytes, name) {
+                    self.open_sysreq(
+                        vec!["Left channel", "Right channel", "Mix to mono"],
+                        SysAction::SmpStereo(path.to_path_buf()),
+                        "System request",
+                        "This is a stereo sample. Which channel do you want to read?",
+                    );
+                    return;
+                }
+                match ft2_core::loader::smp_load::load_compressed(&bytes, ft2_core::loader::smp_load::STEREO_MIX, name) {
+                    Ok(mut out) => self.diskop_install_sample(&mut out, path),
+                    Err(msg) => self.smp_load_err(msg),
+                }
+            }
             _ => {
                 self.smp_load_err("Error loading sample: The sample is not supported!");
             }
@@ -2771,7 +2790,18 @@ impl Ft2App {
                 return;
             }
         };
-        match ft2_core::loader::load_wav(&bytes, action) {
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let res = match ext.as_str() {
+            "wav" => ft2_core::loader::load_wav(&bytes, action),
+            "flac" | "ogg" | "mp3" | "aiff" => {
+                ft2_core::loader::smp_load::load_compressed(&bytes, action, &ext)
+            }
+            _ => ft2_core::loader::load_wav(&bytes, action),
+        };
+        match res {
             Ok(mut out) => self.diskop_install_sample(&mut out, &path),
             Err(msg) => self.smp_load_err(msg),
         }
@@ -10861,6 +10891,31 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn compressed_sample_loaders_decode_via_symphonia() {
+        // real files on this machine; skipped when absent
+        for (path, ext) in [
+            ("/usr/share/mint-artwork/sounds/logout.ogg", "ogg"),
+            (
+                "/usr/share/code-insiders/resources/app/out/vs/platform/accessibilitySignal/browser/media/save.mp3",
+                "mp3",
+            ),
+        ] {
+            let bytes = match std::fs::read(path) {
+                Ok(b) => b,
+                Err(_) => continue,
+            };
+            let out = ft2_core::loader::smp_load::load_compressed(&bytes, 3, ext).unwrap();
+            assert!(out.sample.length > 0);
+            assert!(out.sample.flags & ft2_core::consts::SAMPLE_16BIT != 0);
+            assert!(out.sample.pcm.is_some());
+        }
+        // garbage is refused with C's message
+        let bad = b"not audio at all".to_vec();
+        assert!(ft2_core::loader::smp_load::load_compressed(&bad, 3, "flac").is_err());
+        assert!(!ft2_core::loader::smp_load::compressed_is_stereo(&bad, "ogg"));
     }
 
     #[test]
