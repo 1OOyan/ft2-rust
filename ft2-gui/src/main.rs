@@ -9140,8 +9140,15 @@ impl eframe::App for Ft2App {
                     }
                 }
 
-                if pressed {
+                // C holds the envelope drag from the press until the release:
+                // clearing it on the press frame killed the drag arm after its
+                // single frame (selection lived, movement died), so the state
+                // drops on the release edge instead
+                if released {
                     self.inst_ed_state.drag = None;
+                }
+
+                if pressed {
                     let inrect = |x: i32, y: i32, w: i32, h: i32| mx >= x && mx < x + w && my >= y && my < y + h;
                     let mut edited = false;
                     if let Some(m) = self.module.as_mut() {
