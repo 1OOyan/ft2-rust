@@ -286,6 +286,10 @@ struct Ft2App {
     cursor_slot: usize,
     /// playMode == PLAYMODE_EDIT (SPACE toggles); gates cell editing
     edit_mode: bool,
+    /// C editor.editPattern override: the Ptn. arrows switch the edited
+    /// pattern while stopped; None follows orders[song_pos] like C's
+    /// pattSync-driven value
+    editor_pattern: Option<u8>,
     /// editor.editRowSkip: row advance after note entry (Add buttons)
     edit_row_skip: usize,
     /// editor.curInstr: instrument written with edited notes
@@ -453,6 +457,7 @@ impl Ft2App {
             cur_octave: 4,
             cursor_slot: 0,
             edit_mode: false,
+            editor_pattern: None,
             edit_row_skip: 1,
             cur_instr: 1,
             track_copy_buff: vec![ft2_core::data::PatternNote::default(); 256],
@@ -1299,6 +1304,9 @@ impl Ft2App {
     /// The pattern the GUI edits (orders[song_pos % song_length]).
     fn patt_idx(&self) -> Option<usize> {
         let m = self.module.as_ref()?;
+        if let Some(p) = self.editor_pattern {
+            return Some(p as usize);
+        }
         let (sp, _, _) = self.position.unwrap_or((0, 0, 0));
         let len = m.song.song_length as usize;
         if len == 0 {
@@ -5758,6 +5766,9 @@ impl Ft2App {
         if let Some(p) = self.player.as_ref() {
             p.play();
             self.playing = true;
+            // C pattSync drives editor.editPattern while playing: drop the
+            // stopped-mode Ptn.-arrow override
+            self.editor_pattern = None;
             self.status = "playing".to_string();
         }
     }
@@ -5785,12 +5796,15 @@ impl Ft2App {
             Some(h) => h,
             None => return,
         };
+        // edited-pattern index before the module mutable borrow starts
+        let edit_patt0 = self.patt_idx().unwrap_or(0);
         let m = match self.module.as_mut() {
             Some(m) => m,
             None => return,
         };
         let song = &mut m.song;
         let sp = song.song_pos.max(0) as usize;
+        let mut patt_override: Option<u8> = None;
         match hit {
             "ins" => {
                 if song.song_length < 255 {
@@ -5877,6 +5891,10 @@ impl Ft2App {
                     if song.row >= rows {
                         song.row = rows - 1;
                     }
+                    // C pbEditPattUp: stopped editing follows song.pattNum
+                    if !self.playing {
+                        patt_override = Some(song.patt_num as u8);
+                    }
                 }
             }
             "edit_patt_down" => {
@@ -5886,10 +5904,14 @@ impl Ft2App {
                     if song.row >= rows {
                         song.row = rows - 1;
                     }
+                    if !self.playing {
+                        patt_override = Some(song.patt_num as u8);
+                    }
                 }
             }
             "ptn_len_up" | "ptn_len_down" | "expand" | "shrink" => {
-                let patt = song.orders[sp] as usize;
+                // C pbPattLenUp/Down act on editor.editPattern
+                let patt = edit_patt0;
                 let rows = m.pattern_num_rows[patt] as usize;
                 let new_rows = match hit {
                     "ptn_len_up" => {
@@ -5946,6 +5968,9 @@ impl Ft2App {
                 return;
             }
             _ => return,
+        }
+        if let Some(v) = patt_override {
+            self.editor_pattern = Some(v);
         }
         let m2 = self.module.as_ref().unwrap();
         if let Some(p) = self.player.as_ref() {
@@ -7058,7 +7083,7 @@ impl eframe::App for Ft2App {
         let _ = patt;
         let song = &module.song;
         let song_len = (song.song_length as usize).max(1);
-        let edit_pattern = song.orders[song_pos as usize % song_len] as usize;
+        let edit_pattern = self.patt_idx().unwrap_or(0);
 
         // name buffers kept alive for the &str references below
         let mut name_bufs: Vec<String> = Vec::with_capacity(14);
@@ -8979,6 +9004,7 @@ impl eframe::App for Ft2App {
                             let row = self.position.map_or(0, |(_, _, r)| r);
                             p.play_mode(mode, row as i16);
                             self.playing = true;
+                            self.editor_pattern = None;
                         }
                     }
                     Some("play_song") | Some("play_patt") => {
@@ -8996,6 +9022,7 @@ impl eframe::App for Ft2App {
                             let row = self.position.map_or(0, |(_, _, r)| r);
                             p.play_mode(mode, row as i16);
                             self.playing = true;
+                            self.editor_pattern = None;
                         }
                     }
                     // C hideTopScreen/showTopScreen: the top screens are
@@ -10337,6 +10364,7 @@ mod btn_tests {
             cur_octave: 4,
             cursor_slot: 0,
             edit_mode: false,
+            editor_pattern: None,
             edit_row_skip: 1,
                         cur_instr: 1,
             track_copy_buff: vec![ft2_core::data::PatternNote::default(); 256],
@@ -10976,6 +11004,29 @@ mod btn_tests {
         assert_eq!(a.edit_row_skip, 0);
         a.bump_edit_skip(false);
         assert_eq!(a.edit_row_skip, 16);
+    }
+
+    #[test]
+    fn ptn_and_len_arrows_move_the_edited_pattern_per_c() {
+        let mut a = app();
+        // C drawEditPattern/drawPatternLength read editor.editPattern and
+        // pbEditPattUp/Down switch it while stopped
+        let before = a.patt_idx().unwrap_or(0);
+        a.song_nudge(Some("edit_patt_up"));
+        let after = a.patt_idx().unwrap_or(0);
+        assert_eq!(after, before + 1);
+        assert_eq!(a.editor_pattern, Some(a.module.as_ref().unwrap().song.patt_num as u8));
+        // ptn_len_up grows the edited pattern's row count
+        let rows0 = a.module.as_ref().unwrap().pattern_num_rows[after] as usize;
+        a.song_nudge(Some("ptn_len_up"));
+        let rows1 = a.module.as_ref().unwrap().pattern_num_rows[after] as usize;
+        assert_eq!(rows1, rows0 + 1);
+        // playing drops the override (C pattSync)
+        if a.player.is_none() {
+            a.player = ft2_core::playback::Player::new().ok();
+        }
+        a.play();
+        assert_eq!(a.editor_pattern, None);
     }
 
     #[test]
