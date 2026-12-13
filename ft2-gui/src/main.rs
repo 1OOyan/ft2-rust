@@ -4767,6 +4767,12 @@ impl Ft2App {
         st.file_warn = l.overwrite_warning != 0;
         st.input_rate = l.audio_input_freq.min(2);
         st.midi_chn = l.midi_chn.clamp(1, 16) as u8;
+        st.midi_out_enable = l.midi_out_enable;
+        st.midi_out_dev = l.midi_out_dev as usize;
+        st.midi_map = l.midi_map;
+        st.midi_clock_out = l.midi_clock_out;
+        st.midi_clock_in = l.midi_clock_in;
+        st.midi_clock_smooth = l.midi_clock_smooth;
         st.midi_all_chn = l.midi_all_chn != 0;
         st.midi_transp_on = l.midi_transp != 0;
         st.midi_transp = l.midi_transp_val.clamp(i16::MIN as i8 as i16, 127) as i8;
@@ -12231,7 +12237,7 @@ mod btn_tests {
             ni_wrap: a.nibbles.wrap,
             window_flags: a.window_flags(),
         });
-        assert_eq!(bytes.len(), config_io::CONFIG_FILE_SIZE);
+        assert_eq!(bytes.len(), config_io::CONFIG_FILE_SIZE + 46); // + FT2MMAP1 tail
         let l = config_io::load_config(&bytes).unwrap();
         assert!(l.checksum_ok);
         assert_eq!(l.master_vol, 128);

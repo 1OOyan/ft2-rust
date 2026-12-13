@@ -70,6 +70,20 @@ pub fn xor_cfg(buf: &mut [u8]) {
     }
 }
 
+/// FT2MMAP1 extension tail (design §3.4): the MIDI out pane state rides
+/// after C's 1736-byte struct in plaintext
+fn apply_ext(bytes: &[u8], cfg: &mut LoadedCfg) {
+    if bytes.len() >= CONFIG_FILE_SIZE + 8 + 38 && &bytes[CONFIG_FILE_SIZE..CONFIG_FILE_SIZE + 8] == b"FT2MMAP1" {
+        let p = CONFIG_FILE_SIZE + 8;
+        cfg.midi_out_enable = bytes[p] != 0;
+        cfg.midi_out_dev = u16::from_le_bytes([bytes[p + 1], bytes[p + 2]]);
+        cfg.midi_map.copy_from_slice(&bytes[p + 3..p + 35]);
+        cfg.midi_clock_out = bytes[p + 35] != 0;
+        cfg.midi_clock_in = bytes[p + 36] != 0;
+        cfg.midi_clock_smooth = bytes[p + 37].max(1);
+    }
+}
+
 /// C calcChecksum (ft2_config.c:50) over the Nibbles highscore data
 pub fn calc_checksum(p: &[u8]) -> i32 {
     if p.is_empty() {
@@ -186,6 +200,15 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     buf[OFF_AUDIO_INPUT_FREQ] = c.input_rate;
     buf[OFF_WINDOW_FLAGS] = s.window_flags;
     xor_cfg(&mut buf);
+    // FT2MMAP1 extension (design §3.4): plaintext tail after C's 1736-byte
+    // struct; C ignores trailing bytes on load and truncates them on save
+    buf.extend_from_slice(b"FT2MMAP1");
+    buf.push(c.midi_out_enable as u8);
+    buf.extend_from_slice(&(c.midi_out_dev as u16).to_le_bytes());
+    buf.extend_from_slice(&c.midi_map);
+    buf.push(c.midi_clock_out as u8);
+    buf.push(c.midi_clock_in as u8);
+    buf.push(c.midi_clock_smooth.max(1));
     buf
 }
 
@@ -233,6 +256,13 @@ pub struct LoadedCfg {
     pub rec_quant: bool,
     pub quantize: u8,
     pub rec_true_insert: bool,
+    /// FT2MMAP1 extension tail (design §3.4)
+    pub midi_out_enable: bool,
+    pub midi_out_dev: u16,
+    pub midi_map: [u8; 32],
+    pub midi_clock_out: bool,
+    pub midi_clock_in: bool,
+    pub midi_clock_smooth: u8,
 }
 
 pub fn load_config(bytes: &[u8]) -> Option<LoadedCfg> {
@@ -241,7 +271,9 @@ pub fn load_config(bytes: &[u8]) -> Option<LoadedCfg> {
     }
     let mut buf = bytes[..CONFIG_FILE_SIZE].to_vec();
     xor_cfg(&mut buf);
-    parse_from(&buf)
+    let mut cfg = parse_from(&buf)?;
+    apply_ext(bytes, &mut cfg);
+    Some(cfg)
 }
 
 /// The plaintext template path (C resetConfig uses the raw defConfigData)
@@ -249,7 +281,9 @@ pub fn load_config_plain(bytes: &[u8]) -> Option<LoadedCfg> {
     if bytes.len() < CONFIG_FILE_SIZE {
         return None;
     }
-    parse_from(&bytes[..CONFIG_FILE_SIZE])
+    let mut cfg = parse_from(&bytes[..CONFIG_FILE_SIZE])?;
+    apply_ext(bytes, &mut cfg);
+    Some(cfg)
 }
 
 fn parse_from(buf: &[u8]) -> Option<LoadedCfg> {
@@ -309,6 +343,12 @@ fn parse_from(buf: &[u8]) -> Option<LoadedCfg> {
         midi_velocity: buf[OFF_REC_MIDI_VELOCITY],
         midi_after: buf[OFF_REC_MIDI_AFTER],
         midi_vol_sens: r16(OFF_REC_MIDI_VOL_SENS),
+        midi_out_enable: false,
+        midi_out_dev: 0,
+        midi_map: std::array::from_fn(|i| (i + 1) as u8),
+        midi_clock_out: false,
+        midi_clock_in: false,
+        midi_clock_smooth: 8,
         rec_quant: buf[OFF_REC_QUANT] != 0,
         // C ft2_config.c:151-154: quantize resolution must be one of
         // {1,2,4,8,16}, anything else falls back to 16
@@ -332,4 +372,43 @@ pub fn config_path() -> Option<std::path::PathBuf> {
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
     Some(base.join("FT2 clone").join("FT2.CFG"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FT2MMAP1 extension: the MIDI out pane state survives a save/load
+    /// round trip behind C's 1736-byte region
+    #[test]
+    fn midi_map_extension_roundtrips() {
+        let mut cfg = crate::config::ConfigState::default();
+        cfg.midi_out_enable = true;
+        cfg.midi_out_dev = 2;
+        cfg.midi_map = std::array::from_fn(|i| if i == 0 { 0xFF } else { ((i % 16) + 1) as u8 });
+        cfg.midi_clock_out = true;
+        cfg.midi_clock_in = true;
+        cfg.midi_clock_smooth = 4;
+        let high: Vec<crate::nibbles::HighScore> = Vec::new();
+        let saved = save_config(SavedCfg {
+            cfg: &cfg,
+            high: &high,
+            logo: 0,
+            badge: 0,
+            ni_players: 1,
+            ni_speed: 4,
+            ni_surround: false,
+            ni_grid: true,
+            ni_wrap: false,
+            window_flags: 0,
+        });
+        assert_eq!(saved.len(), CONFIG_FILE_SIZE + 8 + 38);
+        let l = load_config(&saved).expect("load");
+        assert!(l.midi_out_enable);
+        assert_eq!(l.midi_out_dev, 2);
+        assert_eq!(l.midi_map, cfg.midi_map);
+        assert!(l.midi_clock_out);
+        assert!(l.midi_clock_in);
+        assert_eq!(l.midi_clock_smooth, 4);
+    }
 }
