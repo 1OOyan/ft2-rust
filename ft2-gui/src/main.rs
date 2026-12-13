@@ -619,11 +619,8 @@ impl Ft2App {
 
         match load_module_auto(&bytes) {
             Ok(m) => {
+                let name = String::from_utf8_lossy(&m.song.name).trim_matches('\0').trim_matches('\0').trim().to_string();
                 self.module = Some(m);
-                let name = String::from_utf8_lossy(&self.module.as_ref().unwrap().song.name)
-                    .trim_matches('\0')
-                    .trim()
-                    .to_string();
                 self.status = format!("loaded {name}");
             }
             Err(e) => {
@@ -770,9 +767,9 @@ impl Ft2App {
             return;
         }
         let n = rx2 - rx1;
-        let buf: Vec<i16> = {
-            let s = self.samp_cur().unwrap();
-            (0..n).map(|i| Self::samp_get16(s, rx1 + i)).collect()
+        let buf: Vec<i16> = match self.samp_cur() {
+            Some(s) => (0..n).map(|i| Self::samp_get16(s, rx1 + i)).collect(),
+            None => Vec::new(),
         };
         if cut {
             if let Some(s) = self.samp_cur_mut() {
@@ -884,9 +881,9 @@ impl Ft2App {
         if rx1 == 0 && rx2 == len {
             return;
         }
-        let out: Vec<i16> = {
-            let s = self.samp_cur().unwrap();
-            (0..rx1).chain(rx2..len).map(|i| Self::samp_get16(s, i)).collect()
+        let out: Vec<i16> = match self.samp_cur() {
+            Some(s) => (0..rx1).chain(rx2..len).map(|i| Self::samp_get16(s, i)).collect(),
+            None => Vec::new(),
         };
         if let Some(s) = self.samp_cur_mut() {
             s.pcm = Some(std::sync::Arc::new(if is16 {
@@ -4071,7 +4068,10 @@ impl Ft2App {
 
     /// C handleSamplingUpdates + drawSamplingPreview per GUI frame
     fn sampling_frame(&mut self) {
-        let (oom, nr, draw) = self.sampler.as_mut().unwrap().poll_flags();
+        let (oom, nr, draw) = {
+            let Some(sampler) = self.sampler.as_mut() else { return };
+            sampler.poll_flags()
+        };
         if oom {
             self.stop_sampling();
             self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Not enough memory!");
@@ -4083,12 +4083,17 @@ impl Ft2App {
             return;
         }
         if draw {
-            let (stereo, win_l, win_r) = self.sampler.as_ref().unwrap().preview_window();
+            let (stereo, win_l, win_r) = {
+                let Some(sampler) = self.sampler.as_ref() else { return };
+                sampler.preview_window()
+            };
             self.draw_sampling_preview(stereo, &win_l, &win_r);
-            self.sampler.as_mut().unwrap().flip_preview();
+            if let Some(sampler) = self.sampler.as_mut() {
+                sampler.flip_preview();
+            }
         }
         // C redraws the captured length every frame
-        let len = self.sampler.as_ref().unwrap().curr_len();
+        let len = self.sampler.as_ref().map_or(0, |s| s.curr_len());
         self.video.fill_rect(536, 362, 56, 10, video::PAL_DESKTOP);
         self.video.hex_out_fg(536, 362, video::PAL_FORGRND, len as u32, 8);
     }
@@ -4283,8 +4288,9 @@ impl Ft2App {
                             .and_then(|o| o.as_mut())
                             .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
                         {
-                            let u = self.sfx_state.undo.clone().unwrap();
-                            smpfx::restore_undo(s, &u);
+                            if let Some(u) = self.sfx_state.undo.clone() {
+                                smpfx::restore_undo(s, &u);
+                            }
                         }
                     }
                     if !self.sfx_state.undo.as_ref().map(|u| u.keep_mark).unwrap_or(false) {
@@ -5742,7 +5748,7 @@ impl Ft2App {
             let np = (sp + d).clamp(0, len - 1);
             self.seek(np as i16, row);
         }
-        let m2 = self.module.as_ref().unwrap();
+        let Some(m2) = self.module.as_ref() else { return };
         if let Some(p) = self.player.as_ref() {
             p.song_edits(m2);
         }
@@ -6106,7 +6112,7 @@ impl Ft2App {
     /// applies the same computations to its own state)
     fn midi_poll(&mut self) {
         let evs: Vec<[u8; 3]> = {
-            let mut q = self.midi_queue.lock().unwrap();
+            let mut q = ft2_core::mtx_lock(&self.midi_queue);
             q.drain(..).collect()
         };
         if evs.is_empty() {
@@ -6879,7 +6885,7 @@ impl eframe::App for Ft2App {
             self.nib_over_pending = self.nib_was_playing && !self.nibbles.playing;
             self.nib_was_playing = self.nibbles.playing;
         }
-        let mut scope_snap = self.scopes.as_ref().map(|s| s.lock().unwrap().clone());
+        let mut scope_snap = self.scopes.as_ref().map(|s| ft2_core::mtx_lock(s).clone());
 
         // config screen values follow the GUI state every frame
         if self.config_shown {
@@ -9490,7 +9496,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
     };
 
     let module_owned = module_path.map(|mp| {
-        let data = std::fs::read(mp).unwrap();
+        let data = std::fs::read(mp).unwrap_or_default();
         match load_module_auto(&data) {
             Ok(m) => m,
             Err(e) => panic!("{mp}: {e:?}"),
@@ -9654,8 +9660,10 @@ fn dump_video(path: &str, module_path: Option<&str>) {
     let rgb = v.to_rgb();
     let mut out = format!("P6\n{} {}\n255\n", video::SCREEN_W, video::SCREEN_H).into_bytes();
     out.extend_from_slice(&rgb);
-    std::fs::write(path, out).expect("write ppm");
-    eprintln!("wrote {path}");
+    match std::fs::write(path, out) {
+        Ok(()) => eprintln!("wrote {path}"),
+        Err(e) => eprintln!("write ppm: {e}"),
+    }
 }
 
 fn main() -> eframe::Result<()> {

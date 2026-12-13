@@ -189,7 +189,8 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
     for i in 0..31 {
         let off = SMP_HDR_OFFSET + i * SMP_HDR_SIZE;
         r.set_pos(off);
-        smp_names[i] = r.read_bytes(22)?.try_into().unwrap();
+        let nb = r.read_bytes(22)?;
+        smp_names[i] = nb.try_into().unwrap_or([0; 22]);
         smp_len[i] = u16::from_be_bytes([r.read_u8()?, r.read_u8()?]) as u32 * 2;
         smp_finetune[i] = r.read_u8()?;
         smp_volume[i] = r.read_u8()?;

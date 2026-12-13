@@ -316,9 +316,9 @@ pub fn echo_apply(s: &mut Sample, n_echo: i32, distance: i32, vol_change: i32, a
         loop {
             if echo_read < len as i32 {
                 let v = if is16 {
-                    src16.as_ref().unwrap()[SMP_LEFT_PAD + echo_read as usize] as i32
+                    src16.as_ref().map_or(0, |p| p[SMP_LEFT_PAD + echo_read as usize] as i32)
                 } else {
-                    src8.as_ref().unwrap()[SMP_LEFT_PAD + echo_read as usize] as i32
+                    src8.as_ref().map_or(0, |p| p[SMP_LEFT_PAD + echo_read as usize] as i32)
                 };
                 d_out += v as f64 * mul;
             }
@@ -354,14 +354,11 @@ pub fn echo_apply(s: &mut Sample, n_echo: i32, distance: i32, vol_change: i32, a
 pub fn mix_apply(dst: &mut Sample, src: Option<&Sample>, balance: i8) {
     let dst_len = dst.length.max(0) as usize;
     let (src_len, src16, src_data16, src_data8) = match src {
-        Some(s) if s.length > 0 && s.pcm.is_some() => {
-            let i16 = s.pcm.as_ref().unwrap().is_16bit();
-            if i16 {
-                (s.length.max(0) as usize, true, s.pcm.as_ref().unwrap().as_i16().to_vec(), Vec::new())
-            } else {
-                (s.length.max(0) as usize, false, Vec::new(), s.pcm.as_ref().unwrap().as_i8().to_vec())
-            }
-        }
+        Some(s) if s.length > 0 && s.pcm.is_some() => match s.pcm.as_ref() {
+            Some(p) if p.is_16bit() => (s.length.max(0) as usize, true, p.as_i16().to_vec(), Vec::new()),
+            Some(p) => (s.length.max(0) as usize, false, Vec::new(), p.as_i8().to_vec()),
+            None => (s.length.max(0) as usize, false, Vec::new(), Vec::new()),
+        },
         _ => (0, false, Vec::new(), Vec::new()),
     };
     let max_len = dst_len.max(src_len);

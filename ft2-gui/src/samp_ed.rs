@@ -392,11 +392,11 @@ fn fix_loop_gadgets(v: &mut Video, st: &SampEdState, s: Option<&Sample>) {
         v.hex_out_bg(536, 375, PAL_FORGRND, PAL_DESKTOP, s.loop_start.max(0) as u32, 8);
         v.hex_out_bg(536, 387, PAL_FORGRND, PAL_DESKTOP, s.loop_length.max(0) as u32, 8);
     }
-    let show_pins = s.map(|s| s.pcm.is_some() && s.length > 0 && get_loop_type(s.flags) != LOOP_DISABLED).unwrap_or(false);
+    let Some(s) = s else { return };
+    let show_pins = s.pcm.is_some() && s.length > 0 && get_loop_type(s.flags) != LOOP_DISABLED;
     if !show_pins {
         return;
     }
-    let s = s.unwrap();
     let len = s.length;
     let loop_start = st.smp_pos2_scr(s.loop_start, len);
     let loop_end = st.smp_pos2_scr(s.loop_start + s.loop_length, len);
@@ -495,15 +495,12 @@ pub fn draw_sample_editor(v: &mut Video, st: &SampEdState, module: &Module, cur_
             "samp dbg ins={cur_instr} smp={cur_smp} flags={:?} pins={:?} view={} len={}",
             s.map(|s| s.flags),
             {
-                let show = s.map(|s| s.pcm.is_some() && s.length > 0 && get_loop_type(s.flags) != LOOP_DISABLED).unwrap_or(false);
-                if show {
-                    Some((
-                        st.smp_pos2_scr_pub(s.unwrap().loop_start, s.unwrap().length),
-                        st.smp_pos2_scr_pub(s.unwrap().loop_start + s.unwrap().loop_length, s.unwrap().length),
-                    ))
-                } else {
-                    None
-                }
+                s.filter(|s| s.pcm.is_some() && s.length > 0 && get_loop_type(s.flags) != LOOP_DISABLED).map(|s| {
+                    (
+                        st.smp_pos2_scr_pub(s.loop_start, s.length),
+                        st.smp_pos2_scr_pub(s.loop_start + s.loop_length, s.length),
+                    )
+                })
             },
             st.view_size,
             len

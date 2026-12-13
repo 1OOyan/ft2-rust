@@ -498,11 +498,11 @@ impl Engine {
                     if !CT.swap(true, std::sync::atomic::Ordering::Relaxed) {
                         if let Ok(path) = std::env::var("FT2_CALLTRACE") {
                             if let Ok(f) = std::fs::File::create(path) {
-                                CT_FILE.lock().unwrap().replace(f);
+                                crate::mtx_lock(&CT_FILE).replace(f);
                             }
                         }
                     }
-                    if let Some(f) = CT_FILE.lock().unwrap().as_mut() {
+                    if let Some(f) = crate::mtx_lock(&CT_FILE).as_mut() {
                         let rec = [
                             n as u32,
                             samples_to_mix as u32,
@@ -523,11 +523,11 @@ impl Engine {
                     if !TL.swap(true, std::sync::atomic::Ordering::Relaxed) {
                         if let Ok(path) = std::env::var("FT2_TICKLEN") {
                             if let Ok(f) = std::fs::File::create(path) {
-                                TL_FILE.lock().unwrap().replace(f);
+                                crate::mtx_lock(&TL_FILE).replace(f);
                             }
                         }
                     }
-                    if let Some(f) = TL_FILE.lock().unwrap().as_mut() {
+                    if let Some(f) = crate::mtx_lock(&TL_FILE).as_mut() {
                         let _ = f.write_all(&(samples_to_mix as u32).to_le_bytes());
                     }
                 }

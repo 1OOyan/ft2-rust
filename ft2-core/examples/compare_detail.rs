@@ -36,7 +36,7 @@ fn rms_env(x: &[f64], win: usize) -> Vec<f64> {
     x.chunks(win.max(1)).map(|c| (c.iter().map(|v| v * v).sum::<f64>() / c.len() as f64).sqrt()).collect()
 }
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 4 {
         eprintln!("usage: compare_detail <file.xm> <raw> <rate> <secs>");
@@ -44,12 +44,12 @@ fn main() {
     }
     let path = &args[0];
     let raw_path = &args[1];
-    let rate: usize = args[2].parse().unwrap();
-    let secs: f32 = args[3].parse().unwrap();
+    let rate: usize = args[2].parse()?;
+    let secs: f32 = args[3].parse()?;
     let n = (rate as f32 * secs) as usize;
 
     // reference (libxmp 16-bit stereo LE -> mono)
-    let bytes = std::fs::read(raw_path).unwrap();
+    let bytes = std::fs::read(raw_path)?;
     let np = bytes.len() / 4;
     let reference: Vec<f64> = (0..np)
         .map(|i| {
@@ -60,8 +60,8 @@ fn main() {
         .collect();
 
     // ours
-    let data = std::fs::read(path).unwrap();
-    let module = load_xm(&data).unwrap();
+    let data = std::fs::read(path)?;
+    let module = load_xm(&data)?;
     let mut engine = Engine::new(rate as u32);
     engine.load_module(module);
     engine.start_playing(PLAYMODE_SONG, 0);
@@ -115,4 +115,5 @@ fn main() {
     // envelope correlation per 0.5s for context
     let ewin = (rate as f32 * 0.025) as usize;
     println!("env_corr={:+.3}", pearson(&rms_env(our, ewin), &rms_env(reference, ewin)));
+    Ok(())
 }

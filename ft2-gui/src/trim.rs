@@ -298,7 +298,7 @@ fn convert_samples_to_8bit(m: &mut Module, ai: i16) {
         for j in 0..l as usize {
             if let Some(s) = ins.samples.get_mut(j) {
                 if s.pcm.is_some() && s.length > 0 && s.flags & 0x10 != 0 {
-                    let old = s.pcm.take().unwrap();
+                    let Some(old) = s.pcm.take() else { continue };
                     let src = old.as_i16().to_vec();
                     let len = s.length as usize;
                     let mut dst = vec![0i8; len];

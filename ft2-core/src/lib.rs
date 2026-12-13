@@ -39,3 +39,12 @@ pub mod tables;
 
 pub use engine::Engine;
 pub use loader::load_xm;
+
+/// Mutex lock with poison recovery: one panicking thread must not take the
+/// audio thread (or the GUI frame) down with it; C has no lock poisoning.
+pub fn mtx_lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    }
+}

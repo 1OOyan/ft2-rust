@@ -216,7 +216,9 @@ impl Engine {
             }
         };
 
-        let s = self.module.instrument(instr_num).and_then(|ins| ins.samples.get(smp_num)).unwrap();
+        let Some(s) = self.module.instrument(instr_num).and_then(|ins| ins.samples.get(smp_num)) else {
+            return;
+        };
         let length = s.length;
         let loop_start = s.loop_start;
         let loop_length = s.loop_length;

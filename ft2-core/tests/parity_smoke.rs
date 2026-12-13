@@ -96,7 +96,9 @@ fn peaks_row_env(loop_flags: u8, vol_env: bool, row: Option<usize>, secs: f32, w
     let mut eng = Engine::new(RATE);
     let mut m = make_module(loop_flags, vol_env);
     if sustain_env {
-        let ins = m.instruments[1].as_mut().unwrap();
+        let Some(ins) = m.instruments.get_mut(1).and_then(|o| o.as_mut()) else {
+            panic!("inst 1 missing");
+        };
         ins.vol_env.points[0] = (0, 64);
         ins.vol_env.points[1] = (1, 64);
         ins.vol_env.length = 2;
@@ -106,7 +108,10 @@ fn peaks_row_env(loop_flags: u8, vol_env: bool, row: Option<usize>, secs: f32, w
         ins.vol_env.flags |= 1 | ft2_core::consts::ENV_SUSTAIN | ft2_core::consts::ENV_LOOP;
     }
     if let Some(row) = row {
-        m.patterns[0].as_mut().unwrap().notes[row * 32] = PatternNote {
+        let Some(p0) = m.patterns.get_mut(0).and_then(|o| o.as_mut()) else {
+            panic!("pat 0 missing");
+        };
+        p0.notes[row * 32] = PatternNote {
             note: ft2_core::consts::NOTE_OFF,
             instr: 1,
             vol: 0,

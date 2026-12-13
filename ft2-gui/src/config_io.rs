@@ -243,14 +243,14 @@ pub fn load_config_plain(bytes: &[u8]) -> Option<LoadedCfg> {
 }
 
 fn parse_from(buf: &[u8]) -> Option<LoadedCfg> {
-    let r16 = |o: usize| i16::from_le_bytes(buf[o..o + 2].try_into().unwrap());
-    let r32 = |o: usize| u32::from_le_bytes(buf[o..o + 4].try_into().unwrap());
+    let r16 = |o: usize| i16::from_le_bytes([buf[o], buf[o + 1]]);
+    let r32 = |o: usize| u32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
     let mut high: Vec<crate::nibbles::HighScore> = Vec::new();
     for k in 0..10 {
         let o = OFF_NI_HIGHSCORE + k * 28;
         let nl = buf[o] as usize;
         let name = String::from_utf8_lossy(&buf[o + 1..o + 1 + nl.min(21)]).to_string();
-        let score = i32::from_le_bytes(buf[o + 23..o + 27].try_into().unwrap());
+        let score = i32::from_le_bytes([buf[o + 23], buf[o + 24], buf[o + 25], buf[o + 26]]);
         let level = buf[o + 27];
         high.push(crate::nibbles::HighScore { name, score, level });
     }

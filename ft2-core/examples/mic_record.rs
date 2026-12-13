@@ -1,7 +1,7 @@
 //! Temporary demo: record 3 s from the selected input and write a WAV.
 use cpal::traits::{DeviceTrait, HostTrait};
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let dev = args.get(1).cloned();
     let host = cpal::default_host();
@@ -21,25 +21,26 @@ fn main() {
             let peak = left.iter().map(|v| v.abs()).max().unwrap_or(0);
             println!("recorded {len} samples, peak {peak}");
             // write WAV
-            let mut f = std::fs::File::create("/tmp/mic_record.wav").unwrap();
+            let mut f = std::fs::File::create("/tmp/mic_record.wav")?;
             use std::io::Write;
             let data_len = (left.len() as u32) * 2;
-            f.write_all(b"RIFF").unwrap();
-            f.write_all(&(36 + data_len).to_le_bytes()).unwrap();
-            f.write_all(b"WAVEfmt ").unwrap();
-            f.write_all(&16u32.to_le_bytes()).unwrap();
-            f.write_all(&1u16.to_le_bytes()).unwrap();
-            f.write_all(&1u16.to_le_bytes()).unwrap();
-            f.write_all(&48000u32.to_le_bytes()).unwrap();
-            f.write_all(&(48000u32 * 2).to_le_bytes()).unwrap();
-            f.write_all(&2u16.to_le_bytes()).unwrap();
-            f.write_all(&16u16.to_le_bytes()).unwrap();
-            f.write_all(b"data").unwrap();
-            f.write_all(&data_len.to_le_bytes()).unwrap();
+            f.write_all(b"RIFF")?;
+            f.write_all(&(36 + data_len).to_le_bytes())?;
+            f.write_all(b"WAVEfmt ")?;
+            f.write_all(&16u32.to_le_bytes())?;
+            f.write_all(&1u16.to_le_bytes())?;
+            f.write_all(&1u16.to_le_bytes())?;
+            f.write_all(&48000u32.to_le_bytes())?;
+            f.write_all(&(48000u32 * 2).to_le_bytes())?;
+            f.write_all(&2u16.to_le_bytes())?;
+            f.write_all(&16u16.to_le_bytes())?;
+            f.write_all(b"data")?;
+            f.write_all(&data_len.to_le_bytes())?;
             for v in &left {
-                f.write_all(&v.to_le_bytes()).unwrap();
+                f.write_all(&v.to_le_bytes())?;
             }
         }
         Err(e) => println!("start failed: {e}"),
     }
+    Ok(())
 }

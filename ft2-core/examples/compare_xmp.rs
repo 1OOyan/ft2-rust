@@ -64,7 +64,7 @@ fn read_libxmp_raw(path: &str) -> Option<Vec<f64>> {
     Some(mono)
 }
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 4 {
         eprintln!("usage: compare_xmp <xm_dir> <raw_dir> <rate> <seconds>");
@@ -72,13 +72,12 @@ fn main() {
     }
     let xm_dir = &args[0];
     let raw_dir = &args[1];
-    let rate: usize = args[2].parse().unwrap();
-    let secs: f32 = args[3].parse().unwrap();
+    let rate: usize = args[2].parse()?;
+    let secs: f32 = args[3].parse()?;
     let n = (rate as f32 * secs) as usize;
     let win = (rate as f32 * 0.025) as usize; // 25 ms envelope window
 
-    let mut xm_files: Vec<std::path::PathBuf> = std::fs::read_dir(xm_dir)
-        .expect("xm_dir")
+    let mut xm_files: Vec<std::path::PathBuf> = std::fs::read_dir(xm_dir)?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
         .filter(|p| p.extension().map(|x| x == "xm").unwrap_or(false))
@@ -90,7 +89,7 @@ fn main() {
     let mut count = 0;
 
     for path in &xm_files {
-        let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).ok_or("no file stem")?;
         let raw_path = format!("{raw_dir}/{stem}.raw");
         let data = match std::fs::read(path) {
             Ok(d) => d,
@@ -152,4 +151,5 @@ fn main() {
             env_sum / count as f64
         );
     }
+    Ok(())
 }

@@ -14,8 +14,8 @@ are the ratchet: a round that lowers one rewrites its entry.
 | lint | sites | state | why it stands |
 | --- | --- | --- | --- |
 | clippy::needless_range_loop | 0 | denied | paid down 2026-12-13: all 63 index-only loops became iterator-first (iter/iter_mut/enumerate/take/skip, slice fills, extend_from_slice) across loaders, replayer, mixer, tables, savers and the GUI chrome; the follow-up unnecessary-cast and deref findings from the rewrite were paid in the same round |
-| clippy::unwrap_used | 68 outside tests | unadopted | lock()/Arc unwraps in hot paths; a rewrite to match/let-else changes tick latency, own round |
-| clippy::expect_used | 4 outside tests | unadopted | same round as unwrap_used |
+| clippy::unwrap_used | 0 | denied | paid down 2026-12-13: mutex locks go through the new ft2_core::mtx_lock poison-recovering helper, examples and ft2-cli propagate with ? / unwrap_or_else-exit, guaranteed-present Options became let-else / match / map_or, config reads assemble fixed-width bytes manually |
+| clippy::expect_used | 0 | denied | paid down in the same round (the ppm dump write reports through eprintln, examples propagate) |
 | clippy::print_stdout | 33 | unadopted | mostly examples and the dump/inspect tools; product code uses eprintln traces |
 | clippy::too_many_lines | 122 | unadopted | ui()/draw dispatchers mirror C's frame loops; splitting them is the GUI refactor round |
 | clippy::cognitive_complexity | 122 | unadopted | same rounds |
@@ -26,8 +26,8 @@ are the ratchet: a round that lowers one rewrites its entry.
 | clippy::too_many_arguments | 7 | site-allowed with reasons | widget/draw parameter lists mirror C's rect+state tuples |
 
 Denied and at zero: clippy::all (needless_range_loop included, paid to zero),
-useless_let_if_seq,
-branches_sharing_code, needless_pass_by_ref_mut, derive_partial_eq_without_eq,
+useless_let_if_seq, branches_sharing_code, needless_pass_by_ref_mut, unwrap_used,
+expect_used, derive_partial_eq_without_eq,
 needless_collect, literal_string_with_formatting_args, undocumented_unsafe_blocks,
 rustc warnings, unsafe_op_in_unsafe_fn. Measuring a lint this tree does not carry
 needs a temporary per-lint workspace entry: the command-line -W flags lose to the

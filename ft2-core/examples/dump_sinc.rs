@@ -7,7 +7,7 @@
 use ft2_core::consts::{INTERPOLATION_SINC16, INTERPOLATION_SINC8};
 use ft2_core::mixer::sinc::sinc_tables;
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let t = sinc_tables();
     let mut out = Vec::new();
     for k in 0..4 {
@@ -17,6 +17,7 @@ fn main() {
             out.extend_from_slice(&v.to_le_bytes());
         }
     }
-    std::fs::write("/tmp/sinc_rs.bin", &out).unwrap();
+    std::fs::write("/tmp/sinc_rs.bin", &out)?;
     println!("wrote /tmp/sinc_rs.bin ({} floats)", out.len() / 4);
+    Ok(())
 }

@@ -162,7 +162,7 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
         let a = used_samples(ins);
         let mut ih: Vec<u8> = Vec::new();
         if a > 0 {
-            let ins = ins.unwrap();
+            let Some(ins) = ins else { continue };
             ih.extend_from_slice(&263u32.to_le_bytes()); // INSTR_HEADER_SIZE
             padded_name(&mut ih, &ins.name, 22, 0);
             ih.push(0); // type
@@ -240,7 +240,7 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
         }
         f.extend_from_slice(&ih);
         if a > 0 {
-            let ins = ins.unwrap();
+            let Some(ins) = ins else { continue };
             for k in 0..a {
                 if let Some(s) = ins.samples.get(k) {
                     if let Some(p) = s.pcm.as_ref() {
@@ -510,7 +510,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
         }
         let len = (s.length >> 1).min(u16::MAX as i32) as u16;
         let sample_bytes = len as usize * 2;
-        let pcm = s.pcm.as_ref().unwrap();
+        let Some(pcm) = s.pcm.as_ref() else { continue };
         if pcm.is_16bit() {
             let src = pcm.as_i16();
             let start = crate::consts::SMP_LEFT_PAD;
