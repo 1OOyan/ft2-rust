@@ -35,6 +35,9 @@ impl Engine {
 
             if status & CS_UPDATE_VOL != 0 {
                 self.voices[i].f_volume = self.channels[i].f_final_vol;
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] mixer vol ch={i} f_final_vol={} f_curr={}", self.channels[i].f_final_vol, self.voices[i].f_curr_volume_l);
+                }
             }
             if status & CS_UPDATE_PAN != 0 {
                 self.voices[i].panning = self.channels[i].final_pan;

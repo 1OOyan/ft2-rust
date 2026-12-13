@@ -31,6 +31,7 @@ pub mod playback;
 
 #[cfg(feature = "playback")]
 pub mod saver;
+#[cfg(feature = "playback")]
 pub mod sampling;
 pub mod replayer;
 pub mod scope;

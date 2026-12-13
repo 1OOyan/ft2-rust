@@ -81,8 +81,30 @@ fn make_module(loop_flags: u8, vol_env: bool) -> Module {
 
 /// Render `secs` and return (peak in [t0,t1), peak in [t2,t3)) windows.
 fn peaks(loop_flags: u8, vol_env: bool, secs: f32, w: [(f32, f32); 2]) -> [f32; 2] {
+    peaks_row(loop_flags, vol_env, None, secs, w)
+}
+
+/// Same, with an optional note-off cell (note 97) placed on row `row` of
+/// channel 0 to test key-off cutting a running voice.
+fn peaks_row(
+    loop_flags: u8,
+    vol_env: bool,
+    row: Option<usize>,
+    secs: f32,
+    w: [(f32, f32); 2],
+) -> [f32; 2] {
     let mut eng = Engine::new(RATE);
-    eng.load_module(make_module(loop_flags, vol_env));
+    let mut m = make_module(loop_flags, vol_env);
+    if let Some(row) = row {
+        m.patterns[0].as_mut().unwrap().notes[row * 32] = PatternNote {
+            note: ft2_core::consts::NOTE_OFF,
+            instr: 1,
+            vol: 0,
+            efx: 0,
+            efx_data: 0,
+        };
+    }
+    eng.load_module(m);
     eng.start_playing(PLAYMODE_SONG, 0);
     let chunk = 1024usize;
     let mut l = vec![0.0f32; chunk];
@@ -153,4 +175,19 @@ fn volume_envelope_silences_voice_early() {
         "fade envelope must silence the voice, got {:?}",
         env
     );
+}
+
+#[test]
+fn note_off_cell_cuts_looping_voice_per_c() {
+    // C preparePortamento/keyOff: a pattern cell with note 97 kills the
+    // voice on the channel (ft2_replayer.c:1325, 415). Row 4 starts at
+    // 4 * 6 ticks * 5292 samples / 44100 = 2.88 s.
+    let w = [(0.0, 0.3), (2.95, 3.2)];
+    let ctl = peaks_row(1, false, None, 3.2, w);
+    assert!(ctl[0] > 0.01, "control: voice sounds early");
+    assert!(ctl[1] > 0.01, "control: looping voice still sounds at 2.95 s");
+
+    let cut = peaks_row(1, false, Some(4), 3.2, w);
+    assert!(cut[0] > 0.01, "note-off module still sounds before row 4");
+    assert_eq!(cut[1], 0.0, "note-off at row 4 must cut the voice, got {:?}", cut);
 }
