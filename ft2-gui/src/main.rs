@@ -323,6 +323,8 @@ enum SysAction {
     Sample,
     /// C disk-op delete confirmation: choice 1 deletes the entry
     DiskOpDelete(i32),
+    /// C >=128MB load confirmation: yes loads the file
+    DiskOpBigLoad(std::path::PathBuf),
     /// C overwrite confirmation before writing the saved item
     DiskOpSave(u8, std::path::PathBuf, String),
     /// C saveRange overwrite confirmation: yes writes the range
@@ -2430,7 +2432,7 @@ impl Ft2App {
             let e = st.entries.get(st.selected as usize)?;
             Some((e.is_dir, e.name.clone(), st.cur_path.join(&e.name)))
         });
-        let Some((is_dir, name, path)) = action else { return; };
+        let Some((is_dir, _name, path)) = action else { return; };
         if is_dir {
             if let Some(st) = self.disk_op_state.as_mut() {
                 st.cur_path = path;
@@ -2438,12 +2440,132 @@ impl Ft2App {
                 st.filename.clear();
             }
         } else {
-            if let Some(st) = self.disk_op_state.as_mut() {
-                st.filename = name;
+            // C openFile: readability check, size boxes, then the per-item load
+            if std::fs::File::open(&path).is_err() {
+                self.open_sysreq(
+                    vec!["OK"],
+                    SysAction::None,
+                    "System message",
+                    "Couldn't open file/directory! No permission or in use?",
+                );
+                return;
             }
-            self.disk_op_shown = false;
-            self.dp_held = None;
-            self.open_file(&path.to_string_lossy());
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            if size > 2 * 1024 * 1024 * 1024 {
+                self.open_sysreq(
+                    vec!["OK"],
+                    SysAction::None,
+                    "System message",
+                    "The file is too big and can't be loaded (over 2GB).",
+                );
+                return;
+            }
+            if size >= 128 * 1024 * 1024 {
+                self.open_sysreq(
+                    vec!["Yes", "No"],
+                    SysAction::DiskOpBigLoad(path.clone()),
+                    "System request",
+                    "Are you sure you want to load such a big file?",
+                );
+                return;
+            }
+            self.diskop_load_file(path);
+        }
+    }
+
+    /// C diskOp's openFile per-item dispatch: module load, instrument/sample
+    /// load or the pattern/track editors
+    fn diskop_load_file(&mut self, path: std::path::PathBuf) {
+        let item = self.disk_op_state.as_ref().map(|st| st.item).unwrap_or(0);
+        let name = self
+            .disk_op_state
+            .as_ref()
+            .map(|st| st.filename.clone())
+            .unwrap_or_default();
+        match item {
+            3 | 4 => {
+                let bytes = match std::fs::read(&path) {
+                    Ok(b) => b,
+                    Err(_) => {
+                        self.open_sysreq(
+                            vec!["OK"],
+                            SysAction::None,
+                            "System message",
+                            "General I/O error during loading! Is the file in use?",
+                        );
+                        return;
+                    }
+                };
+                let parsed = if item == 3 {
+                    ft2_core::loader::load_pattern_file(&bytes)
+                } else {
+                    ft2_core::loader::load_track_file(&bytes)
+                };
+                match parsed {
+                    Ok((frows, notes)) => {
+                        let ep = self.patt_idx().unwrap_or(0);
+                        if item == 3 {
+                            // C loadPattern: the file rows become the pattern
+                            // length and the cursor/song rows are clamped
+                            let rows = frows.max(1);
+                            if let Some(m) = self.module.as_mut() {
+                                m.pattern_num_rows[ep] = rows as i16;
+                                if let Some(slot) = m.patterns.get_mut(ep) {
+                                    *slot = Some(ft2_core::data::Pattern {
+                                        num_rows: rows,
+                                        notes,
+                                    });
+                                }
+                            }
+                            self.ensure_pattern(ep);
+                            let crow = self.position.map(|p| p.0 as usize).unwrap_or(0);
+                            if crow >= rows {
+                                let nr = rows - 1;
+                                if let Some(p) = self.player.as_ref() {
+                                    p.set_song_row(nr as u16);
+                                }
+                                if !self.playing {
+                                    self.cursor_row = nr as u16;
+                                }
+                            }
+                            self.sync_pattern(ep);
+                        } else {
+                            // C loadTrack: the cursor channel column only
+                            let cur = self
+                                .module
+                                .as_ref()
+                                .map(|m| m.pattern_num_rows[ep].max(1) as usize)
+                                .unwrap_or(0);
+                            let rows = cur.min(frows);
+                            if let Some(m) = self.module.as_mut() {
+                                if let Some(Some(p)) = m.patterns.get_mut(ep) {
+                                    for r in 0..rows {
+                                        let idx = r * 32 + self.cursor_ch as usize;
+                                        if idx < p.notes.len() {
+                                            p.notes[idx] = notes[r];
+                                        }
+                                    }
+                                }
+                            }
+                            self.sync_pattern(ep);
+                        }
+                        if let Some(st) = self.disk_op_state.as_mut() {
+                            st.filename = name;
+                        }
+                    }
+                    Err(msg) => {
+                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
+                    }
+                }
+            }
+            _ => {
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    st.filename = name;
+                }
+                self.disk_op_shown = false;
+                self.dp_held = None;
+                self.open_file(&path.to_string_lossy());
+            }
         }
     }
 
@@ -8757,6 +8879,11 @@ impl Ft2App {
                     self.diskop_delete(*idx);
                 }
             }
+            SysAction::DiskOpBigLoad(path) => {
+                if choice == 1 {
+                    self.diskop_load_file(path.clone());
+                }
+            }
             SysAction::DiskOpSave(item, path, name) => {
                 if choice == 1 {
                     let (item, path, name) = (*item, path.clone(), name.clone());
@@ -10444,6 +10571,35 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pattern_and_track_files_roundtrip_through_the_loaders() {
+        let a = app();
+        let m = a.module.as_ref().unwrap();
+        let ep = m.song.orders[0] as usize;
+        let rows = m.pattern_num_rows[ep].max(1) as usize;
+        let p = m.patterns.get(ep).unwrap().as_ref().unwrap();
+        let xp = ft2_core::saver::save_pattern(p, rows);
+        let (lrows, notes) = ft2_core::loader::load_pattern_file(&xp).unwrap();
+        assert_eq!(lrows, rows);
+        assert_eq!(notes.len(), rows * 32);
+        assert_eq!(notes[0], p.notes[0]);
+        let xt = ft2_core::saver::save_track(p, rows, 0);
+        let (trows, tnotes) = ft2_core::loader::load_track_file(&xt).unwrap();
+        assert_eq!(trows, rows);
+        assert_eq!(tnotes[0], p.notes[0]);
+        // sanitize: note above 97 and efx above 35 are cleared
+        let mut bad = xt.clone();
+        bad[4] = 98; // note
+        bad[8] = 36; // efx
+        let (_, sn) = ft2_core::loader::load_track_file(&bad).unwrap();
+        assert_eq!(sn[0].note, 0);
+        assert_eq!(sn[0].efx, 0);
+        // wrong version is refused
+        let mut v = xp.clone();
+        v[0] = 2;
+        assert!(ft2_core::loader::load_pattern_file(&v).is_err());
     }
 
     #[test]
