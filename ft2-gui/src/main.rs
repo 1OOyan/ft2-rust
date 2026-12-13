@@ -5645,23 +5645,35 @@ impl Ft2App {
     /// the position lives in module.song.song_pos like C's songPos; playing,
     /// it is the player's polled position.
     fn pos_ed_seek(&mut self, up: bool) {
-        let Some(m) = self.module.as_mut() else { return };
-        let len = m.song.song_length;
-        let (sp, r) = if self.playing {
-            let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
-            (sp as i32, r as i16)
-        } else {
-            (m.song.song_pos.max(0) as i32, 0i16)
+        let (len, sp, r) = match self.module.as_ref() {
+            None => return,
+            Some(m) => {
+                let len = m.song.song_length;
+                let sp = if self.playing {
+                    self.position.map_or(0, |(p, _, _)| p)
+                } else {
+                    m.song.song_pos.max(0) as u16
+                };
+                let r = if self.playing { self.position.map_or(0, |(_, _, r)| r) } else { 0 };
+                (len, sp, r)
+            }
         };
-        let np = if up { sp - 1 } else { sp + 1 };
-        let np = np.clamp(0, len as i32 - 1) as u16;
-        if self.playing {
-            self.seek(np as i16, r as i16);
-        } else {
-            m.song.song_pos = np as i16;
+        let np = if up { sp.saturating_sub(1) } else { (sp + 1).min(len.saturating_sub(1)) };
+        if !self.playing {
+            if let Some(m) = self.module.as_mut() {
+                m.song.song_pos = np as i16;
+            }
             if let Some(p) = self.player.as_ref() {
+                let m = self.module.as_ref().unwrap();
                 p.song_edits(m);
             }
+        }
+        // SongEdits carries no song_pos, so the engine position needs the
+        // seek command too or playback resumes from the stale spot
+        self.seek(np as i16, r as i16);
+        if !self.playing && self.player.is_none() {
+            // headless mirror: the live app reads position from the player
+            self.position = Some((np, 0, 0));
         }
     }
 
