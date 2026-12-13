@@ -357,7 +357,7 @@ mod tests {
     /// sample lands at the volume-scaled amplitude
     #[test]
     fn lined_segments_are_one_per_column_minus_one() {
-        let pcm = std::sync::Arc::new(crate::data::SamplePcm::from_i16(&vec![16384i16; 32]));
+        let pcm = std::sync::Arc::new(crate::data::SamplePcm::from_i16(&[16384i16; 32]));
         let mut s = ScopeCh {
             active: true,
             volume: 32768,
