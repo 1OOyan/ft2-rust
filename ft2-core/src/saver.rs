@@ -67,7 +67,8 @@ fn pack_patt(m: &Module, patt: usize) -> Vec<u8> {
 }
 
 fn padded_name(dst: &mut Vec<u8>, name: &[u8], max: usize, pad: u8) {
-    let len = name.iter().take(max).position(|&c| c == 0).unwrap_or(max);
+    // a name shorter than max with no NUL terminates at its own end
+    let len = name.iter().take(max).position(|&c| c == 0).unwrap_or(name.len().min(max));
     dst.extend_from_slice(&name[..len]);
     dst.extend(std::iter::repeat_n(pad, max - len));
 }
