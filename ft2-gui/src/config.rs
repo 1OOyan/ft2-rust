@@ -135,6 +135,8 @@ pub struct ConfigState {
     pub dev_in_scroll: i32,
     pub midi_devs: Vec<String>,
     pub midi_scroll: i32,
+    pub midi_out_scroll: i32,
+    pub map_scroll: i32,
     /// rect of the held button (C pushbutton pressed state)
     pub held: Option<[u16; 4]>,
 }
@@ -275,6 +277,8 @@ impl Default for ConfigState {
             dev_in_scroll: 0,
             midi_devs: Vec::new(),
             midi_scroll: 0,
+            midi_out_scroll: 0,
+            map_scroll: 0,
             held: None,
         }
     }
@@ -927,10 +931,66 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState) {
 
 /// C showConfigScreen CONFIG_SCREEN_MIDI_INPUT branch (HAS_MIDI build).
 fn draw_midi_page(v: &mut Video, st: &ConfigState) {
-    draw_framework(v, 110, 0, 394, 173, true);
-    draw_framework(v, 112, 2, 369, 169, false);
-    draw_framework(v, 504, 0, 128, 173, true);
-    v.text_out_shadow(Font::Font1, 528, 112, PAL_FORGRND, PAL_DESKTOP, "Input Devices");
+    // Input pane: C's wide device list narrowed so the out pane and the map
+    // pane fit on the page (design §4); the logo keeps C's spot on the right
+    draw_framework(v, 4, 2, 150, 169, true);
+    draw_framework(v, 6, 4, 146, 165, false);
+    v.fill_rect(8, 4, 142, 150, 0);
+    if st.midi_devs.is_empty() {
+        v.text_out(Font::Font1, 8, 4, PAL_FORGRND, "No MIDI input devices!");
+        v.text_out(Font::Font1, 8, 15, PAL_FORGRND, "Wait a few seconds or");
+        v.text_out(Font::Font1, 8, 26, PAL_FORGRND, "restart the tracker.");
+    } else {
+        for i in 0..13usize {
+            let e = st.midi_scroll.max(0) as usize + i;
+            if e >= st.midi_devs.len() {
+                break;
+            }
+            v.text_out(Font::Font1, 8, 4 + i * 11, PAL_FORGRND, &trunc_name(&st.midi_devs[e], 20));
+        }
+    }
+    draw_midi_arrows(v, st, [(8, 156), (120, 156)]);
+    // Output pane: enable + clock checkboxes, device list, scroll arrows
+    draw_framework(v, 158, 2, 150, 169, true);
+    draw_framework(v, 160, 4, 146, 165, false);
+    v.text_out_shadow(Font::Font1, 162, 6, PAL_FORGRND, PAL_DESKTOP, "MIDI out");
+    blit_checkbox(v, 162, 18, st.midi_out_enable);
+    v.text_out(Font::Font1, 178, 19, PAL_FORGRND, "On");
+    blit_checkbox(v, 162, 32, st.midi_clock_out);
+    v.text_out(Font::Font1, 178, 33, PAL_FORGRND, "Clk out");
+    blit_checkbox(v, 162, 46, st.midi_clock_in);
+    v.text_out(Font::Font1, 178, 47, PAL_FORGRND, "Clk in");
+    v.fill_rect(164, 60, 138, 88, 0);
+    if st.midi_out_devs.is_empty() {
+        v.text_out(Font::Font1, 164, 60, PAL_FORGRND, "No MIDI out devices!");
+    } else {
+        for i in 0..8usize {
+            let e = st.midi_out_scroll.max(0) as usize + i;
+            if e >= st.midi_out_devs.len() {
+                break;
+            }
+            v.text_out(Font::Font1, 164, 60 + i * 11, PAL_FORGRND, &trunc_name(&st.midi_out_devs[e], 19));
+        }
+    }
+    draw_midi_arrows(v, st, [(164, 150), (282, 150)]);
+    // Map pane: 32 tracker rows in a 13-row window with a fixed-thumb bar
+    draw_framework(v, 312, 2, 196, 169, true);
+    draw_framework(v, 314, 4, 192, 165, false);
+    v.text_out_shadow(Font::Font1, 316, 6, PAL_FORGRND, PAL_DESKTOP, "Chan map");
+    v.fill_rect(318, 17, 158, 143, 0);
+    for i in 0..13usize {
+        let r = st.map_scroll.max(0) as usize + i;
+        if r >= 32 {
+            break;
+        }
+        let y = 17 + i * 11;
+        v.text_out(Font::Font1, 320, y + 1, PAL_FORGRND, &format!("ch {:02}", r + 1));
+        blit_checkbox(v, 348, y, st.midi_map[r] != 0xFF);
+        let mch = if st.midi_map[r] == 0xFF { 0 } else { st.midi_map[r] };
+        v.text_out(Font::Font1, 366, y + 1, PAL_FORGRND, &format!("{:02}", mch));
+        draw_midi_arrows(v, st, [(384, y), (402, y)]);
+    }
+    crate::framework::draw_scrollbar_v(v, 478, 17, 15, 143, 13, 32, st.map_scroll.max(0) as u32);
     // C blitFast(517, 51, bmp.midiLogo, 103, 55)
     for py in 0..crate::gfxdata::MIDI_LOGO_H {
         for px in 0..crate::gfxdata::MIDI_LOGO_W {
@@ -940,38 +1000,34 @@ fn draw_midi_page(v: &mut Video, st: &ConfigState) {
             }
         }
     }
-    for (x, y, cap) in [(483, 2, "\x01"), (483, 158, "\x02")] {
+}
+
+/// pane scroll arrows, shared by the three panes of the MIDI page
+fn draw_midi_arrows(v: &mut Video, st: &ConfigState, rects: [(usize, usize); 2]) {
+    for (i, (x, y)) in rects.iter().enumerate() {
         let held = match st.held {
-            Some([hx, hy, hw, hh]) => hx == x && hy == y && hw == 18 && hh == 13,
+            Some([hx, hy, hw, hh]) => hx as usize == *x && hy as usize == *y && hw == 18 && hh == 13,
             None => false,
         };
         draw_push_button(
             v,
             &PushButton {
-                x,
-                y,
+                x: *x as u16,
+                y: *y as u16,
                 w: 18,
                 h: 13,
-                cap1: cap,
+                cap1: if i == 0 { "\x01" } else { "\x02" },
                 cap2: None,
             },
             held,
         );
     }
-    v.fill_rect(114, 4, 365, 165, 0);
-    if st.midi_devs.is_empty() {
-        v.text_out(Font::Font1, 114, 4, PAL_FORGRND, "No MIDI input devices found!");
-        v.text_out(Font::Font1, 114, 15, PAL_FORGRND, "Either wait a few seconds for MIDI to initialize, or restart the");
-        v.text_out(Font::Font1, 114, 26, PAL_FORGRND, "tracker if you recently plugged in a MIDI device.");
-    } else {
-        for i in 0..15usize {
-            let e = st.midi_scroll as usize + i;
-            if e >= st.midi_devs.len() {
-                break;
-            }
-            v.text_out(Font::Font1, 114, 4 + i * 11, PAL_FORGRND, &st.midi_devs[e]);
-        }
-    }
+}
+
+/// device names truncate at the pane width (C's list overflows its panel,
+/// the narrow panes cannot)
+fn trunc_name(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
 }
 
 fn blit_radio(v: &mut Video, x: usize, y: usize, checked: bool) {

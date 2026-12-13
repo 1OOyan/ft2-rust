@@ -259,6 +259,8 @@ struct Ft2App {
     midi_sel: usize,
     /// MIDI out: live connection + selected port (design §3.2)
     midi_out_conn: Option<midir::MidiOutputConnection>,
+    midi_out_opened: usize,
+    map_sb_drag: Option<(i32, i32)>,
     midi_out_sel: usize,
     /// F8 arrival timestamps (µs) for the clock-slave smoothing
     midi_clock_ts: MidiTsQueue,
@@ -636,6 +638,8 @@ impl Ft2App {
             midi_conn: None,
             midi_sel: 0,
             midi_out_conn: None,
+            midi_out_opened: usize::MAX,
+            map_sb_drag: None,
             midi_out_sel: 0,
             midi_clock_ts: std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             clock_ema_bpm: 0.0,
@@ -1573,11 +1577,18 @@ impl Ft2App {
         let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         // C testMidiInputDeviceListMouseDown: clicking a device row selects
         // and opens that input port
-        if released && self.config_state.screen == config::SCREEN_MIDI && inrect(114, 4, 365, 162) {
+        if released && self.config_state.screen == config::SCREEN_MIDI && inrect(8, 4, 142, 150) {
             let idx = self.config_state.midi_scroll as usize + ((ly - 4) / 11);
             if idx < self.config_state.midi_devs.len() {
                 self.midi_sel = idx;
                 self.midi_open_sel();
+            }
+        }
+        // output pane device list click selects the port (design §4)
+        if released && self.config_state.screen == config::SCREEN_MIDI && inrect(164, 60, 138, 88) {
+            let idx = self.config_state.midi_out_scroll.max(0) as usize + ((ly - 60) / 11);
+            if idx < self.config_state.midi_out_devs.len() {
+                self.config_state.midi_out_dev = idx;
             }
         }
         if pressed {
@@ -1836,21 +1847,81 @@ impl Ft2App {
                 [608, 117, 21, 13],
                 [522, 143, 21, 13],
                 [608, 143, 21, 13],
-                [483, 2, 18, 13],
-                [483, 158, 18, 13],
+                [8, 156, 18, 13],
+                [120, 156, 18, 13],
+                [164, 150, 18, 13],
+                [282, 150, 18, 13],
             ] {
                 if inrect(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32) {
                     self.cfg_held = Some(r);
                     break;
                 }
             }
-            // MIDI input page list arrows
-            if inrect(483, 2, 18, 13) {
+            // MIDI page pane arrows: input list, output list, and the map
+            // pane rows (up/down step the map with C's 1..16 wrap)
+            if inrect(8, 156, 18, 13) {
                 st.midi_scroll = (st.midi_scroll - 1).max(0);
             }
-            if inrect(483, 158, 18, 13) {
-                let max = (st.midi_devs.len().saturating_sub(15)) as i32;
+            if inrect(120, 156, 18, 13) {
+                let max = (st.midi_devs.len().saturating_sub(13)) as i32;
                 st.midi_scroll = (st.midi_scroll + 1).min(max);
+            }
+            if inrect(164, 150, 18, 13) {
+                st.midi_out_scroll = (st.midi_out_scroll - 1).max(0);
+            }
+            if inrect(282, 150, 18, 13) {
+                let max = (st.midi_out_devs.len().saturating_sub(8)) as i32;
+                st.midi_out_scroll = (st.midi_out_scroll + 1).min(max);
+            }
+            let mut held_rect: Option<[u16; 4]> = None;
+            let mut sb_grab = false;
+            if st.screen == config::SCREEN_MIDI {
+                // out pane checkboxes
+                if inrect(162, 18, 12, 12) {
+                    st.midi_out_enable = !st.midi_out_enable;
+                }
+                if inrect(162, 32, 12, 12) {
+                    st.midi_clock_out = !st.midi_clock_out;
+                }
+                if inrect(162, 46, 12, 12) {
+                    st.midi_clock_in = !st.midi_clock_in;
+                }
+                // map pane rows: enable checkbox + wrap-stepped MIDI chn
+                for i in 0..13i32 {
+                    let y = 17 + i * 11;
+                    let r = st.map_scroll.max(0) as usize + i as usize;
+                    if r >= 32 {
+                        break;
+                    }
+                    if inrect(348, y, 12, 12) {
+                        st.midi_map[r] = if st.midi_map[r] == 0xFF { 1 } else { 0xFF };
+                    }
+                    let up = inrect(384, y, 18, 13);
+                    let down = inrect(402, y, 18, 13);
+                    if up || down {
+                        let cur = st.midi_map[r];
+                        st.midi_map[r] = if cur == 0xFF {
+                            1
+                        } else if up {
+                            ((cur - 1) & 15) + 1
+                        } else if cur == 1 {
+                            16
+                        } else {
+                            cur - 1
+                        };
+                        held_rect = Some([if down { 402 } else { 384 }, y as u16, 18, 13]);
+                    }
+                }
+                // map pane scrollbar grab
+                if inrect(478, 17, 15, 143) {
+                    sb_grab = true;
+                }
+            }
+            if let Some(hr) = held_rect {
+                self.cfg_held = Some(hr);
+            }
+            if sb_grab {
+                self.map_sb_drag = Some((0, ly as i32));
             }
             // Layout page widgets (C ft2_checkboxes.c / ft2_radiobuttons.c)
             if st.screen == config::SCREEN_LAYOUT {
@@ -2134,6 +2205,21 @@ impl Ft2App {
         if released {
             self.cfg_held = None;
             self.cfg_sb = None;
+            self.map_sb_drag = None;
+        }
+        // map pane scrollbar drag follows the pointer (fixed-thumb model,
+        // same contract as the disk-op list bar)
+        if self.map_sb_drag.is_some() && !pressed && !released && ui.input(|i| i.pointer.primary_down()) {
+            let my = ly as i32;
+            let (bias, last_y) = self.map_sb_drag.unwrap();
+            if my != last_y {
+                self.map_sb_drag = Some((bias, my));
+                let (_, th, _) = framework::scrollbar_v_thumb(17, 143, 13, 32, self.config_state.map_scroll.max(0) as u32);
+                let span = (143 - th).max(1) as i32;
+                let raw = my - bias - (th as i32) / 2 - 17;
+                let pos = if raw <= 0 { 0u32 } else { (raw as u32 * 19 + span as u32 / 2) / span as u32 };
+                self.config_state.map_scroll = pos.min(19) as i32;
+            }
         }
         // drag the grabbed config scrollbar (C handleScrollBarsWhileMouseDown:
         // the thumb follows the mouse only while the button is held)
@@ -6577,6 +6663,19 @@ impl Ft2App {
     /// (design §3.2); 512 events is the whole ring, so one frame never
     /// carries over backlog.
     fn midi_out_poll(&mut self) {
+        // lazy (re)open: the pane toggles or changes the selected port and
+        // the connection follows on the next frame
+        if self.config_state.midi_out_enable {
+            let dev = self.config_state.midi_out_dev;
+            if self.midi_out_conn.is_none() || self.midi_out_opened != dev {
+                self.midi_out_sel = dev;
+                self.midi_out_open_sel();
+                self.midi_out_opened = dev;
+            }
+        } else if self.midi_out_conn.is_some() {
+            self.midi_out_conn = None;
+            self.midi_out_opened = usize::MAX;
+        }
         let Some(p) = self.player.as_ref() else { return };
         let q = p.midi_events();
         if q.len() == 0 {
@@ -8752,9 +8851,15 @@ impl eframe::App for Ft2App {
                                 } else {
                                     st.dev_in_scroll = (st.dev_in_scroll + if up { -1 } else { 1 }).max(0);
                                 }
-                            } else if self.config_state.screen == config::SCREEN_MIDI && (110..504).contains(&lx) && ly <= 173 {
+                            } else if self.config_state.screen == config::SCREEN_MIDI && ly <= 173 {
                                 let st = &mut self.config_state;
-                                st.midi_scroll = (st.midi_scroll + if up { -1 } else { 1 }).max(0);
+                                if (4..134).contains(&lx) {
+                                    st.midi_scroll = (st.midi_scroll + if up { -1 } else { 1 }).max(0);
+                                } else if (158..288).contains(&lx) {
+                                    st.midi_out_scroll = (st.midi_out_scroll + if up { -1 } else { 1 }).max(0);
+                                } else if (312..508).contains(&lx) {
+                                    st.map_scroll = (st.map_scroll + if up { -1 } else { 1 }).max(0);
+                                }
                             }
                         }
                         if !self.about_shown && !self.help_shown && !self.config_shown && !self.nibbles_shown {
@@ -10858,6 +10963,8 @@ mod btn_tests {
             midi_conn: None,
             midi_sel: 0,
             midi_out_conn: None,
+            midi_out_opened: usize::MAX,
+            map_sb_drag: None,
             midi_out_sel: 0,
             midi_clock_ts: std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             clock_ema_bpm: 0.0,
