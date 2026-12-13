@@ -4594,7 +4594,20 @@ impl Ft2App {
             );
             return;
         };
-        let bytes = config_io::save_config(config_io::SavedCfg {
+        let bytes = self.build_cfg_bytes();
+        if std::fs::write(&path, bytes).is_err() {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "General I/O error during config saving! Is the file in use?",
+            );
+        }
+    }
+
+    /// The SavedCfg bundle every config writer serializes
+    fn build_cfg_bytes(&self) -> Vec<u8> {
+        config_io::save_config(config_io::SavedCfg {
             cfg: &self.config_state,
             high: &self.high_scores,
             logo: self.logo_type,
@@ -4605,15 +4618,7 @@ impl Ft2App {
             ni_grid: self.nibbles.grid,
             ni_wrap: self.nibbles.wrap,
             window_flags: self.window_flags(),
-        });
-        if std::fs::write(&path, bytes).is_err() {
-            self.open_sysreq(
-                vec!["OK"],
-                SysAction::None,
-                "System message",
-                "General I/O error during config saving! Is the file in use?",
-            );
-        }
+        })
     }
 
     /// Apply a loaded config over the live GUI state
@@ -10176,6 +10181,21 @@ fn minmax16(p: &[i16]) -> (i16, i16) {
     }
     (min, max)
 }
+/// C ft2_main.c:266: on exit the config is written back silently when
+/// cfg_AutoSave is on (saveConfig(CONFIG_HIDE_ERRORS)).
+impl Drop for Ft2App {
+    fn drop(&mut self) {
+        // test teardowns are not app exits
+        if cfg!(test) || !self.config_state.autosave {
+            return;
+        }
+        let Some(path) = config_io::config_path() else {
+            return;
+        };
+        let _ = std::fs::write(&path, self.build_cfg_bytes());
+    }
+}
+
 #[cfg(test)]
 mod btn_tests {
     use super::*;
@@ -11659,6 +11679,8 @@ mod btn_tests {
         assert!(d.rec_quant);
         assert_eq!(d.quantize, 16);
         assert!(!d.rec_true_insert);
+        // C defConfigData byte 633: autosave on by default
+        assert_eq!(d.autosave, 1);
     }
 
     #[test]

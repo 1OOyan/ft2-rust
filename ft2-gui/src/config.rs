@@ -172,7 +172,7 @@ impl Default for ConfigState {
             latency: 1,
             precise_bpm: false,
             vol_ramp: true,
-            autosave: false,
+            autosave: true,
             patt_stretch: false,
             hex_lines: true,
             show_zeroes: false,
