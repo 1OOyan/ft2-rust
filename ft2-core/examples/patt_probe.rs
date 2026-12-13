@@ -1,3 +1,7 @@
+// Tool output goes to stdout on purpose: these binaries are pipes for humans
+// and scripts (compare runs, dumps, probes), so the print_stdout lint is
+// allowed file-wide with that reason; product code keeps its traces on stderr.
+#![allow(clippy::print_stdout)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data = std::fs::read("/tmp/xmtest/camelmag.xm")?;
     let m = ft2_core::loader::load_module_auto(&data)?;

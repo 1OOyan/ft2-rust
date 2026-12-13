@@ -1,3 +1,7 @@
+// Tool output goes to stdout on purpose: these binaries are pipes for humans
+// and scripts (compare runs, dumps, probes), so the print_stdout lint is
+// allowed file-wide with that reason; product code keeps its traces on stderr.
+#![allow(clippy::print_stdout)]
 //! Inspect + render-test one or more module files.
 //!
 //! Usage: `cargo run -p ft2-core --example inspect -- file1.xm file2.xm [...]`

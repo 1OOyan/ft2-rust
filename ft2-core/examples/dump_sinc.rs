@@ -1,3 +1,7 @@
+// Tool output goes to stdout on purpose: these binaries are pipes for humans
+// and scripts (compare runs, dumps, probes), so the print_stdout lint is
+// allowed file-wide with that reason; product code keeps its traces on stderr.
+#![allow(clippy::print_stdout)]
 //! Dump the Rust windowed-sinc LUTs to a binary file for bit-exact comparison
 //! against ft2-clone's C-generated tables.
 //!

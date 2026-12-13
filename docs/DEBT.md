@@ -16,7 +16,7 @@ are the ratchet: a round that lowers one rewrites its entry.
 | clippy::needless_range_loop | 0 | denied | paid down 2026-12-13: all 63 index-only loops became iterator-first (iter/iter_mut/enumerate/take/skip, slice fills, extend_from_slice) across loaders, replayer, mixer, tables, savers and the GUI chrome; the follow-up unnecessary-cast and deref findings from the rewrite were paid in the same round |
 | clippy::unwrap_used | 0 | denied | paid down 2026-12-13: mutex locks go through the new ft2_core::mtx_lock poison-recovering helper, examples and ft2-cli propagate with ? / unwrap_or_else-exit, guaranteed-present Options became let-else / match / map_or, config reads assemble fixed-width bytes manually |
 | clippy::expect_used | 0 | denied | paid down in the same round (the ppm dump write reports through eprintln, examples propagate) |
-| clippy::print_stdout | 33 | unadopted | mostly examples and the dump/inspect tools; product code uses eprintln traces |
+| clippy::print_stdout | 0 | denied | paid down 2026-12-13: the 33 sites were all tool output (examples, ft2-cli pipes, one test diagnostic) - product code already traces on stderr; the tool binaries keep stdout with a file-level allow carrying that reason, and the smoke test moved its one diagnostic to eprintln |
 | clippy::too_many_lines | 122 | unadopted | ui()/draw dispatchers mirror C's frame loops; splitting them is the GUI refactor round |
 | clippy::cognitive_complexity | 122 | unadopted | same rounds |
 | clippy::useless_let_if_seq | 0 | denied | paid down 2026-12-13: let-mut + if-seq blocks became single if-expressions or hoisted flags (sample loop geometry, S3M name/length paths, mixer loop type, replayer env sustain hold, saver header tuple, record_note vol, nibbles eat hits, scrollbar thumb) |
@@ -27,7 +27,8 @@ are the ratchet: a round that lowers one rewrites its entry.
 
 Denied and at zero: clippy::all (needless_range_loop included, paid to zero),
 useless_let_if_seq, branches_sharing_code, needless_pass_by_ref_mut, unwrap_used,
-expect_used, derive_partial_eq_without_eq,
+expect_used, print_stdout (denied with file-level allows on the tool crates,
+reasons in place), derive_partial_eq_without_eq,
 needless_collect, literal_string_with_formatting_args, undocumented_unsafe_blocks,
 rustc warnings, unsafe_op_in_unsafe_fn. Measuring a lint this tree does not carry
 needs a temporary per-lint workspace entry: the command-line -W flags lose to the

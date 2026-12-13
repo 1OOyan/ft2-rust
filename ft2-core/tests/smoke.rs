@@ -163,7 +163,7 @@ fn renders_non_silent_output() {
     let first = l[0];
     assert!(l.iter().any(|v| (*v - first).abs() > 1e-4), "output is constant");
 
-    println!("peak = {peak:.4}, rendered {n} samples");
+    eprintln!("peak = {peak:.4}, rendered {n} samples");
 }
 
 #[test]

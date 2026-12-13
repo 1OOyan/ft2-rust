@@ -1,3 +1,7 @@
+// Tool output goes to stdout on purpose: these binaries are pipes for humans
+// and scripts (compare runs, dumps, probes), so the print_stdout lint is
+// allowed file-wide with that reason; product code keeps its traces on stderr.
+#![allow(clippy::print_stdout)]
 //! Delta-scale comparison against ft2-clone's exported replayer functions
 //! (tools/ft2h/cmp_scope.c): prints period2voice_delta plus the scope deltas
 //! with C's multiplier chain ((2^32/65536 * ref)/64 and /(MID_C/2)).

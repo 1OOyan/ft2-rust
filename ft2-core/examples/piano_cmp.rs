@@ -1,3 +1,7 @@
+// Tool output goes to stdout on purpose: these binaries are pipes for humans
+// and scripts (compare runs, dumps, probes), so the print_stdout lint is
+// allowed file-wide with that reason; product code keeps its traces on stderr.
+#![allow(clippy::print_stdout)]
 //! Cross-check ft2-core's get_piano_key against C's getPianoKey dump
 //! (tools probe cmp_piano.c -> /tmp/piano_c.bin). Prints MISMATCH lines;
 //! exits nonzero on any mismatch or missing dump.

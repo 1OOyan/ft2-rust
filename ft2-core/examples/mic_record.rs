@@ -1,3 +1,7 @@
+// Tool output goes to stdout on purpose: these binaries are pipes for humans
+// and scripts (compare runs, dumps, probes), so the print_stdout lint is
+// allowed file-wide with that reason; product code keeps its traces on stderr.
+#![allow(clippy::print_stdout)]
 //! Temporary demo: record 3 s from the selected input and write a WAV.
 use cpal::traits::{DeviceTrait, HostTrait};
 
