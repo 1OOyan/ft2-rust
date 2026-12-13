@@ -7,7 +7,7 @@
 
 use crate::framework::{draw_framework, draw_push_button, draw_scrollbar_v, PushButton};
 use crate::gfxdata::{CHECKBOX_GFX_H, CHECKBOX_GFX_PIXELS, CHECKBOX_GFX_W, RADIOBUTTON_GFX_H, RADIOBUTTON_GFX_PIXELS, RADIOBUTTON_GFX_W};
-use crate::video::{Font, Video, PAL_BCKGRND, PAL_BLCKTXT, PAL_DESKTOP, PAL_FORGRND, PAL_PATTEXT};
+use crate::video::{text_width, Font, Video, PAL_BCKGRND, PAL_BLCKTXT, PAL_DESKTOP, PAL_FORGRND, PAL_PATTEXT};
 
 pub const ENTRY_NUM: usize = 15; // C DISKOP_ENTRY_NUM
 const ROW_H: usize = 11; // C FONT1_CHAR_H + 1
@@ -297,7 +297,7 @@ pub fn draw_diskop(v: &mut Video, st: &DiskOpState) {
             }
             let e = &st.entries[idx];
             let y = 4 + i * ROW_H;
-            let name = e.name.chars().take(40).collect::<String>();
+            let name = trim_entry_name(&e.name, e.is_dir);
             if e.is_dir {
                 v.char_out(Font::Font1, FILENAME_TEXT_X, y, PAL_BLCKTXT, b'/');
                 v.text_out(Font::Font1, FILENAME_TEXT_X + 8, y, PAL_BLCKTXT, &name);
@@ -307,6 +307,51 @@ pub fn draw_diskop(v: &mut Video, st: &DiskOpState) {
             }
         }
     }
+}
+
+/// C trimEntryName (ft2_diskop.c:811): shrink a list-entry name until it
+/// fits the list column, marking the cut with C's ".." ellipsis. Dirs cap
+/// at 160-8 = 152 px; files cap at FILESIZE_TEXT_X-FILENAME_TEXT_X = 125 px,
+/// and a file with a short extension keeps it behind a ".. " marker
+/// ("testtestte... .xm"). Byte-wise like C's cp850 strings.
+fn trim_entry_name(name: &str, is_dir: bool) -> String {
+    let mut b: Vec<u8> = name.as_bytes().to_vec();
+    let mut j = b.len() as i32 - 1;
+    // C getExtOffset: last '.' at an index != 0
+    let ext_offset: i32 = (1..b.len()).rev().find(|&i| b[i] == b'.').map(|i| i as i32).unwrap_or(-1);
+    let tw = |s: &[u8]| {
+        // C textWidth stops at the NUL
+        let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+        text_width(Font::Font1, &String::from_utf8_lossy(&s[..end])) as i32
+    };
+    if is_dir {
+        while tw(&b) > 152 && j >= 2 {
+            b[j as usize - 2] = b'.';
+            b[j as usize - 1] = b'.';
+            b[j as usize] = 0;
+            j -= 1;
+        }
+    } else if ext_offset != -1 && (b.len() - ext_offset as usize) as i32 <= 4 {
+        let ext_buf = format!(".. {}", String::from_utf8_lossy(&b[ext_offset as usize..]));
+        let eb = ext_buf.as_bytes();
+        while tw(&b) >= 125 && j >= eb.len() as i32 + 1 {
+            let start = j as usize - eb.len();
+            b[start..start + eb.len()].copy_from_slice(eb);
+            b[j as usize] = 0; // C's memcpy includes the terminator
+            j -= 1;
+        }
+    } else {
+        while tw(&b) >= 125 && j >= 2 {
+            b[j as usize - 2] = b'.';
+            b[j as usize - 1] = b'.';
+            b[j as usize] = 0;
+            j -= 1;
+        }
+    }
+    // the visible string ends at the first NUL, like C's strlen
+    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    b.truncate(end);
+    String::from_utf8_lossy(&b).into_owned()
 }
 
 fn blit_radio(v: &mut Video, x: usize, y: usize, checked: bool) {
@@ -348,4 +393,33 @@ fn filesize_text(v: &mut Video, x: usize, y: usize, size: i64) {
     let digits = num.to_string().len();
     let x = x + min_digits.saturating_sub(digits) * 7; // FONT1_CHAR_W - 1
     v.text_out(Font::Font1, x, y, PAL_BLCKTXT, &s);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C trimEntryName: long names shrink to the list column with C's ".."
+    /// ellipsis; a short extension survives behind a ".. " marker.
+    #[test]
+    fn diskop_entry_names_trim_to_panel_width_per_c() {
+        let long: String = std::iter::repeat('a').take(60).collect();
+        let t = trim_entry_name(&long, false);
+        assert!(text_width(Font::Font1, &t) < 125, "{t}");
+        assert!(t.ends_with(".."), "{t}");
+
+        let xd = format!("{}.xm", "b".repeat(60));
+        let t2 = trim_entry_name(&xd, false);
+        assert!(text_width(Font::Font1, &t2) < 125, "{t2}");
+        assert!(t2.ends_with(".xm"), "{t2}");
+        assert!(t2.contains(".."), "{t2}");
+
+        let d = trim_entry_name(&"c".repeat(60), true);
+        assert!(text_width(Font::Font1, &d) <= 152, "{d}");
+        assert!(d.ends_with(".."), "{d}");
+
+        // short names pass through untouched
+        assert_eq!(trim_entry_name("rotten.xm", false), "rotten.xm");
+        assert_eq!(trim_entry_name("Desktop", true), "Desktop");
+    }
 }
