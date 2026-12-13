@@ -6977,6 +6977,15 @@ impl eframe::App for Ft2App {
             || self.wav_shown
             || self.config_shown
             || self.disk_op_shown;
+        // C's hideTopScreen hides the right column for about/help/nibbles/
+        // config, but trim and wav render re-show it (showTopScreen with
+        // DONT_RESTORE_SCREENS) and disk op keeps it (showTopRightMainScreen),
+        // so those four must NOT swallow the main button table or their
+        // own toggle buttons die
+        let table_panels = self.about_shown
+            || self.help_shown
+            || self.nibbles_shown
+            || self.config_shown;
         if std::env::var_os("FT2_RECDBG").is_some() && panels_at_input {
             static LAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !LAST.swap(panels_at_input, std::sync::atomic::Ordering::Relaxed) {
@@ -7905,7 +7914,7 @@ impl eframe::App for Ft2App {
                 || cfg_swallowed
                 || nib_swallowed
                 || sysreq_open
-                || panels_at_input;
+                || table_panels;
             if cfg_swallowed {
                 self.config_input(ui, lx, ly, pressed, released_primary);
             }
