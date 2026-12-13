@@ -73,6 +73,8 @@ pub struct ConfigState {
     pub user_pal: [[u8; 3]; 16],
     /// C cfg_ColorNum: which entry the RGB scrollers edit (FTC_EditOrder)
     pub pal_edit_sel: u8,
+    /// C palContrast[12][2]: desktop/button contrast per palette layout
+    pub pal_contrast_table: [[u8; 2]; 12],
     /// C config.cfg_StdPalNum: the active GUI palette (preset index 0..11)
     pub active_pal: usize,
     // --- Misc page ---
@@ -187,6 +189,7 @@ impl Default for ConfigState {
             pal_entries: 0,
             user_pal: crate::gfxdata::PAL_TABLE11,
             pal_edit_sel: 0,
+            pal_contrast_table: PAL_CONTRAST_DEFAULT,
             active_pal: crate::gfxdata::DEFAULT_PAL_NUM,
             dir_sort: 0,
             samp_cut: true,
@@ -564,12 +567,94 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
             draw_push_button(v, &PushButton { x: 513, y, w: 23, h: 13, cap1: cap, cap2: None }, false);
             draw_push_button(v, &PushButton { x: 606, y, w: 23, h: 13, cap1: "\x04", cap2: None }, false);
         }
+        // C showPaletteEditor: the contrast row
+        v.text_out_shadow(Font::Font1, 516, 59, PAL_FORGRND, PAL_DESKTOP, "Contrast:");
+        draw_hscroll_fixed(v, 536, 71, 70, 13, st.pal_contrast_cur() as i32, 0, 100);
+        for (x, cap) in [(513, "\x03"), (606, "\x04")] {
+            draw_push_button(v, &PushButton { x, y: 71, w: 23, h: 13, cap1: cap, cap2: None }, false);
+        }
+    }
+}
+
+/// C palContrast (ft2_palette.c:18)
+pub const PAL_CONTRAST_DEFAULT: [[u8; 2]; 12] = [
+    [59, 55],
+    [59, 53],
+    [56, 59],
+    [68, 55],
+    [57, 59],
+    [48, 55],
+    [66, 62],
+    [68, 57],
+    [58, 42],
+    [57, 55],
+    [62, 57],
+    [52, 57],
+];
+
+/// C scaleOrder (ft2_palette.c:16): the three shades a contrast value derives
+pub const PAL_SCALE_ORDER: [usize; 3] = [8, 4, 9];
+
+/// C showColorErrorMsg / showMouseColorErrorMsg guards
+pub fn pal_edit_guard(st: &ConfigState) -> Option<&'static str> {
+    if st.active_pal != 11 {
+        return Some("Default colors cannot be modified.");
+    }
+    if st.pal_edit_sel == 3 && !st.software_mouse {
+        return Some(
+            "Mouse color can only be changed when \"Software mouse\" is enabled.",
+        );
+    }
+    None
+}
+
+/// C paletteDragMoved's contrast branch: derive the three desktop/button
+/// shades from the edited color with C's fPalPow curve
+pub fn pal_apply_shades(st: &mut ConfigState) {
+    if st.active_pal != 11 {
+        return;
+    }
+    let sel = st.pal_edit_sel as usize;
+    if !(4..=5).contains(&sel) {
+        return;
+    }
+    let contrast = st.pal_contrast_table[st.active_pal][sel - 4];
+    let y = (contrast as f32) * (1.0f32 / 40.0f32);
+    let [fr, fg, fb] = st.user_pal[sel];
+    for i in 0..3 {
+        let x = ((i + 1) as f32) * 0.5f32;
+        let mul = if y == 1.0 {
+            x
+        } else {
+            let mut yy = y * (x.abs().ln());
+            yy = yy.clamp(-86.0, 86.0);
+            yy.exp()
+        };
+        let r6 = ((fr as f32 * mul) + 0.5f32) as i32;
+        let g6 = ((fg as f32 * mul) + 0.5f32) as i32;
+        let b6 = ((fb as f32 * mul) + 0.5f32) as i32;
+        let pal = PAL_SCALE_ORDER[i] + (sel - 4) * 2;
+        st.user_pal[pal] = [
+            r6.clamp(0, 63) as u8,
+            g6.clamp(0, 63) as u8,
+            b6.clamp(0, 63) as u8,
+        ];
     }
 }
 
 impl ConfigState {
     /// UI preset index whose palTable slot is active (C checkRadioButton by
     /// cfg_StdPalNum)
+    /// C cfg_Contrast for the selected entry (0 unless desktop/buttons)
+    pub fn pal_contrast_cur(&self) -> u8 {
+        let sel = self.pal_edit_sel as usize;
+        if (4..=5).contains(&sel) {
+            self.pal_contrast_table[self.active_pal][sel - 4]
+        } else {
+            0
+        }
+    }
+
     pub fn pal_preset_idx(&self) -> usize {
         PRESET_PAL.iter().position(|&p| p == self.active_pal).unwrap_or(0)
     }

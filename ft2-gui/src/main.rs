@@ -215,6 +215,10 @@ struct Ft2App {
     rec: [bool; 32],
     /// editor.keyOnTab (note currently held per channel by the keyboard)
     key_on: [u8; 32],
+    /// deferred config palette error box (the config_state borrow blocks a
+    /// direct open_sysreq call from the widget handlers)
+    pal_err_flag: bool,
+    pal_err_msg: String,
     /// MIDI input: events queued by the midir callback thread
     midi_queue: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<[u8; 3]>>>,
     /// live midir connection (kept alive to keep the port open)
@@ -555,6 +559,8 @@ impl Ft2App {
                   false, false, false, false, false, false, false, false, false, false,
                   false, false],
             key_on: [0; 32],
+            pal_err_flag: false,
+            pal_err_msg: String::new(),
             midi_queue: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::VecDeque::new(),
             )),
@@ -1597,6 +1603,8 @@ impl Ft2App {
         let inrect = |x: i32, y: i32, w: i32, h: i32| {
             lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
         };
+        // C palette-edit guards, precomputed before the config_state borrow
+        let pal_guard = config::pal_edit_guard(&self.config_state);
         if pressed {
             // C config screen left-column buttons (ft2_pushbuttons.c:333-336);
             // their rects do not overlap any page widget
@@ -1691,6 +1699,7 @@ impl Ft2App {
                 if inrect(536, 15, 70, 13) { self.cfg_sb = Some(4); }
                 if inrect(536, 29, 70, 13) { self.cfg_sb = Some(5); }
                 if inrect(536, 43, 70, 13) { self.cfg_sb = Some(6); }
+                if inrect(536, 71, 70, 13) { self.cfg_sb = Some(7); }
             }
             // held feedback for the audio/midi page buttons
             for r in [
@@ -1803,12 +1812,52 @@ impl Ft2App {
                 // C configPalR/G/B Down/Up arrows edit the user palette entry
                 for (i, y) in [15, 29, 43].iter().enumerate() {
                     if inrect(513, *y, 23, 13) {
-                        let e = &mut st.user_pal[st.pal_edit_sel as usize][i];
-                        *e = e.saturating_sub(1);
+                        match pal_guard {
+                            Some(m) => {
+                                self.pal_err_flag = true;
+                                self.pal_err_msg = m.to_string();
+                            }
+                            None => {
+                                let e = &mut st.user_pal[st.pal_edit_sel as usize][i];
+                                *e = e.saturating_sub(1);
+                                config::pal_apply_shades(st);
+                            }
+                        }
                     }
                     if inrect(606, *y, 23, 13) {
-                        let e = &mut st.user_pal[st.pal_edit_sel as usize][i];
-                        *e = (*e + 1).min(63);
+                        match pal_guard {
+                            Some(m) => {
+                                self.pal_err_flag = true;
+                                self.pal_err_msg = m.to_string();
+                            }
+                            None => {
+                                let e = &mut st.user_pal[st.pal_edit_sel as usize][i];
+                                *e = (*e + 1).min(63);
+                                config::pal_apply_shades(st);
+                            }
+                        }
+                    }
+                }
+                // C configPalContrast Down/Up arrows (513/606, 71)
+                if inrect(513, 71, 23, 13) || inrect(606, 71, 23, 13) {
+                    match pal_guard {
+                        Some(m) => {
+                            self.pal_err_flag = true;
+                            self.pal_err_msg = m.to_string();
+                        }
+                        None => {
+                            let sel = st.pal_edit_sel as usize;
+                            if (4..=5).contains(&sel) {
+                                let cur = st.pal_contrast_table[st.active_pal][sel - 4];
+                                let nv = if inrect(513, 71, 23, 13) {
+                                    cur.saturating_sub(1)
+                                } else {
+                                    (cur + 1).min(100)
+                                };
+                                st.pal_contrast_table[st.active_pal][sel - 4] = nv;
+                                config::pal_apply_shades(st);
+                            }
+                        }
                     }
                 }
             }
@@ -1972,16 +2021,39 @@ impl Ft2App {
                     4 | 5 | 6 => {
                         // C sbPalRPos/sbPalGPos/sbPalBPos: the fixed thumb
                         // tracks the mouse, 0..63 per channel
-                        let thumb = 70 / 4;
-                        let span = (70 - thumb) as i32;
-                        if span > 0 {
-                            let v = (((lx as i32 - 536 - thumb / 2) * 63) / span).clamp(0, 63) as u8;
-                            st.user_pal[st.pal_edit_sel as usize][id as usize - 4] = v;
+                        if pal_guard.is_none() {
+                            let thumb = 70 / 4;
+                            let span = (70 - thumb) as i32;
+                            if span > 0 {
+                                let v = (((lx as i32 - 536 - thumb / 2) * 63) / span).clamp(0, 63) as u8;
+                                st.user_pal[st.pal_edit_sel as usize][id as usize - 4] = v;
+                                config::pal_apply_shades(st);
+                            }
+                        }
+                    }
+                    7 => {
+                        // C sbPalContrastPos: 0..100
+                        if pal_guard.is_none() {
+                            let thumb = 70 / 4;
+                            let span = (70 - thumb) as i32;
+                            if span > 0 {
+                                let v = (((lx as i32 - 536 - thumb / 2) * 100) / span).clamp(0, 100) as u8;
+                                let sel = st.pal_edit_sel as usize;
+                                if (4..=5).contains(&sel) {
+                                    st.pal_contrast_table[st.active_pal][sel - 4] = v;
+                                    config::pal_apply_shades(st);
+                                }
+                            }
                         }
                     }
                     _ => {}
                 }
             }
+        }
+        if self.pal_err_flag {
+            self.pal_err_flag = false;
+            let msg = std::mem::take(&mut self.pal_err_msg);
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", &msg);
         }
     }
 
@@ -10005,6 +10077,8 @@ mod btn_tests {
             muted: [false; 32],
             rec: [false; 32],
             key_on: [0; 32],
+            pal_err_flag: false,
+            pal_err_msg: String::new(),
             midi_queue: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::VecDeque::new(),
             )),
@@ -10777,6 +10851,40 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn palette_contrast_shades_match_c_fpalpow() {
+        let mut a = app();
+        let st = &mut a.config_state;
+        st.active_pal = 11;
+        st.pal_edit_sel = 4;
+        st.user_pal[4] = [32, 16, 8];
+        // default table contrast for layout 11 desktop is 52
+        assert_eq!(st.pal_contrast_cur(), 52);
+        config::pal_apply_shades(st);
+        // i=0: mul = exp(52/40 * ln 0.5) = 0.40614 -> [13, 6, 3]
+        assert_eq!(st.user_pal[8], [13, 6, 3]);
+        // i=1: mul = 1 -> the edited color itself
+        assert_eq!(st.user_pal[4], [32, 16, 8]);
+        // i=2: mul = exp(52/40 * ln 1.5) = 1.694 -> [54, 27, 14]
+        assert_eq!(st.user_pal[9], [54, 27, 14]);
+        // contrast 40 makes y exactly 1: mul = x
+        st.pal_contrast_table[11][0] = 40;
+        st.user_pal[4] = [32, 16, 8];
+        config::pal_apply_shades(st);
+        assert_eq!(st.user_pal[8], [16, 8, 4]);
+        // guards: default palettes and the hardware-mouse color
+        assert!(config::pal_edit_guard(st).is_none());
+        st.active_pal = 0;
+        assert_eq!(
+            config::pal_edit_guard(st),
+            Some("Default colors cannot be modified.")
+        );
+        st.active_pal = 11;
+        st.pal_edit_sel = 3;
+        st.software_mouse = false;
+        assert!(config::pal_edit_guard(st).unwrap().contains("Software mouse"));
     }
 
     #[test]
