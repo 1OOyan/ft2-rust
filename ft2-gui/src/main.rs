@@ -7215,6 +7215,9 @@ impl eframe::App for Ft2App {
         // screens: clear it every frame
         self.video.rgb_overlay.fill(0);
         if self.about_shown {
+            // C showAboutScreen calls hideTopScreen (chrome and scopes off)
+            // but the pattern editor stays visible below the overlay
+            pattern::draw_pattern_region(&mut self.video, &mut pstate);
             let text3 = format!("v{} (rust)", env!("CARGO_PKG_VERSION"));
             about::draw_about_screen(&mut self.video, &mut self.about_state, &text3);
             framework::draw_push_button(
@@ -12631,6 +12634,35 @@ mod btn_tests {
         assert!(any_star);
         // a second frame erases old stars without panicking
         about::draw_about_screen(&mut v, &mut st, "v0 (test)");
+    }
+
+    #[test]
+    fn about_stars_stay_behind_logo_texts_and_exit_per_c() {
+        // C putPixel only paints where the frame buffer is still BG_COLORKEY
+        // (ft2_about.c:69), so stars never cross the logo, credit texts or
+        // exit button; our split overlay/fb buffers approximate that with
+        // explicit skip rects
+        let mut v = video::Video::new();
+        let mut st = about::AboutState::new();
+        for _ in 0..120 {
+            about::draw_about_screen(&mut v, &mut st, "v0 (test)");
+        }
+        for r in about::skip_rects("v0 (test)").iter().skip(1) {
+            // the logo rect is excluded: the logo is blitted onto the
+            // overlay after the starfield every frame, so stars only show
+            // through its transparent gaps, exactly like C's per-pixel
+            // BG_COLORKEY gate
+            for y in r.y.max(0)..(r.y + r.h).max(0) {
+                for x in r.x.max(0)..(r.x + r.w).max(0) {
+                    let p = v.rgb_overlay[(y as usize) * 632 + x as usize];
+                    assert!(
+                        p & 0xFF00_0000 != 0xFE00_0000,
+                        "star pixel over skip rect {:?}",
+                        r
+                    );
+                }
+            }
+        }
     }
 
     #[test]

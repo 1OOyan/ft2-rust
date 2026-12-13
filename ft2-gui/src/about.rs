@@ -108,7 +108,22 @@ fn rotate_starfield_matrix(st: &mut AboutState) {
     st.matrix[2][2] = (SCALE * (ycos * zcos)) as i16;
 }
 
-fn starfield(ov: &mut [u32], st: &mut AboutState) {
+const TEXT0: &str = "Original FT2 by Magnus \"Vogue\" H\u{E4}gdahl & Fredrik \"Mr.H\" Huss";
+const TEXT1: &str = "Clone by Olav \"8bitbubsy\" S\u{ED}rensen";
+const TEXT2: &str = "https://16-bits.org";
+
+/// (x, y, w, h) rects the starfield must stay behind: C's putPixel only
+/// paints where the frame buffer is still BG_COLORKEY, so stars never
+/// cross the logo, the credit texts or the exit button.
+#[derive(Debug)]
+pub struct StarSkipRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+fn starfield(ov: &mut [u32], st: &mut AboutState, skip: &[StarSkipRect]) {
     for i in 0..NUM_STARS {
         if st.last_star_pos[i] != -1 {
             let x = st.last_star_pos[i] >> 16;
@@ -153,6 +168,13 @@ fn starfield(ov: &mut [u32], st: &mut AboutState) {
         if ov[(out_y * 632 + out_x) as usize] != BG_COLORKEY {
             continue;
         }
+        let skipped = |x: i32, y: i32| {
+            skip.iter()
+                .any(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+        };
+        if skipped(out_x, out_y) {
+            continue;
+        }
 
         let mut intensity255 = z >> 7;
         if intensity255 > 255 {
@@ -166,16 +188,16 @@ fn starfield(ov: &mut [u32], st: &mut AboutState) {
 
         put_pixel(ov, out_x, out_y, ((r as u32) << 16) | ((g as u32) << 8) | (b as u32));
 
-        if out_x - 1 >= ABOUT_SCREEN_X {
+        if out_x - 1 >= ABOUT_SCREEN_X && !skipped(out_x - 1, out_y) {
             blend_pixels(ov, out_x - 1, out_y, r, g, b, STAR_SHINE_ALPHA);
         }
-        if out_x + 1 < ABOUT_SCREEN_X + ABOUT_SCREEN_W {
+        if out_x + 1 < ABOUT_SCREEN_X + ABOUT_SCREEN_W && !skipped(out_x + 1, out_y) {
             blend_pixels(ov, out_x + 1, out_y, r, g, b, STAR_SHINE_ALPHA);
         }
-        if out_y - 1 >= ABOUT_SCREEN_Y {
+        if out_y - 1 >= ABOUT_SCREEN_Y && !skipped(out_x, out_y - 1) {
             blend_pixels(ov, out_x, out_y - 1, r, g, b, STAR_SHINE_ALPHA);
         }
-        if out_y + 1 < ABOUT_SCREEN_Y + ABOUT_SCREEN_H {
+        if out_y + 1 < ABOUT_SCREEN_Y + ABOUT_SCREEN_H && !skipped(out_x, out_y + 1) {
             blend_pixels(ov, out_x, out_y + 1, r, g, b, STAR_SHINE_ALPHA);
         }
 
@@ -199,6 +221,42 @@ fn text_out(v: &mut Video, x: usize, y: usize, text: &str) {
 
 /// Draw one About-screen frame: static chrome (framework boxes, black-key
 /// region, logo, credits, Exit button) plus the animated starfield step.
+/// Logo, the four credit texts and the exit push button: the starfield
+/// stays behind all of them.
+pub fn skip_rects(text3: &str) -> Vec<StarSkipRect> {
+    use crate::video::{text_width, Font};
+    let mut rects = vec![StarSkipRect {
+        x: ((632 - ABOUT_LOGO_W) / 2) as i32,
+        y: 30,
+        w: ABOUT_LOGO_W as i32,
+        h: ABOUT_LOGO_H as i32,
+    }];
+    let texts = [TEXT0, TEXT1, TEXT2, text3];
+    let ys = [157 - 34, 157 - 12, 157 - 12, 157];
+    for (i, t) in texts.iter().enumerate() {
+        let w = text_width(Font::Font1, t);
+        let x = if i == 2 || i == 3 {
+            (632 - 8) - w
+        } else {
+            (632 - w) / 2
+        };
+        rects.push(StarSkipRect {
+            x: x as i32,
+            y: ys[i],
+            w: w as i32,
+            h: 8,
+        });
+    }
+    let b = crate::framework::EXIT_ABOUT;
+    rects.push(StarSkipRect {
+        x: b.x as i32,
+        y: b.y as i32,
+        w: b.w as i32,
+        h: b.h as i32,
+    });
+    rects
+}
+
 pub fn draw_about_screen(v: &mut Video, st: &mut AboutState, text3: &str) {
     if !st.inited {
         st.inited = true;
@@ -230,9 +288,10 @@ pub fn draw_about_screen(v: &mut Video, st: &mut AboutState, text3: &str) {
         }
     }
 
-    // starfield step
+    // starfield step; stars stay behind the logo, credit texts and exit
+    // button (C putPixel's BG_COLORKEY gate, split across two buffers here)
     rotate_starfield_matrix(st);
-    starfield(&mut v.rgb_overlay, st);
+    starfield(&mut v.rgb_overlay, st, &skip_rects(text3));
     st.rot[0] -= 0.0003;
     st.rot[1] -= 0.0002;
     st.rot[2] += 0.0001;
@@ -257,9 +316,9 @@ pub fn draw_about_screen(v: &mut Video, st: &mut AboutState, text3: &str) {
     }
 
     // credit texts
-    let text0 = "Original FT2 by Magnus \"Vogue\" H\u{E4}gdahl & Fredrik \"Mr.H\" Huss";
-    let text1 = "Clone by Olav \"8bitbubsy\" S\u{ED}rensen";
-    let text2 = "https://16-bits.org";
+    let text0 = TEXT0;
+    let text1 = TEXT1;
+    let text2 = TEXT2;
     let x0 = (632 - text_width(text0)) / 2;
     let x1 = (632 - text_width(text1)) / 2;
     let x2 = (632 - 8) - text_width(text2);
