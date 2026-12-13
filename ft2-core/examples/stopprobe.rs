@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::print_stdout)]
 use ft2_core::engine::Engine;
 use std::io::Write;
 

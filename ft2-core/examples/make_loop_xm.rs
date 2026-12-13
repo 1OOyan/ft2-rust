@@ -1,3 +1,4 @@
+#![allow(clippy::print_stdout, clippy::unwrap_used, clippy::needless_range_loop)]
 //! Writes /tmp/loop8.xm: an eight-order probe module for live
 //! loop-start cross-checking against ft2-clone (two rows per pattern,
 //! slow tempo so one song cycle takes a couple of seconds)

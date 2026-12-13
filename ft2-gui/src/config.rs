@@ -1044,9 +1044,11 @@ mod shades_tests {
     /// FTC_EditOrder[5] = 6 (not the radio slot) into scaleOrder[i] + 2
     #[test]
     fn pal_apply_shades_buttons_from_entry_color() {
-        let mut st = ConfigState::default();
-        st.active_pal = 11;
-        st.pal_edit_sel = 5;
+        let mut st = ConfigState {
+            active_pal: 11,
+            pal_edit_sel: 5,
+            ..Default::default()
+        };
         st.user_pal[6] = [30, 30, 30];
         st.pal_contrast_table[11][1] = 40;
         pal_apply_shades(&mut st);

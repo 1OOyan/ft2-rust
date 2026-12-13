@@ -247,7 +247,7 @@ pub fn edit_sample_drag(st: &mut SampEdState, pcm: &mut ft2_core::data::SamplePc
     let pad = ft2_core::consts::SMP_LEFT_PAD as i64;
     let mut changed = false;
     if p == last_dx {
-        let v: i32 = if is16 { ((vl << 8) ^ 0x8000) as i32 } else { (vl ^ 0x80) as i32 };
+        let v: i32 = if is16 { (vl << 8) ^ 0x8000 } else { vl ^ 0x80 };
         for rl in start..end {
             let o = pad + rl as i64;
             if o >= 0 && (o as usize) < buf.len() {
@@ -781,12 +781,13 @@ mod tests {
 
     #[test]
     fn edit_sample_drag_paints_per_c() {
-        let mut st = SampEdState::default();
-        st.view_size = 632;
-        st.scr_pos = 0;
+        let mut st = SampEdState {
+            view_size: 632,
+            ..Default::default()
+        };
         st.update_view_size_pub();
         st.update_scr_pos_pub();
-        let mut pcm = ft2_core::data::SamplePcm::from_i16(&vec![0i16; 64]);
+        let mut pcm = ft2_core::data::SamplePcm::from_i16(&[0i16; 64]);
         // horizontal paint at y 250 (value 129) from x 10 to 20
         edit_sample_press(&mut st, 64, 10, 250);
         assert_eq!(st.edit_draw, Some((10, 129, 10, 250)));

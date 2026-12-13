@@ -346,14 +346,14 @@ fn move_tick(st: &mut NibblesState) {
     if !st.wrap {
         let (hx, hy) = st.p1[0];
         let (nx, ny) = step_head(hx, hy, st.p1_dir);
-        if nx < 0 || nx >= GRID_W || ny < 0 || ny >= GRID_H {
+        if !(0..GRID_W).contains(&nx) || !(0..GRID_H).contains(&ny) {
             dec_lives(st, 1, 0);
             return;
         }
         if st.num_players == 1 {
             let (h2x, h2y) = st.p2[0];
             let (n2x, n2y) = step_head(h2x, h2y, st.p2_dir);
-            if n2x < 0 || n2x >= GRID_W || n2y < 0 || n2y >= GRID_H {
+            if !(0..GRID_W).contains(&n2x) || !(0..GRID_H).contains(&n2y) {
                 dec_lives(st, 0, 1);
                 return;
             }

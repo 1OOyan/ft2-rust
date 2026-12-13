@@ -1251,7 +1251,7 @@ pub fn piano_note_at(mx: i32, my: i32, held: bool) -> Option<u8> {
     let (mx, my) = if held {
         (mx.clamp(8, 623), my.clamp(351, 396))
     } else {
-        if my < 351 || my > 396 || mx < 8 || mx > 623 {
+        if !(351..=396).contains(&my) || !(8..=623).contains(&mx) {
             return None;
         }
         (mx, my)
