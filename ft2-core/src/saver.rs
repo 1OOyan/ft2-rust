@@ -2,16 +2,14 @@
 //! extended-module layout FT2 writes, including its space-padded song and
 //! instrument names, packed pattern data and delta-encoded sample data.
 
-use crate::data::{Module, SamplePcm};
 use crate::consts::MAX_PATTERNS;
+use crate::data::{Module, SamplePcm};
 
 /// C patternEmpty (ft2_replayer.c:2786): every note cell zero
 fn pattern_empty(m: &Module, idx: usize) -> bool {
     match m.patterns.get(idx).and_then(|o| o.as_ref()) {
         None => true,
-        Some(p) => p.notes.iter().all(|n| {
-            n.note == 0 && n.instr == 0 && n.vol == 0 && n.efx == 0 && n.efx_data == 0
-        }),
+        Some(p) => p.notes.iter().all(|n| n.note == 0 && n.instr == 0 && n.vol == 0 && n.efx == 0 && n.efx_data == 0),
     }
 }
 
@@ -145,11 +143,7 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
 
     // ---- patterns ----
     for i in 0..num_patterns {
-        let rows = if pattern_empty(m, i) {
-            64usize
-        } else {
-            m.pattern_num_rows[i].max(0) as usize
-        };
+        let rows = if pattern_empty(m, i) { 64usize } else { m.pattern_num_rows[i].max(0) as usize };
         let data = if m.patterns.get(i).and_then(|o| o.as_ref()).is_some() {
             pack_patt(m, i)
         } else {
@@ -262,10 +256,8 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
 
 /// C modIDs (ft2_module_saver.c:21)
 const MOD_IDS: [&str; 32] = [
-    "1CHN", "2CHN", "3CHN", "4CHN", "5CHN", "6CHN", "7CHN", "8CHN", "9CHN", "10CH",
-    "11CH", "12CH", "13CH", "14CH", "15CH", "16CH", "17CH", "18CH", "19CH", "20CH",
-    "21CH", "22CH", "23CH", "24CH", "25CH", "26CH", "27CH", "28CH", "29CH", "30CH",
-    "31CH", "32CH",
+    "1CHN", "2CHN", "3CHN", "4CHN", "5CHN", "6CHN", "7CHN", "8CHN", "9CHN", "10CH", "11CH", "12CH", "13CH", "14CH", "15CH", "16CH", "17CH", "18CH", "19CH", "20CH",
+    "21CH", "22CH", "23CH", "24CH", "25CH", "26CH", "27CH", "28CH", "29CH", "30CH", "31CH", "32CH",
 ];
 
 /// C getRealUsedSamples (ft2_replayer.c:227): up to the last sample with data
@@ -369,11 +361,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
         let Some(p) = m.pattern(i) else { continue };
         let rows = m.pattern_num_rows[i].max(0) as usize;
         if rows < 64 {
-            return (
-                Vec::new(),
-                warnings,
-                Some("Error: Pattern lengths can't be below 64! Module wasn't saved."),
-            );
+            return (Vec::new(), warnings, Some("Error: Pattern lengths can't be below 64! Module wasn't saved."));
         }
         if rows > 64 {
             too_long = true;
@@ -415,9 +403,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
         let ins = m.instrument(i);
         let n = ins.map(|i| &i.name[..]);
         // C pads absent names with 22 zero bytes
-        let nl = n
-            .map(|n| n.iter().take(22).position(|&c| c == 0).unwrap_or(22))
-            .unwrap_or(0);
+        let nl = n.map(|n| n.iter().take(22).position(|&c| c == 0).unwrap_or(22)).unwrap_or(0);
         if let Some(n) = n {
             f.extend_from_slice(&n[..nl]);
         }
@@ -638,11 +624,7 @@ pub fn save_instr(ins: &crate::data::Instrument) -> Result<Vec<u8>, &'static str
     for i in 0..ns {
         let s = &ins.samples[i.min(ins.samples.len() - 1)];
         let has = s.pcm.is_some();
-        let scale = if s.flags & crate::consts::SAMPLE_16BIT != 0 {
-            2
-        } else {
-            1
-        };
+        let scale = if s.flags & crate::consts::SAMPLE_16BIT != 0 { 2 } else { 1 };
         let length = if has { s.length * scale } else { 0 };
         let ls = if has { s.loop_start * scale } else { 0 };
         let ll = if has { s.loop_length * scale } else { 0 };

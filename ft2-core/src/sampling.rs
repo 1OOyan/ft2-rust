@@ -76,8 +76,7 @@ fn callback(d: &Mutex<SamplerData>, src: &[i16], stereo: bool, open_ch: u16) {
                 g.prev[base..base + PREVIEW_SAMPLES].copy_from_slice(&win);
                 if stereo && off + PREVIEW_SAMPLES <= g.right.len() {
                     let win_r: Vec<i16> = g.right[off..off + PREVIEW_SAMPLES].to_vec();
-                    g.prev[base + PREVIEW_SAMPLES..base + PREVIEW_SAMPLES * 2]
-                        .copy_from_slice(&win_r);
+                    g.prev[base + PREVIEW_SAMPLES..base + PREVIEW_SAMPLES * 2].copy_from_slice(&win_r);
                 }
                 g.draw_flag = true;
             }
@@ -106,13 +105,7 @@ pub fn start(rate: u32, stereo: bool, dev_name: Option<&str>) -> Result<Sampler,
         Some(name) => host
             .input_devices()
             .ok()
-            .and_then(|ds| {
-                ds.into_iter().find(|d| {
-                    d.description()
-                        .map(|desc| desc.name() == name)
-                        .unwrap_or(false)
-                })
-            }),
+            .and_then(|ds| ds.into_iter().find(|d| d.description().map(|desc| desc.name() == name).unwrap_or(false))),
     };
     let device = device.ok_or("couldn't open the input device")?;
     // C asks SDL for want.freq/want.channels and SDL resamples internally;
@@ -128,20 +121,14 @@ pub fn start(rate: u32, stereo: bool, dev_name: Option<&str>) -> Result<Sampler,
             if cs.is_empty() {
                 return None;
             }
-            let in_range = |c: &cpal::SupportedStreamConfigRange| {
-                rate >= c.min_sample_rate() && rate <= c.max_sample_rate()
-            };
+            let in_range = |c: &cpal::SupportedStreamConfigRange| rate >= c.min_sample_rate() && rate <= c.max_sample_rate();
             let pick = cs
                 .iter()
                 .find(|c| in_range(c) && c.channels() >= want_ch)
                 .or_else(|| cs.iter().find(|c| in_range(c)))
                 .or_else(|| cs.iter().find(|c| c.channels() >= want_ch))
                 .or_else(|| cs.first())?;
-            let r = if in_range(pick) {
-                rate
-            } else {
-                pick.min_sample_rate()
-            };
+            let r = if in_range(pick) { rate } else { pick.min_sample_rate() };
             Some((pick.channels(), r))
         })
         .unwrap_or((want_ch, rate));
@@ -163,9 +150,7 @@ pub fn start(rate: u32, stereo: bool, dev_name: Option<&str>) -> Result<Sampler,
             None,
         )
         .map_err(|_| "couldn't open the input device")?;
-    stream
-        .play()
-        .map_err(|_| "couldn't open the input device")?;
+    stream.play().map_err(|_| "couldn't open the input device")?;
     Ok(Sampler {
         stereo,
         rate: open_rate,

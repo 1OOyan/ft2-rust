@@ -6,10 +6,10 @@
 //! drains at the top of each invocation. The engine is created/loaded on the
 //! audio thread in response to a `Load` command.
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crate::consts::PLAYMODE_SONG;
 use crate::engine::Engine;
 use crate::loader::load_module_auto;
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender, TryRecvError};
 use std::sync::Arc;
@@ -40,14 +40,7 @@ pub enum Command {
     ZapSong,
     /// C playSample/playRange (ft2_replayer.c:3115/3166): sample editor
     /// preview of one sample at an offset/length.
-    PlaySample {
-        ch: u8,
-        ins: u8,
-        smp: u8,
-        note: u8,
-        offset: i32,
-        length: i32,
-    },
+    PlaySample { ch: u8, ins: u8, smp: u8, note: u8, offset: i32, length: i32 },
     /// C setChannelMute (scopes/ft2_scopes.c:65): channel_off + zeroed
     /// effect/volume state so a muted channel goes silent immediately.
     SetMute { ch: u8, off: bool },
@@ -69,7 +62,11 @@ pub enum Command {
         num_channels: usize,
     },
     /// GUI pattern edits (length nudges, expand/shrink): whole-pattern replace.
-    PatternEdit { patt: u16, num_rows: i16, notes: Vec<crate::data::PatternNote> },
+    PatternEdit {
+        patt: u16,
+        num_rows: i16,
+        notes: Vec<crate::data::PatternNote>,
+    },
     /// GUI instrument edits: whole-instrument replace on the audio thread.
     SyncInstr { idx: u8, ins: Box<crate::data::Instrument> },
     /// Advance the scope state by one GUI frame's elapsed time (64 Hz scope
@@ -116,12 +113,8 @@ impl Player {
     /// Open the default output device and start a (paused-until-play) stream.
     pub fn new() -> Result<Self, String> {
         let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or_else(|| "no default output device found".to_string())?;
-        let supported = device
-            .default_output_config()
-            .map_err(|e| format!("default output config: {e}"))?;
+        let device = host.default_output_device().ok_or_else(|| "no default output device found".to_string())?;
+        let supported = device.default_output_config().map_err(|e| format!("default output config: {e}"))?;
 
         let freq = supported.sample_rate(); // u32
         let channels = supported.channels() as usize; // u16 -> usize
@@ -132,16 +125,13 @@ impl Player {
         let running = Arc::new(AtomicBool::new(true));
         let pos = Arc::new(AtomicU32::new(0));
 
-        let scopes: crate::scope::SharedScopes =
-            std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8)));
+        let scopes: crate::scope::SharedScopes = std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8)));
         let secs = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
         let cb_scopes = scopes.clone();
         let p_secs = secs.clone();
-        let piano: crate::scope::SharedPiano =
-            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let piano: crate::scope::SharedPiano = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let cb_piano = piano.clone();
-        let env: crate::scope::SharedEnv =
-            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let env: crate::scope::SharedEnv = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let cb_env = env.clone();
 
         let fr = frames_rendered.clone();
@@ -161,23 +151,20 @@ impl Player {
         let mut scratch_r: Vec<f32> = Vec::new();
 
         let data_callback = move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| {
-
             // 1) drain control commands
             loop {
                 match cmd_rx.try_recv() {
-                    Ok(Command::Load(bytes)) => {
-                        match load_module_auto(&bytes) {
-                            Ok(module) => {
-                                let eng = engine.get_or_insert_with(|| Engine::new(freq));
-                                eng.attach_scopes(cb_scopes.clone());
-                                eng.attach_secs(p_secs.clone());
-                                eng.attach_piano(cb_piano.clone());
-                                eng.attach_env(cb_env.clone());
-                                eng.load_module(module);
-                            }
-                            Err(err) => eprintln!("XM load error: {err}"),
+                    Ok(Command::Load(bytes)) => match load_module_auto(&bytes) {
+                        Ok(module) => {
+                            let eng = engine.get_or_insert_with(|| Engine::new(freq));
+                            eng.attach_scopes(cb_scopes.clone());
+                            eng.attach_secs(p_secs.clone());
+                            eng.attach_piano(cb_piano.clone());
+                            eng.attach_env(cb_env.clone());
+                            eng.load_module(module);
                         }
-                    }
+                        Err(err) => eprintln!("XM load error: {err}"),
+                    },
                     Ok(Command::Play { mode, row }) => {
                         if let Some(e) = engine.as_mut() {
                             e.start_playing(mode, row);
@@ -216,7 +203,14 @@ impl Player {
                             e.zap_song();
                         }
                     }
-                    Ok(Command::PlaySample { ch, ins, smp, note, offset, length }) => {
+                    Ok(Command::PlaySample {
+                        ch,
+                        ins,
+                        smp,
+                        note,
+                        offset,
+                        length,
+                    }) => {
                         if let Some(e) = engine.as_mut() {
                             e.play_sample(ch, ins, smp, note, offset, length);
                         }
@@ -300,7 +294,14 @@ impl Player {
                             }
                         }
                     }
-                    Ok(Command::Config { interp, amp, master_vol, bit_depth32, vol_ramp, precise_bpm }) => {
+                    Ok(Command::Config {
+                        interp,
+                        amp,
+                        master_vol,
+                        bit_depth32,
+                        vol_ramp,
+                        precise_bpm,
+                    }) => {
                         if let Some(e) = engine.as_mut() {
                             e.set_interpolation(interp);
                             // float device stream: C's float-scaling branch
@@ -317,21 +318,14 @@ impl Player {
                         if let Some(e) = engine.as_mut() {
                             match e.module.patterns.get_mut(patt as usize) {
                                 Some(Some(p)) => {
-                                    let idx = (row as usize) * crate::consts::MAX_CHANNELS
-                                        + ch as usize;
+                                    let idx = (row as usize) * crate::consts::MAX_CHANNELS + ch as usize;
                                     if idx < p.notes.len() {
                                         p.notes[idx] = cell;
                                         if std::env::var_os("FT2_RECDBG").is_some() {
-                                            eprintln!(
-                                                "[recdbg] engine edit patt={patt} row={row} ch={ch} note={}",
-                                                cell.note
-                                            );
+                                            eprintln!("[recdbg] engine edit patt={patt} row={row} ch={ch} note={}", cell.note);
                                         }
                                     } else if std::env::var_os("FT2_RECDBG").is_some() {
-                                        eprintln!(
-                                            "[recdbg] engine edit idx OOB patt={patt} idx={idx} len={}",
-                                            p.notes.len()
-                                        );
+                                        eprintln!("[recdbg] engine edit idx OOB patt={patt} idx={idx} len={}", p.notes.len());
                                     }
                                 }
                                 Some(None) => {
@@ -341,10 +335,7 @@ impl Player {
                                 }
                                 None => {
                                     if std::env::var_os("FT2_RECDBG").is_some() {
-                                        eprintln!(
-                                            "[recdbg] engine patterns OOB patt={patt} len={}",
-                                            e.module.patterns.len()
-                                        );
+                                        eprintln!("[recdbg] engine patterns OOB patt={patt} len={}", e.module.patterns.len());
                                     }
                                 }
                             }
@@ -391,10 +382,7 @@ impl Player {
                 played = true;
                 fr.fetch_add(frames as u64, Ordering::Relaxed);
                 let (sp, pn, row) = e.position();
-                pos_c.store(
-                    ((sp as u32) << 16) | ((pn as u32) << 8) | (row as u32),
-                    Ordering::Relaxed,
-                );
+                pos_c.store(((sp as u32) << 16) | ((pn as u32) << 8) | (row as u32), Ordering::Relaxed);
                 tick_c.store(e.module.song.tick as u32, Ordering::Relaxed);
             }
 
@@ -436,9 +424,7 @@ impl Player {
             .build_output_stream::<f32, _, _>(stream_config, data_callback, error_callback, None)
             .map_err(|e| format!("build output stream: {e}"))?;
 
-        stream
-            .play()
-            .map_err(|e| format!("start stream: {e}"))?;
+        stream.play().map_err(|e| format!("start stream: {e}"))?;
 
         Ok(Self {
             stream,
@@ -459,10 +445,7 @@ impl Player {
     }
 
     pub fn play(&self) {
-        let _ = self.cmd_tx.send(Command::Play {
-            mode: PLAYMODE_SONG,
-            row: 0,
-        });
+        let _ = self.cmd_tx.send(Command::Play { mode: PLAYMODE_SONG, row: 0 });
     }
 
     /// Start playback in an explicit play mode (song / pattern / ...).
@@ -482,9 +465,9 @@ impl Player {
 
     /// Advance the scope state by one GUI frame (C's 64 Hz scope thread).
     pub fn scope_advance(&self, dt_secs: f64) {
-        let _ = self
-            .cmd_tx
-            .send(Command::ScopeAdvance { dt_ms: (dt_secs * 1000.0) as u32 });
+        let _ = self.cmd_tx.send(Command::ScopeAdvance {
+            dt_ms: (dt_secs * 1000.0) as u32,
+        });
     }
 
     /// The shared scope buffer for GUI drawing.
@@ -555,7 +538,14 @@ impl Player {
     /// Replace one pattern on the audio thread (length nudges, expand/shrink).
     /// Push config-screen values to the engine on the audio thread.
     pub fn config_apply(&self, interp: u8, amp: u8, master_vol: u16, bit_depth32: bool, vol_ramp: bool, precise_bpm: bool) {
-        let _ = self.cmd_tx.send(Command::Config { interp, amp, master_vol, bit_depth32, vol_ramp, precise_bpm });
+        let _ = self.cmd_tx.send(Command::Config {
+            interp,
+            amp,
+            master_vol,
+            bit_depth32,
+            vol_ramp,
+            precise_bpm,
+        });
     }
 
     pub fn pattern_edit(&self, patt: u16, num_rows: i16, notes: Vec<crate::data::PatternNote>) {
@@ -595,7 +585,14 @@ impl Player {
 
     /// C playSample/playRange: preview a sample on a channel.
     pub fn play_sample(&self, ch: u8, ins: u8, smp: u8, note: u8, offset: i32, length: i32) {
-        let _ = self.cmd_tx.send(Command::PlaySample { ch, ins, smp, note, offset, length });
+        let _ = self.cmd_tx.send(Command::PlaySample {
+            ch,
+            ins,
+            smp,
+            note,
+            offset,
+            length,
+        });
     }
 
     /// C playTone (jam variant): trigger a live voice on a channel from the
@@ -638,11 +635,7 @@ mod edit_cmd_tests {
         // after that roundtrip
         player.zap_song();
         std::thread::sleep(std::time::Duration::from_millis(100));
-        player.pattern_edit(
-            0,
-            64,
-            vec![crate::data::PatternNote::default(); 64 * crate::consts::MAX_CHANNELS],
-        );
+        player.pattern_edit(0, 64, vec![crate::data::PatternNote::default(); 64 * crate::consts::MAX_CHANNELS]);
         std::thread::sleep(std::time::Duration::from_millis(100));
         player.edit(
             0,

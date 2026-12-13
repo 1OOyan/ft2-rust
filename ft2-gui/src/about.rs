@@ -149,13 +149,17 @@ fn starfield(ov: &mut [u32], st: &mut AboutState, skip: &[StarSkipRect]) {
             continue;
         }
 
-        let mut y = ((((m[0][1] as i32) * (st.stars[i][0] as i32) + (m[1][1] as i32) * (st.stars[i][1] as i32) + (m[2][1] as i32) * (st.stars[i][2] as i32)) >> 15) * 400) / z;
+        let mut y = ((((m[0][1] as i32) * (st.stars[i][0] as i32) + (m[1][1] as i32) * (st.stars[i][1] as i32) + (m[2][1] as i32) * (st.stars[i][2] as i32)) >> 15)
+            * 400)
+            / z;
         y += ABOUT_SCREEN_H / 2;
         if y < 0 || (y as u32) >= ABOUT_SCREEN_H as u32 {
             continue;
         }
 
-        let mut x = ((((m[0][0] as i32) * (st.stars[i][0] as i32) + (m[1][0] as i32) * (st.stars[i][1] as i32) + (m[2][0] as i32) * (st.stars[i][2] as i32)) >> 15) * 400) / z;
+        let mut x = ((((m[0][0] as i32) * (st.stars[i][0] as i32) + (m[1][0] as i32) * (st.stars[i][1] as i32) + (m[2][0] as i32) * (st.stars[i][2] as i32)) >> 15)
+            * 400)
+            / z;
         x += ABOUT_SCREEN_W / 2;
         if x < 0 || (x as u32) >= ABOUT_SCREEN_W as u32 {
             continue;
@@ -168,10 +172,7 @@ fn starfield(ov: &mut [u32], st: &mut AboutState, skip: &[StarSkipRect]) {
         if ov[(out_y * 632 + out_x) as usize] != BG_COLORKEY {
             continue;
         }
-        let skipped = |x: i32, y: i32| {
-            skip.iter()
-                .any(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
-        };
+        let skipped = |x: i32, y: i32| skip.iter().any(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
         if skipped(out_x, out_y) {
             continue;
         }
@@ -206,9 +207,7 @@ fn starfield(ov: &mut [u32], st: &mut AboutState, skip: &[StarSkipRect]) {
 }
 
 fn text_width(text: &str) -> usize {
-    text.bytes()
-        .map(|c| FONT1_WIDTHS[(c & 0x7F) as usize] as usize)
-        .sum()
+    text.bytes().map(|c| FONT1_WIDTHS[(c & 0x7F) as usize] as usize).sum()
 }
 
 fn text_out(v: &mut Video, x: usize, y: usize, text: &str) {
@@ -235,11 +234,7 @@ pub fn skip_rects(text3: &str) -> Vec<StarSkipRect> {
     let ys = [157 - 34, 157 - 12, 157 - 12, 157];
     for (i, t) in texts.iter().enumerate() {
         let w = text_width(Font::Font1, t);
-        let x = if i == 2 || i == 3 {
-            (632 - 8) - w
-        } else {
-            (632 - w) / 2
-        };
+        let x = if i == 2 || i == 3 { (632 - 8) - w } else { (632 - w) / 2 };
         rects.push(StarSkipRect {
             x: x as i32,
             y: ys[i],
@@ -309,8 +304,7 @@ pub fn draw_about_screen(v: &mut Video, st: &mut AboutState, text3: &str) {
                 if (r << 16) | (g << 8) | b == 0x00FF00 {
                     continue;
                 }
-                ov[((30 + y as i32) * 632) as usize + ((632 - ABOUT_LOGO_W) / 2) + x] =
-                    (r << 16) | (g << 8) | b;
+                ov[((30 + y as i32) * 632) as usize + ((632 - ABOUT_LOGO_W) / 2) + x] = (r << 16) | (g << 8) | b;
             }
         }
     }
@@ -327,5 +321,4 @@ pub fn draw_about_screen(v: &mut Video, st: &mut AboutState, text3: &str) {
     text_out(v, x1, 157 - 12, text1);
     text_out(v, x2, 157 - 12, text2);
     text_out(v, x3, 157, text3);
-
 }

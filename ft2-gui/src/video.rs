@@ -71,9 +71,7 @@ pub fn palette_from_table(table: &[[u8; 3]; 16]) -> Vec<u32> {
     let g8 = color6_to_8(g6) as i32;
     let b8 = color6_to_8(b6) as i32;
     let sub = 96i32; // LOOP_PIN_COL_SUB
-    pal[16] = (((r8 - sub).clamp(0, 255) as u32) << 16)
-        | (((g8 - sub).clamp(0, 255) as u32) << 8)
-        | ((b8 - sub).clamp(0, 255) as u32);
+    pal[16] = (((r8 - sub).clamp(0, 255) as u32) << 16) | (((g8 - sub).clamp(0, 255) as u32) << 8) | ((b8 - sub).clamp(0, 255) as u32);
     pal[17] = 0x0078D7; // TEXT_MARK_COLOR
     pal[18] = 0x7F7F7F; // BOX_SELECT_COLOR
     pal

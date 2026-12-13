@@ -45,16 +45,8 @@ fn delta_decode(data: &[u8], length: usize, sample16: bool, stereo: bool) -> Vec
         for i in 0..half {
             let lo = if sample16 { i * 2 } else { i };
             let ro = if sample16 { half * 2 + i * 2 } else { half + i };
-            let l = if sample16 {
-                r16(data, lo) as i32
-            } else {
-                data[lo] as i8 as i32
-            };
-            let r = if sample16 {
-                r16(data, ro) as i32
-            } else {
-                data[ro] as i8 as i32
-            };
+            let l = if sample16 { r16(data, lo) as i32 } else { data[lo] as i8 as i32 };
+            let r = if sample16 { r16(data, ro) as i32 } else { data[ro] as i8 as i32 };
             prev_l += l;
             prev_r += r;
             out.push((prev_l + prev_r) >> 1);
@@ -187,19 +179,9 @@ pub fn load_xi(bytes: &[u8]) -> Result<XiOut, &'static str> {
             }
             let decoded = delta_decode(data, length as usize, sample16, stereo);
             let pcm = if sample16 {
-                SamplePcm::from_i16(
-                    &decoded
-                        .iter()
-                        .map(|&v| v as i16)
-                        .collect::<Vec<i16>>(),
-                )
+                SamplePcm::from_i16(&decoded.iter().map(|&v| v as i16).collect::<Vec<i16>>())
             } else {
-                SamplePcm::from_i8(
-                    &decoded
-                        .iter()
-                        .map(|&v| v as i8)
-                        .collect::<Vec<i8>>(),
-                )
+                SamplePcm::from_i8(&decoded.iter().map(|&v| v as i8).collect::<Vec<i8>>())
             };
             s.pcm = Some(std::sync::Arc::new(pcm));
             s.length = length;

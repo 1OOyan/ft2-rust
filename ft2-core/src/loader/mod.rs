@@ -4,21 +4,21 @@
 pub mod delta;
 pub mod it;
 pub mod mod_loader;
-pub mod s3m;
-pub mod smp_load;
-pub mod xpat;
-pub mod xi;
 mod reader;
+pub mod s3m;
 pub mod sanitize;
+pub mod smp_load;
+pub mod xi;
 mod xm;
+pub mod xpat;
 
 pub use it::load_it;
-pub use reader::{Reader, ReadError};
+pub use reader::{ReadError, Reader};
 pub use s3m::load_s3m;
 pub use smp_load::{detect_sample, load_iff, load_raw, load_wav, wav_is_stereo};
 pub use xi::load_xi;
-pub use xpat::{load_pattern_file, load_track_file};
 pub use xm::load_xm;
+pub use xpat::{load_pattern_file, load_track_file};
 
 /// S3M/IT sample mid-C frequency -> relative note + finetune
 /// (ft2-clone's `setSampleC4Hz`, 5-bit finetune precision).

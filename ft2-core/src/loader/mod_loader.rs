@@ -30,12 +30,12 @@ fn read_zero_filled(r: &mut Reader<'_>, buf: &mut [u8]) -> Result<()> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ModFormat {
     Unknown,
-    Mk,     // ProTracker or compatible
-    Flt4,   // StarTrekker (4ch modules)
-    Flt8,   // StarTrekker (8ch modules)
-    Ft2,    // FT2 or compatible (multi-channel)
-    Nt,     // NoiseTracker
-    Hmnt,   // His Master's NoiseTracker (special one)
+    Mk,   // ProTracker or compatible
+    Flt4, // StarTrekker (4ch modules)
+    Flt8, // StarTrekker (8ch modules)
+    Ft2,  // FT2 or compatible (multi-channel)
+    Nt,   // NoiseTracker
+    Hmnt, // His Master's NoiseTracker (special one)
 }
 
 fn id_is(id: &[u8], at: usize, s: &[u8; 4]) -> bool {
@@ -50,12 +50,7 @@ fn digit(c: u8) -> bool {
 fn get_mod_type(id: &[u8]) -> (ModFormat, u8) {
     let mut num_channels = 4u8;
 
-    if id_is(id, 0, b"M.K.")
-        || id_is(id, 0, b"M!K!")
-        || id_is(id, 0, b"NSMS")
-        || id_is(id, 0, b"LARD")
-        || id_is(id, 0, b"PATT")
-    {
+    if id_is(id, 0, b"M.K.") || id_is(id, 0, b"M!K!") || id_is(id, 0, b"NSMS") || id_is(id, 0, b"LARD") || id_is(id, 0, b"PATT") {
         (ModFormat::Mk, num_channels)
     } else if digit(id[0]) && id[1] == b'C' && id[2] == b'H' && id[3] == b'N' {
         // xCHN
@@ -120,8 +115,7 @@ fn convert_pattern_effect(p: &mut PatternNote, format: ModFormat) {
         }
         0xE => {
             // check if certain E commands are empty
-            if p.efx_data == 0x10 || p.efx_data == 0x20 || p.efx_data == 0xA0 || p.efx_data == 0xB0
-            {
+            if p.efx_data == 0x10 || p.efx_data == 0x20 || p.efx_data == 0xA0 || p.efx_data == 0xB0 {
                 p.efx = 0;
                 p.efx_data = 0;
             }
@@ -226,11 +220,7 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
     }
 
     let too_many_channels = num_channels > MAX_CHANNELS as u8;
-    let song_num_channels = if too_many_channels {
-        MAX_CHANNELS
-    } else {
-        num_channels as usize
-    };
+    let song_num_channels = if too_many_channels { MAX_CHANNELS } else { num_channels as usize };
 
     let mut module = Module::new_empty();
     // MOD uses Amiga period tables
@@ -290,9 +280,7 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
         }
     } else {
         // FLT8: two interleaved 4-channel blocks per pattern
-        let mut patts: Vec<Pattern> = (0..num_patterns)
-            .map(|_| Pattern::new(64, song_num_channels))
-            .collect();
+        let mut patts: Vec<Pattern> = (0..num_patterns).map(|_| Pattern::new(64, song_num_channels)).collect();
         for i in 0..num_patterns * 2 {
             let patt_num = i >> 1;
             let chn_offset = (i & 1) * 4;
@@ -312,8 +300,7 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
 
     // drop all-default patterns like the XM loader does
     for i in 0..num_patterns {
-        if patterns[i].as_ref().is_some_and(|p| p.notes.iter().all(|n| *n == PatternNote::default()))
-        {
+        if patterns[i].as_ref().is_some_and(|p| p.notes.iter().all(|n| *n == PatternNote::default())) {
             patterns[i] = None;
             module.pattern_num_rows[i] = 64;
         } else {
@@ -349,10 +336,9 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
         let mut loop_length = smp_loop_length[i];
 
         // fix for poorly converted STK (< v2.5) -> PT/NT modules
-        if loop_length > 2 && loop_start + loop_length > length
-            && (loop_start >> 1) + loop_length <= length {
-                loop_start >>= 1;
-            }
+        if loop_length > 2 && loop_start + loop_length > length && (loop_start >> 1) + loop_length <= length {
+            loop_start >>= 1;
+        }
         // fix overflown loop
         if loop_start + loop_length > length {
             if loop_start >= length {
@@ -381,8 +367,7 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
             loop_length = 0;
         }
 
-        let left_edge_taps =
-            fix_sample_edges(&mut pcm, length as i32, loop_start as i32, loop_length as i32, flags);
+        let left_edge_taps = fix_sample_edges(&mut pcm, length as i32, loop_start as i32, loop_length as i32, flags);
 
         let mut ins = Instrument::new_empty();
         if mod_format != ModFormat::Hmnt {

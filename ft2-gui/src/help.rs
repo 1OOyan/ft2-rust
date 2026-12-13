@@ -5,9 +5,7 @@
 
 use crate::framework::{draw_framework, draw_push_button, draw_scrollbar_v, PushButton};
 use crate::gfxdata::{FONT2_PIXELS, FONT2_WIDTHS};
-use crate::video::{
-    Video, Font, PAL_BCKGRND, PAL_BUTTONS, PAL_DSKTOP2, PAL_FORGRND,
-};
+use crate::video::{Font, Video, PAL_BCKGRND, PAL_BUTTONS, PAL_DSKTOP2, PAL_FORGRND};
 
 const HELP_LINE_HEIGHT: i32 = 11;
 const HELP_COLUMN: i32 = 135;
@@ -34,9 +32,7 @@ pub const HELP_SCROLL_UP: PushButton = pb(611, 2, 18, 13, "\x01");
 pub const HELP_SCROLL_DOWN: PushButton = pb(611, 158, 18, 13, "\x02");
 
 /// C radioButtons[] RB_GROUP_HELP: (x, y, w) circles + label rows.
-pub const HELP_RADIOS: [(u16, u16, u16); 6] = [
-    (5, 18, 69), (5, 34, 60), (5, 50, 86), (5, 66, 109), (5, 82, 101), (5, 98, 86),
-];
+pub const HELP_RADIOS: [(u16, u16, u16); 6] = [(5, 18, 69), (5, 34, 60), (5, 50, 86), (5, 66, 109), (5, 82, 101), (5, 98, 86)];
 
 pub const HELP_SCROLLBAR: (u16, u16, u16, u16) = (611, 15, 18, 143);
 
@@ -206,8 +202,7 @@ pub fn parse_help(_v: &Video, data: &[u8]) -> Vec<Vec<HelpRec>> {
                         let k = control_code_to_num(&rb[2..]);
                         off += 5;
                         // pad s2 with spaces until text width reaches k
-                        while text_width_f1(_v, &s2) + text_width_f1(_v, " ") + 1 < k - curr_column as i32
-                        {
+                        while text_width_f1(_v, &s2) + text_width_f1(_v, " ") + 1 < k - curr_column as i32 {
                             s2.push(' ');
                         }
                         let b = text_width_f1(_v, &s2) + 1;
@@ -218,8 +213,7 @@ pub fn parse_help(_v: &Video, data: &[u8]) -> Vec<Vec<HelpRec>> {
                         }
                         continue;
                     }
-                    if text_width_f1(_v, &s2) + text_n_width(_v, word, i) + 2 > HELP_WIDTH - curr_column as i32
-                    {
+                    if text_width_f1(_v, &s2) + text_n_width(_v, word, i) + 2 > HELP_WIDTH - curr_column as i32 {
                         add_text(&mut subj_recs, curr_column, curr_color, &mut s2, _v);
                     }
                     s2.push_str(word);
@@ -295,16 +289,8 @@ pub fn draw_help_screen(v: &mut Video, st: &mut HelpState, held: Option<[u16; 4]
     draw_framework(v, 130, 2, 479, 169, false);
 
     draw_push_button(v, &HELP_EXIT, crate::framework::btn_is_held(held, &HELP_EXIT));
-    draw_push_button(
-        v,
-        &HELP_SCROLL_UP,
-        crate::framework::btn_is_held(held, &HELP_SCROLL_UP),
-    );
-    draw_push_button(
-        v,
-        &HELP_SCROLL_DOWN,
-        crate::framework::btn_is_held(held, &HELP_SCROLL_DOWN),
-    );
+    draw_push_button(v, &HELP_SCROLL_UP, crate::framework::btn_is_held(held, &HELP_SCROLL_UP));
+    draw_push_button(v, &HELP_SCROLL_DOWN, crate::framework::btn_is_held(held, &HELP_SCROLL_DOWN));
 
     // subject radios (C showRadioButtonGroup RB_GROUP_HELP)
     for i in 0..6 {
@@ -352,14 +338,7 @@ pub fn draw_help_screen(v: &mut Video, st: &mut HelpState, held: Option<[u16; 4]
         if rec.no_line {
             if i == 0 && k > 0 {
                 let prev = &recs[(k - 1) as usize];
-                big_text_out_half(
-                    v,
-                    HELP_COLUMN + prev.x_pos as i32,
-                    y,
-                    PAL_FORGRND,
-                    false,
-                    &prev.text,
-                );
+                big_text_out_half(v, HELP_COLUMN + prev.x_pos as i32, y, PAL_FORGRND, false, &prev.text);
             }
         } else if rec.big {
             if i == HELP_LINES - 1 {
@@ -373,23 +352,11 @@ pub fn draw_help_screen(v: &mut Video, st: &mut HelpState, held: Option<[u16; 4]
                     HELP_LINE_HEIGHT as usize,
                     PAL_BCKGRND,
                 );
-                v.text_out(
-                    Font::Font2,
-                    (HELP_COLUMN + rec.x_pos as i32) as usize,
-                    y as usize,
-                    PAL_FORGRND,
-                    &rec.text,
-                );
+                v.text_out(Font::Font2, (HELP_COLUMN + rec.x_pos as i32) as usize, y as usize, PAL_FORGRND, &rec.text);
                 i += 1;
             }
         } else {
-            v.text_out(
-                Font::Font1,
-                (HELP_COLUMN + rec.x_pos as i32) as usize,
-                y as usize,
-                rec.color,
-                &rec.text,
-            );
+            v.text_out(Font::Font1, (HELP_COLUMN + rec.x_pos as i32) as usize, y as usize, rec.color, &rec.text);
         }
         i += 1;
     }

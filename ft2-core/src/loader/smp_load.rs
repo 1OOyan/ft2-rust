@@ -41,20 +41,16 @@ pub fn detect_sample(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"OggS") {
         return "ogg";
     }
-    if bytes.starts_with(b"ID3")
-        || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
-    {
+    if bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0) {
         return "mp3";
     }
-    if bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"8SVX" || &bytes[8..12] == b"16SV")
-    {
+    if bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"8SVX" || &bytes[8..12] == b"16SV") {
         return "iff";
     }
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
         return "wav";
     }
-    if bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"AIFF" || &bytes[8..12] == b"AIFC")
-    {
+    if bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"AIFF" || &bytes[8..12] == b"AIFC") {
         return "aiff";
     }
     "raw"
@@ -66,9 +62,7 @@ pub fn load_raw(bytes: &[u8]) -> Result<Sample, &'static str> {
     s.length = bytes.len() as i32;
     s.volume = 64;
     s.panning = 128;
-    s.pcm = Some(std::sync::Arc::new(SamplePcm::I8(
-        bytes.iter().map(|&v| v as i8).collect(),
-    )));
+    s.pcm = Some(std::sync::Arc::new(SamplePcm::I8(bytes.iter().map(|&v| v as i8).collect())));
     Ok(s)
 }
 
@@ -181,9 +175,7 @@ fn probe_audio(bytes: &[u8], ext: &str) -> Option<(usize, u32)> {
     hint.with_extension(ext);
     let fmt_opts: symphonia::core::formats::FormatOptions = Default::default();
     let meta_opts: symphonia::core::meta::MetadataOptions = Default::default();
-    let format = symphonia::default::get_probe()
-        .probe(&hint, mss, fmt_opts, meta_opts)
-        .ok()?;
+    let format = symphonia::default::get_probe().probe(&hint, mss, fmt_opts, meta_opts).ok()?;
     let tracks = format.tracks();
     // first track that actually carries audio parameters; a track without
     // them is skipped rather than aborting the probe
@@ -222,20 +214,11 @@ pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'
     hint.with_extension(ext);
     let fmt_opts: symphonia::core::formats::FormatOptions = Default::default();
     let meta_opts: symphonia::core::meta::MetadataOptions = Default::default();
-    let mut format = symphonia::default::get_probe()
-        .probe(&hint, mss, fmt_opts, meta_opts)
-        .map_err(|_| unsupported)?;
+    let mut format = symphonia::default::get_probe().probe(&hint, mss, fmt_opts, meta_opts).map_err(|_| unsupported)?;
     let tracks = format.tracks();
-    let track = tracks
-        .iter()
-        .find(|t| t.codec_params.as_ref().and_then(|c| c.audio()).is_some())
-        .ok_or(unsupported)?;
+    let track = tracks.iter().find(|t| t.codec_params.as_ref().and_then(|c| c.audio()).is_some()).ok_or(unsupported)?;
     let track_id = track.id;
-    let audio = track
-        .codec_params
-        .as_ref()
-        .and_then(|c| c.audio())
-        .ok_or(unsupported)?;
+    let audio = track.codec_params.as_ref().and_then(|c| c.audio()).ok_or(unsupported)?;
     let nch = audio.channels.as_ref().ok_or(unsupported)?.count();
     if !(1..=2).contains(&nch) {
         return Err(unsupported);
@@ -245,9 +228,7 @@ pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'
         eprintln!("[smp] ext={ext} nch={nch} rate={sample_rate}");
     }
     let dec_opts: symphonia::core::codecs::audio::AudioDecoderOptions = Default::default();
-    let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(audio, &dec_opts)
-        .map_err(|_| unsupported)?;
+    let mut decoder = symphonia::default::get_codecs().make_audio_decoder(audio, &dec_opts).map_err(|_| unsupported)?;
     let mut data: Vec<i16> = Vec::new();
     while let Ok(Some(packet)) = format.next_packet() {
         if packet.track_id != track_id {
@@ -510,10 +491,7 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
         // EXTENSIBLE: the real format sits in the sub-format GUID at +24
         audio_format = u16le(bytes, fmt + 24);
     }
-    if sample_rate == 0
-        || sample_length == 0
-        || sample_length >= bytes.len()
-    {
+    if sample_rate == 0 || sample_length == 0 || sample_length >= bytes.len() {
         return Err("Error loading sample: The sample is not supported or is invalid!");
     }
     if audio_format != 1 && audio_format != 3 {
@@ -535,10 +513,7 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
 
     let mut s = Sample::new_empty();
     if bits == 8 {
-        let mut buf: Vec<i8> = bytes[data..data + sample_length]
-            .iter()
-            .map(|&v| v as i8)
-            .collect();
+        let mut buf: Vec<i8> = bytes[data..data + sample_length].iter().map(|&v| v as i8).collect();
         let mut length = sample_length as i32;
         if stereo {
             let half = sample_length / 2;
@@ -618,29 +593,14 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
             (1, 24) => (0..sample_length / 3)
                 .map(|i| {
                     let o = data + i * 3;
-                    (((bytes[o + 2] as i32) << 24) | ((bytes[o + 1] as i32) << 16)
-                        | ((bytes[o] as i32) << 8)) as f64
+                    (((bytes[o + 2] as i32) << 24) | ((bytes[o + 1] as i32) << 16) | ((bytes[o] as i32) << 8)) as f64
                 })
                 .collect(),
             (1, 32) => (0..sample_length / 4)
-                .map(|i| {
-                    i32::from_le_bytes([
-                        bytes[data + i * 4],
-                        bytes[data + i * 4 + 1],
-                        bytes[data + i * 4 + 2],
-                        bytes[data + i * 4 + 3],
-                    ]) as f64
-                })
+                .map(|i| i32::from_le_bytes([bytes[data + i * 4], bytes[data + i * 4 + 1], bytes[data + i * 4 + 2], bytes[data + i * 4 + 3]]) as f64)
                 .collect(),
             (3, 32) => (0..sample_length / 4)
-                .map(|i| {
-                    f32::from_le_bytes([
-                        bytes[data + i * 4],
-                        bytes[data + i * 4 + 1],
-                        bytes[data + i * 4 + 2],
-                        bytes[data + i * 4 + 3],
-                    ]) as f64
-                })
+                .map(|i| f32::from_le_bytes([bytes[data + i * 4], bytes[data + i * 4 + 1], bytes[data + i * 4 + 2], bytes[data + i * 4 + 3]]) as f64)
                 .collect(),
             (3, 64) => (0..sample_length / 8)
                 .map(|i| {
@@ -686,19 +646,13 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
         // scale to INT16_MAX before truncation
         let peak = wide.iter().fold(0.0f64, |m, &v| m.max(v.abs()));
         if peak > 0.0 {
-            let gain = if audio_format == 1 {
-                (i32::MAX as f64) / peak
-            } else {
-                (i16::MAX as f64) / peak
-            };
+            let gain = if audio_format == 1 { (i32::MAX as f64) / peak } else { (i16::MAX as f64) / peak };
             for v in wide.iter_mut() {
                 *v *= gain;
             }
         }
         s.flags |= crate::consts::SAMPLE_16BIT;
-        s.pcm = Some(std::sync::Arc::new(
-            SamplePcm::I16(wide.iter().map(|&v| v as i16).collect()),
-        ));
+        s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(wide.iter().map(|&v| v as i16).collect())));
         s.length = wide.len() as i32;
     }
     if s.length > MAX_SAMPLE_LEN {
@@ -749,9 +703,5 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
         s.name[..nl].copy_from_slice(&bytes[inam..inam + nl]);
         name_set = true;
     }
-    Ok(SmpOut {
-        sample: s,
-        name_set,
-        stereo,
-    })
+    Ok(SmpOut { sample: s, name_set, stereo })
 }

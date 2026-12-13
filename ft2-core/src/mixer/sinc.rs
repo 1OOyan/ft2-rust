@@ -89,12 +89,7 @@ fn sinc_fn(x: f64, cutoff: f64) -> f64 {
 
 /// Generate one polyphase sinc LUT: `num_phases` phases of `num_taps` floats
 /// (unity-gain normalized), plus an inverted copy of the first phase appended.
-fn calc_polyphase_sinc_lut(
-    num_taps: usize,
-    num_phases: usize,
-    kaiser_beta: f64,
-    sinc_cutoff: f64,
-) -> Vec<f32> {
+fn calc_polyphase_sinc_lut(num_taps: usize, num_phases: usize, kaiser_beta: f64, sinc_cutoff: f64) -> Vec<f32> {
     let center_point = (num_taps / 2) as isize - 1;
     let bessel_i0_beta_mul = 1.0 / bessel_i0(kaiser_beta);
     let phase_mul = 1.0 / num_phases as f64;
@@ -141,18 +136,8 @@ impl SincTables {
         let mut sinc8 = Vec::with_capacity(SINC_KERNELS);
         let mut sinc16 = Vec::with_capacity(SINC_KERNELS);
         for cfg in &SINC_KERNEL_CONFIG {
-            sinc8.push(calc_polyphase_sinc_lut(
-                SINC8_TAPS,
-                SINC_OVERSAMPLING,
-                cfg.kaiser_beta,
-                cfg.cutoff,
-            ));
-            sinc16.push(calc_polyphase_sinc_lut(
-                SINC16_TAPS,
-                SINC_OVERSAMPLING,
-                cfg.kaiser_beta,
-                cfg.cutoff,
-            ));
+            sinc8.push(calc_polyphase_sinc_lut(SINC8_TAPS, SINC_OVERSAMPLING, cfg.kaiser_beta, cfg.cutoff));
+            sinc16.push(calc_polyphase_sinc_lut(SINC16_TAPS, SINC_OVERSAMPLING, cfg.kaiser_beta, cfg.cutoff));
         }
         Self { sinc8, sinc16 }
     }
@@ -219,10 +204,7 @@ mod tests {
     fn inverted_copy_is_reversed_first_phase() {
         let t = SincTables::new();
         for k in 0..SINC_KERNELS {
-            for (taps, lut) in [
-                (SINC8_TAPS, t.sinc8[k].as_slice()),
-                (SINC16_TAPS, t.sinc16[k].as_slice()),
-            ] {
+            for (taps, lut) in [(SINC8_TAPS, t.sinc8[k].as_slice()), (SINC16_TAPS, t.sinc16[k].as_slice())] {
                 let first = &lut[..taps];
                 let inv = &lut[SINC_OVERSAMPLING * taps..];
                 for i in 0..taps {

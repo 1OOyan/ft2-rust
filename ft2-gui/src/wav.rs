@@ -5,9 +5,7 @@
 use ft2_core::data::Module;
 
 /// C WDFrequency step table (pbWavFreqUp/Down, ft2_wav_renderer.c:722-756)
-pub const FREQ_STEPS: [u32; 10] = [
-    8000, 11025, 16000, 22050, 32000, 44100, 48000, 96000, 192000, 384000,
-];
+pub const FREQ_STEPS: [u32; 10] = [8000, 11025, 16000, 22050, 32000, 44100, 48000, 96000, 192000, 384000];
 
 /// C static wav-renderer state (ft2_wav_renderer.c:42-46)
 #[derive(Clone)]
@@ -252,7 +250,14 @@ pub fn draw_wav(v: &mut crate::video::Video, st: &WavState) {
     ] {
         crate::framework::draw_push_button(
             v,
-            &crate::framework::PushButton { x, y, w, h, cap1: cap, cap2: None },
+            &crate::framework::PushButton {
+                x,
+                y,
+                w,
+                h,
+                cap1: cap,
+                cap2: None,
+            },
             false,
         );
     }

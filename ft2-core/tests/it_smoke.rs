@@ -43,7 +43,7 @@ fn build_test_it() -> Vec<u8> {
     ih[32..39].copy_from_slice(b"TestIns");
     // smpNoteTable @64: entry [12+23] = sample 1 (1-based)
     ih[64 + (12 + 23) * 2..64 + (12 + 23) * 2 + 2].copy_from_slice(&(1u16 << 8).to_le_bytes()); // sample no. in high byte
-    // fadeOut @20 = 0; volEnv @304 flags = 0 (disabled)
+                                                                                                // fadeOut @20 = 0; volEnv @304 flags = 0 (disabled)
     v.extend_from_slice(&ih);
     assert_eq!(v.len(), INS_OFF + 550);
 

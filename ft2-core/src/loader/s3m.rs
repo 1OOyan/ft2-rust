@@ -38,10 +38,7 @@ fn conv8_bit_raw(buf: &[u8], stereo: bool) -> Vec<i8> {
 
 /// ffi==2 unsigned 16-bit -> signed, with correct interleaved stereo downmix.
 fn conv16_bit_raw(buf: &[u8], stereo: bool) -> Vec<i16> {
-    let vals: Vec<i16> = buf
-        .chunks(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-        .collect();
+    let vals: Vec<i16> = buf.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
     if stereo {
         let n = vals.len() / 2;
         let mut out = Vec::with_capacity(n);
@@ -69,10 +66,7 @@ fn downmix_stereo_i8(buf: &[u8]) -> Vec<i8> {
 }
 
 fn downmix_stereo_i16(buf: &[u8]) -> Vec<i16> {
-    let vals: Vec<i16> = buf
-        .chunks(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-        .collect();
+    let vals: Vec<i16> = buf.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
     let n = vals.len() / 2;
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
@@ -193,7 +187,11 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
         if packed_len == 0 || packed_len > 12288 {
             continue;
         }
-        let buf = { let mut b = pr.read_bytes(packed_len)?.to_vec(); b.resize(12288, 0); b };
+        let buf = {
+            let mut b = pr.read_bytes(packed_len)?.to_vec();
+            b.resize(12288, 0);
+            b
+        };
 
         // per-channel ST3 effect memory
         let mut alastnfo = [0u8; MAX_CHANNELS];
@@ -278,8 +276,7 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
                         let nfo = tn.efx_data;
                         let fine_pitch = (efx == 5 || efx == 6) && (nfo & 0xF0) == 0xF0;
                         let extra_fine_pitch = (efx == 5 || efx == 6) && (nfo & 0xF0) == 0xE0;
-                        let fine_vol = (efx == 4 || efx == 11)
-                            && ((nfo > 0xF0) || ((nfo & 0xF) == 0xF && (nfo & 0xF0) > 0));
+                        let fine_vol = (efx == 4 || efx == 11) && ((nfo > 0xF0) || ((nfo & 0xF) == 0xF && (nfo & 0xF0) > 0));
                         if !fine_pitch && !extra_fine_pitch && !fine_vol {
                             tn.efx_data = 0;
                         }
@@ -394,10 +391,7 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
             } else if stereo {
                 SamplePcm::from_i16(&downmix_stereo_i16(raw))
             } else {
-                let vals: Vec<i16> = raw
-                    .chunks(2)
-                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                    .collect();
+                let vals: Vec<i16> = raw.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
                 SamplePcm::from_i16(&vals)
             }
         } else if ffi == 2 {
@@ -410,10 +404,7 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
 
         let mut loop_length = loop_end - loop_start;
         let mut loop_start_v = loop_start;
-        if loop_length <= 1
-            || loop_start_v + loop_length > length
-            || loop_length == 0
-        {
+        if loop_length <= 1 || loop_start_v + loop_length > length || loop_length == 0 {
             loop_start_v = 0;
             loop_length = 0;
         }
@@ -437,8 +428,7 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
         set_sample_c4_hz(s, mid_c_freq);
 
         let mut pcm = pcm;
-        let left_edge_taps =
-            fix_sample_edges(&mut pcm, s.length, loop_start_v, loop_length, smp_flags);
+        let left_edge_taps = fix_sample_edges(&mut pcm, s.length, loop_start_v, loop_length, smp_flags);
         s.left_edge_taps = left_edge_taps;
         s.pcm = Some(Arc::new(pcm));
 
@@ -482,12 +472,7 @@ fn convert_st3_effect(tn: &mut PatternNote, last_gxx: u8) {
         5 | 6 => {
             // E/F -> fine or normal pitch slides
             if (tn.efx_data & 0xF0) >= 0xE0 {
-                
-                let tmp = if (tn.efx_data & 0xF0) == 0xE0 {
-                    0x21
-                } else {
-                    0xE
-                };
+                let tmp = if (tn.efx_data & 0xF0) == 0xE0 { 0x21 } else { 0xE };
                 tn.efx_data &= 0x0F;
                 if tn.efx == 5 {
                     tn.efx_data |= 0x20;
@@ -532,8 +517,8 @@ fn convert_st3_effect(tn: &mut PatternNote, last_gxx: u8) {
                 }
             }
         }
-        8 => tn.efx = 0x04, // H -> vibrato
-        9 => tn.efx = 0x1D, // I -> ?
+        8 => tn.efx = 0x04,  // H -> vibrato
+        9 => tn.efx = 0x1D,  // I -> ?
         10 => tn.efx = 0x00, // J -> none
         12 => tn.efx = 0x05, // L -> ?
         15 => tn.efx = 0x09, // O -> sample offset

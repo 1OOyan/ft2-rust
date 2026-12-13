@@ -12,8 +12,8 @@
 use crate::framework::draw_framework;
 use crate::gfxdata::*;
 use crate::video::{
-    Font, Video, PAL_BCKGRND, PAL_BLCKTXT, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_DESKTOP,
-    PAL_DSKTOP1, PAL_DSKTOP2, PAL_FORGRND, PAL_MOUSEPT, PAL_PATTEXT, SCREEN_W,
+    Font, Video, PAL_BCKGRND, PAL_BLCKTXT, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_DESKTOP, PAL_DSKTOP1, PAL_DSKTOP2, PAL_FORGRND, PAL_MOUSEPT, PAL_PATTEXT,
+    SCREEN_W,
 };
 
 pub const SCOPE_HEIGHT: usize = 36;
@@ -24,18 +24,42 @@ pub const SCOPE_LENS: [[u16; 32]; 16] = [
     [141, 141, 141, 141, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     [93, 93, 93, 93, 93, 93, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     [69, 69, 69, 69, 69, 69, 69, 69, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    [55, 55, 55, 54, 54, 55, 55, 55, 54, 54, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    [45, 45, 45, 45, 45, 45, 45, 45, 45, 45, 45, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    [39, 38, 38, 38, 38, 38, 38, 39, 38, 38, 38, 38, 38, 38, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    [33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    [29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    [26, 26, 26, 26, 26, 26, 26, 26, 25, 25, 26, 26, 26, 26, 26, 26, 26, 26, 25, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    [24, 24, 23, 23, 23, 23, 23, 23, 23, 23, 23, 24, 24, 23, 23, 23, 23, 23, 23, 23, 23, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    [21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 0, 0, 0, 0, 0, 0, 0, 0],
-    [20, 20, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 20, 20, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 0, 0, 0, 0, 0, 0],
-    [18, 18, 18, 18, 18, 18, 18, 18, 17, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 17, 17, 17, 17, 17, 17, 0, 0, 0, 0],
-    [17, 17, 17, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 17, 17, 17, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 0, 0],
-    [15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15],
+    [
+        55, 55, 55, 54, 54, 55, 55, 55, 54, 54, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    [
+        45, 45, 45, 45, 45, 45, 45, 45, 45, 45, 45, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    [
+        39, 38, 38, 38, 38, 38, 38, 39, 38, 38, 38, 38, 38, 38, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    [
+        33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    [
+        29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    [
+        26, 26, 26, 26, 26, 26, 26, 26, 25, 25, 26, 26, 26, 26, 26, 26, 26, 26, 25, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    [
+        24, 24, 23, 23, 23, 23, 23, 23, 23, 23, 23, 24, 24, 23, 23, 23, 23, 23, 23, 23, 23, 23, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    [
+        21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
+    [
+        20, 20, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 20, 20, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 0, 0, 0, 0, 0, 0,
+    ],
+    [
+        18, 18, 18, 18, 18, 18, 18, 18, 17, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 17, 17, 17, 17, 17, 17, 0, 0, 0, 0,
+    ],
+    [
+        17, 17, 17, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 17, 17, 17, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 0, 0,
+    ],
+    [
+        15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+    ],
 ];
 
 // Channel column widths (chanWidths), indexed by (chans >> 1) - 1.
@@ -98,15 +122,9 @@ fn draw_scope_number(v: &mut Video, x: usize, y: usize, ch: u8) {
     }
 }
 
-
 /// Rec-symbol glyph (bmp.scopeRec, 13x4), transcribed from the reference
 /// capture at (4,126) for channels with config.multiRecChn set.
-const SCROLL_REC_BYTES: [&str; 4] = [
-    "1100111001100",
-    "1110110010000",
-    "1010100010000",
-    "1010111001101",
-];
+const SCROLL_REC_BYTES: [&str; 4] = ["1100111001100", "1110110010000", "1010100010000", "1010111001101"];
 
 /// Channel-scroll arrow button pixel blocks (44x26), transcribed from the C
 /// reference capture at (6,770); 'K' black frame/arrow, 'g' button face,
@@ -285,11 +303,7 @@ fn draw_cell(
         font4_glyph(v, nx, y, fb + 40 * 8, 24, color);
     } else {
         let n = (c.note - 1) as usize;
-        let (t1, t2) = if acc {
-            (FLAT1_MED, FLAT2_MED)
-        } else {
-            (SHARP1_MED, SHARP2_MED)
-        };
+        let (t1, t2) = if acc { (FLAT1_MED, FLAT2_MED) } else { (SHARP1_MED, SHARP2_MED) };
         let c1 = t1[NOTE_TAB1[n] as usize] as usize;
         let c2 = t2[NOTE_TAB1[n] as usize] as usize;
         let c3 = (NOTE_TAB2[n] as usize) * 8;
@@ -457,7 +471,7 @@ pub struct PatternState<'a> {
     /// rect of the mouse-held button (transpose screen buttons)
     pub held_btn: Option<[u16; 4]>,
     /// C cursor.object (0=note .. 7=efx data): the writeCursor box follows it
-    pub cursor_slot: usize, 
+    pub cursor_slot: usize,
     /// Shared scope state (None in dump mode): active scopes plot their raw
     /// PCM window instead of the flat line.
     pub scopes: Option<&'a mut ft2_core::scope::Scopes>,
@@ -509,16 +523,7 @@ pub fn pattern_step(num_channels: usize) -> usize {
 /// [stretch 0][chanScroll][ext 0]; x uses the channel step (C
 /// patternChannelWidth), clamps per C.
 #[allow(clippy::too_many_arguments)]
-fn write_pattern_block_mark(
-    v: &mut Video,
-    mark: &[i32; 4],
-    curr: i32,
-    chan_scroll: bool,
-    chan_offset: usize,
-    step: usize,
-    num_upper: i32,
-    num_lower: i32,
-) {
+fn write_pattern_block_mark(v: &mut Video, mark: &[i32; 4], curr: i32, chan_scroll: bool, chan_offset: usize, step: usize, num_upper: i32, num_lower: i32) {
     let (x1m, x2m, y1m, y2m) = (mark[0], mark[1], mark[2], mark[3]);
     if y1m > y2m {
         return;
@@ -531,8 +536,7 @@ fn write_pattern_block_mark(
         return;
     }
 
-    let (upper_rows_y, mid_row_y, lower_rows_y) =
-        if chan_scroll { (177i32, 274i32, 286i32) } else { (177i32, 281i32, 293i32) };
+    let (upper_rows_y, mid_row_y, lower_rows_y) = if chan_scroll { (177i32, 274i32, 286i32) } else { (177i32, 281i32, 293i32) };
     let patt_y_start = upper_rows_y;
 
     let mut x1 = 32 + ((x1m - start_ch) * step as i32);
@@ -709,10 +713,38 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
         shadow_text(v, 277, 95, "T");
         // C showPushButton(PB_REMAP_*) + setAdvEditCheckBoxes
         for b in [
-            crate::framework::PushButton { x: 3, y: 138, w: 51, h: 16, cap1: "Track", cap2: None },
-            crate::framework::PushButton { x: 55, y: 138, w: 52, h: 16, cap1: "Pattern", cap2: None },
-            crate::framework::PushButton { x: 3, y: 155, w: 51, h: 16, cap1: "Song", cap2: None },
-            crate::framework::PushButton { x: 55, y: 155, w: 52, h: 16, cap1: "Block", cap2: None },
+            crate::framework::PushButton {
+                x: 3,
+                y: 138,
+                w: 51,
+                h: 16,
+                cap1: "Track",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 55,
+                y: 138,
+                w: 52,
+                h: 16,
+                cap1: "Pattern",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 3,
+                y: 155,
+                w: 51,
+                h: 16,
+                cap1: "Song",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 55,
+                y: 155,
+                w: 52,
+                h: 16,
+                cap1: "Block",
+                cap2: None,
+            },
         ] {
             crate::framework::draw_push_button(v, &b, false);
         }
@@ -754,18 +786,102 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
         shadow_text(v, 162, 109, "Dest.instr.");
         shadow_text(v, 245, 109, "smp.");
         for b in [
-            crate::framework::PushButton { x: 3, y: 138, w: 52, h: 16, cap1: "Clr. c.bf", cap2: None },
-            crate::framework::PushButton { x: 56, y: 138, w: 49, h: 16, cap1: "Sign", cap2: None },
-            crate::framework::PushButton { x: 106, y: 138, w: 49, h: 16, cap1: "Echo", cap2: None },
-            crate::framework::PushButton { x: 3, y: 155, w: 52, h: 16, cap1: "Backw.", cap2: None },
-            crate::framework::PushButton { x: 56, y: 155, w: 49, h: 16, cap1: "B. swap", cap2: None },
-            crate::framework::PushButton { x: 106, y: 155, w: 49, h: 16, cap1: "Fix DC", cap2: None },
-            crate::framework::PushButton { x: 161, y: 121, w: 60, h: 16, cap1: "Copy ins.", cap2: None },
-            crate::framework::PushButton { x: 222, y: 121, w: 66, h: 16, cap1: "Copy smp.", cap2: None },
-            crate::framework::PushButton { x: 161, y: 138, w: 60, h: 16, cap1: "Xchg ins.", cap2: None },
-            crate::framework::PushButton { x: 222, y: 138, w: 66, h: 16, cap1: "Xchg smp.", cap2: None },
-            crate::framework::PushButton { x: 161, y: 155, w: 60, h: 16, cap1: "Resample", cap2: None },
-            crate::framework::PushButton { x: 222, y: 155, w: 66, h: 16, cap1: "Mix smp.", cap2: None },
+            crate::framework::PushButton {
+                x: 3,
+                y: 138,
+                w: 52,
+                h: 16,
+                cap1: "Clr. c.bf",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 56,
+                y: 138,
+                w: 49,
+                h: 16,
+                cap1: "Sign",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 106,
+                y: 138,
+                w: 49,
+                h: 16,
+                cap1: "Echo",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 3,
+                y: 155,
+                w: 52,
+                h: 16,
+                cap1: "Backw.",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 56,
+                y: 155,
+                w: 49,
+                h: 16,
+                cap1: "B. swap",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 106,
+                y: 155,
+                w: 49,
+                h: 16,
+                cap1: "Fix DC",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 161,
+                y: 121,
+                w: 60,
+                h: 16,
+                cap1: "Copy ins.",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 222,
+                y: 121,
+                w: 66,
+                h: 16,
+                cap1: "Copy smp.",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 161,
+                y: 138,
+                w: 60,
+                h: 16,
+                cap1: "Xchg ins.",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 222,
+                y: 138,
+                w: 66,
+                h: 16,
+                cap1: "Xchg smp.",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 161,
+                y: 155,
+                w: 60,
+                h: 16,
+                cap1: "Resample",
+                cap2: None,
+            },
+            crate::framework::PushButton {
+                x: 222,
+                y: 155,
+                w: 66,
+                h: 16,
+                cap1: "Mix smp.",
+                cap2: None,
+            },
         ] {
             crate::framework::draw_push_button(v, &b, false);
         }
@@ -855,7 +971,6 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
             xoffs += len + 3;
         }
     }
-
 }
 
 /// Scopes region + pattern structure + cell content.
@@ -948,7 +1063,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
 
     // current-row band
     // C fills the current-row band at lowerRowsY - 9 (284/291), height 9.
-let band_y = frm_lower_y - 9;
+    let band_y = frm_lower_y - 9;
     v.fill_rect(2, band_y, 628, 9, PAL_DESKTOP);
 
     // row number boxes
@@ -981,16 +1096,7 @@ let band_y = frm_lower_y - 9;
     // C drawPatternEditor draws the mark block after writeCursor and before
     // the channel numbers (which therefore land on top of the mark).
     if s.mark[2] != s.mark[3] {
-        write_pattern_block_mark(
-            v,
-            &s.mark,
-            curr,
-            chan_scroll,
-            s.chan_offset,
-            step,
-            num_upper,
-            num_lower,
-        );
+        write_pattern_block_mark(v, &s.mark, curr, chan_scroll, s.chan_offset, step, num_upper, num_lower);
     }
     if s.chan_nums {
         draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
@@ -1007,7 +1113,19 @@ let band_y = frm_lower_y - 9;
                 if idx >= s.notes.len() {
                     break;
                 }
-                draw_cell(v, 29 + j * step, text_y as usize, &s.notes[idx], color, chans, s.show_zeroes, s.alt_layout, s.acc, s.show_vol, s.font);
+                draw_cell(
+                    v,
+                    29 + j * step,
+                    text_y as usize,
+                    &s.notes[idx],
+                    color,
+                    chans,
+                    s.show_zeroes,
+                    s.alt_layout,
+                    s.acc,
+                    s.show_vol,
+                    s.font,
+                );
             }
         }
         row += 1;

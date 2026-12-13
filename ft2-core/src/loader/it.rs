@@ -409,10 +409,7 @@ fn load_it_sample(data: &[u8], hdr: &[u8]) -> Sample {
         }
         // convert the byte soup back to typed PCM
         if sample_is_16bit {
-            let vals: Vec<i16> = dst8
-                .chunks(2)
-                .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                .collect();
+            let vals: Vec<i16> = dst8.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
             s.pcm = Some(Arc::new(SamplePcm::from_i16(&vals)));
         } else {
             let vals: Vec<i8> = dst8.iter().map(|&b| b as i8).collect();
@@ -421,10 +418,7 @@ fn load_it_sample(data: &[u8], hdr: &[u8]) -> Sample {
     } else {
         let raw = read_padded(data, offset_in_file, if sample_is_16bit { out_len * 2 } else { out_len });
         if sample_is_16bit {
-            let mut vals: Vec<i16> = raw
-                .chunks(2)
-                .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                .collect();
+            let mut vals: Vec<i16> = raw.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
             if !signed_samples {
                 for v in vals.iter_mut() {
                     *v = (*v as u16 ^ 0x8000) as i16;
@@ -445,13 +439,7 @@ fn load_it_sample(data: &[u8], hdr: &[u8]) -> Sample {
     s
 }
 /// Convert one pattern cell's effect (C's IT -> FT2 switch on 'A'+(efx-1)).
-fn convert_it_effect(
-    p: &mut PatternNote,
-    old_effects: bool,
-    compat_gxx: bool,
-    mem: &mut ItMem,
-    instruments: &[Option<Instrument>],
-) {
+fn convert_it_effect(p: &mut PatternNote, old_effects: bool, compat_gxx: bool, mem: &mut ItMem, instruments: &[Option<Instrument>]) {
     if p.efx == 0 {
         p.efx_data = 0;
     } else {
@@ -637,22 +625,14 @@ fn convert_it_effect(
                     mem.last_oxx[mem.chn] = p.efx_data;
                 }
                 // handle offsets past the end of the sample
-                if mem.last_instr[mem.chn] > 0
-                    && mem.last_oxx[mem.chn] > 0
-                    && p.note > 0
-                    && p.note <= 96
-                {
+                if mem.last_instr[mem.chn] > 0 && mem.last_oxx[mem.chn] > 0 && p.note > 0 && p.note <= 96 {
                     if let Some(ins) = instruments.get(mem.last_instr[mem.chn] as usize).and_then(|i| i.as_ref()) {
                         let sample = ins.note2sample_lut[(p.note - 1) as usize];
                         if (sample as usize) < MAX_SMP_PER_INST {
                             let s = &ins.samples[sample as usize];
                             if s.length > 0 {
                                 let loop_enabled = (s.flags & (LOOP_FORWARD | LOOP_PINGPONG)) != 0;
-                                let sample_end = if loop_enabled {
-                                    s.loop_start + s.loop_length
-                                } else {
-                                    s.length
-                                };
+                                let sample_end = if loop_enabled { s.loop_start + s.loop_length } else { s.length };
                                 if (mem.last_oxx[mem.chn] as u64) * 256 >= sample_end as u64 {
                                     if old_effects {
                                         if loop_enabled {
@@ -847,11 +827,7 @@ fn convert_it_vol_column(p: &mut PatternNote) {
         if p.efx == 0 && p.efx_data == 0 {
             p.vol = 0;
             p.efx = 3;
-            p.efx_data = if param == 0 {
-                0
-            } else {
-                VOL_PORTA_CONV[(param - 1) as usize]
-            };
+            p.efx_data = if param == 0 { 0 } else { VOL_PORTA_CONV[(param - 1) as usize] };
         } else {
             p.vol = 0xF0 + param;
         }
@@ -921,17 +897,11 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
 
     // ---- offset tables ----
     let tables_off = IT_HEADER_SIZE + ord_num as usize;
-    let ins_offs: Vec<usize> = (0..ins_num as usize)
-        .map(|i| le_u32(data, tables_off + i * 4) as usize)
-        .collect();
+    let ins_offs: Vec<usize> = (0..ins_num as usize).map(|i| le_u32(data, tables_off + i * 4) as usize).collect();
     let smp_offs_base = tables_off + ins_num as usize * 4;
-    let smp_offs: Vec<usize> = (0..smp_num as usize)
-        .map(|i| le_u32(data, smp_offs_base + i * 4) as usize)
-        .collect();
+    let smp_offs: Vec<usize> = (0..smp_num as usize).map(|i| le_u32(data, smp_offs_base + i * 4) as usize).collect();
     let pat_offs_base = smp_offs_base + smp_num as usize * 4;
-    let pat_offs: Vec<usize> = (0..pat_num as usize)
-        .map(|i| le_u32(data, pat_offs_base + i * 4) as usize)
-        .collect();
+    let pat_offs: Vec<usize> = (0..pat_num as usize).map(|i| le_u32(data, pat_offs_base + i * 4) as usize).collect();
 
     // ---- sample headers ----
     let mut smp_hdrs: Vec<Vec<u8>> = Vec::with_capacity(smp_num as usize);

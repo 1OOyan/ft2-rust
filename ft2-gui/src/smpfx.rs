@@ -26,8 +26,8 @@ const CUTOFF_EPSILON: f64 = 1e-4;
 
 /// C pbSfx button table (x, y, w, h, caption)
 pub const SFX_BUTTONS: [crate::framework::PushButton; 18] = [
-    pb(78, 350, 18, 13, "\x01"),  // cycles up
-    pb(95, 350, 18, 13, "\x02"),  // cycles down
+    pb(78, 350, 18, 13, "\x01"), // cycles up
+    pb(95, 350, 18, 13, "\x02"), // cycles down
     pb(3, 365, 54, 16, "Triangle"),
     pb(59, 365, 54, 16, "Saw"),
     pb(3, 382, 54, 16, "Sine"),
@@ -175,7 +175,17 @@ pub fn setup_lp(s: &Sample, linear: bool, cutoff: f64, resonance: u32, absolute:
     if !absolute {
         let sample_freq = get_sample_c4_hz(s, linear) as f64;
         if sample_freq <= 0.0 {
-            return ResoFilter { a1: 1.0, a2: 0.0, a3: 0.0, b1: 0.0, b2: 0.0, in0: 0.0, in1: 0.0, out0: 0.0, out1: 0.0 };
+            return ResoFilter {
+                a1: 1.0,
+                a2: 0.0,
+                a3: 0.0,
+                b1: 0.0,
+                b2: 0.0,
+                in0: 0.0,
+                in1: 0.0,
+                out0: 0.0,
+                out1: 0.0,
+            };
         }
         if cutoff >= sample_freq / 2.0 {
             cutoff = sample_freq / 2.0 - CUTOFF_EPSILON;
@@ -204,7 +214,17 @@ pub fn setup_hp(s: &Sample, linear: bool, cutoff: f64, resonance: u32, absolute:
     if !absolute {
         let sample_freq = get_sample_c4_hz(s, linear) as f64;
         if sample_freq <= 0.0 {
-            return ResoFilter { a1: 1.0, a2: 0.0, a3: 0.0, b1: 0.0, b2: 0.0, in0: 0.0, in1: 0.0, out0: 0.0, out1: 0.0 };
+            return ResoFilter {
+                a1: 1.0,
+                a2: 0.0,
+                a3: 0.0,
+                b1: 0.0,
+                b2: 0.0,
+                in0: 0.0,
+                in1: 0.0,
+                out0: 0.0,
+                out1: 0.0,
+            };
         }
         if cutoff >= sample_freq / 2.0 {
             cutoff = sample_freq / 2.0 - CUTOFF_EPSILON;
@@ -362,8 +382,7 @@ pub fn shelf(s: &mut Sample, linear: bool, hp: bool, sign: f64, norm: bool, rx1:
             if peak > 0.0 {
                 let scale = base / peak;
                 for i in 0..len {
-                    out_buf[pad + x1 + i] =
-                        ((src[pad + x1 + i] as f64 + filt[i] * 0.25 * sign) * scale) as i16;
+                    out_buf[pad + x1 + i] = ((src[pad + x1 + i] as f64 + filt[i] * 0.25 * sign) * scale) as i16;
                 }
             }
         }
@@ -384,8 +403,7 @@ pub fn shelf(s: &mut Sample, linear: bool, hp: bool, sign: f64, norm: bool, rx1:
             if peak > 0.0 {
                 let scale = base / peak;
                 for i in 0..len {
-                    out_buf[pad + x1 + i] =
-                        ((src[pad + x1 + i] as f64 + filt[i] * 0.25 * sign) * scale) as i8;
+                    out_buf[pad + x1 + i] = ((src[pad + x1 + i] as f64 + filt[i] * 0.25 * sign) * scale) as i8;
                 }
             }
         }
@@ -429,14 +447,10 @@ pub fn setup_new_sample(s: &mut Sample, length: usize) {
     s.length = length as i32;
     s.loop_start = 0;
     s.loop_length = length as i32;
-    s.flags = (s.flags & !(ft2_core::consts::LOOP_DISABLED
-        | ft2_core::consts::LOOP_FORWARD
-        | ft2_core::consts::LOOP_PINGPONG))
+    s.flags = (s.flags & !(ft2_core::consts::LOOP_DISABLED | ft2_core::consts::LOOP_FORWARD | ft2_core::consts::LOOP_PINGPONG))
         | ft2_core::consts::SAMPLE_16BIT
         | ft2_core::consts::LOOP_FORWARD;
-    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-        &vec![0i16; length],
-    )));
+    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&vec![0i16; length])));
 }
 
 /// C pbSfxTriangle/Saw/Sine/Square waveform generation
@@ -500,13 +514,9 @@ pub fn restore_undo(s: &mut Sample, undo: &Undo) {
     s.loop_start = undo.loop_start;
     s.loop_length = undo.loop_length;
     if undo.data16.len() == undo.length.max(0) as usize {
-        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-            &undo.data16,
-        )));
+        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&undo.data16)));
     } else if undo.data8.len() == undo.length.max(0) as usize {
-        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(
-            &undo.data8,
-        )));
+        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(&undo.data8)));
     }
 }
 
@@ -582,9 +592,7 @@ pub fn xfade(s: &mut Sample, rx1: i32, rx2: i32) -> Result<(), &'static str> {
     };
     let mut buf16: Vec<i16> = pcm.as_i16().to_vec();
     let mut buf8: Vec<i8> = pcm.as_i8().to_vec();
-    if loop_type == (ft2_core::consts::LOOP_FORWARD | ft2_core::consts::LOOP_PINGPONG)
-        || loop_type == ft2_core::consts::LOOP_PINGPONG
-    {
+    if loop_type == (ft2_core::consts::LOOP_FORWARD | ft2_core::consts::LOOP_PINGPONG) || loop_type == ft2_core::consts::LOOP_PINGPONG {
         // pingpong: blend at both loop points
         for point in [s.loop_start, s.loop_start + s.loop_length] {
             let y1 = point;
@@ -669,17 +677,11 @@ pub fn xfade(s: &mut Sample, rx1: i32, rx2: i32) -> Result<(), &'static str> {
             let (dc, dd) = if y1 + i < s.loop_start {
                 let s3 = 1.0 - (1.0 - d_r) * d_i * d2mul;
                 let s4 = d_r * d_i * d2mul;
-                (
-                    (d_a * s3 + d_b * s4) / (s3 + s4),
-                    (d_a * s2 + d_b * s1) / (s1 + s2),
-                )
+                ((d_a * s3 + d_b * s4) / (s3 + s4), (d_a * s2 + d_b * s1) / (s1 + s2))
             } else {
                 let s3 = 1.0 - (1.0 - d_r) * (d1 as f64 - d_i) * d3mul;
                 let s4 = d_r * (d1 as f64 - d_i) * d3mul;
-                (
-                    (d_a * s2 + d_b * s1) / (s1 + s2),
-                    (d_a * s4 + d_b * s3) / (s3 + s4),
-                )
+                ((d_a * s2 + d_b * s1) / (s1 + s2), (d_a * s4 + d_b * s3) / (s3 + s4))
             };
             xfade_put(is16, &mut buf16, &mut buf8, pad, len_all, a_idx, dc);
             xfade_put(is16, &mut buf16, &mut buf8, pad, len_all, b_idx, dd);
@@ -694,11 +696,7 @@ pub fn xfade(s: &mut Sample, rx1: i32, rx2: i32) -> Result<(), &'static str> {
 }
 
 /// C drawSampleCycles + drawFilterResonance + the screen chrome
-pub fn draw_smpfx(
-    v: &mut crate::video::Video,
-    st: &SfxState,
-    held: Option<[u16; 4]>,
-) {
+pub fn draw_smpfx(v: &mut crate::video::Video, st: &SfxState, held: Option<[u16; 4]>) {
     use crate::video::{Font, PAL_DESKTOP, PAL_DSKTOP2, PAL_FORGRND};
     crate::framework::draw_framework(v, 0, 346, 116, 54, true);
     crate::framework::draw_framework(v, 116, 346, 114, 54, true);

@@ -29,11 +29,11 @@ pub mod mixer;
 #[cfg(feature = "playback")]
 pub mod playback;
 
-#[cfg(feature = "playback")]
-pub mod saver;
+pub mod replayer;
 #[cfg(feature = "playback")]
 pub mod sampling;
-pub mod replayer;
+#[cfg(feature = "playback")]
+pub mod saver;
 pub mod scope;
 pub mod tables;
 

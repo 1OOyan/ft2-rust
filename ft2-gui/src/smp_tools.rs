@@ -87,7 +87,13 @@ pub fn draw_resample_box(v: &mut crate::video::Video, st: &ToolState, len: i32) 
     let d_len_mul = (2.0f64).powf(st.rel as f64 / 12.0);
     let new_len = (len * d_len_mul).min(0x3FFF_FFFF as f64);
     v.hex_out_fg(361, 250, PAL_FORGRND, new_len as i32 as u32, 8);
-    let sign = if st.rel == 0 { ' ' } else if st.rel < 0 { '-' } else { '+' };
+    let sign = if st.rel == 0 {
+        ' '
+    } else if st.rel < 0 {
+        '-'
+    } else {
+        '+'
+    };
     let val = st.rel.unsigned_abs();
     if val > 9 {
         v.char_out(Font::Font1, 291, 236, PAL_FORGRND, sign as u8);
@@ -100,11 +106,35 @@ pub fn draw_resample_box(v: &mut crate::video::Video, st: &ToolState, len: i32) 
     for r in [RES_LL, RES_LR, RES_APPLY, RES_EXIT] {
         crate::framework::draw_push_button(
             v,
-            &crate::framework::PushButton { x: r.0, y: r.1, w: r.2, h: r.3, cap1: if r == RES_LL { "\x01" } else if r == RES_LR { "\x02" } else if r == RES_APPLY { "Apply" } else { "Exit" }, cap2: None },
+            &crate::framework::PushButton {
+                x: r.0,
+                y: r.1,
+                w: r.2,
+                h: r.3,
+                cap1: if r == RES_LL {
+                    "\x01"
+                } else if r == RES_LR {
+                    "\x02"
+                } else if r == RES_APPLY {
+                    "Apply"
+                } else {
+                    "Exit"
+                },
+                cap2: None,
+            },
             false,
         );
     }
-    crate::framework::draw_scrollbar_h(v, RES_SB.0 as usize, RES_SB.1 as usize, RES_SB.2 as usize, RES_SB.3 as usize, (st.rel as i32 + 36) as u32, 1, RES_SB_END);
+    crate::framework::draw_scrollbar_h(
+        v,
+        RES_SB.0 as usize,
+        RES_SB.1 as usize,
+        RES_SB.2 as usize,
+        RES_SB.3 as usize,
+        (st.rel as i32 + 36) as u32,
+        1,
+        RES_SB_END,
+    );
 }
 
 pub fn draw_echo_box(v: &mut crate::video::Video, st: &ToolState) {
@@ -132,13 +162,47 @@ pub fn draw_echo_box(v: &mut crate::video::Video, st: &ToolState) {
     ] {
         crate::framework::draw_push_button(
             v,
-            &crate::framework::PushButton { x: r.0, y: r.1, w: r.2, h: r.3, cap1: cap, cap2: None },
+            &crate::framework::PushButton {
+                x: r.0,
+                y: r.1,
+                w: r.2,
+                h: r.3,
+                cap1: cap,
+                cap2: None,
+            },
             false,
         );
     }
-    crate::framework::draw_scrollbar_h(v, ECHO_N_SB.0 as usize, ECHO_N_SB.1 as usize, ECHO_N_SB.2 as usize, ECHO_N_SB.3 as usize, st.n_echo as u32, 1, 64);
-    crate::framework::draw_scrollbar_h(v, ECHO_D_SB.0 as usize, ECHO_D_SB.1 as usize, ECHO_D_SB.2 as usize, ECHO_D_SB.3 as usize, st.distance as u32, 1, 16384);
-    crate::framework::draw_scrollbar_h(v, ECHO_F_SB.0 as usize, ECHO_F_SB.1 as usize, ECHO_F_SB.2 as usize, ECHO_F_SB.3 as usize, st.vol_change as u32, 1, 100);
+    crate::framework::draw_scrollbar_h(
+        v,
+        ECHO_N_SB.0 as usize,
+        ECHO_N_SB.1 as usize,
+        ECHO_N_SB.2 as usize,
+        ECHO_N_SB.3 as usize,
+        st.n_echo as u32,
+        1,
+        64,
+    );
+    crate::framework::draw_scrollbar_h(
+        v,
+        ECHO_D_SB.0 as usize,
+        ECHO_D_SB.1 as usize,
+        ECHO_D_SB.2 as usize,
+        ECHO_D_SB.3 as usize,
+        st.distance as u32,
+        1,
+        16384,
+    );
+    crate::framework::draw_scrollbar_h(
+        v,
+        ECHO_F_SB.0 as usize,
+        ECHO_F_SB.1 as usize,
+        ECHO_F_SB.2 as usize,
+        ECHO_F_SB.3 as usize,
+        st.vol_change as u32,
+        1,
+        100,
+    );
 }
 
 pub fn draw_mix_box(v: &mut crate::video::Video, st: &ToolState) {
@@ -149,11 +213,27 @@ pub fn draw_mix_box(v: &mut crate::video::Video, st: &ToolState) {
     for (r, cap) in [(MIX_LL, "\x01"), (MIX_LR, "\x02"), (MIX_APPLY, "Apply"), (MIX_EXIT, "Exit")] {
         crate::framework::draw_push_button(
             v,
-            &crate::framework::PushButton { x: r.0, y: r.1, w: r.2, h: r.3, cap1: cap, cap2: None },
+            &crate::framework::PushButton {
+                x: r.0,
+                y: r.1,
+                w: r.2,
+                h: r.3,
+                cap1: cap,
+                cap2: None,
+            },
             false,
         );
     }
-    crate::framework::draw_scrollbar_h(v, MIX_SB.0 as usize, MIX_SB.1 as usize, MIX_SB.2 as usize, MIX_SB.3 as usize, st.balance as u32, 1, 100);
+    crate::framework::draw_scrollbar_h(
+        v,
+        MIX_SB.0 as usize,
+        MIX_SB.1 as usize,
+        MIX_SB.2 as usize,
+        MIX_SB.3 as usize,
+        st.balance as u32,
+        1,
+        100,
+    );
 }
 
 /// C resampleThread: nearest-neighbour resampling with 32.32 fixed-point
@@ -197,13 +277,7 @@ pub fn resample_apply(s: &mut Sample, rel: i8) {
     s.loop_length = (s.loop_length as f64 * ratio) as i32;
     if let Some(arc) = s.pcm.clone() {
         let mut pcm = (*arc).clone();
-        s.left_edge_taps = ft2_core::data::fix_sample_edges(
-            &mut pcm,
-            s.length,
-            s.loop_start,
-            s.loop_length,
-            s.flags,
-        );
+        s.left_edge_taps = ft2_core::data::fix_sample_edges(&mut pcm, s.length, s.loop_start, s.loop_length, s.flags);
         s.pcm = Some(std::sync::Arc::new(pcm));
     }
 }
@@ -232,16 +306,8 @@ pub fn echo_apply(s: &mut Sample, n_echo: i32, distance: i32, vol_change: i32, a
     }
     let mut out16: Vec<i16> = Vec::with_capacity(write_len);
     let mut out8: Vec<i8> = Vec::with_capacity(write_len);
-    let src16 = if is16 {
-        s.pcm.as_ref().map(|p| p.as_i16().to_vec())
-    } else {
-        None
-    };
-    let src8 = if is16 {
-        None
-    } else {
-        s.pcm.as_ref().map(|p| p.as_i8().to_vec())
-    };
+    let src16 = if is16 { s.pcm.as_ref().map(|p| p.as_i16().to_vec()) } else { None };
+    let src8 = if is16 { None } else { s.pcm.as_ref().map(|p| p.as_i8().to_vec()) };
     for w in 0..write_len {
         let mut d_out = 0.0f64;
         let mut mul = 1.0f64;
@@ -278,13 +344,7 @@ pub fn echo_apply(s: &mut Sample, n_echo: i32, distance: i32, vol_change: i32, a
     }
     if let Some(arc) = s.pcm.clone() {
         let mut pcm = (*arc).clone();
-        s.left_edge_taps = ft2_core::data::fix_sample_edges(
-            &mut pcm,
-            s.length,
-            s.loop_start,
-            s.loop_length,
-            s.flags,
-        );
+        s.left_edge_taps = ft2_core::data::fix_sample_edges(&mut pcm, s.length, s.loop_start, s.loop_length, s.flags);
         s.pcm = Some(std::sync::Arc::new(pcm));
     }
 }
@@ -297,19 +357,9 @@ pub fn mix_apply(dst: &mut Sample, src: Option<&Sample>, balance: i8) {
         Some(s) if s.length > 0 && s.pcm.is_some() => {
             let i16 = s.pcm.as_ref().unwrap().is_16bit();
             if i16 {
-                (
-                    s.length.max(0) as usize,
-                    true,
-                    s.pcm.as_ref().unwrap().as_i16().to_vec(),
-                    Vec::new(),
-                )
+                (s.length.max(0) as usize, true, s.pcm.as_ref().unwrap().as_i16().to_vec(), Vec::new())
             } else {
-                (
-                    s.length.max(0) as usize,
-                    false,
-                    Vec::new(),
-                    s.pcm.as_ref().unwrap().as_i8().to_vec(),
-                )
+                (s.length.max(0) as usize, false, Vec::new(), s.pcm.as_ref().unwrap().as_i8().to_vec())
             }
         }
         _ => (0, false, Vec::new(), Vec::new()),
@@ -366,13 +416,7 @@ pub fn mix_apply(dst: &mut Sample, src: Option<&Sample>, balance: i8) {
     }
     if let Some(arc) = dst.pcm.clone() {
         let mut pcm = (*arc).clone();
-        dst.left_edge_taps = ft2_core::data::fix_sample_edges(
-            &mut pcm,
-            dst.length,
-            dst.loop_start,
-            dst.loop_length,
-            dst.flags,
-        );
+        dst.left_edge_taps = ft2_core::data::fix_sample_edges(&mut pcm, dst.length, dst.loop_start, dst.loop_length, dst.flags);
         dst.pcm = Some(std::sync::Arc::new(pcm));
     }
 }

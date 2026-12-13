@@ -21,20 +21,12 @@ fn main() {
         for &p in periods.iter() {
             for &ft in fts.iter() {
                 for &rel in rels.iter() {
-                    let c = i32::from_le_bytes([
-                        data[idx],
-                        data[idx + 1],
-                        data[idx + 2],
-                        data[idx + 3],
-                    ]);
+                    let c = i32::from_le_bytes([data[idx], data[idx + 1], data[idx + 2], data[idx + 3]]);
                     idx += 4;
                     let rs = get_piano_key(p, ft, rel, lin == 1);
                     if c != rs {
                         mismatches += 1;
-                        println!(
-                            "MISMATCH lin={} period={} ft={} rel={}: c={} rust={}",
-                            lin, p, ft, rel, c, rs
-                        );
+                        println!("MISMATCH lin={} period={} ft={} rel={}: c={} rust={}", lin, p, ft, rel, c, rs);
                     }
                 }
             }

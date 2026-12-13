@@ -39,7 +39,7 @@ fn build_test_xm() -> Vec<u8> {
     let num_rows = 4usize;
     let num_channels = 1usize;
     let note = 49u8; // a middle-range note
-    // uncompressed cells: [note, inst, vol, efx, efxdata] per channel per row
+                     // uncompressed cells: [note, inst, vol, efx, efxdata] per channel per row
     let mut packed = Vec::new();
     for _ in 0..num_rows {
         for _ in 0..num_channels {
@@ -161,10 +161,7 @@ fn renders_non_silent_output() {
 
     // structured: not a constant signal
     let first = l[0];
-    assert!(
-        l.iter().any(|v| (*v - first).abs() > 1e-4),
-        "output is constant"
-    );
+    assert!(l.iter().any(|v| (*v - first).abs() > 1e-4), "output is constant");
 
     println!("peak = {peak:.4}, rendered {n} samples");
 }

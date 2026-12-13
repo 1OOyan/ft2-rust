@@ -7,10 +7,7 @@
 
 pub mod generated;
 
-pub use generated::{
-    AMIGA_PERIOD_LUT, ARPEGGIO_TAB, AUTOVIB_SINE_TAB, LINEAR_PERIOD_LUT, MOD_PERIODS,
-    PT_PERIODS, VIBRATO_TAB,
-};
+pub use generated::{AMIGA_PERIOD_LUT, ARPEGGIO_TAB, AUTOVIB_SINE_TAB, LINEAR_PERIOD_LUT, MOD_PERIODS, PT_PERIODS, VIBRATO_TAB};
 
 /// FT2's panning table, scaled to 0.0..1.0 for the float mixer.
 /// Bit-accurate to FT2: `round(65536 * sqrt(i / 256)) / 65536`.
@@ -35,9 +32,7 @@ pub fn calc_log_table() -> Vec<u32> {
 /// Note-name helpers used by the pattern editor / UI later.
 /// `note` is 1..96 (0 = no note, 97 = key off).
 pub fn note_to_name(note: u8) -> Option<(&'static str, u8)> {
-    const NAMES: [&str; 12] = [
-        "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "H-",
-    ];
+    const NAMES: [&str; 12] = ["C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "H-"];
     if note == 0 || note > 96 {
         return None;
     }

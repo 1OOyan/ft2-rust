@@ -4,7 +4,7 @@
 
 use crate::framework::{draw_framework, draw_push_button, PushButton};
 use crate::gfxdata::{CHECKBOX_GFX_H, CHECKBOX_GFX_PIXELS, CHECKBOX_GFX_W, RADIOBUTTON_GFX_H, RADIOBUTTON_GFX_PIXELS, RADIOBUTTON_GFX_W};
-use crate::video::{Video, Font, PAL_DESKTOP, PAL_FORGRND};
+use crate::video::{Font, Video, PAL_DESKTOP, PAL_FORGRND};
 
 pub const SCREEN_AUDIO: u8 = 0;
 pub const SCREEN_LAYOUT: u8 = 1;
@@ -238,10 +238,38 @@ impl Default for ConfigState {
     }
 }
 
-const B_RESET: PushButton = PushButton { x: 3, y: 104, w: 104, h: 16, cap1: "Reset config", cap2: None };
-const B_LOAD: PushButton = PushButton { x: 3, y: 121, w: 104, h: 16, cap1: "Load config", cap2: None };
-const B_SAVE: PushButton = PushButton { x: 3, y: 138, w: 104, h: 16, cap1: "Save config", cap2: None };
-const B_EXIT: PushButton = PushButton { x: 3, y: 155, w: 104, h: 16, cap1: "Exit", cap2: None };
+const B_RESET: PushButton = PushButton {
+    x: 3,
+    y: 104,
+    w: 104,
+    h: 16,
+    cap1: "Reset config",
+    cap2: None,
+};
+const B_LOAD: PushButton = PushButton {
+    x: 3,
+    y: 121,
+    w: 104,
+    h: 16,
+    cap1: "Load config",
+    cap2: None,
+};
+const B_SAVE: PushButton = PushButton {
+    x: 3,
+    y: 138,
+    w: 104,
+    h: 16,
+    cap1: "Save config",
+    cap2: None,
+};
+const B_EXIT: PushButton = PushButton {
+    x: 3,
+    y: 155,
+    w: 104,
+    h: 16,
+    cap1: "Exit",
+    cap2: None,
+};
 
 /// C drawConfigScreen: left panel + the selected page.
 pub fn draw_config(v: &mut Video, st: &ConfigState) {
@@ -361,18 +389,27 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
     };
     draw_push_button(
         v,
-        &PushButton { x: 326, y: 2, w: 57, h: 13, cap1: "Re-scan", cap2: None },
+        &PushButton {
+            x: 326,
+            y: 2,
+            w: 57,
+            h: 13,
+            cap1: "Re-scan",
+            cap2: None,
+        },
         hb([326, 2, 57, 13]),
     );
-    for (x, y, cap) in [
-        (365, 16, "\x01"),
-        (365, 72, "\x02"),
-        (365, 103, "\x01"),
-        (365, 137, "\x02"),
-    ] {
+    for (x, y, cap) in [(365, 16, "\x01"), (365, 72, "\x02"), (365, 103, "\x01"), (365, 137, "\x02")] {
         draw_push_button(
             v,
-            &PushButton { x, y, w: 18, h: 13, cap1: cap, cap2: None },
+            &PushButton {
+                x,
+                y,
+                w: 18,
+                h: 13,
+                cap1: cap,
+                cap2: None,
+            },
             hb([x, y, 18, 13]),
         );
     }
@@ -422,15 +459,17 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
     draw_hscroll(v, 543, 117, 65, 13, st.amp as i32, 1, 31);
     draw_hscroll(v, 543, 143, 65, 13, st.master_vol as i32, 0, 256);
     // amp/master-vol arrows
-    for (x, y, cap) in [
-        (522, 117, "\x03"),
-        (608, 117, "\x04"),
-        (522, 143, "\x03"),
-        (608, 143, "\x04"),
-    ] {
+    for (x, y, cap) in [(522, 117, "\x03"), (608, 117, "\x04"), (522, 143, "\x03"), (608, 143, "\x04")] {
         draw_push_button(
             v,
-            &PushButton { x, y, w: 21, h: 13, cap1: cap, cap2: None },
+            &PushButton {
+                x,
+                y,
+                w: 21,
+                h: 13,
+                cap1: cap,
+                cap2: None,
+            },
             hb([x, y, 21, 13]),
         );
     }
@@ -544,8 +583,18 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
     }
     // C's 12 built-in theme presets (showPaletteEditor presets)
     let presets = [
-        "Arctic", "LiTHe dark", "Aurora Borealis", "Rose", "Blues", "Dark mode",
-        "Gold", "Violent", "Heavy Metal", "Why colors?", "Jungle", "User defined",
+        "Arctic",
+        "LiTHe dark",
+        "Aurora Borealis",
+        "Rose",
+        "Blues",
+        "Dark mode",
+        "Gold",
+        "Violent",
+        "Heavy Metal",
+        "Why colors?",
+        "Jungle",
+        "User defined",
     ];
     for i in 0..12usize {
         let x = if i % 2 == 0 { 399 } else { 512 };
@@ -567,14 +616,47 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
         draw_hscroll_fixed(v, 536, 29, 70, 13, g as i32, 0, 63);
         draw_hscroll_fixed(v, 536, 43, 70, 13, b as i32, 0, 63);
         for (y, cap) in [(15, "\x03"), (29, "\x03"), (43, "\x03")] {
-            draw_push_button(v, &PushButton { x: 513, y, w: 23, h: 13, cap1: cap, cap2: None }, false);
-            draw_push_button(v, &PushButton { x: 606, y, w: 23, h: 13, cap1: "\x04", cap2: None }, false);
+            draw_push_button(
+                v,
+                &PushButton {
+                    x: 513,
+                    y,
+                    w: 23,
+                    h: 13,
+                    cap1: cap,
+                    cap2: None,
+                },
+                false,
+            );
+            draw_push_button(
+                v,
+                &PushButton {
+                    x: 606,
+                    y,
+                    w: 23,
+                    h: 13,
+                    cap1: "\x04",
+                    cap2: None,
+                },
+                false,
+            );
         }
         // C showPaletteEditor: the contrast row
         v.text_out_shadow(Font::Font1, 516, 59, PAL_FORGRND, PAL_DESKTOP, "Contrast:");
         draw_hscroll_fixed(v, 536, 71, 70, 13, st.pal_contrast_cur() as i32, 0, 100);
         for (x, cap) in [(513, "\x03"), (606, "\x04")] {
-            draw_push_button(v, &PushButton { x, y: 71, w: 23, h: 13, cap1: cap, cap2: None }, false);
+            draw_push_button(
+                v,
+                &PushButton {
+                    x,
+                    y: 71,
+                    w: 23,
+                    h: 13,
+                    cap1: cap,
+                    cap2: None,
+                },
+                false,
+            );
         }
     }
 }
@@ -604,9 +686,7 @@ pub fn pal_edit_guard(st: &ConfigState) -> Option<&'static str> {
         return Some("Default colors cannot be modified.");
     }
     if st.pal_edit_sel == 3 && !st.software_mouse {
-        return Some(
-            "Mouse color can only be changed when \"Software mouse\" is enabled.",
-        );
+        return Some("Mouse color can only be changed when \"Software mouse\" is enabled.");
     }
     None
 }
@@ -637,11 +717,7 @@ pub fn pal_apply_shades(st: &mut ConfigState) {
         let g6 = ((fg as f32 * mul) + 0.5f32) as i32;
         let b6 = ((fb as f32 * mul) + 0.5f32) as i32;
         let pal = PAL_SCALE_ORDER[i] + (sel - 4) * 2;
-        st.user_pal[pal] = [
-            r6.clamp(0, 63) as u8,
-            g6.clamp(0, 63) as u8,
-            b6.clamp(0, 63) as u8,
-        ];
+        st.user_pal[pal] = [r6.clamp(0, 63) as u8, g6.clamp(0, 63) as u8, b6.clamp(0, 63) as u8];
     }
 }
 
@@ -791,7 +867,18 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState) {
         (556, 158, "\x03"),
         (607, 158, "\x04"),
     ] {
-        draw_push_button(v, &PushButton { x, y, w: if x >= 556 { 22 } else { 18 }, h: 13, cap1: cap, cap2: None }, false);
+        draw_push_button(
+            v,
+            &PushButton {
+                x,
+                y,
+                w: if x >= 556 { 22 } else { 18 },
+                h: 13,
+                cap1: cap,
+                cap2: None,
+            },
+            false,
+        );
     }
 }
 
@@ -815,25 +902,24 @@ fn draw_midi_page(v: &mut Video, st: &ConfigState) {
             Some([hx, hy, hw, hh]) => hx == x && hy == y && hw == 18 && hh == 13,
             None => false,
         };
-        draw_push_button(v, &PushButton { x, y, w: 18, h: 13, cap1: cap, cap2: None }, held);
+        draw_push_button(
+            v,
+            &PushButton {
+                x,
+                y,
+                w: 18,
+                h: 13,
+                cap1: cap,
+                cap2: None,
+            },
+            held,
+        );
     }
     v.fill_rect(114, 4, 365, 165, 0);
     if st.midi_devs.is_empty() {
         v.text_out(Font::Font1, 114, 4, PAL_FORGRND, "No MIDI input devices found!");
-        v.text_out(
-            Font::Font1,
-            114,
-            15,
-            PAL_FORGRND,
-            "Either wait a few seconds for MIDI to initialize, or restart the",
-        );
-        v.text_out(
-            Font::Font1,
-            114,
-            26,
-            PAL_FORGRND,
-            "tracker if you recently plugged in a MIDI device.",
-        );
+        v.text_out(Font::Font1, 114, 15, PAL_FORGRND, "Either wait a few seconds for MIDI to initialize, or restart the");
+        v.text_out(Font::Font1, 114, 26, PAL_FORGRND, "tracker if you recently plugged in a MIDI device.");
     } else {
         for i in 0..15usize {
             let e = st.midi_scroll as usize + i;

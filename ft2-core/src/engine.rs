@@ -173,16 +173,8 @@ impl Engine {
         let linear = self.module.linear_periods;
         for ch in self.channels.iter().take(self.module.song.num_channels) {
             let mut note = 255u8;
-            if self.song_playing
-                && (ch.tmp_status & CF_UPDATE_PERIOD) != 0
-                && !ch.key_off
-            {
-                let n = crate::replayer::get_piano_key(
-                    ch.final_period as i32,
-                    ch.finetune,
-                    ch.relative_note,
-                    linear,
-                );
+            if self.song_playing && (ch.tmp_status & CF_UPDATE_PERIOD) != 0 && !ch.key_off {
+                let n = crate::replayer::get_piano_key(ch.final_period as i32, ch.finetune, ch.relative_note, linear);
                 if (0..=95).contains(&n) {
                     note = n as u8;
                 }
@@ -274,8 +266,7 @@ impl Engine {
     pub fn calc_misc_replayer_vars(&mut self) {
         // logTab[i] = round(16777216 * exp2(i / 768))
         for i in 0..(4 * 12 * 16) {
-            self.log_tab[i] =
-                (16777216.0 * (2.0f64).powf(i as f64 * (1.0 / 768.0))).round() as u32;
+            self.log_tab[i] = (16777216.0 * (2.0f64).powf(i as f64 * (1.0 / 768.0))).round() as u32;
         }
     }
 
@@ -289,27 +280,21 @@ impl Engine {
         let d_ref_freq = reference_ft2_audio_freq as f64;
         let audio_freq_f = audio_freq as f64;
 
-        self.frequency_mul_factor =
-            (256.0 * FT2_MIX_FRAC_SCALE / d_ref_freq * FT2_MID_C_RATE).round() as u32;
-        self.frequency_div_factor =
-            (FT2_MIX_FRAC_SCALE * FT2_MID_C_AMIGA_PERIOD / d_ref_freq * FT2_MID_C_RATE).round()
-                as u32;
+        self.frequency_mul_factor = (256.0 * FT2_MIX_FRAC_SCALE / d_ref_freq * FT2_MID_C_RATE).round() as u32;
+        self.frequency_div_factor = (FT2_MIX_FRAC_SCALE * FT2_MID_C_AMIGA_PERIOD / d_ref_freq * FT2_MID_C_RATE).round() as u32;
         self.delta_mul = ((MIXER_FRAC_SCALE as f64 / FT2_MIX_FRAC_SCALE) * d_ref_freq) / audio_freq_f;
         // scope deltas (ft2_replayer.c:465-466): SCOPE_FRAC_SCALE is 2^32
         // while FT2_MIX_FRAC_SCALE is 65536, so the ratio scales the reference
         // frequency up before dividing by SCOPE_HZ / (FT2_MID_C_RATE/2)
         let scope_frac_over_mix = 4294967296.0f64 / FT2_MIX_FRAC_SCALE;
         self.d_scope_delta_mul = (scope_frac_over_mix * d_ref_freq) / 64.0;
-        self.d_scope_draw_delta_mul =
-            (scope_frac_over_mix * d_ref_freq) / (FT2_MID_C_RATE / 2.0);
+        self.d_scope_draw_delta_mul = (scope_frac_over_mix * d_ref_freq) / (FT2_MID_C_RATE / 2.0);
 
-        let d_quick_vol_ramp_samples =
-            reference_ft2_audio_freq as f64 / (reference_ft2_audio_freq / 200) as f64;
+        let d_quick_vol_ramp_samples = reference_ft2_audio_freq as f64 / (reference_ft2_audio_freq / 200) as f64;
         self.quick_vol_ramp_samples = (audio_freq_f / d_quick_vol_ramp_samples).round() as u32;
         self.f_quick_vol_ramp_samples_mul = 1.0 / self.quick_vol_ramp_samples as f32;
 
         for bpm in MIN_BPM..=MAX_BPM {
-            
             let d_ft2_bpm_hz = if self.precise_bpm {
                 bpm as f64 / 2.5
             } else {
@@ -336,8 +321,7 @@ impl Engine {
             let i = (bpm - MIN_BPM) as usize;
             self.samples_per_tick_int_tab[i] = d_spt_int as u32;
             self.samples_per_tick_frac_tab[i] = (d_spt_frac * BPM_FRAC_SCALE as f64) as u64;
-            self.song_tick_duration_56fp[i] =
-                ((1.0 / d_ft2_bpm_hz) * (1u64 << 56) as f64).round() as u64;
+            self.song_tick_duration_56fp[i] = ((1.0 / d_ft2_bpm_hz) * (1u64 << 56) as f64).round() as u64;
         }
     }
 
@@ -405,10 +389,7 @@ impl Engine {
         self.module.patterns = vec![None; self.module.patterns.len()];
         self.module.pattern_num_rows = [64; crate::consts::MAX_PATTERNS];
         let patt = self.module.song.patt_num as usize;
-        self.module.song.curr_num_rows = self.module.pattern_num_rows
-            .get(patt)
-            .copied()
-            .unwrap_or(64);
+        self.module.song.curr_num_rows = self.module.pattern_num_rows.get(patt).copied().unwrap_or(64);
         // C resetMusic: tick 1, voices stopped, position 0/0 without tick reset
         self.module.song.tick = 1;
         self.stop_voices();
@@ -427,13 +408,10 @@ impl Engine {
     pub fn set_song_pos(&mut self, song_pos: i16, row: i16, reset_tick: bool) {
         if song_pos > -1 {
             self.module.song.song_pos = song_pos;
-            if self.module.song.song_length > 0
-                && self.module.song.song_pos >= self.module.song.song_length as i16
-            {
+            if self.module.song.song_length > 0 && self.module.song.song_pos >= self.module.song.song_length as i16 {
                 self.module.song.song_pos = self.module.song.song_length as i16 - 1;
             }
-            self.module.song.patt_num =
-                self.module.song.orders[(self.module.song.song_pos as usize) & 0xFF] as i16;
+            self.module.song.patt_num = self.module.song.orders[(self.module.song.song_pos as usize) & 0xFF] as i16;
             let patt = (self.module.song.patt_num as usize) & 0xFF;
             self.module.song.curr_num_rows = self.module.pattern_num_rows[patt];
         }
@@ -489,120 +467,111 @@ impl Engine {
             let mut buffer_position = 0usize;
             let mut samples_left = cb;
             while samples_left > 0 {
-            if self.tick_sample_counter <= 0 {
-                // new replayer tick
-                if !self.music_paused {
-                    if self.volume_ramping {
-                        self.reset_ramp_volumes();
+                if self.tick_sample_counter <= 0 {
+                    // new replayer tick
+                    if !self.music_paused {
+                        if self.volume_ramping {
+                            self.reset_ramp_volumes();
+                        }
+                        self.tick_replayer();
+                        self.update_voices();
+                        self.update_piano_snapshot();
+                        self.secs.store(self.module.song.playback_seconds, std::sync::atomic::Ordering::Relaxed);
                     }
-                    self.tick_replayer();
-                    self.update_voices();
-                    self.update_piano_snapshot();
-                    self.secs.store(
-                        self.module.song.playback_seconds,
-                        std::sync::atomic::Ordering::Relaxed,
-                    );
+
+                    self.tick_sample_counter = self.samples_per_tick_int as i32;
+                    self.tick_sample_counter_frac += self.samples_per_tick_frac;
+                    if self.tick_sample_counter_frac >= BPM_FRAC_SCALE {
+                        self.tick_sample_counter_frac &= BPM_FRAC_MASK;
+                        self.tick_sample_counter += 1;
+                    }
                 }
 
-                self.tick_sample_counter = self.samples_per_tick_int as i32;
-                self.tick_sample_counter_frac += self.samples_per_tick_frac;
-                if self.tick_sample_counter_frac >= BPM_FRAC_SCALE {
-                    self.tick_sample_counter_frac &= BPM_FRAC_MASK;
-                    self.tick_sample_counter += 1;
+                let mut samples_to_mix = samples_left;
+                if self.tick_sample_counter > 0 && samples_to_mix > self.tick_sample_counter as usize {
+                    samples_to_mix = self.tick_sample_counter as usize;
                 }
-            }
 
-            let mut samples_to_mix = samples_left;
-            if self.tick_sample_counter > 0
-                && samples_to_mix > self.tick_sample_counter as usize
-            {
-                samples_to_mix = self.tick_sample_counter as usize;
-            }
-
-            if std::env::var_os("FT2_CALLTRACE").is_some() {
-                use std::io::Write;
-                static CT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                if !CT.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    if let Ok(path) = std::env::var("FT2_CALLTRACE") {
-                        if let Ok(f) = std::fs::File::create(path) {
-                            CT_FILE.lock().unwrap().replace(f);
+                if std::env::var_os("FT2_CALLTRACE").is_some() {
+                    use std::io::Write;
+                    static CT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !CT.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        if let Ok(path) = std::env::var("FT2_CALLTRACE") {
+                            if let Ok(f) = std::fs::File::create(path) {
+                                CT_FILE.lock().unwrap().replace(f);
+                            }
+                        }
+                    }
+                    if let Some(f) = CT_FILE.lock().unwrap().as_mut() {
+                        let rec = [
+                            n as u32,
+                            samples_to_mix as u32,
+                            self.tick_sample_counter as u32,
+                            self.samples_per_tick_int,
+                            self.tick_sample_counter_frac as u32,
+                            (self.tick_sample_counter_frac >> 32) as u32,
+                        ];
+                        for v in rec {
+                            let _ = f.write_all(&v.to_le_bytes());
                         }
                     }
                 }
-                if let Some(f) = CT_FILE.lock().unwrap().as_mut() {
-                    let rec = [
-                        n as u32,
-                        samples_to_mix as u32,
-                        self.tick_sample_counter as u32,
-                        self.samples_per_tick_int,
-                        self.tick_sample_counter_frac as u32,
-                        (self.tick_sample_counter_frac >> 32) as u32,
-                    ];
-                    for v in rec {
-                        let _ = f.write_all(&v.to_le_bytes());
+
+                if std::env::var_os("FT2_TICKLEN").is_some() {
+                    use std::io::Write;
+                    static TL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !TL.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        if let Ok(path) = std::env::var("FT2_TICKLEN") {
+                            if let Ok(f) = std::fs::File::create(path) {
+                                TL_FILE.lock().unwrap().replace(f);
+                            }
+                        }
+                    }
+                    if let Some(f) = TL_FILE.lock().unwrap().as_mut() {
+                        let _ = f.write_all(&(samples_to_mix as u32).to_le_bytes());
                     }
                 }
+                self.do_channel_mixing(buffer_position, samples_to_mix);
+                buffer_position += samples_to_mix;
+                self.tick_sample_counter -= samples_to_mix as i32;
+                samples_left -= samples_to_mix;
             }
 
-            if std::env::var_os("FT2_TICKLEN").is_some() {
+            // parity debug: dump pre-normalization mix floats (interleaved L/R),
+            // mirrors the FT2_MIX_DUMP instrumentation in ft2-clone's audioCallback
+            static DUMPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            if std::env::var_os("FT2_MIX_DUMP").is_some() {
                 use std::io::Write;
-                static TL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                if !TL.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    if let Ok(path) = std::env::var("FT2_TICKLEN") {
-                        if let Ok(f) = std::fs::File::create(path) {
-                            TL_FILE.lock().unwrap().replace(f);
+                let limit = 48000u64 * 4;
+                let dumped = DUMPED.load(std::sync::atomic::Ordering::Relaxed);
+                if dumped < limit {
+                    let mut cnt = cb as u64;
+                    if dumped + cnt > limit {
+                        cnt = limit - dumped;
+                    }
+                    let mut bytes = Vec::with_capacity(cnt as usize * 8);
+                    for i in 0..cnt as usize {
+                        bytes.extend_from_slice(&self.mix_buffer_l[i].to_le_bytes());
+                        bytes.extend_from_slice(&self.mix_buffer_r[i].to_le_bytes());
+                    }
+                    if let Ok(path) = std::env::var("FT2_MIX_DUMP") {
+                        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
+                            let _ = f.write_all(&bytes[..(cnt as usize) * 8]);
+                            DUMPED.store(dumped + cnt, std::sync::atomic::Ordering::Relaxed);
                         }
                     }
                 }
-                if let Some(f) = TL_FILE.lock().unwrap().as_mut() {
-                    let _ = f.write_all(&(samples_to_mix as u32).to_le_bytes());
-                }
             }
-            self.do_channel_mixing(buffer_position, samples_to_mix);
-            buffer_position += samples_to_mix;
-            self.tick_sample_counter -= samples_to_mix as i32;
-            samples_left -= samples_to_mix;
-        }
 
-        // parity debug: dump pre-normalization mix floats (interleaved L/R),
-        // mirrors the FT2_MIX_DUMP instrumentation in ft2-clone's audioCallback
-        static DUMPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        if std::env::var_os("FT2_MIX_DUMP").is_some() {
-            use std::io::Write;
-            let limit = 48000u64 * 4;
-            let dumped = DUMPED.load(std::sync::atomic::Ordering::Relaxed);
-            if dumped < limit {
-                let mut cnt = cb as u64;
-                if dumped + cnt > limit {
-                    cnt = limit - dumped;
-                }
-                let mut bytes = Vec::with_capacity(cnt as usize * 8);
-                for i in 0..cnt as usize {
-                    bytes.extend_from_slice(&self.mix_buffer_l[i].to_le_bytes());
-                    bytes.extend_from_slice(&self.mix_buffer_r[i].to_le_bytes());
-                }
-                if let Ok(path) = std::env::var("FT2_MIX_DUMP") {
-                    if let Ok(mut f) = std::fs::OpenOptions::new()
-                        .append(true)
-                        .create(true)
-                        .open(path)
-                    {
-                        let _ = f.write_all(&bytes[..(cnt as usize) * 8]);
-                        DUMPED.store(dumped + cnt, std::sync::atomic::Ordering::Relaxed);
-                    }
-                }
+            // consume this callback's mix buffer (ft2-clone clears on read)
+            let mul = self.f_audio_normalize_mul;
+            for i in 0..cb {
+                out_l[out_pos + i] = (self.mix_buffer_l[i] * mul).clamp(-1.0, 1.0);
+                out_r[out_pos + i] = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
+                self.mix_buffer_l[i] = 0.0;
+                self.mix_buffer_r[i] = 0.0;
             }
-        }
-
-        // consume this callback's mix buffer (ft2-clone clears on read)
-        let mul = self.f_audio_normalize_mul;
-        for i in 0..cb {
-            out_l[out_pos + i] = (self.mix_buffer_l[i] * mul).clamp(-1.0, 1.0);
-            out_r[out_pos + i] = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
-            self.mix_buffer_l[i] = 0.0;
-            self.mix_buffer_r[i] = 0.0;
-        }
-        out_pos += cb;
+            out_pos += cb;
         } // while out_pos < n
     }
 
@@ -618,11 +587,7 @@ impl Engine {
 
     /// Current playback position info (for UI / status).
     pub fn position(&self) -> (u16, u8, u8) {
-        (
-            self.module.song.song_pos as u16,
-            self.module.song.patt_num as u8,
-            self.module.song.row as u8,
-        )
+        (self.module.song.song_pos as u16, self.module.song.patt_num as u8, self.module.song.row as u8)
     }
 }
 #[cfg(test)]
@@ -655,7 +620,11 @@ mod entered_cell_playback_tests {
         // mid-row writes exactly like the GUI record/edit paths push them
         {
             let p = e.module.patterns[0].as_mut().unwrap();
-            p.notes[0] = PatternNote { note: 49, instr: 1, ..Default::default() };
+            p.notes[0] = PatternNote {
+                note: 49,
+                instr: 1,
+                ..Default::default()
+            };
             p.notes[1] = PatternNote {
                 note: 60,
                 instr: 1,
@@ -676,25 +645,17 @@ mod entered_cell_playback_tests {
             if pass == 2 && e.module.song.row == 0 {
                 // trigger shows up as CS_TRIGGER_VOICE on the channel; the
                 // voice itself only activates during rendering
-                if plain_at.is_none()
-                    && e.channels[0].status & crate::consts::CS_TRIGGER_VOICE != 0
-                {
+                if plain_at.is_none() && e.channels[0].status & crate::consts::CS_TRIGGER_VOICE != 0 {
                     plain_at = Some(e.module.song.tick);
                 }
                 // skip the read tick: the flag there can be stale from
                 // earlier passes (status only clears during rendering)
-                if delay_at.is_none()
-                    && e.module.song.tick != speed
-                    && e.channels[1].status & crate::consts::CS_TRIGGER_VOICE != 0
-                {
+                if delay_at.is_none() && e.module.song.tick != speed && e.channels[1].status & crate::consts::CS_TRIGGER_VOICE != 0 {
                     delay_at = Some(e.module.song.tick);
                 }
             }
         }
-        assert!(
-            plain_at.is_some(),
-            "plain entered cell never triggered on the next pass"
-        );
+        assert!(plain_at.is_some(), "plain entered cell never triggered on the next pass");
         // EDx param 2 fires mid-row a couple of ticks after the row read;
         // the exact tick depends on flag lifetime, so assert it fired
         assert!(delay_at.is_some(), "EDx entered cell never triggered");

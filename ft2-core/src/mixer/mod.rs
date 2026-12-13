@@ -12,7 +12,7 @@ pub mod voice;
 use crate::consts::*;
 use crate::data::SamplePcm;
 use crate::engine::Engine;
-use sinc::{SINC8_TAPS, SINC16_TAPS, SINC_PHASE_MASK, SINC_PHASE_SHIFT, SINC_PHASE_SCALE};
+use sinc::{SINC16_TAPS, SINC8_TAPS, SINC_PHASE_MASK, SINC_PHASE_SCALE, SINC_PHASE_SHIFT};
 
 impl Engine {
     // ------------------------------------------------------------------
@@ -36,7 +36,10 @@ impl Engine {
             if status & CS_UPDATE_VOL != 0 {
                 self.voices[i].f_volume = self.channels[i].f_final_vol;
                 if std::env::var_os("FT2_RECDBG").is_some() {
-                    eprintln!("[recdbg] mixer vol ch={i} f_final_vol={} f_curr={}", self.channels[i].f_final_vol, self.voices[i].f_curr_volume_l);
+                    eprintln!(
+                        "[recdbg] mixer vol ch={i} f_final_vol={} f_curr={}",
+                        self.channels[i].f_final_vol, self.voices[i].f_curr_volume_l
+                    );
                 }
             }
             if status & CS_UPDATE_PAN != 0 {
@@ -67,10 +70,7 @@ impl Engine {
                         } else {
                             sc.ch[i].last_instr = instr_num;
                             sc.ch[i].last_smp = smp_num;
-                            if instr_num == 130
-                                || (instr_num == sc.gui_cur_instr
-                                    && smp_num == sc.gui_cur_smp)
-                            {
+                            if instr_num == 130 || (instr_num == sc.gui_cur_instr && smp_num == sc.gui_cur_smp) {
                                 sc.cur_smp_channel = i as u8;
                             }
                         }
@@ -84,15 +84,12 @@ impl Engine {
                 if let Ok(mut sc) = self.scopes.lock() {
                     if i < sc.ch.len() {
                         if status & CS_UPDATE_VOL != 0 {
-                            sc.ch[i].volume =
-                                (self.channels[i].f_final_vol * 32768.0 + 0.5) as u32;
+                            sc.ch[i].volume = (self.channels[i].f_final_vol * 32768.0 + 0.5) as u32;
                         }
                         if status & CF_UPDATE_PERIOD != 0 {
-                            let ft2 =
-                                self.period2ft2_delta(self.channels[i].final_period as u32) as f64;
+                            let ft2 = self.period2ft2_delta(self.channels[i].final_period as u32) as f64;
                             sc.ch[i].delta = (ft2 * self.d_scope_delta_mul + 0.5) as i64;
-                            sc.ch[i].draw_delta =
-                                (ft2 * self.d_scope_draw_delta_mul + 0.5) as i64;
+                            sc.ch[i].draw_delta = (ft2 * self.d_scope_draw_delta_mul + 0.5) as i64;
                         }
                     }
                 }
@@ -102,12 +99,7 @@ impl Engine {
 
     /// C scopeTrigger: copy sample geometry + play offset into the scope
     /// mirror; illegal params or overflowed offset deactivate the scope.
-    fn scope_trigger(
-        &mut self,
-        ch_idx: usize,
-        scope_data: &(Option<std::sync::Arc<crate::data::SamplePcm>>, u8, i32, i32, i32),
-        position: i32,
-    ) {
+    fn scope_trigger(&mut self, ch_idx: usize, scope_data: &(Option<std::sync::Arc<crate::data::SamplePcm>>, u8, i32, i32, i32), position: i32) {
         let (pcm, flags, length, loop_start, loop_length) = scope_data;
         if let Ok(mut sc) = self.scopes.lock() {
             if ch_idx >= sc.ch.len() {
@@ -160,8 +152,7 @@ impl Engine {
         let voice_trigger_flag = status & CS_TRIGGER_VOICE != 0;
         if voice_trigger_flag {
             // ramp out the old voice / ramp in the new one at the same time
-            if self.voices[ch_idx].f_curr_volume_l > 0.0 || self.voices[ch_idx].f_curr_volume_r > 0.0
-            {
+            if self.voices[ch_idx].f_curr_volume_l > 0.0 || self.voices[ch_idx].f_curr_volume_r > 0.0 {
                 let copy = self.voices[ch_idx].clone();
                 let f = &mut self.voices[MAX_CHANNELS + ch_idx];
                 *f = copy;
@@ -195,7 +186,6 @@ impl Engine {
     }
 
     fn voice_trigger(&mut self, ch_idx: usize, position: i32) {
-
         let instr_num = self.channels[ch_idx].instr_num as usize;
         let smp_num = self.channels[ch_idx].smp_num as usize;
         // scope trigger data extracted before the mutable scope write
@@ -224,18 +214,12 @@ impl Engine {
                 }
             },
             None => {
-
                 self.voices[ch_idx].active = false;
                 return;
             }
         };
 
-
-        let s = self
-            .module
-            .instrument(instr_num)
-            .and_then(|ins| ins.samples.get(smp_num))
-            .unwrap();
+        let s = self.module.instrument(instr_num).and_then(|ins| ins.samples.get(smp_num)).unwrap();
         let length = s.length;
         let loop_start = s.loop_start;
         let loop_length = s.loop_length;
@@ -244,7 +228,6 @@ impl Engine {
         let mut loop_type = get_loop_type(s.flags);
 
         if length < 1 {
-
             self.voices[ch_idx].active = false;
             return;
         }
@@ -258,23 +241,17 @@ impl Engine {
         v.has_loop = false;
         v.sampling_backwards = false;
         v.loop_type = loop_type;
-        v.sample_end = if loop_type == LOOP_DISABLED {
-            length
-        } else {
-            loop_end
-        };
+        v.sample_end = if loop_type == LOOP_DISABLED { length } else { loop_end };
         v.loop_start = loop_start;
         v.loop_length = loop_length;
         v.position = position;
         v.position_frac = 0;
 
         if v.position >= v.sample_end {
-
             v.active = false;
             return;
         }
         v.active = true;
-
     }
 
     // ------------------------------------------------------------------
@@ -286,10 +263,7 @@ impl Engine {
         for i in 0..num_channels {
             if self.voices[i].active {
                 let vol_ramp_flag = self.voices[i].volume_ramp_length > 0;
-                if !vol_ramp_flag
-                    && self.voices[i].f_curr_volume_l == 0.0
-                    && self.voices[i].f_curr_volume_r == 0.0
-                {
+                if !vol_ramp_flag && self.voices[i].f_curr_volume_l == 0.0 && self.voices[i].f_curr_volume_r == 0.0 {
                     // silent voice: advance sampling position only
                     self.update_sampling_position(i, samples_to_mix);
                 } else {
@@ -316,8 +290,7 @@ impl Engine {
         let samples_to_mix = delta * (num_samples as u64); // fixed-point
         let samples = (samples_to_mix >> MIXER_FRAC_BITS) as u32;
         let samples_frac = (samples_to_mix & MIXER_FRAC_MASK) + position_frac;
-        position = position.wrapping_add(samples as i32)
-            + ((samples_frac >> MIXER_FRAC_BITS) as i32);
+        position = position.wrapping_add(samples as i32) + ((samples_frac >> MIXER_FRAC_BITS) as i32);
         let position_frac = samples_frac & MIXER_FRAC_MASK;
 
         if (position as u32) < (sample_end as u32) {
@@ -380,22 +353,13 @@ impl Engine {
         let is_fade_out = self.voices[voice_idx].is_fade_out_voice;
         let mut vol_l = self.voices[voice_idx].f_curr_volume_l;
         let mut vol_r = self.voices[voice_idx].f_curr_volume_r;
-        let mut vol_l_delta = if ramp {
-            self.voices[voice_idx].f_volume_l_delta
-        } else {
-            0.0
-        };
-        let mut vol_r_delta = if ramp {
-            self.voices[voice_idx].f_volume_r_delta
-        } else {
-            0.0
-        };
+        let mut vol_l_delta = if ramp { self.voices[voice_idx].f_volume_l_delta } else { 0.0 };
+        let mut vol_r_delta = if ramp { self.voices[voice_idx].f_volume_r_delta } else { 0.0 };
         let interp = self.interpolation;
         let is16 = pcm.is_16bit();
         // windowed-sinc kernel LUT (selected by resampling delta); empty for
         // other interpolation types
-        let sinc_lut: &[f32] = if interp == INTERPOLATION_SINC8 || interp == INTERPOLATION_SINC16
-        {
+        let sinc_lut: &[f32] = if interp == INTERPOLATION_SINC8 || interp == INTERPOLATION_SINC16 {
             let tables = sinc::sinc_tables();
             let kernel = tables.kernel_for_delta(delta);
             tables.lut_for(interp, kernel)
@@ -465,9 +429,7 @@ impl Engine {
                         if buf_idx >= buf_l.len() {
                             break;
                         }
-                        let tapfix = if has_loop
-                            && roff <= loop_start as i64 + MAX_LEFT_TAPS as i64
-                        {
+                        let tapfix = if has_loop && roff <= loop_start as i64 + MAX_LEFT_TAPS as i64 {
                             Some((left_edge_taps.as_slice(), loop_start))
                         } else {
                             None
@@ -506,9 +468,7 @@ impl Engine {
                         if buf_idx >= buf_l.len() {
                             break;
                         }
-                        let tapfix = if has_loop
-                            && (pos as i64) <= loop_start as i64 + MAX_LEFT_TAPS as i64
-                        {
+                        let tapfix = if has_loop && (pos as i64) <= loop_start as i64 + MAX_LEFT_TAPS as i64 {
                             Some((left_edge_taps.as_slice(), loop_start))
                         } else {
                             None
@@ -611,15 +571,7 @@ fn read_tap(pcm: &SamplePcm, roff: i64, tap: i64, tapfix: Option<(&[i32], i32)>)
 /// Render one interpolated sample. `roff` is the integer offset into the
 /// logical sample data, `frac` the 32-bit fractional position.
 #[inline]
-fn render_sample(
-    pcm: &SamplePcm,
-    roff: i64,
-    frac: u64,
-    interp: u8,
-    is16: bool,
-    sinc_lut: &[f32],
-    tapfix: Option<(&[i32], i32)>,
-) -> f32 {
+fn render_sample(pcm: &SamplePcm, roff: i64, frac: u64, interp: u8, is16: bool, sinc_lut: &[f32], tapfix: Option<(&[i32], i32)>) -> f32 {
     let scale = if is16 { 1.0 / 32768.0 } else { 1.0 / 128.0 };
     let frac32 = (frac & MIXER_FRAC_MASK) as u32;
     let frac31 = (frac32 >> (MIXER_FRAC_BITS - 31)) as f32;
@@ -632,9 +584,7 @@ fn render_sample(
             let p2 = read_tap(pcm, roff, 1, tapfix) as f32;
             (p1 + ((p2 - p1) * x)) * scale
         }
-        INTERPOLATION_SINC8 | INTERPOLATION_SINC16 => {
-            render_sinc(pcm, roff, frac32, sinc_lut, interp, is16, tapfix)
-        }
+        INTERPOLATION_SINC8 | INTERPOLATION_SINC16 => render_sinc(pcm, roff, frac32, sinc_lut, interp, is16, tapfix),
         INTERPOLATION_QUADRATIC => {
             let p1 = read_tap(pcm, roff, -1, tapfix) as f32;
             let p2 = read_tap(pcm, roff, 0, tapfix) as f32;
@@ -663,25 +613,12 @@ fn render_sample(
 /// the polyphase kernel, linearly interpolating between adjacent phases
 /// (ft2-clone `WSINC_INTRP` macro).
 #[inline]
-fn render_sinc(
-    pcm: &SamplePcm,
-    roff: i64,
-    frac32: u32,
-    lut: &[f32],
-    interp: u8,
-    is16: bool,
-    tapfix: Option<(&[i32], i32)>,
-) -> f32 {
-    let num_taps = if interp == INTERPOLATION_SINC16 {
-        SINC16_TAPS
-    } else {
-        SINC8_TAPS
-    };
+fn render_sinc(pcm: &SamplePcm, roff: i64, frac32: u32, lut: &[f32], interp: u8, is16: bool, tapfix: Option<(&[i32], i32)>) -> f32 {
+    let num_taps = if interp == INTERPOLATION_SINC16 { SINC16_TAPS } else { SINC8_TAPS };
     let scale = if is16 { 1.0 / 32768.0 } else { 1.0 / 128.0 };
 
     let phase_int = (frac32 >> SINC_PHASE_SHIFT) as usize; // 0..=255
-    let phase_frac =
-        ((frac32 & (SINC_PHASE_MASK as u32)) as f32) * ((1.0 / SINC_PHASE_SCALE as f64) as f32);
+    let phase_frac = ((frac32 & (SINC_PHASE_MASK as u32)) as f32) * ((1.0 / SINC_PHASE_SCALE as f64) as f32);
 
     let f_sinc = &lut[phase_int * num_taps..];
     let center_offset = (num_taps / 2) - 1;

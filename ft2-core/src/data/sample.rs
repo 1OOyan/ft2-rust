@@ -6,10 +6,7 @@
 //! uninitialized padding; we pad in *sample* units and zero-fill, which is safe
 //! in Rust and represents silence beyond the sample end.
 
-use crate::consts::{
-    get_loop_type, LOOP_DISABLED, LOOP_FORWARD, MAX_LEFT_TAPS, MAX_RIGHT_TAPS, MAX_TAPS,
-    SMP_LEFT_PAD, SMP_RIGHT_PAD,
-};
+use crate::consts::{get_loop_type, LOOP_DISABLED, LOOP_FORWARD, MAX_LEFT_TAPS, MAX_RIGHT_TAPS, MAX_TAPS, SMP_LEFT_PAD, SMP_RIGHT_PAD};
 use std::sync::Arc;
 
 /// Owned, padded PCM buffer for one sample.
@@ -183,13 +180,7 @@ impl Default for Sample {
 ///   mixer's loop-point tap fix (left edge).
 ///
 /// Returns the precomputed tap window (empty for non-looped samples).
-pub fn fix_sample_edges(
-    pcm: &mut SamplePcm,
-    length: i32,
-    loop_start: i32,
-    loop_length: i32,
-    flags: u8,
-) -> Vec<i32> {
+pub fn fix_sample_edges(pcm: &mut SamplePcm, length: i32, loop_start: i32, loop_length: i32, flags: u8) -> Vec<i32> {
     if length <= 0 {
         return Vec::new(); // empty sample (ft2-clone: dataPtr == NULL || length <= 0)
     }
@@ -347,8 +338,8 @@ fn pcm_write(pcm: &mut SamplePcm, pos: i32, val: i32) {
 
 #[cfg(test)]
 mod tests {
-    use crate::consts::{MAX_LEFT_TAPS, MAX_RIGHT_TAPS};
     use super::{fix_sample_edges, my_mod, pcm_read, SamplePcm};
+    use crate::consts::{MAX_LEFT_TAPS, MAX_RIGHT_TAPS};
 
     #[test]
     fn left_pad_is_first_sample_and_nonloop_right_pad_is_last() {
@@ -398,11 +389,11 @@ mod tests {
         let data = [10i8, 20, 30, 40, 50, 60, 70, 80];
         let mut pcm = SamplePcm::from_i8(&data);
         let taps = fix_sample_edges(&mut pcm, 8, 1, 4, 2); // LOOP_PINGPONG
-        // positive taps simulate the bounce from loopStart=1
+                                                           // positive taps simulate the bounce from loopStart=1
         assert_eq!(taps[7], 20);
         assert_eq!(taps[8], 30);
         assert_eq!(taps[11], 50); // bounces at loopEnd-1 = 4
-        // negative taps mirror the positive taps around the center (index 7)
+                                  // negative taps mirror the positive taps around the center (index 7)
         for i in 0..MAX_LEFT_TAPS {
             assert_eq!(taps[(MAX_LEFT_TAPS - 1) - i], taps[MAX_LEFT_TAPS + 1 + i]);
         }

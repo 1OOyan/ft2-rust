@@ -6,14 +6,11 @@
 //! ft2_radiobuttons.c, scrollbar SB_SAMP_SCROLL (26,331,580,13) from
 //! ft2_scrollbars.c, waveform area 632x154 at y=174 with center line 250.
 
-use ft2_core::consts::{get_loop_type, SMP_LEFT_PAD, LOOP_DISABLED};
+use ft2_core::consts::{get_loop_type, LOOP_DISABLED, SMP_LEFT_PAD};
 use ft2_core::data::{Module, Sample};
 
 use crate::gfxdata::LOOP_PINS_PIXELS;
-use crate::video::{
-    Video, Font, PAL_BCKGRND, PAL_DESKTOP, PAL_DSKTOP2, PAL_FORGRND,
-    PAL_PATTEXT,
-};
+use crate::video::{Font, Video, PAL_BCKGRND, PAL_DESKTOP, PAL_DSKTOP2, PAL_FORGRND, PAL_PATTEXT};
 
 /// SAMPLE_AREA_WIDTH / HEIGHT / Y_CENTER (ft2_sample_ed.h)
 pub const SAMPLE_AREA_WIDTH: usize = 632;
@@ -26,10 +23,10 @@ const SHARP_NOTE2: [char; 12] = ['-', '#', '-', '#', '-', '-', '#', '-', '#', '-
 /// Pushbuttons (x, y, w, h, caption) from C's table; caption bytes < 32 are
 /// sprite glyphs handled by draw_push_button.
 pub const SAMP_BUTTONS: [PushButton; 27] = [
-    pb(3, 331, 23, 13, "\x03"),      // scroll left (ARROW_LEFT)
-    pb(606, 331, 23, 13, "\x04"),    // scroll right (ARROW_RIGHT)
-    pb(38, 356, 18, 13, "\x01"),     // play note up
-    pb(38, 368, 18, 13, "\x02"),     // play note down
+    pb(3, 331, 23, 13, "\x03"),   // scroll left (ARROW_LEFT)
+    pb(606, 331, 23, 13, "\x04"), // scroll right (ARROW_RIGHT)
+    pb(38, 356, 18, 13, "\x01"),  // play note up
+    pb(38, 368, 18, 13, "\x02"),  // play note down
     pb(3, 382, 53, 16, "Stop"),
     pb(57, 348, 55, 16, "Wave"),
     pb(57, 365, 55, 16, "Range"),
@@ -49,10 +46,10 @@ pub const SAMP_BUTTONS: [PushButton; 27] = [
     pb(430, 348, 54, 16, "Exit"),
     pb(594, 348, 35, 13, "Clr S."),
     pb(594, 360, 35, 13, "Min."),
-    pb(594, 373, 18, 13, "\x01"),    // repeat up
-    pb(611, 373, 18, 13, "\x02"),    // repeat down
-    pb(594, 385, 18, 13, "\x01"),    // replen up
-    pb(611, 385, 18, 13, "\x02"),    // replen down
+    pb(594, 373, 18, 13, "\x01"), // repeat up
+    pb(611, 373, 18, 13, "\x02"), // repeat down
+    pb(594, 385, 18, 13, "\x01"), // replen up
+    pb(611, 385, 18, 13, "\x02"), // replen down
 ];
 
 const fn pb(x: u16, y: u16, w: u16, h: u16, caption: &'static str) -> PushButton {
@@ -75,13 +72,7 @@ pub const SB_H: i32 = 13;
 
 /// Radio buttons: (x, y, w) loop group 0..2, depth group 3..4
 /// (ft2_radiobuttons.c)
-pub const RADIOS: [(i32, i32, i32); 5] = [
-    (357, 351, 58),
-    (357, 368, 62),
-    (357, 385, 67),
-    (431, 368, 44),
-    (431, 383, 50),
-];
+pub const RADIOS: [(i32, i32, i32); 5] = [(357, 351, 58), (357, 368, 62), (357, 385, 67), (431, 368, 44), (431, 383, 50)];
 
 /// Screen state: C's smpEd_* globals + smpEd drag helpers.
 pub struct SampEdState {
@@ -236,10 +227,7 @@ fn sample_peak(s: &Sample, index: i32, length: i32) -> (i32, i32) {
     } else {
         (SAMPLE_AREA_HEIGHT as i32, 8u32)
     };
-    (
-        SAMPLE_AREA_Y_CENTER - ((min * sh) >> shift),
-        SAMPLE_AREA_Y_CENTER - ((max * sh) >> shift),
-    )
+    (SAMPLE_AREA_Y_CENTER - ((min * sh) >> shift), SAMPLE_AREA_Y_CENTER - ((max * sh) >> shift))
 }
 
 /// C getScaledSample
@@ -402,18 +390,9 @@ pub fn write_range(v: &mut Video, st: &SampEdState, len: i32) {
 fn fix_loop_gadgets(v: &mut Video, st: &SampEdState, s: Option<&Sample>) {
     if let Some(s) = s {
         v.hex_out_bg(536, 375, PAL_FORGRND, PAL_DESKTOP, s.loop_start.max(0) as u32, 8);
-        v.hex_out_bg(
-            536,
-            387,
-            PAL_FORGRND,
-            PAL_DESKTOP,
-            s.loop_length.max(0) as u32,
-            8,
-        );
+        v.hex_out_bg(536, 387, PAL_FORGRND, PAL_DESKTOP, s.loop_length.max(0) as u32, 8);
     }
-    let show_pins = s
-        .map(|s| s.pcm.is_some() && s.length > 0 && get_loop_type(s.flags) != LOOP_DISABLED)
-        .unwrap_or(false);
+    let show_pins = s.map(|s| s.pcm.is_some() && s.length > 0 && get_loop_type(s.flags) != LOOP_DISABLED).unwrap_or(false);
     if !show_pins {
         return;
     }
@@ -447,15 +426,7 @@ fn blit_pin(v: &mut Video, x: i32, y: i32, frame: usize) {
 }
 
 /// C showSampleEditor draw surface + updateSampleEditor readouts.
-pub fn draw_sample_editor(
-    v: &mut Video,
-    st: &mut SampEdState,
-    module: &Module,
-    cur_instr: u16,
-    cur_smp: u8,
-    held: Option<[u16; 4]>,
-    pos_line: Option<i32>,
-) {
+pub fn draw_sample_editor(v: &mut Video, st: &mut SampEdState, module: &Module, cur_instr: u16, cur_smp: u8, held: Option<[u16; 4]>, pos_line: Option<i32>) {
     let s = module
         .instruments
         .get(cur_instr as usize)
@@ -491,19 +462,28 @@ pub fn draw_sample_editor(
     let loop_type = s.map(|s| get_loop_type(s.flags)).unwrap_or(0);
     let is16 = s.map(|s| s.is_16bit()).unwrap_or(false);
     crate::inst_ed::draw_radio(v, RADIOS[0].0 as usize, RADIOS[0].1 as usize, loop_type == LOOP_DISABLED);
+    crate::inst_ed::draw_radio(v, RADIOS[1].0 as usize, RADIOS[1].1 as usize, loop_type == ft2_core::consts::LOOP_FORWARD);
     crate::inst_ed::draw_radio(
         v,
-        RADIOS[1].0 as usize,
-        RADIOS[1].1 as usize,
-        loop_type == ft2_core::consts::LOOP_FORWARD,
+        RADIOS[2].0 as usize,
+        RADIOS[2].1 as usize,
+        loop_type != LOOP_DISABLED && loop_type != ft2_core::consts::LOOP_FORWARD,
     );
-    crate::inst_ed::draw_radio(v, RADIOS[2].0 as usize, RADIOS[2].1 as usize, loop_type != LOOP_DISABLED && loop_type != ft2_core::consts::LOOP_FORWARD);
     crate::inst_ed::draw_radio(v, RADIOS[3].0 as usize, RADIOS[3].1 as usize, !is16);
     crate::inst_ed::draw_radio(v, RADIOS[4].0 as usize, RADIOS[4].1 as usize, is16);
 
     // sample data scrollbar (26,331,580,13, dynamic thumb)
     let len = s.map(|s| s.length.max(0)).unwrap_or(0);
-    crate::framework::draw_scrollbar_h(v, SB_X as usize, SB_Y as usize, SB_W as usize, SB_H as usize, st.scr_pos.max(0) as u32, st.view_size.max(0) as u32, len as u32);
+    crate::framework::draw_scrollbar_h(
+        v,
+        SB_X as usize,
+        SB_Y as usize,
+        SB_W as usize,
+        SB_H as usize,
+        st.scr_pos.max(0) as u32,
+        st.view_size.max(0) as u32,
+        len as u32,
+    );
 
     // waveform + range + pins
     write_waveform(v, st, s);
@@ -515,9 +495,7 @@ pub fn draw_sample_editor(
             "samp dbg ins={cur_instr} smp={cur_smp} flags={:?} pins={:?} view={} len={}",
             s.map(|s| s.flags),
             {
-                let show = s
-                    .map(|s| s.pcm.is_some() && s.length > 0 && get_loop_type(s.flags) != LOOP_DISABLED)
-                    .unwrap_or(false);
+                let show = s.map(|s| s.pcm.is_some() && s.length > 0 && get_loop_type(s.flags) != LOOP_DISABLED).unwrap_or(false);
                 if show {
                     Some((
                         st.smp_pos2_scr_pub(s.unwrap().loop_start, s.unwrap().length),
@@ -576,8 +554,7 @@ pub const VOL_ARROWS: [PushButton; 4] = [
 ];
 
 /// the two volume scrollbars (315, 234/248, 124, 13), page 1 end 400
-pub const VOL_SBS: [(usize, usize, usize, usize); 2] =
-    [(315, 234, 124, 13), (315, 248, 124, 13)];
+pub const VOL_SBS: [(usize, usize, usize, usize); 2] = [(315, 234, 124, 13), (315, 248, 124, 13)];
 
 /// C sbSetStartVolPos/sbSetEndVolPos snap: values within 10 of 0, +100 or
 /// -100 snap onto that mark
@@ -624,7 +601,13 @@ pub fn draw_vol_box(v: &mut crate::video::Video, start: f64, end: f64, held: Opt
             }
             return;
         }
-        let sign = if val == 0 { b' ' } else if val < 0 { b'-' } else { b'+' };
+        let sign = if val == 0 {
+            b' '
+        } else if val < 0 {
+            b'-'
+        } else {
+            b'+'
+        };
         let a = val.abs();
         if a > 99 {
             v.char_out(Font::Font1, 253, y, PAL_FORGRND, sign);
@@ -677,26 +660,26 @@ pub fn apply_vol(sample: &mut ft2_core::data::Sample, start: f64, end: f64, rx1:
     // the buffer is Arc-shared with the engine copy; rebuild it with the
     // ramp applied so the padding taps survive untouched
     if pcm.is_16bit() {
-            let mut buf = pcm.as_i16().to_vec();
-            for i in 0..len {
-                let smp32 = (buf[pad + x1 + i] as f64 * dvol) as i32;
-                buf[pad + x1 + i] = smp32.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
-                if must_interp {
-                    dvol += dvol_delta;
-                }
+        let mut buf = pcm.as_i16().to_vec();
+        for i in 0..len {
+            let smp32 = (buf[pad + x1 + i] as f64 * dvol) as i32;
+            buf[pad + x1 + i] = smp32.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            if must_interp {
+                dvol += dvol_delta;
             }
-            sample.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::I16(buf)));
-        } else {
-            let mut buf = pcm.as_i8().to_vec();
-            for i in 0..len {
-                let smp32 = (buf[pad + x1 + i] as f64 * dvol) as i32;
-                buf[pad + x1 + i] = smp32.clamp(i8::MIN as i32, i8::MAX as i32) as i8;
-                if must_interp {
-                    dvol += dvol_delta;
-                }
-            }
-            sample.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::I8(buf)));
         }
+        sample.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::I16(buf)));
+    } else {
+        let mut buf = pcm.as_i8().to_vec();
+        for i in 0..len {
+            let smp32 = (buf[pad + x1 + i] as f64 * dvol) as i32;
+            buf[pad + x1 + i] = smp32.clamp(i8::MIN as i32, i8::MAX as i32) as i8;
+            if must_interp {
+                dvol += dvol_delta;
+            }
+        }
+        sample.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::I8(buf)));
+    }
 }
 
 /// C getMaxScaleThread: the percentage that brings the range peak to full
@@ -707,16 +690,10 @@ pub fn max_scale(sample: &ft2_core::data::Sample) -> f64 {
     let Some(pcm) = sample.pcm.as_ref() else { return 100.0 };
     let (max_amp, is16) = if pcm.is_16bit() {
         let buf = pcm.as_i16();
-        (
-            buf[pad..pad + len_all].iter().map(|s| s.abs() as i32).max().unwrap_or(0),
-            true,
-        )
+        (buf[pad..pad + len_all].iter().map(|s| s.abs() as i32).max().unwrap_or(0), true)
     } else {
         let buf = pcm.as_i8();
-        (
-            buf[pad..pad + len_all].iter().map(|s| s.abs() as i32).max().unwrap_or(0),
-            false,
-        )
+        (buf[pad..pad + len_all].iter().map(|s| s.abs() as i32).max().unwrap_or(0), false)
     };
     if max_amp <= 0 {
         return 100.0;
@@ -751,9 +728,7 @@ mod tests {
         s.loop_start = 400;
         s.loop_length = 200;
         s.flags = ft2_core::consts::LOOP_FORWARD;
-        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(
-            &vec![0i8; 1000],
-        )));
+        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(&vec![0i8; 1000])));
         ins.samples.push(s);
         m.instruments.push(Some(ins));
 

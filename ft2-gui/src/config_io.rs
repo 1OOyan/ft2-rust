@@ -101,8 +101,7 @@ pub struct SavedCfg<'a> {
 pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     let mut buf = DEFAULT_CFG.to_vec();
     let c = s.cfg;
-    buf[OFF_MASTER_VOL..OFF_MASTER_VOL + 2]
-        .copy_from_slice(&(c.master_vol as i16).to_le_bytes());
+    buf[OFF_MASTER_VOL..OFF_MASTER_VOL + 2].copy_from_slice(&(c.master_vol as i16).to_le_bytes());
     buf[OFF_INTERPOLATION] = c.interp;
     let mut sf2 = 0u8;
     if !c.software_mouse {
@@ -134,16 +133,13 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     buf[OFF_PTN_SHOW_VOL_COL] = c.show_vol_col as u8;
     buf[OFF_PTN_CHN_NUMBERS] = c.chan_nums as u8;
     buf[OFF_PTN_FONT..OFF_PTN_FONT + 2].copy_from_slice(&(c.font as i16).to_le_bytes());
-    buf[OFF_REC_MIDI_CHN..OFF_REC_MIDI_CHN + 2]
-        .copy_from_slice(&(c.midi_chn as i16).to_le_bytes());
+    buf[OFF_REC_MIDI_CHN..OFF_REC_MIDI_CHN + 2].copy_from_slice(&(c.midi_chn as i16).to_le_bytes());
     buf[OFF_REC_MIDI_ALL_CHN] = c.midi_all_chn as u8;
     buf[OFF_REC_MIDI_TRANS] = c.midi_transp_on as u8;
-    buf[OFF_REC_MIDI_TRANS_VAL..OFF_REC_MIDI_TRANS_VAL + 2]
-        .copy_from_slice(&(c.midi_transp as i16).to_le_bytes());
+    buf[OFF_REC_MIDI_TRANS_VAL..OFF_REC_MIDI_TRANS_VAL + 2].copy_from_slice(&(c.midi_transp as i16).to_le_bytes());
     buf[OFF_REC_MIDI_VELOCITY] = c.midi_vel_on as u8;
     buf[OFF_REC_MIDI_AFTER] = c.midi_at_on as u8;
-    buf[OFF_REC_MIDI_VOL_SENS..OFF_REC_MIDI_VOL_SENS + 2]
-        .copy_from_slice(&(c.midi_sens as i16).to_le_bytes());
+    buf[OFF_REC_MIDI_VOL_SENS..OFF_REC_MIDI_VOL_SENS + 2].copy_from_slice(&(c.midi_sens as i16).to_le_bytes());
     for i in 0..16 {
         let o = OFF_USER_PAL + i * 3;
         buf[o] = c.user_pal[i][0];
@@ -152,8 +148,7 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     }
     buf[OFF_ID_FAST_LOGO] = s.logo;
     buf[OFF_ID_TRITON_PROD] = s.badge;
-    buf[OFF_CFG_STD_PAL_NUM..OFF_CFG_STD_PAL_NUM + 2]
-        .copy_from_slice(&(c.active_pal as i16).to_le_bytes());
+    buf[OFF_CFG_STD_PAL_NUM..OFF_CFG_STD_PAL_NUM + 2].copy_from_slice(&(c.active_pal as i16).to_le_bytes());
     buf[OFF_CFG_AUTOSAVE] = c.autosave as u8;
     // C highScoreType = nameLen u8 + name[22] + score i32 + level u8
     let mut hs: Vec<u8> = Vec::new();
@@ -169,22 +164,18 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     buf[OFF_NI_HIGHSCORE..OFF_NI_HIGHSCORE + hs.len()].copy_from_slice(&hs);
     let checksum = calc_checksum(&hs);
     buf[OFF_NI_CHECKSUM..OFF_NI_CHECKSUM + 4].copy_from_slice(&checksum.to_le_bytes());
-    buf[OFF_NI_NUM_PLAYERS..OFF_NI_NUM_PLAYERS + 2]
-        .copy_from_slice(&s.ni_players.to_le_bytes());
+    buf[OFF_NI_NUM_PLAYERS..OFF_NI_NUM_PLAYERS + 2].copy_from_slice(&s.ni_players.to_le_bytes());
     buf[OFF_NI_SPEED..OFF_NI_SPEED + 2].copy_from_slice(&s.ni_speed.to_le_bytes());
     buf[OFF_NI_SURROUND] = s.ni_surround as u8;
     buf[OFF_NI_GRID] = s.ni_grid as u8;
     buf[OFF_NI_WRAP] = s.ni_wrap as u8;
     buf[OFF_MOUSE_TYPE..OFF_MOUSE_TYPE + 2].copy_from_slice(&(c.mouse as i16).to_le_bytes());
-    buf[OFF_MOUSE_ANIM_TYPE..OFF_MOUSE_ANIM_TYPE + 2]
-        .copy_from_slice(&(c.mouse_busy as i16).to_le_bytes());
+    buf[OFF_MOUSE_ANIM_TYPE..OFF_MOUSE_ANIM_TYPE + 2].copy_from_slice(&(c.mouse_busy as i16).to_le_bytes());
     buf[OFF_BOOST_LEVEL..OFF_BOOST_LEVEL + 2].copy_from_slice(&(c.amp as i16).to_le_bytes());
-    buf[OFF_PTN_MAX_CHANNELS..OFF_PTN_MAX_CHANNELS + 2]
-        .copy_from_slice(&(c.max_chans as i16).to_le_bytes());
+    buf[OFF_PTN_MAX_CHANNELS..OFF_PTN_MAX_CHANNELS + 2].copy_from_slice(&(c.max_chans as i16).to_le_bytes());
     buf[OFF_CFG_OVERWRITE_WARNING] = c.file_warn as u8;
     let rates = [44100u32, 48000, 96000];
-    buf[OFF_AUDIO_FREQ..OFF_AUDIO_FREQ + 4]
-        .copy_from_slice(&rates[(c.out_rate as usize).min(2)].to_le_bytes());
+    buf[OFF_AUDIO_FREQ..OFF_AUDIO_FREQ + 4].copy_from_slice(&rates[(c.out_rate as usize).min(2)].to_le_bytes());
     buf[OFF_AUDIO_INPUT_FREQ] = c.input_rate;
     buf[OFF_WINDOW_FLAGS] = s.window_flags;
     xor_cfg(&mut buf);
@@ -266,11 +257,7 @@ fn parse_from(buf: &[u8]) -> Option<LoadedCfg> {
     let hs: Vec<u8> = buf[OFF_NI_HIGHSCORE..OFF_NI_HIGHSCORE + 280].to_vec();
     let mut pal = [[0u8; 3]; 16];
     for i in 0..16 {
-        pal[i] = [
-            buf[OFF_USER_PAL + i * 3],
-            buf[OFF_USER_PAL + i * 3 + 1],
-            buf[OFF_USER_PAL + i * 3 + 2],
-        ];
+        pal[i] = [buf[OFF_USER_PAL + i * 3], buf[OFF_USER_PAL + i * 3 + 1], buf[OFF_USER_PAL + i * 3 + 2]];
     }
     Some(LoadedCfg {
         master_vol: r16(OFF_MASTER_VOL),
@@ -325,8 +312,6 @@ pub fn config_path() -> Option<std::path::PathBuf> {
     }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
-        })?;
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
     Some(base.join("FT2 clone").join("FT2.CFG"))
 }

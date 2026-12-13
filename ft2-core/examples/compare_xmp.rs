@@ -38,9 +38,7 @@ fn pearson(a: &[f64], b: &[f64]) -> f64 {
 }
 
 fn rms_env(x: &[f64], win: usize) -> Vec<f64> {
-    x.chunks(win.max(1))
-        .map(|c| (c.iter().map(|v| v * v).sum::<f64>() / c.len() as f64).sqrt())
-        .collect()
+    x.chunks(win.max(1)).map(|c| (c.iter().map(|v| v * v).sum::<f64>() / c.len() as f64).sqrt()).collect()
 }
 
 fn stats(x: &[f64]) -> (f64, f64) {
@@ -128,11 +126,7 @@ fn main() {
             engine.render_stereo(&mut l[done..done + c], &mut r[done..done + c]);
             done += c;
         }
-        let our_mono: Vec<f64> = l
-            .iter()
-            .zip(r.iter())
-            .map(|(&a, &b)| (a as f64 + b as f64) * 0.5)
-            .collect();
+        let our_mono: Vec<f64> = l.iter().zip(r.iter()).map(|(&a, &b)| (a as f64 + b as f64) * 0.5).collect();
 
         let m = our_mono.len().min(ref_mono.len());
         let (our, reference) = (&our_mono[..m], &ref_mono[..m]);

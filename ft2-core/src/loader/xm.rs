@@ -6,13 +6,11 @@
 //!
 //! Sample data is delta-decoded and stereo downmixed to mono (see [`super::delta`]).
 
-use super::delta::{delta_decode_i8, delta_decode_i16, delta_decode_stereo_i8, delta_decode_stereo_i16};
+use super::delta::{delta_decode_i16, delta_decode_i8, delta_decode_stereo_i16, delta_decode_stereo_i8};
 use super::reader::Reader;
 use super::{LoadError, Result};
 use crate::consts::*;
-use crate::data::{
-    fix_sample_edges, Envelope, Instrument, Module, Pattern, PatternNote, Sample, SamplePcm,
-};
+use crate::data::{fix_sample_edges, Envelope, Instrument, Module, Pattern, PatternNote, Sample, SamplePcm};
 use std::sync::Arc;
 
 const XM_ID: &[u8; 17] = b"Extended Module: ";
@@ -150,8 +148,7 @@ pub fn load_xm(data: &[u8]) -> Result<Module> {
     } else {
         load_patterns(&mut ctx, num_patterns, version, num_channels_c)?;
         for i in 0..num_instr {
-            let res = load_instr_header(&mut ctx, i)
-                .and_then(|()| load_instr_sample(&mut ctx, i));
+            let res = load_instr_header(&mut ctx, i).and_then(|()| load_instr_sample(&mut ctx, i));
             match res {
                 Ok(()) => {}
                 Err(LoadError::UnexpectedEof) => break,
@@ -171,8 +168,7 @@ pub fn load_xm(data: &[u8]) -> Result<Module> {
 
     ctx.module.song.song_pos = 0;
     ctx.module.song.patt_num = ctx.module.song.orders[0] as i16;
-    ctx.module.song.curr_num_rows =
-        ctx.module.pattern_num_rows[(ctx.module.song.patt_num as usize) & 0xFF] as i16;
+    ctx.module.song.curr_num_rows = ctx.module.pattern_num_rows[(ctx.module.song.patt_num as usize) & 0xFF] as i16;
     ctx.module.song.tick = 1;
 
     // ft2_module_loader.c runs sanitizeInstrument + sanitizeSample over every
@@ -455,10 +451,7 @@ fn load_instr_sample(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
             }
 
             if sample_16bit {
-                let values: Vec<i16> = raw
-                    .chunks(2)
-                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
-                    .collect();
+                let values: Vec<i16> = raw.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
                 if stereo_sample {
                     let m = delta_decode_stereo_i16(&values);
                     (m.len(), SamplePcm::from_i16(&m))
@@ -481,8 +474,7 @@ fn load_instr_sample(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
         // Finalize the buffer for the mixer: pad the edges and precompute the
         // loop tap-fix window (ft2-clone's fixSample).
         let mut pcm = pcm;
-        let left_edge_taps =
-            fix_sample_edges(&mut pcm, pcm_len as i32, loop_start, loop_length, flags);
+        let left_edge_taps = fix_sample_edges(&mut pcm, pcm_len as i32, loop_start, loop_length, flags);
 
         let s = &mut ins.samples[i];
         s.length = pcm_len as i32;
@@ -570,16 +562,22 @@ fn unpack_pattern(src: &[u8], rows: usize, num_channels: usize) -> Result<Patter
             let byte = src[src_pos];
             src_pos += 1;
 
-            
-            
-            
-            
-            
-
             let (note, instr, vol, efx, efx_data) = if byte & 128 != 0 {
-                (take_if(src, &mut src_pos, byte & 1 != 0), take_if(src, &mut src_pos, byte & 2 != 0), take_if(src, &mut src_pos, byte & 4 != 0), take_if(src, &mut src_pos, byte & 8 != 0), take_if(src, &mut src_pos, byte & 16 != 0))
+                (
+                    take_if(src, &mut src_pos, byte & 1 != 0),
+                    take_if(src, &mut src_pos, byte & 2 != 0),
+                    take_if(src, &mut src_pos, byte & 4 != 0),
+                    take_if(src, &mut src_pos, byte & 8 != 0),
+                    take_if(src, &mut src_pos, byte & 16 != 0),
+                )
             } else {
-                (byte, take(src, &mut src_pos), take(src, &mut src_pos), take(src, &mut src_pos), take(src, &mut src_pos))
+                (
+                    byte,
+                    take(src, &mut src_pos),
+                    take(src, &mut src_pos),
+                    take(src, &mut src_pos),
+                    take(src, &mut src_pos),
+                )
             };
 
             patt.notes[row * MAX_CHANNELS + j] = PatternNote { note, instr, vol, efx, efx_data };

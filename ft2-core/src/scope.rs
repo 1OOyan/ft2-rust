@@ -158,11 +158,7 @@ pub fn draw_points(s: &mut ScopeCh, width: usize) -> Vec<i32> {
     let mut position_frac = s.position_frac;
     let mut backwards = s.backwards;
     for _ in 0..width {
-        let actual = if backwards {
-            (s.sample_end - 1) - (position - s.loop_start)
-        } else {
-            position
-        };
+        let actual = if backwards { (s.sample_end - 1) - (position - s.loop_start) } else { position };
         let f_sample = match raw_point_raw(s, actual) {
             Some(v) if s.sample16 => v as f32 * (1.0 / 32768.0),
             Some(v) => v as f32 * (1.0 / 128.0),

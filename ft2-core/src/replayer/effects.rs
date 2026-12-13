@@ -42,12 +42,12 @@ impl Engine {
         }
         let param = self.channels[ch_idx].efx_data;
         match efx {
-            11 => self.efx_position_jump(ch_idx, param), // B
-            13 => self.efx_pattern_break(ch_idx, param), // D
-            14 => self.efx_e_tick_zero(ch_idx, param),  // E
-            15 => self.efx_set_speed(ch_idx, param),    // F
+            11 => self.efx_position_jump(ch_idx, param),     // B
+            13 => self.efx_pattern_break(ch_idx, param),     // D
+            14 => self.efx_e_tick_zero(ch_idx, param),       // E
+            15 => self.efx_set_speed(ch_idx, param),         // F
             16 => self.efx_set_global_volume(ch_idx, param), // G
-            21 => self.efx_set_envelope_pos(ch_idx, param), // L
+            21 => self.efx_set_envelope_pos(ch_idx, param),  // L
             _ => {}
         }
     }
@@ -115,13 +115,13 @@ impl Engine {
                 self.efx_vol_slide(ch_idx, param);
             }
             7 => self.efx_tremolo(ch_idx, param),
-            10 => self.efx_vol_slide(ch_idx, param), // A
-            14 => self.efx_e_tick_non_zero(ch_idx, param), // E
+            10 => self.efx_vol_slide(ch_idx, param),        // A
+            14 => self.efx_e_tick_non_zero(ch_idx, param),  // E
             17 => self.efx_global_vol_slide(ch_idx, param), // H
-            20 => self.efx_key_off_cmd(ch_idx, param), // K
-            25 => self.efx_panning_slide(ch_idx, param), // P
-            27 => self.efx_do_multi_note_retrig(ch_idx), // R
-            29 => self.efx_tremor(ch_idx, param), // T
+            20 => self.efx_key_off_cmd(ch_idx, param),      // K
+            25 => self.efx_panning_slide(ch_idx, param),    // P
+            27 => self.efx_do_multi_note_retrig(ch_idx),    // R
+            29 => self.efx_tremor(ch_idx, param),           // T
             _ => {}
         }
     }
@@ -194,11 +194,7 @@ impl Engine {
         let out_period = if tick_val == 0 {
             real_period
         } else {
-            let note_offset = if tick_val == 1 {
-                param >> 4
-            } else {
-                param & 0x0F
-            };
+            let note_offset = if tick_val == 1 { param >> 4 } else { param & 0x0F };
             self.period2note_period(real_period, note_offset, ch_idx)
         };
         let ch = &mut self.channels[ch_idx];
@@ -336,11 +332,7 @@ impl Engine {
         // ch borrow ended; period2note_period needs &self
         let semitone = self.channels[ch_idx].semitone_porta_mode;
         let real_period = self.channels[ch_idx].real_period;
-        let out_period = if semitone {
-            self.period2note_period(real_period, 0, ch_idx)
-        } else {
-            real_period
-        };
+        let out_period = if semitone { self.period2note_period(real_period, 0, ch_idx) } else { real_period };
         let ch = &mut self.channels[ch_idx];
         ch.out_period = out_period;
         ch.status |= CF_UPDATE_PERIOD;

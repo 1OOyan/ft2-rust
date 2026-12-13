@@ -33,9 +33,7 @@ fn pearson(a: &[f64], b: &[f64]) -> f64 {
 }
 
 fn rms_env(x: &[f64], win: usize) -> Vec<f64> {
-    x.chunks(win.max(1))
-        .map(|c| (c.iter().map(|v| v * v).sum::<f64>() / c.len() as f64).sqrt())
-        .collect()
+    x.chunks(win.max(1)).map(|c| (c.iter().map(|v| v * v).sum::<f64>() / c.len() as f64).sqrt()).collect()
 }
 
 fn main() {

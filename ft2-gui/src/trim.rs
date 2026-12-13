@@ -174,11 +174,7 @@ fn ins_and_smp_size(m: &Module) -> i64 {
             for k in 0..a as usize {
                 if let Some(s) = ins.samples.get(k) {
                     if s.pcm.is_some() && s.length > 0 {
-                        size += if s.flags & 0x10 != 0 {
-                            (s.length as i64) << 1
-                        } else {
-                            s.length as i64
-                        };
+                        size += if s.flags & 0x10 != 0 { (s.length as i64) << 1 } else { s.length as i64 };
                     }
                 }
             }
@@ -216,11 +212,7 @@ pub fn calculate_xm_size(m: &Module) -> i64 {
             for k in 0..a as usize {
                 if let Some(s) = ins.samples.get(k) {
                     if s.pcm.is_some() && s.length > 0 {
-                        size += if s.flags & 0x10 != 0 {
-                            (s.length as i64) << 1
-                        } else {
-                            s.length as i64
-                        };
+                        size += if s.flags & 0x10 != 0 { (s.length as i64) << 1 } else { s.length as i64 };
                     }
                 }
             }
@@ -284,11 +276,7 @@ fn wipe_smp_data_after_loop(m: &mut Module, ai: i16) {
         for j in 0..l as usize {
             if let Some(s) = ins.samples.get_mut(j) {
                 let loop_type = s.flags & 3;
-                if s.pcm.is_some()
-                    && loop_type != 0
-                    && s.length > 0
-                    && s.length > s.loop_start + s.loop_length
-                {
+                if s.pcm.is_some() && loop_type != 0 && s.length > 0 && s.length > s.loop_start + s.loop_length {
                     s.length = s.loop_start + s.loop_length;
                     if s.length <= 0 {
                         s.length = 0;
@@ -318,13 +306,7 @@ fn convert_samples_to_8bit(m: &mut Module, ai: i16) {
                         dst[a] = (src[ft2_core::consts::SMP_LEFT_PAD + a] >> 8) as i8;
                     }
                     let mut pcm = ft2_core::data::SamplePcm::from_i8(&dst);
-                    s.left_edge_taps = ft2_core::data::fix_sample_edges(
-                        &mut pcm,
-                        s.length,
-                        s.loop_start,
-                        s.loop_length,
-                        s.flags & !0x10,
-                    );
+                    s.left_edge_taps = ft2_core::data::fix_sample_edges(&mut pcm, s.length, s.loop_start, s.loop_length, s.flags & !0x10);
                     s.pcm = Some(std::sync::Arc::new(pcm));
                     s.flags &= !0x10;
                 }
@@ -445,11 +427,7 @@ fn wipe_patts_unused(m: &mut Module, ap: &mut i16) {
         }
     }
     for i in 0..256 {
-        m.song.orders[i] = if i < m.song.song_length as usize {
-            order[m.song.orders[i] as usize]
-        } else {
-            0
-        };
+        m.song.orders[i] = if i < m.song.song_length as usize { order[m.song.orders[i] as usize] } else { 0 };
     }
     *ap = new_used;
 }
@@ -474,10 +452,9 @@ fn remove_channels(m: &mut Module) {
             for row in 0..rows {
                 for k in 0..m.song.num_channels {
                     let c = &p.notes[row * MAX_CHANNELS + k];
-                    if (c.note > 0 || c.vol > 0 || c.instr > 0 || c.efx > 0 || c.efx_data > 0)
-                        && k as i16 > highest {
-                            highest = k as i16;
-                        }
+                    if (c.note > 0 || c.vol > 0 || c.instr > 0 || c.efx > 0 || c.efx_data > 0) && k as i16 > highest {
+                        highest = k as i16;
+                    }
                 }
             }
         }
@@ -575,10 +552,9 @@ pub fn calculate_trim_size(m: &Module, f: &TrimFlags) -> i64 {
                 for row in 0..rows {
                     for k in 0..num_channels {
                         let c = &p.notes[row * MAX_CHANNELS + k];
-                        if (c.note > 0 || c.instr > 0 || c.vol > 0 || c.efx > 0 || c.efx_data > 0)
-                            && k as i16 > highest {
-                                highest = k as i16;
-                            }
+                        if (c.note > 0 || c.instr > 0 || c.vol > 0 || c.efx > 0 || c.efx_data > 0) && k as i16 > highest {
+                            highest = k as i16;
+                        }
                     }
                 }
             }

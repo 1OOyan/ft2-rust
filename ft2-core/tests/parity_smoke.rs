@@ -86,26 +86,13 @@ fn peaks(loop_flags: u8, vol_env: bool, secs: f32, w: [(f32, f32); 2]) -> [f32; 
 
 /// Same, with an optional note-off cell (note 97) placed on row `row` of
 /// channel 0 to test key-off cutting a running voice.
-fn peaks_row(
-    loop_flags: u8,
-    vol_env: bool,
-    row: Option<usize>,
-    secs: f32,
-    w: [(f32, f32); 2],
-) -> [f32; 2] {
+fn peaks_row(loop_flags: u8, vol_env: bool, row: Option<usize>, secs: f32, w: [(f32, f32); 2]) -> [f32; 2] {
     peaks_row_env(loop_flags, vol_env, row, secs, w, false)
 }
 
 /// Same, with an optional looping sustain volume envelope instead of the
 /// fade-to-silence envelope make_module installs.
-fn peaks_row_env(
-    loop_flags: u8,
-    vol_env: bool,
-    row: Option<usize>,
-    secs: f32,
-    w: [(f32, f32); 2],
-    sustain_env: bool,
-) -> [f32; 2] {
+fn peaks_row_env(loop_flags: u8, vol_env: bool, row: Option<usize>, secs: f32, w: [(f32, f32); 2], sustain_env: bool) -> [f32; 2] {
     let mut eng = Engine::new(RATE);
     let mut m = make_module(loop_flags, vol_env);
     if sustain_env {
@@ -138,10 +125,32 @@ fn peaks_row_env(
     while done < total {
         eng.render_stereo(&mut l, &mut r);
         if done == 0 {
-            eprintln!("DBG pos={:?} playing={} tick={} ch0 instr={} smp={} per={} vol={} v0 active={} pos={} end={} delta={} pcm={}", eng.position(), eng.song_playing, eng.module.song.tick, eng.channels[0].instr_num, eng.channels[0].smp_num, eng.channels[0].out_period, eng.channels[0].out_vol, eng.voices[0].active, eng.voices[0].position, eng.voices[0].sample_end, eng.voices[0].delta, eng.voices[0].pcm.is_some());
+            eprintln!(
+                "DBG pos={:?} playing={} tick={} ch0 instr={} smp={} per={} vol={} v0 active={} pos={} end={} delta={} pcm={}",
+                eng.position(),
+                eng.song_playing,
+                eng.module.song.tick,
+                eng.channels[0].instr_num,
+                eng.channels[0].smp_num,
+                eng.channels[0].out_period,
+                eng.channels[0].out_vol,
+                eng.voices[0].active,
+                eng.voices[0].position,
+                eng.voices[0].sample_end,
+                eng.voices[0].delta,
+                eng.voices[0].pcm.is_some()
+            );
             eprintln!("DBG2 active: {:?}", eng.voices.iter().map(|v| v.active).collect::<Vec<_>>());
             eprintln!("DBG2 pcm: {:?}", eng.voices.iter().map(|v| v.pcm.is_some()).collect::<Vec<_>>());
-            eprintln!("DBG3 row={} patt={} note_num={} status={:#x} dont_render={} curr_rows={}", eng.module.song.row, eng.module.song.patt_num, eng.channels[0].note_num, eng.channels[0].status, eng.channels[0].dont_render_this_channel, eng.module.song.curr_num_rows);
+            eprintln!(
+                "DBG3 row={} patt={} note_num={} status={:#x} dont_render={} curr_rows={}",
+                eng.module.song.row,
+                eng.module.song.patt_num,
+                eng.channels[0].note_num,
+                eng.channels[0].status,
+                eng.channels[0].dont_render_this_channel,
+                eng.module.song.curr_num_rows
+            );
         }
         for (i, (s, _)) in l.iter().zip(r.iter()).enumerate() {
             let t = (done + i) as f32 / RATE as f32;
@@ -171,19 +180,11 @@ fn forward_loop_keeps_voice_sounding_past_sample_end() {
 
     let fwd = peaks(1, false, 3.2, w);
     assert!(fwd[0] > 0.01, "forward loop: voice sounds early");
-    assert!(
-        fwd[1] > 0.01,
-        "forward loop must keep sounding after loop_end, got {:?}",
-        fwd
-    );
+    assert!(fwd[1] > 0.01, "forward loop must keep sounding after loop_end, got {:?}", fwd);
 
     let pp = peaks(2, false, 3.2, w);
     assert!(pp[0] > 0.01, "ping-pong loop: voice sounds early");
-    assert!(
-        pp[1] > 0.01,
-        "ping-pong loop must keep sounding after loop_end, got {:?}",
-        pp
-    );
+    assert!(pp[1] > 0.01, "ping-pong loop must keep sounding after loop_end, got {:?}", pp);
 }
 
 #[test]
@@ -193,11 +194,7 @@ fn volume_envelope_silences_voice_early() {
 
     let env = peaks(0, true, 0.4, [(0.0, 0.05), (0.3, 0.4)]);
     assert!(env[0] > 0.01, "envelope voice sounds at onset");
-    assert!(
-        env[1] < 0.001,
-        "fade envelope must silence the voice, got {:?}",
-        env
-    );
+    assert!(env[1] < 0.001, "fade envelope must silence the voice, got {:?}", env);
 }
 
 #[test]

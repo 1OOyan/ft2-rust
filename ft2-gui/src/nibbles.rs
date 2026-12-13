@@ -15,13 +15,8 @@
 //! Levels' wall sprites and the high-score table are not ported.
 
 use crate::framework::{draw_framework, draw_push_button, PushButton};
-use crate::gfxdata::{
-    NIBBLES_LOGO_H, NIBBLES_LOGO_W, NIBBLES_LOGO_PIXELS, NIBBLES_STAGES_W, NIBBLES_STAGES_PIXELS,
-};
-use crate::video::{
-    Video, Font, PAL_BCKGRND, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_DESKTOP,
-    PAL_DSKTOP2, PAL_FORGRND,
-};
+use crate::gfxdata::{NIBBLES_LOGO_H, NIBBLES_LOGO_PIXELS, NIBBLES_LOGO_W, NIBBLES_STAGES_PIXELS, NIBBLES_STAGES_W};
+use crate::video::{Font, Video, PAL_BCKGRND, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_DESKTOP, PAL_DSKTOP2, PAL_FORGRND};
 
 /// C NI_HelpText (ft2_nibbles.c:16)
 pub const HELP_LINES: [&str; 12] = [
@@ -40,14 +35,12 @@ pub const HELP_LINES: [&str; 12] = [
 ];
 
 /// C highScoreType (ft2_config.h:93): name capped at 21 chars by sanitize
-#[derive(Clone)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct HighScore {
     pub name: String,
     pub score: i32,
     pub level: u8,
 }
-
 
 pub fn default_scores() -> Vec<HighScore> {
     vec![HighScore::default(); 10]
@@ -66,7 +59,11 @@ pub fn highscore_insert(scores: &mut [HighScore], name: &str, score: i32, level:
     for k in (i..=8).rev() {
         scores[k + 1] = scores[k].clone();
     }
-    scores[i] = HighScore { name: name.chars().take(21).collect(), score, level };
+    scores[i] = HighScore {
+        name: name.chars().take(21).collect(),
+        score,
+        level,
+    };
     i == 0
 }
 
@@ -163,10 +160,38 @@ impl Default for NibblesState {
     }
 }
 
-const B_PLAY: PushButton = PushButton { x: 568, y: 104, w: 61, h: 16, cap1: "Play", cap2: None };
-const B_HELP: PushButton = PushButton { x: 568, y: 121, w: 61, h: 16, cap1: "Help", cap2: None };
-const B_HIGHS: PushButton = PushButton { x: 568, y: 138, w: 61, h: 16, cap1: "Highs", cap2: None };
-const B_EXIT: PushButton = PushButton { x: 568, y: 155, w: 61, h: 16, cap1: "Exit", cap2: None };
+const B_PLAY: PushButton = PushButton {
+    x: 568,
+    y: 104,
+    w: 61,
+    h: 16,
+    cap1: "Play",
+    cap2: None,
+};
+const B_HELP: PushButton = PushButton {
+    x: 568,
+    y: 121,
+    w: 61,
+    h: 16,
+    cap1: "Help",
+    cap2: None,
+};
+const B_HIGHS: PushButton = PushButton {
+    x: 568,
+    y: 138,
+    w: 61,
+    h: 16,
+    cap1: "Highs",
+    cap2: None,
+};
+const B_EXIT: PushButton = PushButton {
+    x: 568,
+    y: 155,
+    w: 61,
+    h: 16,
+    cap1: "Exit",
+    cap2: None,
+};
 
 /// C newNibblesGame: snakes start at the left/right edges; the second snake
 /// exists only in two-player mode.
@@ -204,8 +229,7 @@ fn create_level(st: &mut NibblesState, level: i32) {
     let mut p2_start = (0, 0);
     for y in 0..GRID_H {
         for x in 0..GRID_W {
-            let v = NIBBLES_STAGES_PIXELS
-                [((read_y + y) as usize) * NIBBLES_STAGES_W + (read_x + x) as usize];
+            let v = NIBBLES_STAGES_PIXELS[((read_y + y) as usize) * NIBBLES_STAGES_W + (read_x + x) as usize];
             if v == 3 {
                 p1_start = (x, y);
             } else if v == 1 {
@@ -223,8 +247,7 @@ fn create_level(st: &mut NibblesState, level: i32) {
     } else {
         st.p2.clear();
     }
-    st.p1_dir =
-        NIBBLES_STAGES_PIXELS[(dir_y as usize) * NIBBLES_STAGES_W + dir_x as usize + 1] as i32;
+    st.p1_dir = NIBBLES_STAGES_PIXELS[(dir_y as usize) * NIBBLES_STAGES_W + dir_x as usize + 1] as i32;
     st.p2_dir = NIBBLES_STAGES_PIXELS[(dir_y as usize) * NIBBLES_STAGES_W + dir_x as usize] as i32;
     st.p1_no_clear = 0;
     st.p2_no_clear = 0;
@@ -263,9 +286,7 @@ fn rand_i32() -> i32 {
 }
 
 fn occupied(st: &NibblesState, x: i32, y: i32) -> bool {
-    if x >= 0 && y >= 0 && x < GRID_W && y < GRID_H
-        && st.walls[(y * GRID_W + x) as usize] != 0
-    {
+    if x >= 0 && y >= 0 && x < GRID_W && y < GRID_H && st.walls[(y * GRID_W + x) as usize] != 0 {
         return true;
     }
     st.p1.iter().any(|&(a, b)| a == x && b == y)
@@ -337,10 +358,7 @@ fn move_tick(st: &mut NibblesState) {
         st.p1_no_clear = st.p1.len() as i32 >> 1;
         j = 1;
     }
-    if st.num_players == 1
-        && st.number_live
-        && st.p2[0] == (st.number_x, st.number_y)
-    {
+    if st.num_players == 1 && st.number_live && st.p2[0] == (st.number_x, st.number_y) {
         st.p2_score += (st.number & 15) * 999 * (st.level + 1);
         st.number_live = false;
         st.p2_no_clear = st.p2.len() as i32 >> 1;
@@ -426,10 +444,9 @@ fn grow(st: &mut NibblesState, p: usize) {
 /// C nibblesInvalid: edges when wrap is off, then NI_Screen 1..15 (walls;
 /// bodies are not stored in NI_Screen, so C has no self-collision).
 fn invalid(st: &NibblesState, x: i32, y: i32, d: i32) -> bool {
-    if !st.wrap
-        && ((x == 0 && d == 0) || (x == 50 && d == 2) || (y == 0 && d == 3) || (y == 22 && d == 1)) {
-            return true;
-        }
+    if !st.wrap && ((x == 0 && d == 0) || (x == 50 && d == 2) || (y == 0 && d == 3) || (y == 22 && d == 1)) {
+        return true;
+    }
     if !(0..GRID_W).contains(&x) || !(0..GRID_H).contains(&y) {
         return true;
     }
@@ -558,22 +575,14 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState, scores: &[HighScore]) {
                     name.push(c);
                 }
                 v.text_out_shadow(Font::Font1, nx, y, PAL_FORGRND, PAL_DSKTOP2, &name);
-                v.hex_out_bg(
-                    nx + 76,
-                    y,
-                    PAL_FORGRND,
-                    PAL_DSKTOP2,
-                    hs.score.max(0) as u32,
-                    8,
-                );
+                v.hex_out_bg(nx + 76, y, PAL_FORGRND, PAL_DSKTOP2, hs.score.max(0) as u32, 8);
                 // C nibbleWriteLevelSprite: 53x25 window of the stage sheet
                 let lvl = (hs.level as usize).clamp(0, 29);
                 let read_x = 53 * (lvl % 10);
                 let read_y = 25 * (lvl / 10);
                 for ly in 0..25usize {
                     for lx in 0..53usize {
-                        let idx = crate::gfxdata::NIBBLES_STAGES_PIXELS
-                            [(read_y + ly) * 530 + read_x + lx];
+                        let idx = crate::gfxdata::NIBBLES_STAGES_PIXELS[(read_y + ly) * 530 + read_x + lx];
                         if idx != 127 {
                             v.px(nx + 136 + lx, y - 9 + ly, idx);
                         }
@@ -718,9 +727,7 @@ mod tests {
                 // C's buffer gate rejects the reversal of the current dir
                 .filter(|&(d, _, _)| (d + 2) % 4 != cur)
                 .find(|&(_, x, y)| {
-                    x >= 0 && y >= 0 && x < GRID_W && y < GRID_H
-                        && st.walls[(y * GRID_W + x) as usize] == 0
-                        && !st.p1.iter().any(|&(a, b)| a == x && b == y)
+                    x >= 0 && y >= 0 && x < GRID_W && y < GRID_H && st.walls[(y * GRID_W + x) as usize] == 0 && !st.p1.iter().any(|&(a, b)| a == x && b == y)
                 })
                 .map(|(_, x, y)| (x, y));
             let (nx, ny) = spot.expect("free neighbor for the number");

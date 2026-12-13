@@ -4,7 +4,7 @@
 //! Usage: `cargo run -p ft2-core --example dump_sinc`
 //! Writes /tmp/sinc_rs.bin (same layout/order as the C dumper).
 
-use ft2_core::consts::{INTERPOLATION_SINC8, INTERPOLATION_SINC16};
+use ft2_core::consts::{INTERPOLATION_SINC16, INTERPOLATION_SINC8};
 use ft2_core::mixer::sinc::sinc_tables;
 
 fn main() {

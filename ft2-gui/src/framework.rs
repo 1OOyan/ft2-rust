@@ -7,8 +7,7 @@
 
 use crate::gfxdata::*;
 use crate::video::{
-    text_width, Font, Video, PAL_BCKGRND, PAL_BTNTEXT, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS,
-    PAL_DESKTOP, PAL_DSKTOP1, PAL_DSKTOP2, PAL_FORGRND, PAL_PATTEXT,
+    text_width, Font, Video, PAL_BCKGRND, PAL_BTNTEXT, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_DESKTOP, PAL_DSKTOP1, PAL_DSKTOP2, PAL_FORGRND, PAL_PATTEXT,
 };
 
 pub struct PushButton {
@@ -48,14 +47,38 @@ pub const PB_BADGE: PushButton = pb(266, 0, 25, 32, "");
 /// Transpose screen buttons (ft2_pushbuttons.c TRANSPOSE table): four scope
 /// rows (track/pattern/song/block) x cur-ins/all-ins x up/dn/12up/12dn.
 pub static TRANSP_BUTTONS: [PushButton; 32] = [
-    pb(56, 110, 21, 16, "up"), pb(76, 110, 21, 16, "dn"), pb(98, 110, 36, 16, "12up"), pb(133, 110, 36, 16, "12dn"),
-    pb(175, 110, 21, 16, "up"), pb(195, 110, 21, 16, "dn"), pb(217, 110, 36, 16, "12up"), pb(252, 110, 36, 16, "12dn"),
-    pb(56, 125, 21, 16, "up"), pb(76, 125, 21, 16, "dn"), pb(98, 125, 36, 16, "12up"), pb(133, 125, 36, 16, "12dn"),
-    pb(175, 125, 21, 16, "up"), pb(195, 125, 21, 16, "dn"), pb(217, 125, 36, 16, "12up"), pb(252, 125, 36, 16, "12dn"),
-    pb(56, 140, 21, 16, "up"), pb(76, 140, 21, 16, "dn"), pb(98, 140, 36, 16, "12up"), pb(133, 140, 36, 16, "12dn"),
-    pb(175, 140, 21, 16, "up"), pb(195, 140, 21, 16, "dn"), pb(217, 140, 36, 16, "12up"), pb(252, 140, 36, 16, "12dn"),
-    pb(56, 155, 21, 16, "up"), pb(76, 155, 21, 16, "dn"), pb(98, 155, 36, 16, "12up"), pb(133, 155, 36, 16, "12dn"),
-    pb(175, 155, 21, 16, "up"), pb(195, 155, 21, 16, "dn"), pb(217, 155, 36, 16, "12up"), pb(252, 155, 36, 16, "12dn"),
+    pb(56, 110, 21, 16, "up"),
+    pb(76, 110, 21, 16, "dn"),
+    pb(98, 110, 36, 16, "12up"),
+    pb(133, 110, 36, 16, "12dn"),
+    pb(175, 110, 21, 16, "up"),
+    pb(195, 110, 21, 16, "dn"),
+    pb(217, 110, 36, 16, "12up"),
+    pb(252, 110, 36, 16, "12dn"),
+    pb(56, 125, 21, 16, "up"),
+    pb(76, 125, 21, 16, "dn"),
+    pb(98, 125, 36, 16, "12up"),
+    pb(133, 125, 36, 16, "12dn"),
+    pb(175, 125, 21, 16, "up"),
+    pb(195, 125, 21, 16, "dn"),
+    pb(217, 125, 36, 16, "12up"),
+    pb(252, 125, 36, 16, "12dn"),
+    pb(56, 140, 21, 16, "up"),
+    pb(76, 140, 21, 16, "dn"),
+    pb(98, 140, 36, 16, "12up"),
+    pb(133, 140, 36, 16, "12dn"),
+    pb(175, 140, 21, 16, "up"),
+    pb(195, 140, 21, 16, "dn"),
+    pb(217, 140, 36, 16, "12up"),
+    pb(252, 140, 36, 16, "12dn"),
+    pb(56, 155, 21, 16, "up"),
+    pb(76, 155, 21, 16, "dn"),
+    pb(98, 155, 36, 16, "12up"),
+    pb(133, 155, 36, 16, "12dn"),
+    pb(175, 155, 21, 16, "up"),
+    pb(195, 155, 21, 16, "dn"),
+    pb(217, 155, 36, 16, "12up"),
+    pb(252, 155, 36, 16, "12dn"),
 ];
 pub const ADD_CHAN: PushButton = pb(294, 155, 30, 16, "Add");
 pub const SUB_CHAN: PushButton = pb(323, 155, 30, 16, "Sub");
@@ -108,7 +131,14 @@ pub const HELP: PushButton = pb(359, 155, 59, 16, "Help");
 // ------ INSTRUMENT SWITCHER ------
 pub const SAMPLE_LIST_UP: PushButton = pb(566, 99, 18, 13, "\x01");
 pub const SAMPLE_LIST_DOWN: PushButton = pb(566, 140, 18, 13, "\x02");
-pub const SWAP_BANK: PushButton = PushButton { x: 590, y: 144, w: 39, h: 27, cap1: "Swap", cap2: Some("Bank") };
+pub const SWAP_BANK: PushButton = PushButton {
+    x: 590,
+    y: 144,
+    w: 39,
+    h: 27,
+    cap1: "Swap",
+    cap2: Some("Bank"),
+};
 
 // ------ EXTENDED PATTERN EDITOR widget rects (C updatePatternEditorGUI's
 // extended branch, ft2_pattern_ed.c:489-548) ------
@@ -120,7 +150,14 @@ pub const POSED_LEN_UP_EXT: PushButton = pb(180, 3, 18, 13, "\x01");
 pub const POSED_LEN_DOWN_EXT: PushButton = pb(197, 3, 18, 13, "\x02");
 pub const POSED_REP_UP_EXT: PushButton = pb(180, 17, 18, 13, "\x01");
 pub const POSED_REP_DOWN_EXT: PushButton = pb(197, 17, 18, 13, "\x02");
-pub const SWAP_BANK_EXT: PushButton = PushButton { x: 162, y: 35, w: 53, h: 16, cap1: "Swap B.", cap2: None };
+pub const SWAP_BANK_EXT: PushButton = PushButton {
+    x: 162,
+    y: 35,
+    w: 53,
+    h: 16,
+    cap1: "Swap B.",
+    cap2: None,
+};
 pub const PATT_UP_EXT: PushButton = pb(267, 37, 18, 13, "\x01");
 pub const PATT_DOWN_EXT: PushButton = pb(284, 37, 18, 13, "\x02");
 pub const PTN_LEN_UP_EXT: PushButton = pb(348, 37, 18, 13, "\x01");
@@ -218,16 +255,7 @@ pub fn draw_framework(v: &mut Video, x: u16, y: u16, w: u16, h: u16, type1: bool
 
 /// C `drawScrollBar` dynamic horizontal thumb (ft2_scrollbars.c:198-257).
 #[allow(clippy::too_many_arguments)]
-pub fn draw_scrollbar_h(
-    v: &mut Video,
-    x: usize,
-    y: usize,
-    w: usize,
-    h: usize,
-    pos: u32,
-    page: u32,
-    end: u32,
-) {
+pub fn draw_scrollbar_h(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: u32, page: u32, end: u32) {
     v.fill_rect(x, y, w, h, PAL_BCKGRND); // clearRect
     let thumb_y = y + 1;
     let thumb_h = h - 2;
@@ -408,8 +436,16 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     draw_framework(v, 2, 2, 51, 19, false);
     draw_framework(v, 2, 30, 51, 19, false);
     for b in [
-        &POSED_POS_UP, &POSED_POS_DOWN, &POSED_INS, &POSED_PATT_UP, &POSED_PATT_DOWN,
-        &POSED_DEL, &POSED_LEN_UP, &POSED_LEN_DOWN, &POSED_REP_UP, &POSED_REP_DOWN,
+        &POSED_POS_UP,
+        &POSED_POS_DOWN,
+        &POSED_INS,
+        &POSED_PATT_UP,
+        &POSED_PATT_DOWN,
+        &POSED_DEL,
+        &POSED_LEN_UP,
+        &POSED_LEN_DOWN,
+        &POSED_REP_UP,
+        &POSED_REP_DOWN,
     ] {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
@@ -423,19 +459,22 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     v.hex_out_bg(59, 64, PAL_FORGRND, PAL_DESKTOP, s.loop_start as u32, 2);
 
     // logo + badge
-    draw_logo_area(
-        v,
-        s.logo_type,
-        s.badge_type,
-        btn_is_held(s.held_btn, &PB_LOGO),
-        btn_is_held(s.held_btn, &PB_BADGE),
-    );
+    draw_logo_area(v, s.logo_type, s.badge_type, btn_is_held(s.held_btn, &PB_LOGO), btn_is_held(s.held_btn, &PB_BADGE));
 
     // left menu
     draw_framework(v, 291, 0, 65, 173, true);
     for b in [
-        &ABOUT, &NIBBLES, &ZAP, &TRIM, &EXTEND_VIEW, &TRANSPOSE, &INST_ED_EXT,
-        &SMP_ED_EXT, &ADV_EDIT, &ADD_CHANNELS, &SUB_CHANNELS,
+        &ABOUT,
+        &NIBBLES,
+        &ZAP,
+        &TRIM,
+        &EXTEND_VIEW,
+        &TRANSPOSE,
+        &INST_ED_EXT,
+        &SMP_ED_EXT,
+        &ADV_EDIT,
+        &ADD_CHANNELS,
+        &SUB_CHANNELS,
     ] {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
@@ -444,8 +483,18 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     draw_framework(v, 112, 32, 94, 45, true);
     draw_framework(v, 206, 32, 85, 45, true);
     for b in [
-        &BPM_UP, &BPM_DOWN, &SPEED_UP, &SPEED_DOWN, &ADD_UP, &ADD_DOWN, &PATT_UP,
-        &PATT_DOWN, &PATTLEN_UP, &PATTLEN_DOWN, &PATT_EXPAND, &PATT_SHRINK,
+        &BPM_UP,
+        &BPM_DOWN,
+        &SPEED_UP,
+        &SPEED_DOWN,
+        &ADD_UP,
+        &ADD_DOWN,
+        &PATT_UP,
+        &PATT_DOWN,
+        &PATTLEN_UP,
+        &PATTLEN_DOWN,
+        &PATT_EXPAND,
+        &PATT_SHRINK,
     ] {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
@@ -491,10 +540,7 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
 
     // right menu
     draw_framework(v, 356, 0, 65, 173, true);
-    for b in [
-        &PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED,
-        &SMP_ED, &CONFIG, &HELP,
-    ] {
+    for b in [&PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED, &SMP_ED, &CONFIG, &HELP] {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
 
@@ -580,9 +626,16 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     draw_framework(v, 2, 2, 51, 20, false);
     draw_framework(v, 2, 31, 51, 20, false);
     for b in [
-        &POSED_POS_UP, &POSED_POS_DOWN_EXT, &POSED_INS, &POSED_PATT_UP_EXT,
-        &POSED_PATT_DOWN_EXT, &POSED_DEL_EXT, &POSED_LEN_UP_EXT, &POSED_LEN_DOWN_EXT,
-        &POSED_REP_UP_EXT, &POSED_REP_DOWN_EXT,
+        &POSED_POS_UP,
+        &POSED_POS_DOWN_EXT,
+        &POSED_INS,
+        &POSED_PATT_UP_EXT,
+        &POSED_PATT_DOWN_EXT,
+        &POSED_DEL_EXT,
+        &POSED_LEN_UP_EXT,
+        &POSED_LEN_DOWN_EXT,
+        &POSED_REP_UP_EXT,
+        &POSED_REP_DOWN_EXT,
     ] {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
@@ -604,15 +657,21 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     v.hex_out_bg(320, 39, PAL_FORGRND, PAL_DESKTOP, s.patt_len as u32, 3);
     // menus keep their buttons, drawn over the extended frameworks
     for b in [
-        &ABOUT, &NIBBLES, &ZAP, &TRIM, &EXTEND_VIEW, &TRANSPOSE, &INST_ED_EXT,
-        &SMP_ED_EXT, &ADV_EDIT, &ADD_CHANNELS, &SUB_CHANNELS,
+        &ABOUT,
+        &NIBBLES,
+        &ZAP,
+        &TRIM,
+        &EXTEND_VIEW,
+        &TRANSPOSE,
+        &INST_ED_EXT,
+        &SMP_ED_EXT,
+        &ADV_EDIT,
+        &ADD_CHANNELS,
+        &SUB_CHANNELS,
     ] {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
-    for b in [
-        &PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED,
-        &SMP_ED, &CONFIG, &HELP,
-    ] {
+    for b in [&PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED, &SMP_ED, &CONFIG, &HELP] {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
     // status row
@@ -642,11 +701,7 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
         }
     }
     for i in 0..8 {
-        let (x, y) = if i < 4 {
-            (406, 5 + i * 11)
-        } else {
-            (529, 5 + (i - 4) * 11)
-        };
+        let (x, y) = if i < 4 { (406, 5 + i * 11) } else { (529, 5 + (i - 4) * 11) };
         v.hex_out_fg(x, y, PAL_FORGRND, (1 + ioff + i as u16) as u32, 2);
         v.text_out(Font::Font1, x + 14, y, PAL_FORGRND, s.instr_names[i]);
     }
@@ -658,36 +713,172 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
 
 /// Every clickable pushbutton in the app, for pressed-state hit-testing.
 pub static ALL_BUTTONS: [&PushButton; 166] = [
-    &PB_LOGO, &PB_BADGE, &POSED_POS_UP, &POSED_POS_DOWN, &POSED_INS, &POSED_PATT_UP, &POSED_PATT_DOWN, &POSED_DEL, &POSED_LEN_UP,
-    &POSED_LEN_DOWN, &POSED_REP_UP, &POSED_REP_DOWN, &TRANSPS_MENU, &INST_ED_MENU, &ABOUT_MENU, &EXIT_ABOUT,
-    &ADD_CHAN, &SUB_CHAN, &ADD_ROW_UP, &ADD_ROW_DOWN, &EDIT_PATT_UP, &EDIT_PATT_DOWN, &PTN_LEN_UP,
-    &PTN_LEN_DOWN, &EXPAND_PATT, &SHRINK_PATT, &BPM_UP, &BPM_DOWN, &SPEED_UP, &SPEED_DOWN, &ADD_UP,
-    &ADD_DOWN, &PATT_UP, &PATT_DOWN, &PATTLEN_UP, &PATTLEN_DOWN, &PATT_EXPAND, &PATT_SHRINK, &ABOUT,
-    &NIBBLES, &ZAP, &TRIM, &EXTEND_VIEW, &TRANSPOSE, &INST_ED_EXT, &SMP_ED_EXT, &ADV_EDIT, &ADD_CHANNELS,
-    &SUB_CHANNELS, &PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED, &SMP_ED,
-    &CONFIG, &HELP, &SAMPLE_LIST_UP, &SAMPLE_LIST_DOWN, &BANK_BUTTONS[0], &BANK_BUTTONS[1], &BANK_BUTTONS[2],
-    &BANK_BUTTONS[3], &BANK_BUTTONS[4], &BANK_BUTTONS[5], &BANK_BUTTONS[6], &BANK_BUTTONS[7],
-    &BANK_BUTTONS[8], &BANK_BUTTONS[9], &BANK_BUTTONS[10], &BANK_BUTTONS[11], &BANK_BUTTONS[12],
-    &BANK_BUTTONS[13], &BANK_BUTTONS[14], &BANK_BUTTONS[15], &TRANSP_BUTTONS[0], &TRANSP_BUTTONS[1],
-    &TRANSP_BUTTONS[2], &TRANSP_BUTTONS[3], &TRANSP_BUTTONS[4], &TRANSP_BUTTONS[5], &TRANSP_BUTTONS[6],
-    &TRANSP_BUTTONS[7], &TRANSP_BUTTONS[8], &TRANSP_BUTTONS[9], &TRANSP_BUTTONS[10], &TRANSP_BUTTONS[11],
-    &TRANSP_BUTTONS[12], &TRANSP_BUTTONS[13], &TRANSP_BUTTONS[14], &TRANSP_BUTTONS[15], &TRANSP_BUTTONS[16],
-    &TRANSP_BUTTONS[17], &TRANSP_BUTTONS[18], &TRANSP_BUTTONS[19], &TRANSP_BUTTONS[20], &TRANSP_BUTTONS[21],
-    &TRANSP_BUTTONS[22], &TRANSP_BUTTONS[23], &TRANSP_BUTTONS[24], &TRANSP_BUTTONS[25], &TRANSP_BUTTONS[26],
-    &TRANSP_BUTTONS[27], &TRANSP_BUTTONS[28], &TRANSP_BUTTONS[29], &TRANSP_BUTTONS[30], &TRANSP_BUTTONS[31],
-    &crate::inst_ed::INST_BUTTONS[0], &crate::inst_ed::INST_BUTTONS[1], &crate::inst_ed::INST_BUTTONS[2], &crate::inst_ed::INST_BUTTONS[3], &crate::inst_ed::INST_BUTTONS[4],
-    &crate::inst_ed::INST_BUTTONS[5], &crate::inst_ed::INST_BUTTONS[6], &crate::inst_ed::INST_BUTTONS[7], &crate::inst_ed::INST_BUTTONS[8], &crate::inst_ed::INST_BUTTONS[9],
-    &crate::inst_ed::INST_BUTTONS[10], &crate::inst_ed::INST_BUTTONS[11], &crate::inst_ed::INST_BUTTONS[12], &crate::inst_ed::INST_BUTTONS[13], &crate::inst_ed::INST_BUTTONS[14],
-    &crate::inst_ed::INST_BUTTONS[15], &crate::inst_ed::INST_BUTTONS[16], &crate::inst_ed::INST_BUTTONS[17], &crate::inst_ed::INST_BUTTONS[18], &crate::inst_ed::INST_BUTTONS[19],
-    &crate::inst_ed::INST_BUTTONS[20], &crate::inst_ed::INST_BUTTONS[21], &crate::inst_ed::INST_BUTTONS[22], &crate::inst_ed::INST_BUTTONS[23], &crate::inst_ed::INST_BUTTONS[24],
-    &crate::inst_ed::INST_BUTTONS[25], &crate::inst_ed::INST_BUTTONS[26], &crate::inst_ed::INST_BUTTONS[27], &crate::inst_ed::INST_BUTTONS[28], &crate::inst_ed::INST_BUTTONS[29],
-    &crate::inst_ed::INST_BUTTONS[30], &crate::inst_ed::INST_BUTTONS[31], &crate::inst_ed::INST_BUTTONS[32], &crate::inst_ed::INST_BUTTONS[33], &crate::inst_ed::INST_BUTTONS[34],
-    &crate::inst_ed::INST_BUTTONS[35], &crate::inst_ed::INST_BUTTONS[36], &crate::inst_ed::INST_BUTTONS[37], &crate::inst_ed::INST_BUTTONS[38], &crate::inst_ed::INST_BUTTONS[39],
-    &crate::inst_ed::INST_BUTTONS[40], &crate::inst_ed::INST_BUTTONS[41], &crate::inst_ed::INST_BUTTONS[42], &crate::inst_ed::INST_BUTTONS[43], &crate::inst_ed::INST_BUTTONS[44],
-    &crate::inst_ed::INST_BUTTONS[45], &crate::inst_ed::INST_BUTTONS[46],
-    &crate::help::HELP_EXIT, &crate::help::HELP_SCROLL_UP, &crate::help::HELP_SCROLL_DOWN,
-    &crate::samp_ed::VOL_APPLY, &crate::samp_ed::VOL_GETMAX, &crate::samp_ed::VOL_EXIT,
-    &crate::samp_ed::VOL_ARROWS[0], &crate::samp_ed::VOL_ARROWS[1], &crate::samp_ed::VOL_ARROWS[2], &crate::samp_ed::VOL_ARROWS[3],
+    &PB_LOGO,
+    &PB_BADGE,
+    &POSED_POS_UP,
+    &POSED_POS_DOWN,
+    &POSED_INS,
+    &POSED_PATT_UP,
+    &POSED_PATT_DOWN,
+    &POSED_DEL,
+    &POSED_LEN_UP,
+    &POSED_LEN_DOWN,
+    &POSED_REP_UP,
+    &POSED_REP_DOWN,
+    &TRANSPS_MENU,
+    &INST_ED_MENU,
+    &ABOUT_MENU,
+    &EXIT_ABOUT,
+    &ADD_CHAN,
+    &SUB_CHAN,
+    &ADD_ROW_UP,
+    &ADD_ROW_DOWN,
+    &EDIT_PATT_UP,
+    &EDIT_PATT_DOWN,
+    &PTN_LEN_UP,
+    &PTN_LEN_DOWN,
+    &EXPAND_PATT,
+    &SHRINK_PATT,
+    &BPM_UP,
+    &BPM_DOWN,
+    &SPEED_UP,
+    &SPEED_DOWN,
+    &ADD_UP,
+    &ADD_DOWN,
+    &PATT_UP,
+    &PATT_DOWN,
+    &PATTLEN_UP,
+    &PATTLEN_DOWN,
+    &PATT_EXPAND,
+    &PATT_SHRINK,
+    &ABOUT,
+    &NIBBLES,
+    &ZAP,
+    &TRIM,
+    &EXTEND_VIEW,
+    &TRANSPOSE,
+    &INST_ED_EXT,
+    &SMP_ED_EXT,
+    &ADV_EDIT,
+    &ADD_CHANNELS,
+    &SUB_CHANNELS,
+    &PLAY_SONG,
+    &PLAY_PATT,
+    &STOP,
+    &REC_SONG,
+    &REC_PATT,
+    &DISK_OP,
+    &INSTR_ED,
+    &SMP_ED,
+    &CONFIG,
+    &HELP,
+    &SAMPLE_LIST_UP,
+    &SAMPLE_LIST_DOWN,
+    &BANK_BUTTONS[0],
+    &BANK_BUTTONS[1],
+    &BANK_BUTTONS[2],
+    &BANK_BUTTONS[3],
+    &BANK_BUTTONS[4],
+    &BANK_BUTTONS[5],
+    &BANK_BUTTONS[6],
+    &BANK_BUTTONS[7],
+    &BANK_BUTTONS[8],
+    &BANK_BUTTONS[9],
+    &BANK_BUTTONS[10],
+    &BANK_BUTTONS[11],
+    &BANK_BUTTONS[12],
+    &BANK_BUTTONS[13],
+    &BANK_BUTTONS[14],
+    &BANK_BUTTONS[15],
+    &TRANSP_BUTTONS[0],
+    &TRANSP_BUTTONS[1],
+    &TRANSP_BUTTONS[2],
+    &TRANSP_BUTTONS[3],
+    &TRANSP_BUTTONS[4],
+    &TRANSP_BUTTONS[5],
+    &TRANSP_BUTTONS[6],
+    &TRANSP_BUTTONS[7],
+    &TRANSP_BUTTONS[8],
+    &TRANSP_BUTTONS[9],
+    &TRANSP_BUTTONS[10],
+    &TRANSP_BUTTONS[11],
+    &TRANSP_BUTTONS[12],
+    &TRANSP_BUTTONS[13],
+    &TRANSP_BUTTONS[14],
+    &TRANSP_BUTTONS[15],
+    &TRANSP_BUTTONS[16],
+    &TRANSP_BUTTONS[17],
+    &TRANSP_BUTTONS[18],
+    &TRANSP_BUTTONS[19],
+    &TRANSP_BUTTONS[20],
+    &TRANSP_BUTTONS[21],
+    &TRANSP_BUTTONS[22],
+    &TRANSP_BUTTONS[23],
+    &TRANSP_BUTTONS[24],
+    &TRANSP_BUTTONS[25],
+    &TRANSP_BUTTONS[26],
+    &TRANSP_BUTTONS[27],
+    &TRANSP_BUTTONS[28],
+    &TRANSP_BUTTONS[29],
+    &TRANSP_BUTTONS[30],
+    &TRANSP_BUTTONS[31],
+    &crate::inst_ed::INST_BUTTONS[0],
+    &crate::inst_ed::INST_BUTTONS[1],
+    &crate::inst_ed::INST_BUTTONS[2],
+    &crate::inst_ed::INST_BUTTONS[3],
+    &crate::inst_ed::INST_BUTTONS[4],
+    &crate::inst_ed::INST_BUTTONS[5],
+    &crate::inst_ed::INST_BUTTONS[6],
+    &crate::inst_ed::INST_BUTTONS[7],
+    &crate::inst_ed::INST_BUTTONS[8],
+    &crate::inst_ed::INST_BUTTONS[9],
+    &crate::inst_ed::INST_BUTTONS[10],
+    &crate::inst_ed::INST_BUTTONS[11],
+    &crate::inst_ed::INST_BUTTONS[12],
+    &crate::inst_ed::INST_BUTTONS[13],
+    &crate::inst_ed::INST_BUTTONS[14],
+    &crate::inst_ed::INST_BUTTONS[15],
+    &crate::inst_ed::INST_BUTTONS[16],
+    &crate::inst_ed::INST_BUTTONS[17],
+    &crate::inst_ed::INST_BUTTONS[18],
+    &crate::inst_ed::INST_BUTTONS[19],
+    &crate::inst_ed::INST_BUTTONS[20],
+    &crate::inst_ed::INST_BUTTONS[21],
+    &crate::inst_ed::INST_BUTTONS[22],
+    &crate::inst_ed::INST_BUTTONS[23],
+    &crate::inst_ed::INST_BUTTONS[24],
+    &crate::inst_ed::INST_BUTTONS[25],
+    &crate::inst_ed::INST_BUTTONS[26],
+    &crate::inst_ed::INST_BUTTONS[27],
+    &crate::inst_ed::INST_BUTTONS[28],
+    &crate::inst_ed::INST_BUTTONS[29],
+    &crate::inst_ed::INST_BUTTONS[30],
+    &crate::inst_ed::INST_BUTTONS[31],
+    &crate::inst_ed::INST_BUTTONS[32],
+    &crate::inst_ed::INST_BUTTONS[33],
+    &crate::inst_ed::INST_BUTTONS[34],
+    &crate::inst_ed::INST_BUTTONS[35],
+    &crate::inst_ed::INST_BUTTONS[36],
+    &crate::inst_ed::INST_BUTTONS[37],
+    &crate::inst_ed::INST_BUTTONS[38],
+    &crate::inst_ed::INST_BUTTONS[39],
+    &crate::inst_ed::INST_BUTTONS[40],
+    &crate::inst_ed::INST_BUTTONS[41],
+    &crate::inst_ed::INST_BUTTONS[42],
+    &crate::inst_ed::INST_BUTTONS[43],
+    &crate::inst_ed::INST_BUTTONS[44],
+    &crate::inst_ed::INST_BUTTONS[45],
+    &crate::inst_ed::INST_BUTTONS[46],
+    &crate::help::HELP_EXIT,
+    &crate::help::HELP_SCROLL_UP,
+    &crate::help::HELP_SCROLL_DOWN,
+    &crate::samp_ed::VOL_APPLY,
+    &crate::samp_ed::VOL_GETMAX,
+    &crate::samp_ed::VOL_EXIT,
+    &crate::samp_ed::VOL_ARROWS[0],
+    &crate::samp_ed::VOL_ARROWS[1],
+    &crate::samp_ed::VOL_ARROWS[2],
+    &crate::samp_ed::VOL_ARROWS[3],
 ];
 
 /// Pressed-state test: C pushbuttons stay visually pressed while

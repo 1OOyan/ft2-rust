@@ -14,22 +14,22 @@ use ft2_core::tables::note_to_name;
 
 mod about;
 mod about_logo;
+mod config;
+mod config_io;
+mod diskop;
 mod framework;
 mod gfxdata;
 mod help;
 mod help_data;
 mod inst_ed;
+mod nibbles;
+mod pattern;
 mod samp_ed;
 mod smp_tools;
 mod smpfx;
 mod trim;
-mod wav;
-mod diskop;
-mod config;
-mod config_io;
-mod nibbles;
-mod pattern;
 mod video;
+mod wav;
 
 /// NUL-terminated byte buffer to &str.
 fn cstr(b: &[u8]) -> String {
@@ -470,12 +470,10 @@ impl Ft2App {
             copy_mask_enable: true,
             copy_mask: [1; 5],
             transp_mask: [0; 5],
-    disk_op_shown: std::env::var_os("FT2_DISKOP").is_some(),
-            disk_op_state: std::env::var_os("FT2_DISKOP").is_some().then(|| {
-                diskop::DiskOpState::new(
-                    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/tmp/xmtest")),
-                )
-            }),
+            disk_op_shown: std::env::var_os("FT2_DISKOP").is_some(),
+            disk_op_state: std::env::var_os("FT2_DISKOP")
+                .is_some()
+                .then(|| diskop::DiskOpState::new(std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/tmp/xmtest")))),
             dp_held: None,
             dp_last: None,
             config_shown: std::env::var_os("FT2_CONFIG").is_some(),
@@ -574,16 +572,14 @@ impl Ft2App {
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
             about_state: about::AboutState::new(),
             dragging_pos: false,
-            rec: [true, true, true, true, true, false, false, false, false, false,
-                  false, false, false, false, false, false, false, false, false, false,
-                  false, false, false, false, false, false, false, false, false, false,
-                  false, false],
+            rec: [
+                true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+                false, false, false, false, false, false, false, false, false, false,
+            ],
             key_on: [0; 32],
             pal_err_flag: false,
             pal_err_msg: String::new(),
-            midi_queue: std::sync::Arc::new(std::sync::Mutex::new(
-                std::collections::VecDeque::new(),
-            )),
+            midi_queue: std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             midi_conn: None,
             midi_sel: 0,
             midi_vib: [0; 32],
@@ -841,22 +837,18 @@ impl Ft2App {
                         s.panning = 128;
                         s.finetune = 0;
                         s.relative_note = 0;
-                        s.flags = if bits16 {
-                            ft2_core::consts::SAMPLE_16BIT
-                        } else {
-                            0
-                        };
+                        s.flags = if bits16 { ft2_core::consts::SAMPLE_16BIT } else { 0 };
                     }
                 }
             }
         } else {
             let copy = self.samp_copy.clone();
             if let Some(s) = self.samp_cur_mut() {
-            // C pastes at the mark; the GUI clamps to the sample end
-            let n = ((copy.len() as i32).min(s.length - rx1)).max(0);
-            for i in 0..n {
-                Self::samp_put16(s, rx1 + i, copy[i as usize]);
-            }
+                // C pastes at the mark; the GUI clamps to the sample end
+                let n = ((copy.len() as i32).min(s.length - rx1)).max(0);
+                for i in 0..n {
+                    Self::samp_put16(s, rx1 + i, copy[i as usize]);
+                }
             }
         }
         self.samp_sync();
@@ -880,10 +872,7 @@ impl Ft2App {
         }
         let out: Vec<i16> = {
             let s = self.samp_cur().unwrap();
-            (0..rx1)
-                .chain(rx2..len)
-                .map(|i| Self::samp_get16(s, i))
-                .collect()
+            (0..rx1).chain(rx2..len).map(|i| Self::samp_get16(s, i)).collect()
         };
         if let Some(s) = self.samp_cur_mut() {
             s.pcm = Some(std::sync::Arc::new(if is16 {
@@ -1148,12 +1137,7 @@ impl Ft2App {
                 if ok {
                     let st = &self.samp_ed_state;
                     if st.rx1 == st.rx2 {
-                        self.open_sysreq(
-                            vec!["OK"],
-                            SysAction::None,
-                            "System message",
-                            "No range specified!",
-                        );
+                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", "No range specified!");
                     } else {
                         self.sfx_input = Some(smpfx::SfxInput {
                             prompt: "Enter filename:",
@@ -1212,11 +1196,12 @@ impl Ft2App {
             .and_then(|o| o.as_mut())
         {
             if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
-                s.flags = (s.flags & !3) | match t {
-                    1 => ft2_core::consts::LOOP_FORWARD,
-                    2 => ft2_core::consts::LOOP_PINGPONG,
-                    _ => 0,
-                };
+                s.flags = (s.flags & !3)
+                    | match t {
+                        1 => ft2_core::consts::LOOP_FORWARD,
+                        2 => ft2_core::consts::LOOP_PINGPONG,
+                        _ => 0,
+                    };
                 // C sanitize: loop fields only meaningful with a loop
                 if t == 0 {
                     s.loop_start = 0;
@@ -1240,25 +1225,19 @@ impl Ft2App {
                     if let Some(pcm) = s.pcm.as_mut() {
                         if is16 {
                             let old = pcm.as_i8();
-                            let n = old.len().saturating_sub(
-                                ft2_core::consts::SMP_LEFT_PAD + ft2_core::consts::SMP_RIGHT_PAD,
-                            );
-                            let data: Vec<i16> =
-                                old[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + n]
-                                    .iter()
-                                    .map(|&v| (v as i16) << 8)
-                                    .collect();
+                            let n = old.len().saturating_sub(ft2_core::consts::SMP_LEFT_PAD + ft2_core::consts::SMP_RIGHT_PAD);
+                            let data: Vec<i16> = old[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + n]
+                                .iter()
+                                .map(|&v| (v as i16) << 8)
+                                .collect();
                             *pcm = std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&data));
                         } else {
                             let old = pcm.as_i16();
-                            let n = old.len().saturating_sub(
-                                ft2_core::consts::SMP_LEFT_PAD + ft2_core::consts::SMP_RIGHT_PAD,
-                            );
-                            let data: Vec<i8> =
-                                old[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + n]
-                                    .iter()
-                                    .map(|&v| (v >> 8) as i8)
-                                    .collect();
+                            let n = old.len().saturating_sub(ft2_core::consts::SMP_LEFT_PAD + ft2_core::consts::SMP_RIGHT_PAD);
+                            let data: Vec<i8> = old[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + n]
+                                .iter()
+                                .map(|&v| (v >> 8) as i8)
+                                .collect();
                             *pcm = std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(&data));
                         }
                     }
@@ -1429,8 +1408,7 @@ impl Ft2App {
     /// display copy of the pattern allocated). Edit mode advances the row
     /// by editRowSkip like the note-entry path.
     fn delete_cell(&mut self, shift: bool, ctrl: bool, alt: bool) {
-        let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
-            || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+        let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
         if !self.edit_mode && !recmode {
             return;
         }
@@ -1517,15 +1495,10 @@ impl Ft2App {
     /// Nibbles setup clicks (C testNibblesScreen widget tables) and the
     /// in-game direction keys (C SDL arrow / WASD -> nibblesAddBuffer).
     fn nibbles_input(&mut self, lx: usize, ly: usize, pressed: bool, released: bool) {
-        let inrect = |x: i32, y: i32, w: i32, h: i32| {
-            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-        };
+        let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         // C testMidiInputDeviceListMouseDown: clicking a device row selects
         // and opens that input port
-        if released
-            && self.config_state.screen == config::SCREEN_MIDI
-            && inrect(114, 4, 365, 162)
-        {
+        if released && self.config_state.screen == config::SCREEN_MIDI && inrect(114, 4, 365, 162) {
             let idx = self.config_state.midi_scroll as usize + ((ly - 4) / 11);
             if idx < self.config_state.midi_devs.len() {
                 self.midi_sel = idx;
@@ -1547,11 +1520,20 @@ impl Ft2App {
                 }
             }
             for (i, r) in [(79, 117, 55), (79, 131, 63), (79, 145, 34), (79, 159, 50)].iter().enumerate() {
-                if inrect(r.0, r.1, r.2, 11) { st.speed = i as u8; break; }
+                if inrect(r.0, r.1, r.2, 11) {
+                    st.speed = i as u8;
+                    break;
+                }
             }
-            if inrect(3, 133, 70, 12) { st.surround = !st.surround; }
-            if inrect(3, 146, 40, 12) { st.grid = !st.grid; }
-            if inrect(3, 159, 45, 12) { st.wrap = !st.wrap; }
+            if inrect(3, 133, 70, 12) {
+                st.surround = !st.surround;
+            }
+            if inrect(3, 146, 40, 12) {
+                st.grid = !st.grid;
+            }
+            if inrect(3, 159, 45, 12) {
+                st.wrap = !st.wrap;
+            }
             let mut hit_btn = false;
             for (name, r) in [
                 ("play", [568u16, 104, 61, 16]),
@@ -1567,12 +1549,7 @@ impl Ft2App {
                         "exit" => {
                             // C nibblesExit: confirm while playing
                             if self.nibbles.playing {
-                                self.open_sysreq(
-                                    vec!["Yes", "No"],
-                                    SysAction::NibblesQuit,
-                                    "System request",
-                                    "Quit current game of Nibbles?",
-                                );
+                                self.open_sysreq(vec!["Yes", "No"], SysAction::NibblesQuit, "System request", "Quit current game of Nibbles?");
                             } else {
                                 self.nibbles_shown = false;
                                 self.nib_held = None;
@@ -1581,12 +1558,7 @@ impl Ft2App {
                         // C nibblesHelp / nibblesHighScore: refused during play
                         "help" => {
                             if self.nibbles.playing {
-                                self.open_sysreq(
-                                    vec!["OK"],
-                                    SysAction::None,
-                                    "System message",
-                                    "Help is not available during play.",
-                                );
+                                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Help is not available during play.");
                             } else {
                                 self.nibbles.help = !self.nibbles.help;
                                 self.nibbles.highs = false;
@@ -1594,12 +1566,7 @@ impl Ft2App {
                         }
                         "highs" => {
                             if self.nibbles.playing {
-                                self.open_sysreq(
-                                    vec!["OK"],
-                                    SysAction::None,
-                                    "Nibbles message",
-                                    "The highscore table is not available during play.",
-                                );
+                                self.open_sysreq(vec!["OK"], SysAction::None, "Nibbles message", "The highscore table is not available during play.");
                             } else {
                                 self.nibbles.highs = !self.nibbles.highs;
                                 self.nibbles.help = false;
@@ -1623,9 +1590,7 @@ impl Ft2App {
 
     /// Config screen input (C testConfigScreen widget tables).
     fn config_input(&mut self, ui: &egui::Ui, lx: usize, ly: usize, pressed: bool, released: bool) {
-        let inrect = |x: i32, y: i32, w: i32, h: i32| {
-            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-        };
+        let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         // C palette-edit guards, precomputed before the config_state borrow
         let pal_guard = config::pal_edit_guard(&self.config_state);
         if pressed {
@@ -1656,35 +1621,68 @@ impl Ft2App {
             let st = &mut self.config_state;
             // audio page radios / checkboxes
             for (i, r) in [(390, 2, 104), (390, 16, 104), (390, 30, 99)].iter().enumerate() {
-                if inrect(r.0, r.1, r.2, 12) { st.latency = i as u8; break; }
+                if inrect(r.0, r.1, r.2, 12) {
+                    st.latency = i as u8;
+                    break;
+                }
             }
-            if inrect(390, 59, 51, 12) { st.bit_depth32 = false; }
-            if inrect(453, 59, 51, 12) { st.bit_depth32 = true; }
+            if inrect(390, 59, 51, 12) {
+                st.bit_depth32 = false;
+            }
+            if inrect(453, 59, 51, 12) {
+                st.bit_depth32 = true;
+            }
             for i in 0..6u8 {
-                if inrect(390, 75 + i as i32 * 14, 100, 12) { st.interp = i; break; }
+                if inrect(390, 75 + i as i32 * 14, 100, 12) {
+                    st.interp = i;
+                    break;
+                }
             }
             for (i, r) in [(523, 16, 65), (523, 30, 65), (523, 44, 65)].iter().enumerate() {
-                if inrect(r.0, r.1, r.2, 12) { st.out_rate = i as u8; break; }
+                if inrect(r.0, r.1, r.2, 12) {
+                    st.out_rate = i as u8;
+                    break;
+                }
             }
             for (i, r) in [(180, 156, 60), (251, 156, 60), (322, 156, 60)].iter().enumerate() {
-                if inrect(r.0, r.1, r.2, 12) { st.input_rate = i as u8; break; }
+                if inrect(r.0, r.1, r.2, 12) {
+                    st.input_rate = i as u8;
+                    break;
+                }
             }
-            if inrect(523, 74, 49, 12) { st.freq_slides = 0; }
-            if inrect(523, 88, 107, 12) { st.freq_slides = 1; }
-            if inrect(3, 91, 77, 12) { st.autosave = !st.autosave; }
-            if inrect(389, 158, 121, 12) { st.precise_bpm = !st.precise_bpm; }
-            if inrect(522, 158, 106, 12) { st.vol_ramp = !st.vol_ramp; }
+            if inrect(523, 74, 49, 12) {
+                st.freq_slides = 0;
+            }
+            if inrect(523, 88, 107, 12) {
+                st.freq_slides = 1;
+            }
+            if inrect(3, 91, 77, 12) {
+                st.autosave = !st.autosave;
+            }
+            if inrect(389, 158, 121, 12) {
+                st.precise_bpm = !st.precise_bpm;
+            }
+            if inrect(522, 158, 106, 12) {
+                st.vol_ramp = !st.vol_ramp;
+            }
             // input rate radios
             for (i, r) in [(180, 156, 60), (251, 156, 60), (322, 156, 60)].iter().enumerate() {
-                if inrect(r.0, r.1, r.2, 12) { st.input_rate = i as u8; break; }
+                if inrect(r.0, r.1, r.2, 12) {
+                    st.input_rate = i as u8;
+                    break;
+                }
             }
             // audio device list arrows + rescan + row selects
-            if inrect(365, 16, 18, 13) { st.dev_out_scroll = (st.dev_out_scroll - 1).max(0); }
+            if inrect(365, 16, 18, 13) {
+                st.dev_out_scroll = (st.dev_out_scroll - 1).max(0);
+            }
             if inrect(365, 72, 18, 13) {
                 let max = (st.dev_out.len().saturating_sub(6)) as i32;
                 st.dev_out_scroll = (st.dev_out_scroll + 1).min(max);
             }
-            if inrect(365, 103, 18, 13) { st.dev_in_scroll = (st.dev_in_scroll - 1).max(0); }
+            if inrect(365, 103, 18, 13) {
+                st.dev_in_scroll = (st.dev_in_scroll - 1).max(0);
+            }
             if inrect(365, 137, 18, 13) {
                 let max = (st.dev_in.len().saturating_sub(4)) as i32;
                 st.dev_in_scroll = (st.dev_in_scroll + 1).min(max);
@@ -1700,29 +1698,57 @@ impl Ft2App {
             if (114..361).contains(&lx) && (18..84).contains(&ly) {
                 let row = (ly - 18) / 11;
                 let e = st.dev_out_scroll + row as i32;
-                if (0..st.dev_out.len() as i32).contains(&e) { st.dev_out_sel = e; }
+                if (0..st.dev_out.len() as i32).contains(&e) {
+                    st.dev_out_sel = e;
+                }
             }
             if (114..361).contains(&lx) && (105..149).contains(&ly) {
                 let row = (ly - 105) / 11;
                 let e = st.dev_in_scroll + row as i32;
-                if (0..st.dev_in.len() as i32).contains(&e) { st.dev_in_sel = e; }
+                if (0..st.dev_in.len() as i32).contains(&e) {
+                    st.dev_in_sel = e;
+                }
             }
             // amp / master vol arrows (C configAmpUp/Down, configMasterVolUp/Down)
-            if inrect(522, 117, 21, 13) { st.amp = st.amp.saturating_sub(1); }
-            if inrect(608, 117, 21, 13) { st.amp = (st.amp + 1).min(31); }
-            if inrect(522, 143, 21, 13) { st.master_vol = st.master_vol.saturating_sub(8); }
-            if inrect(608, 143, 21, 13) { st.master_vol = (st.master_vol + 8).min(256); }
+            if inrect(522, 117, 21, 13) {
+                st.amp = st.amp.saturating_sub(1);
+            }
+            if inrect(608, 117, 21, 13) {
+                st.amp = (st.amp + 1).min(31);
+            }
+            if inrect(522, 143, 21, 13) {
+                st.master_vol = st.master_vol.saturating_sub(8);
+            }
+            if inrect(608, 143, 21, 13) {
+                st.master_vol = (st.master_vol + 8).min(256);
+            }
             // C scrollbars: press grabs the thumb/track, drag follows the
             // mouse until release (handleScrollBarsWhileMouseDown)
-            if inrect(365, 29, 18, 43) { self.cfg_sb = Some(0); }
-            if inrect(365, 116, 18, 21) { self.cfg_sb = Some(1); }
-            if inrect(543, 117, 65, 13) { self.cfg_sb = Some(2); }
-            if inrect(543, 143, 65, 13) { self.cfg_sb = Some(3); }
+            if inrect(365, 29, 18, 43) {
+                self.cfg_sb = Some(0);
+            }
+            if inrect(365, 116, 18, 21) {
+                self.cfg_sb = Some(1);
+            }
+            if inrect(543, 117, 65, 13) {
+                self.cfg_sb = Some(2);
+            }
+            if inrect(543, 143, 65, 13) {
+                self.cfg_sb = Some(3);
+            }
             if config::PRESET_PAL[st.pal_preset_idx()] == 11 {
-                if inrect(536, 15, 70, 13) { self.cfg_sb = Some(4); }
-                if inrect(536, 29, 70, 13) { self.cfg_sb = Some(5); }
-                if inrect(536, 43, 70, 13) { self.cfg_sb = Some(6); }
-                if inrect(536, 71, 70, 13) { self.cfg_sb = Some(7); }
+                if inrect(536, 15, 70, 13) {
+                    self.cfg_sb = Some(4);
+                }
+                if inrect(536, 29, 70, 13) {
+                    self.cfg_sb = Some(5);
+                }
+                if inrect(536, 43, 70, 13) {
+                    self.cfg_sb = Some(6);
+                }
+                if inrect(536, 71, 70, 13) {
+                    self.cfg_sb = Some(7);
+                }
             }
             // held feedback for the audio/midi page buttons
             for r in [
@@ -1744,15 +1770,21 @@ impl Ft2App {
                 }
             }
             // MIDI input page list arrows
-            if inrect(483, 2, 18, 13) { st.midi_scroll = (st.midi_scroll - 1).max(0); }
+            if inrect(483, 2, 18, 13) {
+                st.midi_scroll = (st.midi_scroll - 1).max(0);
+            }
             if inrect(483, 158, 18, 13) {
                 let max = (st.midi_devs.len().saturating_sub(15)) as i32;
                 st.midi_scroll = (st.midi_scroll + 1).min(max);
             }
             // Layout page widgets (C ft2_checkboxes.c / ft2_radiobuttons.c)
             if st.screen == config::SCREEN_LAYOUT {
-                if inrect(237, 108, 13, 12) { st.custom_pointer = !st.custom_pointer; }
-                if inrect(255, 158, 111, 12) { st.software_mouse = !st.software_mouse; }
+                if inrect(237, 108, 13, 12) {
+                    st.custom_pointer = !st.custom_pointer;
+                }
+                if inrect(255, 158, 111, 12) {
+                    st.software_mouse = !st.software_mouse;
+                }
                 for (i, r) in [
                     (113, 14, 108, 12),
                     (113, 27, 117, 12),
@@ -1762,7 +1794,10 @@ impl Ft2App {
                     (113, 79, 128, 12),
                     (113, 92, 126, 12),
                     (255, 14, 136, 12),
-                ].iter().enumerate() {
+                ]
+                .iter()
+                .enumerate()
+                {
                     if inrect(r.0, r.1, r.2, r.3) {
                         match i {
                             0 => st.patt_stretch = !st.patt_stretch,
@@ -1777,47 +1812,57 @@ impl Ft2App {
                         break;
                     }
                 }
-                for (i, r) in [
-                    (115, 120, 41, 11),
-                    (178, 120, 41, 11),
-                    (115, 134, 47, 11),
-                    (178, 134, 55, 11),
-                ].iter().enumerate() {
-                    if inrect(r.0, r.1, r.2, r.3) { st.mouse = i as u8; break; }
+                for (i, r) in [(115, 120, 41, 11), (178, 120, 41, 11), (115, 134, 47, 11), (178, 134, 55, 11)].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) {
+                        st.mouse = i as u8;
+                        break;
+                    }
                 }
-                if inrect(115, 159, 51, 11) { st.mouse_busy = 0; }
-                if inrect(178, 159, 45, 11) { st.mouse_busy = 1; }
+                if inrect(115, 159, 51, 11) {
+                    st.mouse_busy = 0;
+                }
+                if inrect(178, 159, 45, 11) {
+                    st.mouse_busy = 1;
+                }
                 for (i, r) in [(305, 145, 38, 11), (346, 145, 46, 11)].iter().enumerate() {
-                    if inrect(r.0, r.1, r.2, r.3) { st.scope = i as u8; break; }
+                    if inrect(r.0, r.1, r.2, r.3) {
+                        st.scope = i as u8;
+                        break;
+                    }
                 }
-                for (i, r) in [
-                    (257, 42, 78, 11),
-                    (257, 56, 78, 11),
-                    (257, 70, 78, 11),
-                    (257, 84, 85, 11),
-                ].iter().enumerate() {
+                for (i, r) in [(257, 42, 78, 11), (257, 56, 78, 11), (257, 70, 78, 11), (257, 84, 85, 11)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
                         st.max_chans = [4, 6, 8, 12][i];
                         break;
                     }
                 }
-                for (i, r) in [
-                    (257, 114, 62, 11),
-                    (323, 114, 68, 11),
-                    (257, 129, 54, 11),
-                    (323, 129, 40, 11),
-                ].iter().enumerate() {
-                    if inrect(r.0, r.1, r.2, r.3) { st.font = i as u8; break; }
+                for (i, r) in [(257, 114, 62, 11), (323, 114, 68, 11), (257, 129, 54, 11), (323, 129, 40, 11)].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, r.3) {
+                        st.font = i as u8;
+                        break;
+                    }
                 }
                 for i in 0..6u8 {
-                    if inrect(399, 2 + i as i32 * 14, 90, 11) { st.pal_entries = i; break; }
+                    if inrect(399, 2 + i as i32 * 14, 90, 11) {
+                        st.pal_entries = i;
+                        break;
+                    }
                 }
                 // C ft2_radiobuttons.c preset rects, mapped through the
                 // PAL_* enum (UI order != palTable order)
                 let preset_rects = [
-                    (399, 89, 50), (512, 89, 81), (399, 103, 105), (512, 103, 45),
-                    (399, 117, 47), (512, 117, 77), (399, 131, 40), (512, 131, 56),
-                    (399, 145, 87), (512, 145, 87), (399, 159, 54), (512, 159, 90),
+                    (399, 89, 50),
+                    (512, 89, 81),
+                    (399, 103, 105),
+                    (512, 103, 45),
+                    (399, 117, 47),
+                    (512, 117, 77),
+                    (399, 131, 40),
+                    (512, 131, 56),
+                    (399, 145, 87),
+                    (512, 145, 87),
+                    (399, 159, 54),
+                    (512, 159, 90),
                 ];
                 for (i, r) in preset_rects.iter().enumerate() {
                     if inrect(r.0, r.1, r.2, 11) {
@@ -1872,11 +1917,7 @@ impl Ft2App {
                             let sel = st.pal_edit_sel as usize;
                             if (4..=5).contains(&sel) {
                                 let cur = st.pal_contrast_table[st.active_pal][sel - 4];
-                                let nv = if inrect(513, 71, 23, 13) {
-                                    cur.saturating_sub(1)
-                                } else {
-                                    (cur + 1).min(100)
-                                };
+                                let nv = if inrect(513, 71, 23, 13) { cur.saturating_sub(1) } else { (cur + 1).min(100) };
                                 st.pal_contrast_table[st.active_pal][sel - 4] = nv;
                                 config::pal_apply_shades(st);
                             }
@@ -1886,8 +1927,12 @@ impl Ft2App {
             }
             // Misc page widgets + nudge arrows (C ft2_config.c testConfigScreen)
             if st.screen == config::SCREEN_MISC {
-                if inrect(115, 15, 48, 11) { st.dir_sort = 0; }
-                if inrect(115, 29, 48, 11) { st.dir_sort = 1; }
+                if inrect(115, 15, 48, 11) {
+                    st.dir_sort = 0;
+                }
+                if inrect(115, 29, 48, 11) {
+                    st.dir_sort = 1;
+                }
                 for (i, r) in [
                     (212, 2, 150, 12),
                     (212, 15, 153, 12),
@@ -1900,7 +1945,10 @@ impl Ft2App {
                     (212, 133, 180, 24),
                     (212, 159, 174, 12),
                     (412, 93, 100, 12),
-                ].iter().enumerate() {
+                ]
+                .iter()
+                .enumerate()
+                {
                     if inrect(r.0, r.1, r.2, r.3) {
                         match i {
                             0 => st.samp_cut = !st.samp_cut,
@@ -1929,21 +1977,19 @@ impl Ft2App {
                         break;
                     }
                 }
-                for (i, r) in [
-                    (115, 58, 48, 11),
-                    (115, 72, 48, 11),
-                    (157, 72, 48, 11),
-                    (115, 86, 48, 11),
-                    (157, 86, 48, 11),
-                ].iter().enumerate() {
-                    if inrect(r.0, r.1, r.2, r.3) { st.window_size = i as u8; break; }
+                for (i, r) in [(115, 58, 48, 11), (115, 72, 48, 11), (157, 72, 48, 11), (115, 86, 48, 11), (157, 86, 48, 11)]
+                    .iter()
+                    .enumerate()
+                {
+                    if inrect(r.0, r.1, r.2, r.3) {
+                        st.window_size = i as u8;
+                        break;
+                    }
                 }
-                for (i, r) in [
-                    (114, 115, 100, 12),
-                    (114, 128, 100, 12),
-                    (114, 141, 100, 12),
-                    (114, 154, 100, 12),
-                ].iter().enumerate() {
+                for (i, r) in [(114, 115, 100, 12), (114, 128, 100, 12), (114, 141, 100, 12), (114, 154, 100, 12)]
+                    .iter()
+                    .enumerate()
+                {
                     if inrect(r.0, r.1, r.2, r.3) {
                         match i {
                             0 => st.vsync = !st.vsync,
@@ -1955,15 +2001,31 @@ impl Ft2App {
                     }
                 }
                 // C configQuantizeUp/Down: doubling / halving with clamps
-                if inrect(370, 120, 18, 13) && st.quantize <= 8 { st.quantize *= 2; }
-                if inrect(387, 120, 18, 13) && st.quantize > 1 { st.quantize /= 2; }
+                if inrect(370, 120, 18, 13) && st.quantize <= 8 {
+                    st.quantize *= 2;
+                }
+                if inrect(387, 120, 18, 13) && st.quantize > 1 {
+                    st.quantize /= 2;
+                }
                 // C configMIDIChnUp/Down: ((c-1)&15)+1 wrap in 1..16
-                if inrect(594, 106, 18, 13) { st.midi_chn = ((st.midi_chn & 15) % 15) + 1; }
-                if inrect(611, 106, 18, 13) { st.midi_chn = ((st.midi_chn + 14) & 15) + 1; }
-                if inrect(594, 120, 18, 13) { st.midi_transp = (st.midi_transp + 1).min(12); }
-                if inrect(611, 120, 18, 13) { st.midi_transp = (st.midi_transp - 1).max(-12); }
-                if inrect(556, 158, 22, 13) { st.midi_sens = st.midi_sens.saturating_sub(10); }
-                if inrect(607, 158, 22, 13) { st.midi_sens = (st.midi_sens + 10).min(200); }
+                if inrect(594, 106, 18, 13) {
+                    st.midi_chn = ((st.midi_chn & 15) % 15) + 1;
+                }
+                if inrect(611, 106, 18, 13) {
+                    st.midi_chn = ((st.midi_chn + 14) & 15) + 1;
+                }
+                if inrect(594, 120, 18, 13) {
+                    st.midi_transp = (st.midi_transp + 1).min(12);
+                }
+                if inrect(611, 120, 18, 13) {
+                    st.midi_transp = (st.midi_transp - 1).max(-12);
+                }
+                if inrect(556, 158, 22, 13) {
+                    st.midi_sens = st.midi_sens.saturating_sub(10);
+                }
+                if inrect(607, 158, 22, 13) {
+                    st.midi_sens = (st.midi_sens + 10).min(200);
+                }
             }
             // buttons
             let btns: [(&str, [u16; 4]); 4] = [
@@ -2086,9 +2148,7 @@ impl Ft2App {
     /// radios/checkbox toggle, list selects on click and opens on
     /// double-click, Enter activates the selection.
     fn diskop_input(&mut self, ui: &egui::Ui, lx: usize, ly: usize, pressed: bool, released: bool) {
-        let inrect = |x: i32, y: i32, w: i32, h: i32| {
-            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-        };
+        let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         if pressed {
             let rects: [(&str, [u16; 4]); 11] = [
                 ("save", [70, 2, 58, 16]),
@@ -2163,52 +2223,47 @@ impl Ft2App {
         if let Some(st) = self.disk_op_state.as_mut() {
             if idx < st.entries.len() {
                 if self.diskop_mode != 0 {
-                            // C fileListPressed delete/rename mouse modes
-                            let is_parent = st.entries[idx].is_dir && st.entries[idx].name == "..";
-                            if !is_parent {
-                                match self.diskop_mode {
-                                    1 => {
-                                        let msg = if st.entries[idx].is_dir {
-                                            format!("Delete directory \"{}\"?", st.entries[idx].name)
-                                        } else {
-                                            format!("Delete file \"{}\"?", st.entries[idx].name)
-                                        };
-                                        self.open_sysreq(
-                                            vec!["Yes", "No"],
-                                            SysAction::DiskOpDelete(idx as i32),
-                                            "System request",
-                                            &msg,
-                                        );
-                                    }
-                                    _ => {
-                                        self.diskop_rename_idx = idx as i32;
-                                        self.sfx_input = Some(smpfx::SfxInput {
-                                            prompt: if st.entries[idx].is_dir {
-                                                "Enter new directory name:"
-                                            } else {
-                                                "Enter new filename:"
-                                            },
-                                            buf: st.entries[idx].name.clone(),
-                                            action: 9,
-                                            min: 0,
-                                            max: 0,
-                                            even: false,
-                                            text: true,
-                                        });
-                                    }
-                                }
+                    // C fileListPressed delete/rename mouse modes
+                    let is_parent = st.entries[idx].is_dir && st.entries[idx].name == "..";
+                    if !is_parent {
+                        match self.diskop_mode {
+                            1 => {
+                                let msg = if st.entries[idx].is_dir {
+                                    format!("Delete directory \"{}\"?", st.entries[idx].name)
+                                } else {
+                                    format!("Delete file \"{}\"?", st.entries[idx].name)
+                                };
+                                self.open_sysreq(vec!["Yes", "No"], SysAction::DiskOpDelete(idx as i32), "System request", &msg);
                             }
-                        } else {
-                            let double = matches!(self.dp_last, Some((t, r))
-                                if r == idx as i32 && t.elapsed().as_millis() < 400);
-                            self.dp_last = Some((std::time::Instant::now(), idx as i32));
-                            st.selected = idx as i32;
-                            st.ensure_visible();
-                            if double {
-                                self.diskop_activate();
+                            _ => {
+                                self.diskop_rename_idx = idx as i32;
+                                self.sfx_input = Some(smpfx::SfxInput {
+                                    prompt: if st.entries[idx].is_dir {
+                                        "Enter new directory name:"
+                                    } else {
+                                        "Enter new filename:"
+                                    },
+                                    buf: st.entries[idx].name.clone(),
+                                    action: 9,
+                                    min: 0,
+                                    max: 0,
+                                    even: false,
+                                    text: true,
+                                });
                             }
                         }
-                        self.diskop_mode = 0;
+                    }
+                } else {
+                    let double = matches!(self.dp_last, Some((t, r))
+                                if r == idx as i32 && t.elapsed().as_millis() < 400);
+                    self.dp_last = Some((std::time::Instant::now(), idx as i32));
+                    st.selected = idx as i32;
+                    st.ensure_visible();
+                    if double {
+                        self.diskop_activate();
+                    }
+                }
+                self.diskop_mode = 0;
             }
         }
     }
@@ -2256,11 +2311,7 @@ impl Ft2App {
     fn diskop_save(&mut self) {
         // C: saving a module in WAV mode leaves the disk-op screen for the
         // wav renderer
-        let wav_mode = self
-            .disk_op_state
-            .as_ref()
-            .map(|st| st.item == 0 && st.save_as == 2)
-            .unwrap_or(false);
+        let wav_mode = self.disk_op_state.as_ref().map(|st| st.item == 0 && st.save_as == 2).unwrap_or(false);
         if wav_mode {
             self.disk_op_shown = false;
             self.wav_shown = true;
@@ -2268,11 +2319,7 @@ impl Ft2App {
             self.wav_state.reset(len);
             return;
         }
-        let name = self
-            .disk_op_state
-            .as_ref()
-            .map(|st| st.filename.clone())
-            .unwrap_or_default();
+        let name = self.disk_op_state.as_ref().map(|st| st.filename.clone()).unwrap_or_default();
         if name.is_empty() {
             self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Filename can't be empty!");
             return;
@@ -2323,12 +2370,7 @@ impl Ft2App {
                         if write_wav(&path, s).is_ok() {
                             let _ = st;
                         } else {
-                            self.open_sysreq(
-                                vec!["OK"],
-                                SysAction::None,
-                                "System message",
-                                "General I/O error during saving! Is the file in use?",
-                            );
+                            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during saving! Is the file in use?");
                         }
                     }
                 }
@@ -2336,20 +2378,11 @@ impl Ft2App {
             }
             0 => {
                 // C saveXM when the module save mode is XM
-                let save_as = self
-                    .disk_op_state
-                    .as_ref()
-                    .map(|st| st.save_as)
-                    .unwrap_or(1);
+                let save_as = self.disk_op_state.as_ref().map(|st| st.save_as).unwrap_or(1);
                 if save_as == 1 {
                     if let Some(m) = self.module.as_ref() {
                         if ft2_core::saver::save_xm_file(m, PROG_NAME, &path).is_err() {
-                            self.open_sysreq(
-                                vec!["OK"],
-                                SysAction::None,
-                                "System message",
-                                "Error saving module: general I/O error!",
-                            );
+                            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Error saving module: general I/O error!");
                         }
                     }
                 } else if save_as == 0 {
@@ -2358,19 +2391,9 @@ impl Ft2App {
                     if let Some(m) = self.module.as_ref() {
                         let (bytes, warns, err) = ft2_core::saver::save_mod(m);
                         if let Some(e) = err {
-                            self.open_sysreq(
-                                vec!["OK"],
-                                SysAction::None,
-                                "System message",
-                                e,
-                            );
+                            self.open_sysreq(vec!["OK"], SysAction::None, "System message", e);
                         } else if std::fs::write(&path, bytes).is_err() {
-                            self.open_sysreq(
-                                vec!["OK"],
-                                SysAction::None,
-                                "System message",
-                                "Error saving module: general I/O error!",
-                            );
+                            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Error saving module: general I/O error!");
                         }
                         for w in warns {
                             self.warn_queue.push(("System message", w));
@@ -2382,21 +2405,12 @@ impl Ft2App {
             1 => {
                 // C saveInstr: .xi instrument file
                 let path = path.with_extension("xi");
-                let ins = self
-                    .module
-                    .as_ref()
-                    .and_then(|m| m.instruments.get(self.cur_instr as usize))
-                    .and_then(|o| o.as_ref());
+                let ins = self.module.as_ref().and_then(|m| m.instruments.get(self.cur_instr as usize)).and_then(|o| o.as_ref());
                 match ins {
                     Some(ins) => match ft2_core::saver::save_instr(ins) {
                         Ok(bytes) => {
                             if std::fs::write(&path, bytes).is_err() {
-                                self.open_sysreq(
-                                    vec!["OK"],
-                                    SysAction::None,
-                                    "System message",
-                                    "General I/O error during saving! Is the file in use?",
-                                );
+                                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during saving! Is the file in use?");
                             }
                         }
                         Err(msg) => {
@@ -2404,12 +2418,7 @@ impl Ft2App {
                         }
                     },
                     None => {
-                        self.open_sysreq(
-                            vec!["OK"],
-                            SysAction::None,
-                            "System message",
-                            "Instrument is empty!",
-                        );
+                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Instrument is empty!");
                     }
                 }
             }
@@ -2418,16 +2427,8 @@ impl Ft2App {
                 let ext = if item == 3 { "xp" } else { "xt" };
                 let path = path.with_extension(ext);
                 let ep = self.patt_idx().unwrap_or(0);
-                let rows = self
-                    .module
-                    .as_ref()
-                    .map(|m| m.pattern_num_rows[ep].max(1) as usize)
-                    .unwrap_or(0);
-                let patt = self
-                    .module
-                    .as_ref()
-                    .and_then(|m| m.patterns.get(ep))
-                    .and_then(|o| o.as_ref());
+                let rows = self.module.as_ref().map(|m| m.pattern_num_rows[ep].max(1) as usize).unwrap_or(0);
+                let patt = self.module.as_ref().and_then(|m| m.patterns.get(ep)).and_then(|o| o.as_ref());
                 match patt {
                     Some(p) if rows > 0 => {
                         let bytes = if item == 3 {
@@ -2436,21 +2437,11 @@ impl Ft2App {
                             ft2_core::saver::save_track(p, rows, self.cursor_ch)
                         };
                         if std::fs::write(&path, bytes).is_err() {
-                            self.open_sysreq(
-                                vec!["OK"],
-                                SysAction::None,
-                                "System message",
-                                "General I/O error during saving! Is the file in use?",
-                            );
+                            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during saving! Is the file in use?");
                         }
                     }
                     _ => {
-                        self.open_sysreq(
-                            vec!["OK"],
-                            SysAction::None,
-                            "System message",
-                            "The current pattern is empty!",
-                        );
+                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", "The current pattern is empty!");
                     }
                 }
             }
@@ -2577,7 +2568,9 @@ impl Ft2App {
             let e = st.entries.get(st.selected as usize)?;
             Some((e.is_dir, e.name.clone(), st.cur_path.join(&e.name)))
         });
-        let Some((is_dir, _name, path)) = action else { return; };
+        let Some((is_dir, _name, path)) = action else {
+            return;
+        };
         if is_dir {
             if let Some(st) = self.disk_op_state.as_mut() {
                 st.cur_path = path;
@@ -2597,12 +2590,7 @@ impl Ft2App {
             }
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             if size > 2 * 1024 * 1024 * 1024 {
-                self.open_sysreq(
-                    vec!["OK"],
-                    SysAction::None,
-                    "System message",
-                    "The file is too big and can't be loaded (over 2GB).",
-                );
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "The file is too big and can't be loaded (over 2GB).");
                 return;
             }
             if size >= 128 * 1024 * 1024 {
@@ -2622,22 +2610,13 @@ impl Ft2App {
     /// load or the pattern/track editors
     fn diskop_load_file(&mut self, path: std::path::PathBuf) {
         let item = self.disk_op_state.as_ref().map(|st| st.item).unwrap_or(0);
-        let name = self
-            .disk_op_state
-            .as_ref()
-            .map(|st| st.filename.clone())
-            .unwrap_or_default();
+        let name = self.disk_op_state.as_ref().map(|st| st.filename.clone()).unwrap_or_default();
         match item {
             3 | 4 => {
                 let bytes = match std::fs::read(&path) {
                     Ok(b) => b,
                     Err(_) => {
-                        self.open_sysreq(
-                            vec!["OK"],
-                            SysAction::None,
-                            "System message",
-                            "General I/O error during loading! Is the file in use?",
-                        );
+                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during loading! Is the file in use?");
                         return;
                     }
                 };
@@ -2656,10 +2635,7 @@ impl Ft2App {
                             if let Some(m) = self.module.as_mut() {
                                 m.pattern_num_rows[ep] = rows as i16;
                                 if let Some(slot) = m.patterns.get_mut(ep) {
-                                    *slot = Some(ft2_core::data::Pattern {
-                                        num_rows: rows,
-                                        notes,
-                                    });
+                                    *slot = Some(ft2_core::data::Pattern { num_rows: rows, notes });
                                 }
                             }
                             self.ensure_pattern(ep);
@@ -2676,11 +2652,7 @@ impl Ft2App {
                             self.sync_pattern(ep);
                         } else {
                             // C loadTrack: the cursor channel column only
-                            let cur = self
-                                .module
-                                .as_ref()
-                                .map(|m| m.pattern_num_rows[ep].max(1) as usize)
-                                .unwrap_or(0);
+                            let cur = self.module.as_ref().map(|m| m.pattern_num_rows[ep].max(1) as usize).unwrap_or(0);
                             let rows = cur.min(frows);
                             if let Some(m) = self.module.as_mut() {
                                 if let Some(Some(p)) = m.patterns.get_mut(ep) {
@@ -2707,39 +2679,25 @@ impl Ft2App {
                 // C loadInstr: .xi into the current instrument; anything else
                 // falls back to the sample-slot path (sample loader pending)
                 if self.cur_instr == 0 {
-                    self.open_sysreq(
-                        vec!["OK"],
-                        SysAction::None,
-                        "System message",
-                        "The zero-instrument cannot hold intrument data.",
-                    );
+                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", "The zero-instrument cannot hold intrument data.");
                     return;
                 }
                 let bytes = match std::fs::read(&path) {
                     Ok(b) => b,
                     Err(_) => {
-                        self.open_sysreq(
-                            vec!["OK"],
-                            SysAction::None,
-                            "System message",
-                            "General I/O error during loading! Is the file in use?",
-                        );
+                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during loading! Is the file in use?");
                         return;
                     }
                 };
                 match ft2_core::loader::load_xi(&bytes) {
                     Ok(out) if out.num_samples_file > 0 => {
                         if out.num_samples_file > 16 {
-                            self.warn_queue.push((
-                                "System message",
-                                "Warning: The instrument contained >16 samples. The extra samples were discarded!",
-                            ));
+                            self.warn_queue
+                                .push(("System message", "Warning: The instrument contained >16 samples. The extra samples were discarded!"));
                         }
                         if out.stereo_warning {
-                            self.warn_queue.push((
-                                "System message",
-                                "Warning: The instrument contained stereo sample(s). They were mixed to mono!",
-                            ));
+                            self.warn_queue
+                                .push(("System message", "Warning: The instrument contained stereo sample(s). They were mixed to mono!"));
                         }
                         self.drain_warns();
                         let idx = self.cur_instr as usize;
@@ -2768,12 +2726,7 @@ impl Ft2App {
                 let bytes = match std::fs::read(&path) {
                     Ok(b) => b,
                     Err(_) => {
-                        self.open_sysreq(
-                            vec!["OK"],
-                            SysAction::None,
-                            "System message",
-                            "General I/O error during loading! Is the file in use?",
-                        );
+                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during loading! Is the file in use?");
                         return;
                     }
                 };
@@ -2793,10 +2746,7 @@ impl Ft2App {
     /// C loadSampleThread's per-format dispatch; the stereo request defers
     /// the WAV load until the channel choice arrives
     fn diskop_load_sample_bytes(&mut self, bytes: Vec<u8>, path: &std::path::Path) {
-        let name = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
+        let name = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let name = name.as_str();
         let fmt = if name == "brr" && ft2_core::loader::smp_load::detect_brr(&bytes, path.to_string_lossy().as_ref()) {
             "brr"
@@ -2829,8 +2779,7 @@ impl Ft2App {
                     );
                     return;
                 }
-                match ft2_core::loader::load_wav(&bytes, ft2_core::loader::smp_load::STEREO_MIX)
-                {
+                match ft2_core::loader::load_wav(&bytes, ft2_core::loader::smp_load::STEREO_MIX) {
                     Ok(mut out) => self.diskop_install_sample(&mut out, path),
                     Err(msg) => self.smp_load_err(msg),
                 }
@@ -2875,15 +2824,10 @@ impl Ft2App {
                 return;
             }
         };
-        let ext = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
+        let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let res = match ext.as_str() {
             "wav" => ft2_core::loader::load_wav(&bytes, action),
-            "flac" | "ogg" | "mp3" | "aiff" => {
-                ft2_core::loader::smp_load::load_compressed(&bytes, action, &ext)
-            }
+            "flac" | "ogg" | "mp3" | "aiff" => ft2_core::loader::smp_load::load_compressed(&bytes, action, &ext),
             _ => ft2_core::loader::load_wav(&bytes, action),
         };
         match res {
@@ -2898,17 +2842,10 @@ impl Ft2App {
 
     /// C loadSampleThread's tail: filename-derived name, sanitize, fix edges
     /// and the engine sync
-    fn diskop_install_sample(
-        &mut self,
-        out: &mut ft2_core::loader::smp_load::SmpOut,
-        path: &std::path::Path,
-    ) {
+    fn diskop_install_sample(&mut self, out: &mut ft2_core::loader::smp_load::SmpOut, path: &std::path::Path) {
         let s = &mut out.sample;
         if !out.name_set {
-            let base = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
+            let base = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let mut nm = [0u8; 22];
             for (i, c) in base.bytes().enumerate() {
                 if i >= 22 {
@@ -2925,13 +2862,7 @@ impl Ft2App {
         ft2_core::loader::sanitize::sanitize_sample(s);
         if let Some(pcm) = s.pcm.as_mut() {
             let pcm = std::sync::Arc::make_mut(pcm);
-            ft2_core::data::fix_sample_edges(
-                pcm,
-                s.length,
-                s.loop_start,
-                s.loop_length,
-                s.flags,
-            );
+            ft2_core::data::fix_sample_edges(pcm, s.length, s.loop_start, s.loop_length, s.flags);
         }
         let ins = out.sample.clone();
         let idx = self.cur_instr as usize;
@@ -3014,9 +2945,7 @@ impl Ft2App {
             return;
         }
         self.cur_instr += 1;
-        if (self.cur_instr > 0x40 && !self.instr_bank_swapped)
-            || (self.cur_instr <= 0x40 && self.instr_bank_swapped)
-        {
+        if (self.cur_instr > 0x40 && !self.instr_bank_swapped) || (self.cur_instr <= 0x40 && self.instr_bank_swapped) {
             self.swap_instr_bank();
         }
         self.instr_bank_offset = (self.cur_instr.saturating_sub(1) / 8) * 8;
@@ -3031,9 +2960,7 @@ impl Ft2App {
             return;
         }
         self.cur_instr -= 1;
-        if (self.cur_instr > 0x40 && !self.instr_bank_swapped)
-            || (self.cur_instr <= 0x40 && self.instr_bank_swapped)
-        {
+        if (self.cur_instr > 0x40 && !self.instr_bank_swapped) || (self.cur_instr <= 0x40 && self.instr_bank_swapped) {
             self.swap_instr_bank();
         }
         self.instr_bank_offset = (self.cur_instr.saturating_sub(1) / 8) * 8;
@@ -3055,9 +2982,11 @@ impl Ft2App {
             self.patt_mark = [x, x, row, row + 1];
         }
         self.check_mark_limits();
-        let nrows = self.module.as_ref().map(|m| m.pattern_num_rows
-            [m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize]
-            .max(0) as usize).unwrap_or(64);
+        let nrows = self
+            .module
+            .as_ref()
+            .map(|m| m.pattern_num_rows[m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize].max(0) as usize)
+            .unwrap_or(64);
         if nrows > 0 {
             self.cursor_row = ((self.cursor_row as usize + nrows - 1) % nrows) as u16;
         }
@@ -3078,9 +3007,11 @@ impl Ft2App {
             self.patt_mark = [x, x, row, row + 1];
         }
         self.check_mark_limits();
-        let nrows = self.module.as_ref().map(|m| m.pattern_num_rows
-            [m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize]
-            .max(0) as usize).unwrap_or(64);
+        let nrows = self
+            .module
+            .as_ref()
+            .map(|m| m.pattern_num_rows[m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize].max(0) as usize)
+            .unwrap_or(64);
         if nrows > 0 {
             self.cursor_row = ((self.cursor_row as usize + 1) % nrows) as u16;
         }
@@ -3088,9 +3019,11 @@ impl Ft2App {
 
     /// C checkMarkLimits (ft2_pattern_ed.c:740).
     fn check_mark_limits(&mut self) {
-        let limit_y = self.module.as_ref().map(|m| m.pattern_num_rows
-            [m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize]
-            as i32).unwrap_or(64);
+        let limit_y = self
+            .module
+            .as_ref()
+            .map(|m| m.pattern_num_rows[m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize] as i32)
+            .unwrap_or(64);
         let limit_x = self.module.as_ref().map(|m| m.song.num_channels as i32 - 1).unwrap_or(7);
         self.patt_mark[2] = self.patt_mark[2].clamp(0, limit_y);
         self.patt_mark[3] = self.patt_mark[3].clamp(0, limit_y);
@@ -3238,11 +3171,7 @@ impl Ft2App {
                 .as_ref()
                 .map(|m| {
                     let ep = self.patt_idx().unwrap_or(0);
-                    m.patterns
-                        .get(ep)
-                        .and_then(|o| o.as_ref())
-                        .map(|p| p.num_rows as u8)
-                        .unwrap_or(64)
+                    m.patterns.get(ep).and_then(|o| o.as_ref()).map(|p| p.num_rows as u8).unwrap_or(64)
                 })
                 .unwrap_or(64);
             let row = (self.ptn_jump_pos[slot] as u16).min(nrows as u16 - 1);
@@ -3268,12 +3197,7 @@ impl Ft2App {
     // ------------------------------------------------------------------
 
     /// C copyNote (ft2_edit.c:1301): masked field copy, or the whole cell
-    fn copy_note_c(
-        src: &ft2_core::data::PatternNote,
-        dst: &mut ft2_core::data::PatternNote,
-        en: bool,
-        mask: &[u8; 5],
-    ) {
+    fn copy_note_c(src: &ft2_core::data::PatternNote, dst: &mut ft2_core::data::PatternNote, en: bool, mask: &[u8; 5]) {
         if en {
             if mask[0] != 0 {
                 dst.note = src.note;
@@ -3297,13 +3221,7 @@ impl Ft2App {
 
     /// C pasteNote (ft2_edit.c:1325): masked copy that skips zero source
     /// fields unless the transpose mask says they are intentional
-    fn paste_note_c(
-        src: &ft2_core::data::PatternNote,
-        dst: &mut ft2_core::data::PatternNote,
-        en: bool,
-        mask: &[u8; 5],
-        tmask: &[u8; 5],
-    ) {
+    fn paste_note_c(src: &ft2_core::data::PatternNote, dst: &mut ft2_core::data::PatternNote, en: bool, mask: &[u8; 5], tmask: &[u8; 5]) {
         if en {
             if mask[0] != 0 && (src.note != 0 || tmask[0] == 0) {
                 dst.note = src.note;
@@ -3398,9 +3316,7 @@ impl Ft2App {
             let Some(m) = self.module.as_ref() else { return };
             let Some(Some(p)) = m.patterns.get(ep) else { return };
             let rows = m.pattern_num_rows[ep].max(1) as usize;
-            (0..rows.min(256))
-                .map(|i| p.notes[i * ft2_core::consts::MAX_CHANNELS + ch])
-                .collect()
+            (0..rows.min(256)).map(|i| p.notes[i * ft2_core::consts::MAX_CHANNELS + ch]).collect()
         };
         if self.config_state.ptn_cut_to_buffer {
             for (i, src) in srcs.iter().enumerate() {
@@ -3416,8 +3332,7 @@ impl Ft2App {
         if let Some(m) = self.module.as_mut() {
             if let Some(Some(p)) = m.patterns.get_mut(ep) {
                 for i in 0..p.num_rows {
-                    p.notes[i * ft2_core::consts::MAX_CHANNELS + ch] =
-                        ft2_core::data::PatternNote::default();
+                    p.notes[i * ft2_core::consts::MAX_CHANNELS + ch] = ft2_core::data::PatternNote::default();
                 }
             }
         }
@@ -3433,9 +3348,7 @@ impl Ft2App {
             let Some(m) = self.module.as_ref() else { return };
             let Some(Some(p)) = m.patterns.get(ep) else { return };
             let rows = m.pattern_num_rows[ep].max(1) as usize;
-            (0..rows.min(256))
-                .map(|i| p.notes[i * ft2_core::consts::MAX_CHANNELS + ch])
-                .collect()
+            (0..rows.min(256)).map(|i| p.notes[i * ft2_core::consts::MAX_CHANNELS + ch]).collect()
         };
         for (i, src) in srcs.iter().enumerate() {
             let mut dst = ft2_core::data::PatternNote::default();
@@ -3481,11 +3394,7 @@ impl Ft2App {
             let mut v = Vec::with_capacity(rows * 32);
             for i in 0..rows {
                 for x in 0..32 {
-                    v.push(if x < nch {
-                        p.notes[i * 32 + x]
-                    } else {
-                        ft2_core::data::PatternNote::default()
-                    });
+                    v.push(if x < nch { p.notes[i * 32 + x] } else { ft2_core::data::PatternNote::default() });
                 }
             }
             v
@@ -3529,11 +3438,7 @@ impl Ft2App {
             let mut v = Vec::with_capacity(rows * 32);
             for i in 0..rows {
                 for x in 0..32 {
-                    v.push(if x < nch {
-                        p.notes[i * 32 + x]
-                    } else {
-                        ft2_core::data::PatternNote::default()
-                    });
+                    v.push(if x < nch { p.notes[i * 32 + x] } else { ft2_core::data::PatternNote::default() });
                 }
             }
             v
@@ -3580,10 +3485,7 @@ impl Ft2App {
     }
 
     fn pattern_num_rows_of(&self, ep: usize) -> usize {
-        self.module
-            .as_ref()
-            .map(|m| m.pattern_num_rows[ep].max(1) as usize)
-            .unwrap_or(64)
+        self.module.as_ref().map(|m| m.pattern_num_rows[ep].max(1) as usize).unwrap_or(64)
     }
 
     /// C block clip bounds (ft2_edit.c:1510+): mark clamps incl. C's
@@ -3679,12 +3581,7 @@ impl Ft2App {
         for x in mx1..=mx2 {
             for y in my1..my2.min(rows) {
                 let mut dst = ft2_core::data::PatternNote::default();
-                Self::copy_note_c(
-                    &p.notes[y * 32 + x],
-                    &mut dst,
-                    self.copy_mask_enable,
-                    &self.copy_mask,
-                );
+                Self::copy_note_c(&p.notes[y * 32 + x], &mut dst, self.copy_mask_enable, &self.copy_mask);
                 self.blk_copy_buff[(y - my1) * 32 + (x - mx1)] = dst;
             }
         }
@@ -3873,11 +3770,7 @@ impl Ft2App {
                         .as_ref()
                         .map(|m| {
                             let ep = self.patt_idx().unwrap_or(0);
-                            m.patterns
-                                .get(ep)
-                                .and_then(|o| o.as_ref())
-                                .map(|p| p.num_rows as i32)
-                                .unwrap_or(64)
+                            m.patterns.get(ep).and_then(|o| o.as_ref()).map(|p| p.num_rows as i32).unwrap_or(64)
                         })
                         .unwrap_or(64);
                     self.patt_mark = [self.cursor_ch as i32, self.cursor_ch as i32, 0, nrows];
@@ -4016,10 +3909,7 @@ impl Ft2App {
                     self.jump_to_channel(5);
                 }
             }
-            k if matches!(
-                k,
-                egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4
-            ) => {
+            k if matches!(k, egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4) => {
                 // C: config screen tab n-1 (tab 4 is MIDI-only in C)
                 if ctrl {
                     let n = match k {
@@ -4044,25 +3934,14 @@ impl Ft2App {
         let start = if self.instr_bank_swapped { 8 } else { 0 };
         if self.extended {
             for (i, b) in framework::BANK_BUTTONS_EXT.iter().enumerate() {
-                if lx >= b.x as usize
-                    && lx < (b.x + b.w) as usize
-                    && ly >= b.y as usize
-                    && ly < (b.y + b.h) as usize
-                {
+                if lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize {
                     self.instr_bank_offset = ((start + i) as u8) * 8;
                 }
             }
             return;
         }
-        for (i, b) in framework::BANK_BUTTONS[start..start + 8]
-            .iter()
-            .enumerate()
-        {
-            if lx >= b.x as usize
-                && lx < (b.x + b.w) as usize
-                && ly >= b.y as usize
-                && ly < (b.y + b.h) as usize
-            {
+        for (i, b) in framework::BANK_BUTTONS[start..start + 8].iter().enumerate() {
+            if lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize {
                 self.instr_bank_offset = ((start + i) as u8) * 8;
             }
         }
@@ -4088,12 +3967,7 @@ impl Ft2App {
             return;
         }
         if stereo && self.cur_smp + 1 >= 16 {
-            self.open_sysreq(
-                vec!["OK"],
-                SysAction::None,
-                "System message",
-                "Error: No free sample slot for the right channel!",
-            );
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Error: No free sample slot for the right channel!");
             return;
         }
         let has_instr = self
@@ -4112,11 +3986,7 @@ impl Ft2App {
             2 => 96000,
             _ => 48000,
         };
-        let dev = self
-            .config_state
-            .dev_in
-            .get(self.config_state.dev_in_sel as usize)
-            .cloned();
+        let dev = self.config_state.dev_in.get(self.config_state.dev_in_sel as usize).cloned();
         let sp = match ft2_core::sampling::start(rate, stereo, dev.as_deref()) {
             Ok(sp) => sp,
             Err(_) => {
@@ -4131,11 +4001,7 @@ impl Ft2App {
         };
         // C freeSample on the target slots: zeroed, pan 128, vol 64
         if let Some(m) = self.module.as_mut() {
-            if let Some(ins) = m
-                .instruments
-                .get_mut(self.cur_instr as usize)
-                .and_then(|o| o.as_mut())
-            {
+            if let Some(ins) = m.instruments.get_mut(self.cur_instr as usize).and_then(|o| o.as_mut()) {
                 let slots = if stereo { 2 } else { 1 };
                 for k in 0..slots {
                     if let Some(s) = ins.samples.get_mut(self.cur_smp as usize + k) {
@@ -4176,11 +4042,7 @@ impl Ft2App {
         let (left, right, len) = sp.stop();
         let stereo = sp.stereo;
         if let Some(m) = self.module.as_mut() {
-            if let Some(ins) = m
-                .instruments
-                .get_mut(self.cur_instr as usize)
-                .and_then(|o| o.as_mut())
-            {
+            if let Some(ins) = m.instruments.get_mut(self.cur_instr as usize).and_then(|o| o.as_mut()) {
                 if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
                     write_recorded(s, &left, len);
                 }
@@ -4208,12 +4070,7 @@ impl Ft2App {
         }
         if nr {
             self.stop_sampling();
-            self.open_sysreq(
-                vec!["OK"],
-                SysAction::None,
-                "System message",
-                "Not more room in sample!",
-            );
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Not more room in sample!");
             return;
         }
         if draw {
@@ -4223,10 +4080,8 @@ impl Ft2App {
         }
         // C redraws the captured length every frame
         let len = self.sampler.as_ref().unwrap().curr_len();
-        self.video
-            .fill_rect(536, 362, 56, 10, video::PAL_DESKTOP);
-        self.video
-            .hex_out_fg(536, 362, video::PAL_FORGRND, len as u32, 8);
+        self.video.fill_rect(536, 362, 56, 10, video::PAL_DESKTOP);
+        self.video.hex_out_fg(536, 362, video::PAL_FORGRND, len as u32, 8);
     }
 
     /// C drawSamplingPreview: mono or stereo scrolling preview of the last
@@ -4322,9 +4177,7 @@ impl Ft2App {
         if !pressed {
             return;
         }
-        let inrect = |x: u16, y: u16, w: u16, h: u16| {
-            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-        };
+        let inrect = |x: u16, y: u16, w: u16, h: u16| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         for (i, b) in smpfx::SFX_BUTTONS.iter().enumerate() {
             if inrect(b.x, b.y, b.w, b.h) {
                 self.sfx_press(i);
@@ -4482,12 +4335,7 @@ impl Ft2App {
             return String::new();
         };
         match kind {
-            0 => m
-                .instruments
-                .get(idx)
-                .and_then(|i| i.as_ref())
-                .map(|i| cstr(&i.name))
-                .unwrap_or_default(),
+            0 => m.instruments.get(idx).and_then(|i| i.as_ref()).map(|i| cstr(&i.name)).unwrap_or_default(),
             1 => m
                 .instruments
                 .get(self.cur_instr as usize)
@@ -4631,12 +4479,7 @@ impl Ft2App {
         match read.and_then(|b| config_io::load_config(&b)) {
             Some(l) => self.config_apply_loaded(&l),
             None => {
-                self.open_sysreq(
-                    vec!["OK"],
-                    SysAction::None,
-                    "System message",
-                    "Error opening config file for reading!",
-                );
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Error opening config file for reading!");
             }
         }
     }
@@ -4737,9 +4580,7 @@ impl Ft2App {
 
     /// C wav-renderer widgets: arrows, radios, checkbox, Export/Exit
     fn wav_click(&mut self, lx: usize, ly: usize) {
-        let inrect = |x: u16, y: u16, w: u16, h: u16| {
-            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-        };
+        let inrect = |x: u16, y: u16, w: u16, h: u16| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         let len = self.module.as_ref().map(|m| m.song.song_length).unwrap_or(1);
         if inrect(3, 111, 53, 43) {
             self.wav_export();
@@ -4784,12 +4625,7 @@ impl Ft2App {
             .disk_op_state
             .as_ref()
             .map(|st| (st.cur_path.clone(), st.filename.clone()))
-            .unwrap_or_else(|| {
-                (
-                    std::env::current_dir().unwrap_or_default(),
-                    String::new(),
-                )
-            });
+            .unwrap_or_else(|| (std::env::current_dir().unwrap_or_default(), String::new()));
         let name = if base.1.is_empty() {
             "render.wav".to_string()
         } else {
@@ -4819,12 +4655,7 @@ impl Ft2App {
             .disk_op_state
             .as_ref()
             .map(|st| (st.cur_path.clone(), st.filename.clone()))
-            .unwrap_or_else(|| {
-                (
-                    std::env::current_dir().unwrap_or_default(),
-                    String::new(),
-                )
-            });
+            .unwrap_or_else(|| (std::env::current_dir().unwrap_or_default(), String::new()));
         let stem = if base.1.is_empty() {
             "render".to_string()
         } else {
@@ -4833,11 +4664,7 @@ impl Ft2App {
                 _ => base.1.clone(),
             }
         };
-        let nch = self
-            .module
-            .as_ref()
-            .map(|m| m.song.num_channels)
-            .unwrap_or(2);
+        let nch = self.module.as_ref().map(|m| m.song.num_channels).unwrap_or(2);
         if let Some(p) = self.player.as_ref() {
             p.pause(true);
         }
@@ -4978,9 +4805,7 @@ impl Ft2App {
 
     /// C sample-tools box widgets: arrows, scrollbars, Apply/Exit, checkbox
     fn tool_click(&mut self, lx: usize, ly: usize) {
-        let inrect = |x: u16, y: u16, w: u16, h: u16| {
-            lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-        };
+        let inrect = |x: u16, y: u16, w: u16, h: u16| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         match self.smp_tool {
             1 => {
                 if inrect(smp_tools::RES_LL.0, smp_tools::RES_LL.1, smp_tools::RES_LL.2, smp_tools::RES_LL.3) {
@@ -5075,10 +4900,7 @@ impl Ft2App {
         if span <= 0 {
             return;
         }
-        let pos = (((lx as f64 - x as f64 - thumb_w as f64 / 2.0)
-            * (end - 1) as f64
-            / span as f64)
-            .round()) as i32;
+        let pos = (((lx as f64 - x as f64 - thumb_w as f64 / 2.0) * (end - 1) as f64 / span as f64).round()) as i32;
         let pos = pos.clamp(0, end - 1);
         match (self.smp_tool, idx) {
             (1, 0) => self.tool_state.rel = (pos - 36) as i8,
@@ -5194,11 +5016,7 @@ impl Ft2App {
         }
         let pad = ft2_core::consts::SMP_LEFT_PAD;
         if let Some(m) = self.module.as_mut() {
-            if let Some(ins) = m
-                .instruments
-                .get_mut(self.cur_instr as usize)
-                .and_then(|o| o.as_mut())
-            {
+            if let Some(ins) = m.instruments.get_mut(self.cur_instr as usize).and_then(|o| o.as_mut()) {
                 if let Some(smp) = ins.samples.get_mut(self.cur_smp as usize) {
                     let mut pcm = match smp.pcm.take() {
                         Some(arc) => (*arc).clone(),
@@ -5254,13 +5072,7 @@ impl Ft2App {
                         }
                     }
                     // C fixSample: left/right taps and loop-edge taps
-                    smp.left_edge_taps = ft2_core::data::fix_sample_edges(
-                        &mut pcm,
-                        smp.length,
-                        smp.loop_start,
-                        smp.loop_length,
-                        smp.flags,
-                    );
+                    smp.left_edge_taps = ft2_core::data::fix_sample_edges(&mut pcm, smp.length, smp.loop_start, smp.loop_length, smp.flags);
                     smp.pcm = Some(std::sync::Arc::new(pcm));
                 }
             }
@@ -5379,18 +5191,10 @@ impl Ft2App {
             8 => {
                 // C pbDiskOpMakeDir
                 if inp.buf.is_empty() {
-                    self.open_sysreq(
-                        vec!["OK"],
-                        SysAction::None,
-                        "System message",
-                        "Name can't be empty!",
-                    );
+                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Name can't be empty!");
                     return;
                 }
-                let target = self
-                    .disk_op_state
-                    .as_ref()
-                    .map(|st| st.cur_path.join(&inp.buf));
+                let target = self.disk_op_state.as_ref().map(|st| st.cur_path.join(&inp.buf));
                 if let (Some(target), Some(st)) = (target, self.disk_op_state.as_mut()) {
                     match std::fs::create_dir(&target) {
                         Ok(()) => st.refresh(),
@@ -5410,23 +5214,12 @@ impl Ft2App {
                 let p = self.nibbles.p1_score;
                 let q = self.nibbles.p2_score;
                 let lvl = self.nibbles.level.clamp(0, 29) as u8;
-                let (name, score) = if inp.action == 12 {
-                    (inp.buf, p)
-                } else {
-                    (inp.buf, q)
-                };
-                let cheated =
-                    nibbles::highscore_insert(&mut self.high_scores, &name, score, lvl);
+                let (name, score) = if inp.action == 12 { (inp.buf, p) } else { (inp.buf, q) };
+                let cheated = nibbles::highscore_insert(&mut self.high_scores, &name, score, lvl);
                 if cheated {
-                    self.open_sysreq(
-                        vec!["OK"],
-                        SysAction::None,
-                        "Nibbles message",
-                        "You've probably cheated!",
-                    );
+                    self.open_sysreq(vec!["OK"], SysAction::None, "Nibbles message", "You've probably cheated!");
                 }
-                if inp.action == 12 && self.nibbles.num_players == 1 && q > self.high_scores[9].score
-                {
+                if inp.action == 12 && self.nibbles.num_players == 1 && q > self.high_scores[9].score {
                     self.sfx_input = Some(smpfx::SfxInput {
                         prompt: "Player 2 - Enter your name:",
                         buf: "Unknown".to_string(),
@@ -5442,12 +5235,7 @@ impl Ft2App {
                 // C MOUSE_MODE_RENAME click: rename the clicked entry
                 let idx = self.diskop_rename_idx;
                 if inp.buf.is_empty() {
-                    self.open_sysreq(
-                        vec!["OK"],
-                        SysAction::None,
-                        "System message",
-                        "New name can't be empty!",
-                    );
+                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", "New name can't be empty!");
                     return;
                 }
                 let (from, to, is_dir) = self
@@ -5488,18 +5276,11 @@ impl Ft2App {
                 }
                 let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
                 let fname = wav_path_for(&inp.buf);
-                let path = std::env::current_dir()
-                    .map(|d| d.join(&fname))
-                    .unwrap_or(std::path::PathBuf::from(&fname));
+                let path = std::env::current_dir().map(|d| d.join(&fname)).unwrap_or(std::path::PathBuf::from(&fname));
                 if path.exists() {
                     let msg = format!("Overwrite file \"{}\"?", fname);
                     self.sfx_input = None;
-                    self.open_sysreq(
-                        vec!["Yes", "No"],
-                        SysAction::SaveRange(path, rx1, rx2),
-                        "System request",
-                        &msg,
-                    );
+                    self.open_sysreq(vec!["Yes", "No"], SysAction::SaveRange(path, rx1, rx2), "System request", &msg);
                     return;
                 }
                 let res = self.module.as_ref().and_then(|m| {
@@ -5510,12 +5291,7 @@ impl Ft2App {
                         .map(|s| write_wav_range(&path, s, Some((rx1, rx2))))
                 });
                 if let Some(Err(_)) = res {
-                    self.open_sysreq(
-                        vec!["OK"],
-                        SysAction::None,
-                        "System message",
-                        "General I/O error during saving! Is the file in use?",
-                    );
+                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during saving! Is the file in use?");
                 }
             }
             _ => {}
@@ -5559,8 +5335,7 @@ impl Ft2App {
                         .and_then(|o| o.as_mut())
                         .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
                     {
-                        self.sfx_state.undo =
-                            Some(smpfx::fill_undo(s, self.cur_instr, self.cur_smp, false));
+                        self.sfx_state.undo = Some(smpfx::fill_undo(s, self.cur_instr, self.cur_smp, false));
                         self.samp_ed_state.rx1 = 0;
                         self.samp_ed_state.rx2 = 0;
                         smpfx::setup_new_sample(s, len * cycles as usize);
@@ -5573,12 +5348,7 @@ impl Ft2App {
             }
             4 => {
                 self.sfx_state.lp_cutoff = v;
-                let (res, rx1, rx2, norm) = (
-                    self.sfx_state.resonance,
-                    self.samp_ed_state.rx1,
-                    self.samp_ed_state.rx2,
-                    self.sfx_state.normalization,
-                );
+                let (res, rx1, rx2, norm) = (self.sfx_state.resonance, self.samp_ed_state.rx1, self.samp_ed_state.rx2, self.sfx_state.normalization);
                 self.sfx_op(
                     move |s, lin| {
                         let mut f = smpfx::setup_lp(s, lin, v as f64, res, false);
@@ -5589,12 +5359,7 @@ impl Ft2App {
             }
             5 => {
                 self.sfx_state.hp_cutoff = v;
-                let (res, rx1, rx2, norm) = (
-                    self.sfx_state.resonance,
-                    self.samp_ed_state.rx1,
-                    self.samp_ed_state.rx2,
-                    self.sfx_state.normalization,
-                );
+                let (res, rx1, rx2, norm) = (self.sfx_state.resonance, self.samp_ed_state.rx1, self.samp_ed_state.rx2, self.sfx_state.normalization);
                 self.sfx_op(
                     move |s, lin| {
                         let mut f = smpfx::setup_hp(s, lin, v as f64, res, false);
@@ -5614,12 +5379,7 @@ impl Ft2App {
     /// C modal volume box input: buttons fire on press like the rest of the
     /// GUI, arrows step the percentages, scrollbars set them with C's snap
     fn vol_box_input(&mut self, lx: usize, ly: usize, pressed: bool, held_primary: bool) {
-        let inrect = |b: &crate::framework::PushButton| {
-            lx >= b.x as usize
-                && lx < (b.x + b.w) as usize
-                && ly >= b.y as usize
-                && ly < (b.y + b.h) as usize
-        };
+        let inrect = |b: &crate::framework::PushButton| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize;
         if pressed {
             if inrect(&samp_ed::VOL_APPLY) {
                 self.vol_apply();
@@ -5648,8 +5408,7 @@ impl Ft2App {
                     let pos = (200.0 + val) as i32;
                     let thumb_w = 5usize;
                     let span = (*w - thumb_w) as f32;
-                    let thumb_x = *x
-                        + (((span / 399.0) * pos as f32 + 0.5) as usize).min(*w - thumb_w);
+                    let thumb_x = *x + (((span / 399.0) * pos as f32 + 0.5) as usize).min(*w - thumb_w);
                     let bias = if lx >= thumb_x && lx < thumb_x + thumb_w {
                         (lx - thumb_x) as i32
                     } else {
@@ -5958,12 +5717,7 @@ impl Ft2App {
                     p.num_rows = new_rows;
                 }
                 m.pattern_num_rows[patt] = new_rows as i16;
-                let notes = m
-                    .patterns
-                    .get(patt)
-                    .and_then(|p| p.as_ref())
-                    .map(|p| p.notes.clone())
-                    .unwrap_or_default();
+                let notes = m.patterns.get(patt).and_then(|p| p.as_ref()).map(|p| p.notes.clone()).unwrap_or_default();
                 if let Some(p) = self.player.as_ref() {
                     p.pattern_edit(patt as u16, new_rows as i16, notes);
                 }
@@ -5975,14 +5729,8 @@ impl Ft2App {
             self.editor_pattern = Some(v);
         }
         if let Some(d) = seek_delta {
-            let len = self
-                .module
-                .as_ref()
-                .map_or(1, |m| (m.song.song_length as i32).max(1));
-            let sp = self
-                .module
-                .as_ref()
-                .map_or(0, |m| m.song.song_pos.max(0) as i32);
+            let len = self.module.as_ref().map_or(1, |m| (m.song.song_length as i32).max(1));
+            let sp = self.module.as_ref().map_or(0, |m| m.song.song_pos.max(0) as i32);
             let row = self.position.map_or(0, |(_, _, r)| r as i16);
             let np = (sp + d).clamp(0, len - 1);
             self.seek(np as i16, row);
@@ -6011,22 +5759,13 @@ impl Ft2App {
     fn evaluate_stamp(&self) -> (i32, i32, i32, i32) {
         let (sp, patt, prow) = self.position.unwrap_or((0, 0, 0));
         let base_row = self.edit_base_row();
-        let base_patt = if self.playing {
-            patt as i32
-        } else {
-            self.patt_idx().unwrap_or(0) as i32
-        };
+        let base_patt = if self.playing { patt as i32 } else { self.patt_idx().unwrap_or(0) as i32 };
         let base_sp = if self.playing {
             sp as i32
         } else {
-            self.module
-                .as_ref()
-                .map_or(0, |m| m.song.song_pos.max(0) as i32)
+            self.module.as_ref().map_or(0, |m| m.song.song_pos.max(0) as i32)
         };
-        let speed = self
-            .module
-            .as_ref()
-            .map_or(1, |m| m.song.speed.max(1)) as i32;
+        let speed = self.module.as_ref().map_or(1, |m| m.song.speed.max(1)) as i32;
         let tick = self.player.as_ref().map_or(0u16, |p| p.tick()) as i32;
         let mut out_tick = (speed - tick).clamp(0, speed - 1);
         if out_tick > 15 {
@@ -6073,11 +5812,7 @@ impl Ft2App {
         if self.config_state.multi_edit {
             let mut best = u32::MAX;
             for i in 0..nch {
-                if !self.muted[i]
-                    && self.rec[i]
-                    && self.key_on[i] == 0
-                    && self.key_off_time[i] < best
-                {
+                if !self.muted[i] && self.rec[i] && self.key_on[i] == 0 && self.key_off_time[i] < best {
                     c = i as i8;
                     best = self.key_off_time[i];
                 }
@@ -6167,12 +5902,9 @@ impl Ft2App {
         }
         // C scancodeKeyToNote (ft2_keyboard.c:48): Caps Lock and the non-US
         // backslash key enter NOTE_OFF instead of a pitched note
-        let note_off_key = k == egui::Key::CapsLock
-            || pk == Some(egui::Key::CapsLock)
-            || pk == Some(egui::Key::IntlBackslash);
+        let note_off_key = k == egui::Key::CapsLock || pk == Some(egui::Key::CapsLock) || pk == Some(egui::Key::IntlBackslash);
         if note_off_key {
-            let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
-                || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+            let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
             if recmode {
                 self.record_note(ft2_core::consts::NOTE_OFF);
             } else if self.edit_mode {
@@ -6185,8 +5917,7 @@ impl Ft2App {
         if let Some(off) = egui_key_note_offset(k) {
             let note = off as usize + self.cur_octave * 12;
             if (1..=96).contains(&note) {
-                let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
-                    || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+                let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
                 if recmode {
                     self.record_note(note as u8);
                 } else if self.edit_mode {
@@ -6248,11 +5979,7 @@ impl Ft2App {
         if self.config_state.multi_rec {
             let mut best = u32::MAX;
             for i in 0..nch {
-                if !self.muted[i]
-                    && self.rec[i]
-                    && self.key_on[i] == 0
-                    && self.key_off_time[i] < best
-                {
+                if !self.muted[i] && self.rec[i] && self.key_on[i] == 0 && self.key_off_time[i] < best {
                     c = i as i8;
                     best = self.key_off_time[i];
                 }
@@ -6352,9 +6079,7 @@ impl Ft2App {
             .connect(
                 &ports[idx],
                 "ft2-gui",
-                move |_ts: u64, msg: &[u8], q: &mut std::sync::Arc<
-                    std::sync::Mutex<std::collections::VecDeque<[u8; 3]>>,
-                >| {
+                move |_ts: u64, msg: &[u8], q: &mut std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<[u8; 3]>>>| {
                     if msg.len() >= 2 && msg[0] > 127 && msg[0] < 240 {
                         let mut e = [0u8; 3];
                         e[0] = msg[0];
@@ -6387,8 +6112,7 @@ impl Ft2App {
         for ev in evs {
             let st = ev[0];
             let chn = (st & 0xF) as usize;
-            let valid = self.config_state.midi_all_chn
-                || chn == (self.config_state.midi_chn as usize).saturating_sub(1);
+            let valid = self.config_state.midi_all_chn || chn == (self.config_state.midi_chn as usize).saturating_sub(1);
             if (128..=143).contains(&st) {
                 self.midi_key_action(ev[1], 0, valid);
             } else if (144..=159).contains(&st) {
@@ -6492,16 +6216,13 @@ impl Ft2App {
                         }
                     }
                 } else {
-                    let idx =
-                        (row as usize) * ft2_core::consts::MAX_CHANNELS + self.cursor_ch;
+                    let idx = (row as usize) * ft2_core::consts::MAX_CHANNELS + self.cursor_ch;
                     if idx < p.notes.len() {
                         p.notes[idx].efx = efx;
                         p.notes[idx].efx_data = efx_data;
                     }
                 }
-                let cell = p.notes
-                    .get((row as usize) * ft2_core::consts::MAX_CHANNELS + self.cursor_ch)
-                    .copied();
+                let cell = p.notes.get((row as usize) * ft2_core::consts::MAX_CHANNELS + self.cursor_ch).copied();
                 if let (Some(cell), Some(p)) = (cell, self.player.as_ref()) {
                     p.edit(patt as u16, row as u16, self.cursor_ch as u8, cell);
                 }
@@ -6527,14 +6248,7 @@ impl Ft2App {
                 self.about_shown, self.help_shown, self.config_shown, self.disk_op_shown
             );
         }
-        if self.config_shown
-            || self.disk_op_shown
-            || self.about_shown
-            || self.help_shown
-            || self.nibbles_shown
-            || self.trim_shown
-            || self.wav_shown
-        {
+        if self.config_shown || self.disk_op_shown || self.about_shown || self.help_shown || self.nibbles_shown || self.trim_shown || self.wav_shown {
             return;
         }
         let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
@@ -6636,9 +6350,8 @@ impl Ft2App {
             if nch == 0 {
                 return;
             }
-            let edit_rec = self.edit_mode
-                || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
-                || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+            let edit_rec =
+                self.edit_mode || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
             // C: same channel selection as the press; the k filter only
             // applies in edit/record modes
             let c = if edit_rec {
@@ -6646,11 +6359,7 @@ impl Ft2App {
                     let mut best = u32::MAX;
                     let mut c: i8 = -1;
                     for i in 0..nch {
-                        if !self.muted[i]
-                            && self.rec[i]
-                            && self.key_on[i] == 0
-                            && self.key_off_time[i] < best
-                        {
+                        if !self.muted[i] && self.rec[i] && self.key_on[i] == 0 && self.key_off_time[i] < best {
                             c = i as i8;
                             best = self.key_off_time[i];
                         }
@@ -6690,8 +6399,7 @@ impl Ft2App {
     fn transpose_notes(&mut self, mode: u8, add: i8, all_ins: bool) {
         if mode == 3 {
             // C TRANSP_BLOCK (ft2_edit.c:1088): mark range, empty mark no-ops
-            let (mark_x1, mark_x2, mark_y1, mark_y2) =
-                (self.patt_mark[0], self.patt_mark[1], self.patt_mark[2], self.patt_mark[3]);
+            let (mark_x1, mark_x2, mark_y1, mark_y2) = (self.patt_mark[0], self.patt_mark[1], self.patt_mark[2], self.patt_mark[3]);
             if mark_y1 >= mark_y2 {
                 return;
             }
@@ -6701,9 +6409,11 @@ impl Ft2App {
             if mark_x2 < mark_x1 {
                 mark_x2 = mark_x1;
             }
-            let num_rows = self.module.as_ref().map(|m| m.pattern_num_rows
-                [m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize]
-                as i32).unwrap_or(64);
+            let num_rows = self
+                .module
+                .as_ref()
+                .map(|m| m.pattern_num_rows[m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize] as i32)
+                .unwrap_or(64);
             let mut mark_y1 = mark_y1;
             let mut mark_y2 = mark_y2;
             if mark_y1 >= num_rows {
@@ -6726,13 +6436,10 @@ impl Ft2App {
                 if let Some(Some(p)) = m.patterns.get_mut(edit_pattern) {
                     for row in mark_y1..mark_y2 {
                         for ch in mark_x1..=mark_x2 {
-                            let idx = (row as usize) * ft2_core::consts::MAX_CHANNELS
-                                + ch as usize;
+                            let idx = (row as usize) * ft2_core::consts::MAX_CHANNELS + ch as usize;
                             if idx < p.notes.len() {
                                 let pn = &mut p.notes[idx];
-                                if (1..=96).contains(&pn.note)
-                                    && (all_ins || pn.instr == cur_instr)
-                                {
+                                if (1..=96).contains(&pn.note) && (all_ins || pn.instr == cur_instr) {
                                     pn.note = pn.note.wrapping_add(add as i16 as u8);
                                     if pn.note > 96 {
                                         pn.note = 0;
@@ -6745,11 +6452,7 @@ impl Ft2App {
             }
             if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                 if let Some(Some(patt)) = m.patterns.get(edit_pattern) {
-                    p.pattern_edit(
-                        edit_pattern as u16,
-                        m.pattern_num_rows[edit_pattern],
-                        patt.notes.clone(),
-                    );
+                    p.pattern_edit(edit_pattern as u16, m.pattern_num_rows[edit_pattern], patt.notes.clone());
                 }
             }
             return;
@@ -6965,10 +6668,7 @@ impl Ft2App {
     }
 
     fn module_name(m: &Module) -> String {
-        String::from_utf8_lossy(&m.song.name)
-            .trim_matches('\0')
-            .trim()
-            .to_string()
+        String::from_utf8_lossy(&m.song.name).trim_matches('\0').trim().to_string()
     }
 }
 
@@ -7010,29 +6710,20 @@ impl eframe::App for Ft2App {
         // panel mid-frame must not re-arm the handlers underneath it (the
         // exit-about block overlaps the second scope row, and without the
         // snapshot that click muted the channel hidden below the panel)
-        let panels_at_input = self.about_shown
-            || self.help_shown
-            || self.nibbles_shown
-            || self.trim_shown
-            || self.wav_shown
-            || self.config_shown
-            || self.disk_op_shown;
+        let panels_at_input =
+            self.about_shown || self.help_shown || self.nibbles_shown || self.trim_shown || self.wav_shown || self.config_shown || self.disk_op_shown;
         // C's hideTopScreen hides the right column for about/help/nibbles/
         // config, but trim and wav render re-show it (showTopScreen with
         // DONT_RESTORE_SCREENS) and disk op keeps it (showTopRightMainScreen),
         // so those four must NOT swallow the main button table or their
         // own toggle buttons die
-        let table_panels = self.about_shown
-            || self.help_shown
-            || self.nibbles_shown
-            || self.config_shown;
+        let table_panels = self.about_shown || self.help_shown || self.nibbles_shown || self.config_shown;
         if std::env::var_os("FT2_RECDBG").is_some() && panels_at_input {
             static LAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !LAST.swap(panels_at_input, std::sync::atomic::Ordering::Relaxed) {
                 eprintln!(
                     "[recdbg] panels up: about={} help={} nib={} trim={} wav={} cfg={} dp={}",
-                    self.about_shown, self.help_shown, self.nibbles_shown, self.trim_shown,
-                    self.wav_shown, self.config_shown, self.disk_op_shown
+                    self.about_shown, self.help_shown, self.nibbles_shown, self.trim_shown, self.wav_shown, self.config_shown, self.disk_op_shown
                 );
             }
         } else if std::env::var_os("FT2_RECDBG").is_some() {
@@ -7080,12 +6771,7 @@ impl eframe::App for Ft2App {
         // C game-over box raised here, outside the module borrow
         if self.nib_over_pending {
             self.nib_over_pending = false;
-            self.open_sysreq(
-                vec!["OK"],
-                SysAction::NibblesOver,
-                "Nibbles message",
-                "GAME OVER",
-            );
+            self.open_sysreq(vec!["OK"], SysAction::NibblesOver, "Nibbles message", "GAME OVER");
         }
         let Some(module) = self.module.as_ref() else {
             ui.centered_and_justified(|ui| {
@@ -7103,20 +6789,12 @@ impl eframe::App for Ft2App {
         // name buffers kept alive for the &str references below
         let mut name_bufs: Vec<String> = Vec::with_capacity(14);
         for i in 0..8 {
-            name_bufs.push(match module
-                .instruments
-                .get(1 + self.instr_bank_offset as usize + i)
-                .and_then(|o| o.as_ref())
-            {
+            name_bufs.push(match module.instruments.get(1 + self.instr_bank_offset as usize + i).and_then(|o| o.as_ref()) {
                 Some(ins) => cstr(&ins.name),
                 None => String::new(),
             });
         }
-        if let Some(ins) = module
-            .instruments
-            .get(self.cur_instr as usize)
-            .and_then(|o| o.as_ref())
-        {
+        if let Some(ins) = module.instruments.get(self.cur_instr as usize).and_then(|o| o.as_ref()) {
             for i in 0..5 {
                 name_bufs.push(match ins.samples.get(self.sample_bank_offset as usize + i) {
                     Some(s) => cstr(&s.name),
@@ -7139,11 +6817,7 @@ impl eframe::App for Ft2App {
         }
         let song_name: &str = &name_bufs[13];
 
-        let secs = self
-            .player
-            .as_ref()
-            .map(|p| p.playback_seconds())
-            .unwrap_or(0);
+        let secs = self.player.as_ref().map(|p| p.playback_seconds()).unwrap_or(0);
         let state = framework::ChromeState {
             song_pos,
             song_length: song.song_length,
@@ -7227,11 +6901,7 @@ impl eframe::App for Ft2App {
 
         // C's pattern window follows editor.row, which tracks the song row
         // only while playing (ft2_pattern_ed.c row sync)
-        let view_row = if self.playing {
-            row as u16
-        } else {
-            self.cursor_row
-        };
+        let view_row = if self.playing { row as u16 } else { self.cursor_row };
         let mut pstate = pattern::PatternState {
             num_channels: song.num_channels,
             curr_row: view_row,
@@ -7314,11 +6984,7 @@ impl eframe::App for Ft2App {
             pattern::draw_pattern_region(&mut self.video, &mut pstate);
             let text3 = format!("v{} (rust)", env!("CARGO_PKG_VERSION"));
             about::draw_about_screen(&mut self.video, &mut self.about_state, &text3);
-            framework::draw_push_button(
-                &mut self.video,
-                &framework::EXIT_ABOUT,
-                framework::btn_is_held(self.held_btn, &framework::EXIT_ABOUT),
-            );
+            framework::draw_push_button(&mut self.video, &framework::EXIT_ABOUT, framework::btn_is_held(self.held_btn, &framework::EXIT_ABOUT));
         } else {
             if self.help_shown {
                 // C showHelpScreen hides the top screen; the pattern editor
@@ -7337,11 +7003,8 @@ impl eframe::App for Ft2App {
                     let (x, y, _w, _h, tx, _m) = self.text_rect(te.kind, te.idx);
                     let buf = self.text_buf(te.kind, te.idx);
                     let prefix: String = buf.chars().take(te.caret).collect();
-                    let cx = x
-                        + tx
-                        + crate::video::text_width(crate::video::Font::Font1, &prefix);
-                    self.video
-                        .fill_rect(cx, y + usize::from(te.kind == 2), 1, 8, crate::video::PAL_FORGRND);
+                    let cx = x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix);
+                    self.video.fill_rect(cx, y + usize::from(te.kind == 2), 1, 8, crate::video::PAL_FORGRND);
                 }
             }
             if self.samp_ed_shown {
@@ -7355,51 +7018,32 @@ impl eframe::App for Ft2App {
                     let key = (self.cur_instr as u16, self.cur_smp);
                     if self.samp_ed_last != key {
                         self.samp_ed_last = key;
-                        let smp = m
-                            .instruments
-                            .get(key.0 as usize)
-                            .and_then(|o| o.as_ref())
-                            .and_then(|i| i.samples.get(key.1 as usize));
+                        let smp = m.instruments.get(key.0 as usize).and_then(|o| o.as_ref()).and_then(|i| i.samples.get(key.1 as usize));
                         self.samp_ed_state.on_sample_change(smp);
                     }
                     let mut st = std::mem::take(&mut self.samp_ed_state);
-                    let smp = m
-                        .instruments
-                        .get(key.0 as usize)
-                        .and_then(|o| o.as_ref())
-                        .and_then(|i| i.samples.get(key.1 as usize));
+                    let smp = m.instruments.get(key.0 as usize).and_then(|o| o.as_ref()).and_then(|i| i.samples.get(key.1 as usize));
                     let len = smp.map(|s| s.length.max(0)).unwrap_or(0);
                     st.sanitize(len);
                     // C writeSamplePosLine: resolve the playing-position
                     // marker channel from the scope mirror
                     let pos_line = if let Some(p) = self.player.as_ref() {
                         p.set_gui_selection(key.0 as u8, key.1);
-                        p.scopes()
-                            .lock()
-                            .ok()
-                            .and_then(|sc| {
-                                let ch = sc.cur_smp_channel as usize;
-                                let c = sc.ch.get(ch)?;
-                                if c.last_instr == key.0 as u8 && c.last_smp == key.1 {
-                                    let pos = sc.sample_position(ch);
-                                    if pos != -1 {
-                                        return Some(st.smp_pos2_scr_pub(pos, len));
-                                    }
+                        p.scopes().lock().ok().and_then(|sc| {
+                            let ch = sc.cur_smp_channel as usize;
+                            let c = sc.ch.get(ch)?;
+                            if c.last_instr == key.0 as u8 && c.last_smp == key.1 {
+                                let pos = sc.sample_position(ch);
+                                if pos != -1 {
+                                    return Some(st.smp_pos2_scr_pub(pos, len));
                                 }
-                                None
-                            })
+                            }
+                            None
+                        })
                     } else {
                         None
                     };
-                    samp_ed::draw_sample_editor(
-                        &mut self.video,
-                        &mut st,
-                        m,
-                        key.0,
-                        key.1,
-                        self.held_btn,
-                        pos_line,
-                    );
+                    samp_ed::draw_sample_editor(&mut self.video, &mut st, m, key.0, key.1, self.held_btn, pos_line);
                     self.samp_ed_state = st;
                     // C writeSample: old_* track the last drawn view
                     self.samp_ed_state.old_view_size = self.samp_ed_state.view_size;
@@ -7413,12 +7057,7 @@ impl eframe::App for Ft2App {
                             smpfx::draw_sfx_input(&mut self.video, inp);
                         }
                     } else if self.vol_box_shown {
-                        samp_ed::draw_vol_box(
-                            &mut self.video,
-                            self.vol_start,
-                            self.vol_end,
-                            self.held_btn,
-                        );
+                        samp_ed::draw_vol_box(&mut self.video, self.vol_start, self.vol_end, self.held_btn);
                     }
                 }
             } else if self.inst_ed_shown {
@@ -7442,13 +7081,7 @@ impl eframe::App for Ft2App {
                     let env_live = self
                         .player
                         .as_ref()
-                        .and_then(|p| {
-                            p.env().lock().ok().and_then(|ev| {
-                                ev.iter()
-                                    .find(|e| e.0 == self.cur_instr)
-                                    .map(|e| (e.1, e.2))
-                            })
-                        });
+                        .and_then(|p| p.env().lock().ok().and_then(|ev| ev.iter().find(|e| e.0 == self.cur_instr).map(|e| (e.1, e.2))));
                     inst_ed::draw_inst_editor(
                         &mut self.video,
                         m,
@@ -7476,11 +7109,7 @@ impl eframe::App for Ft2App {
                 }
                 if self.nibbles_shown {
                     self.nibbles.held = self.nib_held;
-                    nibbles::draw_nibbles(
-                        &mut self.video,
-                        &self.nibbles,
-                        &self.high_scores,
-                    );
+                    nibbles::draw_nibbles(&mut self.video, &self.nibbles, &self.high_scores);
                 }
             }
         }
@@ -7545,13 +7174,17 @@ impl eframe::App for Ft2App {
             for (i, r) in rects.iter().enumerate() {
                 crate::inst_ed::draw_checkbox(v, r.0, r.1, checks[i]);
             }
-            for (x, y, w, cap) in [
-                (139u16, 155u16, 74u16, "Calculate"),
-                (214u16, 155u16, 74u16, "Trim"),
-            ] {
+            for (x, y, w, cap) in [(139u16, 155u16, 74u16, "Calculate"), (214u16, 155u16, 74u16, "Trim")] {
                 crate::framework::draw_push_button(
                     v,
-                    &crate::framework::PushButton { x, y, w, h: 16, cap1: cap, cap2: None },
+                    &crate::framework::PushButton {
+                        x,
+                        y,
+                        w,
+                        h: 16,
+                        cap1: cap,
+                        cap2: None,
+                    },
                     false,
                 );
             }
@@ -7586,19 +7219,13 @@ impl eframe::App for Ft2App {
             minification: egui::TextureFilter::Nearest,
             ..Default::default()
         };
-        let tex = ui.ctx().load_texture(
-            "ft2_frame",
-            egui::ColorImage::from_rgb([video::SCREEN_W, video::SCREEN_H], &rgb),
-            tex_opts,
-        );
+        let tex = ui
+            .ctx()
+            .load_texture("ft2_frame", egui::ColorImage::from_rgb([video::SCREEN_W, video::SCREEN_H], &rgb), tex_opts);
 
         let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
         let panel_resp = panel.show(ui, |ui| {
-            let img = egui::Image::from_texture(&tex)
-                .fit_to_exact_size(egui::vec2(
-                    (video::SCREEN_W * 2) as f32,
-                    (video::SCREEN_H * 2) as f32,
-                ));
+            let img = egui::Image::from_texture(&tex).fit_to_exact_size(egui::vec2((video::SCREEN_W * 2) as f32, (video::SCREEN_H * 2) as f32));
             ui.add(img)
         });
         self.panel_min = Some(panel_resp.inner.rect.min);
@@ -7616,15 +7243,25 @@ impl eframe::App for Ft2App {
             // Nibbles in-game keys (C ft2_nibbles.c:978: P1 arrows, P2 WASD)
             if self.nibbles_shown && self.nibbles.playing {
                 let dir = ui.input(|i| {
-                    if i.key_pressed(egui::Key::ArrowRight) { Some(0) }
-                    else if i.key_pressed(egui::Key::ArrowUp) { Some(1) }
-                    else if i.key_pressed(egui::Key::ArrowLeft) { Some(2) }
-                    else if i.key_pressed(egui::Key::ArrowDown) { Some(3) }
-                    else if i.key_pressed(egui::Key::D) { Some(0) }
-                    else if i.key_pressed(egui::Key::W) { Some(1) }
-                    else if i.key_pressed(egui::Key::A) { Some(2) }
-                    else if i.key_pressed(egui::Key::S) { Some(3) }
-                    else { None }
+                    if i.key_pressed(egui::Key::ArrowRight) {
+                        Some(0)
+                    } else if i.key_pressed(egui::Key::ArrowUp) {
+                        Some(1)
+                    } else if i.key_pressed(egui::Key::ArrowLeft) {
+                        Some(2)
+                    } else if i.key_pressed(egui::Key::ArrowDown) {
+                        Some(3)
+                    } else if i.key_pressed(egui::Key::D) {
+                        Some(0)
+                    } else if i.key_pressed(egui::Key::W) {
+                        Some(1)
+                    } else if i.key_pressed(egui::Key::A) {
+                        Some(2)
+                    } else if i.key_pressed(egui::Key::S) {
+                        Some(3)
+                    } else {
+                        None
+                    }
                 });
                 if let Some(d) = dir {
                     let st = &mut self.nibbles;
@@ -7640,11 +7277,7 @@ impl eframe::App for Ft2App {
             }
             // arrows step the cursor slot (C cursorLeft/cursorRight); channel
             // movement lives on TAB (C cursorTabLeft/cursorTabRight)
-            let (nch, chans_vis) = self
-                .module
-                .as_ref()
-                .map(|m| (m.song.num_channels, m.song.num_channels.min(8)))
-                .unwrap_or((32, 8));
+            let (nch, chans_vis) = self.module.as_ref().map(|m| (m.song.num_channels, m.song.num_channels.min(8))).unwrap_or((32, 8));
             if keys.0 {
                 if self.cursor_slot == 0 {
                     self.cursor_slot = 7; // wrap to EFX2, step channel left
@@ -7712,12 +7345,7 @@ impl eframe::App for Ft2App {
             // INSERT / BACKSPACE (C ft2_keyboard.c:573/582): shift variants
             // insert/delete a whole pattern line, plain variants work on the
             // cursor channel column; both gated on edit mode like C
-            let pat_keys = !self.disk_op_shown
-                && !self.help_shown
-                && !self.about_shown
-                && !self.samp_ed_shown
-                && !self.inst_ed_shown
-                && !self.transpose_shown;
+            let pat_keys = !self.disk_op_shown && !self.help_shown && !self.about_shown && !self.samp_ed_shown && !self.inst_ed_shown && !self.transpose_shown;
             if pat_keys && ui.input(|i| i.key_pressed(egui::Key::Insert)) {
                 if ui.input(|i| i.modifiers.shift) {
                     self.insert_pattern_line();
@@ -7773,8 +7401,7 @@ impl eframe::App for Ft2App {
                 } else if alt {
                     self.keyb_patt_mark_up();
                 } else if nrows_us > 0 {
-                    self.cursor_row =
-                        ((self.cursor_row as usize + nrows_us - 1) % nrows_us) as u16;
+                    self.cursor_row = ((self.cursor_row as usize + nrows_us - 1) % nrows_us) as u16;
                 }
             }
             if keys.3 {
@@ -7813,9 +7440,7 @@ impl eframe::App for Ft2App {
                     self.cursor_row = row;
                 }
             }
-            if (keys.0 || keys.1 || keys.2 || keys.3 || page.0 || page.1 || page.2 || page.3)
-                && !self.playing
-            {
+            if (keys.0 || keys.1 || keys.2 || keys.3 || page.0 || page.1 || page.2 || page.3) && !self.playing {
                 let sp = self.position.map_or(0, |(p, _, _)| p);
                 self.seek(sp as i16, self.cursor_row as i16);
             }
@@ -7829,15 +7454,8 @@ impl eframe::App for Ft2App {
                         let chan_scroll = m.song.num_channels > 8;
                         let upper_y = 175.0;
                         let lower_end = if chan_scroll { 383.0 } else { 398.0 };
-                        let press_l = ui.input(|i| {
-                            i.pointer.button_pressed(egui::PointerButton::Primary)
-                        });
-                        if press_l
-                            && lx >= 29.0
-                            && lx < 29.0 + chans_vis as f32 * step
-                            && ly >= upper_y
-                            && ly < lower_end
-                        {
+                        let press_l = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
+                        if press_l && lx >= 29.0 && lx < 29.0 + chans_vis as f32 * step && ly >= upper_y && ly < lower_end {
                             let curr = self.cursor_row as i32;
                             let row = pattern::row_at_y(ly as usize, curr, chan_scroll);
                             let ch = ((lx - 29.0) / step) as usize;
@@ -7865,11 +7483,7 @@ impl eframe::App for Ft2App {
             let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
             let locald = (pos - panel_resp.inner.rect.min) / 2.0;
             let (dlx, dly) = (locald.x, locald.y);
-            let pattern_mode = !self.help_shown
-                && !self.about_shown
-                && !self.samp_ed_shown
-                && !self.inst_ed_shown
-                && !self.transpose_shown;
+            let pattern_mode = !self.help_shown && !self.about_shown && !self.samp_ed_shown && !self.inst_ed_shown && !self.transpose_shown;
             if pattern_mode {
                 if let Some(m) = self.module.as_ref() {
                     let nch = m.song.num_channels as i32;
@@ -7898,12 +7512,7 @@ impl eframe::App for Ft2App {
                         let (ac, ar) = self.mark_anchor;
                         let ch2 = ch.clamp(0, nch - 1);
                         let row2 = row.clamp(0, 1023);
-                        self.patt_mark = [
-                            ac.min(ch2),
-                            ac.max(ch2),
-                            ar.min(row2),
-                            ar.max(row2) + 1,
-                        ];
+                        self.patt_mark = [ac.min(ch2), ac.max(ch2), ar.min(row2), ar.max(row2) + 1];
                         self.check_mark_limits();
                     }
                     if !held {
@@ -7916,12 +7525,10 @@ impl eframe::App for Ft2App {
         // push buttons + scrollbar drags (C push buttons / scrollbars)
         if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
             let pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
-            let released_primary =
-                ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
+            let released_primary = ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
             let local = (pos - panel_resp.inner.rect.min) / 2.0;
             let (mut lx, mut ly) = (local.x as usize, local.y as usize);
-            let pressed_r = ui
-                .input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
+            let pressed_r = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
             if (pressed || pressed_r) && !self.sysreq.is_some() {
                 self.text_click(lx, ly, pressed_r);
             }
@@ -7935,9 +7542,7 @@ impl eframe::App for Ft2App {
             }
             // C ft2_events.c:405: while sampling, any mouse button press
             // stops the recording and the click is dropped
-            let pressed_any = pressed
-                || ui
-                    .input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
+            let pressed_any = pressed || ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
             if pressed_any && self.sampler.is_some() {
                 self.stop_sampling();
                 lx = usize::MAX;
@@ -7950,18 +7555,13 @@ impl eframe::App for Ft2App {
             if nib_swallowed {
                 self.nibbles_input(lx, ly, pressed, released_primary);
             }
-            let swallowed = dp_swallowed
-                || cfg_swallowed
-                || nib_swallowed
-                || sysreq_open
-                || table_panels;
+            let swallowed = dp_swallowed || cfg_swallowed || nib_swallowed || sysreq_open || table_panels;
             if cfg_swallowed {
                 self.config_input(ui, lx, ly, pressed, released_primary);
             }
             // (swallowed defined above with the nibbles term)
             // C scrollbars/drag gates: only a held primary button drives them
-            let held_primary =
-                ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+            let held_primary = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
             if dp_swallowed {
                 self.diskop_input(ui, lx, ly, pressed, released_primary);
             }
@@ -7970,12 +7570,7 @@ impl eframe::App for Ft2App {
             if pressed && !swallowed {
                 self.held_btn = framework::ALL_BUTTONS
                     .iter()
-                    .find(|b| {
-                        lx >= b.x as usize
-                            && lx < (b.x + b.w) as usize
-                            && ly >= b.y as usize
-                            && ly < (b.y + b.h) as usize
-                    })
+                    .find(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize)
                     .map(|b| [b.x, b.y, b.w, b.h]);
             }
             // release always clears pressed feedback: C clears it regardless
@@ -7999,9 +7594,7 @@ impl eframe::App for Ft2App {
                 ly = usize::MAX;
             }
             if self.se_ext_shown && pressed {
-                let inrect = |x: i32, y: i32, w: i32, h: i32| {
-                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-                };
+                let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
                 let op = if inrect(106, 138, 49, 16) {
                     10
                 } else if inrect(161, 155, 60, 16) {
@@ -8042,16 +7635,10 @@ impl eframe::App for Ft2App {
                     if a != b && a > 0 && b > 0 {
                         if let Some(m) = self.module.as_mut() {
                             if op == 6 {
-                                if let (Some(src), Some(dst)) = (
-                                    m.instruments.get(a).cloned(),
-                                    m.instruments.get_mut(b),
-                                ) {
+                                if let (Some(src), Some(dst)) = (m.instruments.get(a).cloned(), m.instruments.get_mut(b)) {
                                     *dst = src;
                                 }
-                            } else if let (Some(Some(mut x)), Some(Some(mut y))) = (
-                                m.instruments.get(a).cloned(),
-                                m.instruments.get(b).cloned(),
-                            ) {
+                            } else if let (Some(Some(mut x)), Some(Some(mut y))) = (m.instruments.get(a).cloned(), m.instruments.get(b).cloned()) {
                                 // FT2 quirk: instrument pointers swap but the
                                 // names stay with their slots
                                 let (na, nb) = (x.name, y.name);
@@ -8095,9 +7682,7 @@ impl eframe::App for Ft2App {
                 ly = usize::MAX;
             }
             if self.trim_shown && pressed {
-                let inrect = |x: i32, y: i32, w: i32, h: i32| {
-                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-                };
+                let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
                 let cbs = [
                     (3, 107, 113, 12, 0usize),
                     (3, 120, 132, 12, 1),
@@ -8122,9 +7707,7 @@ impl eframe::App for Ft2App {
             }
             // C advanced edit widgets: remap buttons + masking checkboxes
             if self.adv_edit_shown {
-                let inrect = |x: i32, y: i32, w: i32, h: i32| {
-                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-                };
+                let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
                 if pressed {
                     if inrect(113, 94, 105, 12) {
                         self.adv_mask_enable = !self.adv_mask_enable;
@@ -8156,9 +7739,7 @@ impl eframe::App for Ft2App {
             // C instrument editor extension widgets (checkboxes, arrow
             // buttons, MIDI scrollbars at C's table rects)
             if self.inst_ext_shown {
-                let inrect = |x: i32, y: i32, w: i32, h: i32| {
-                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-                };
+                let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
                 if let Some(ins) = self
                     .module
                     .as_mut()
@@ -8174,21 +7755,13 @@ impl eframe::App for Ft2App {
                     // arrows scroll the value by 1 (C scrollBarScroll*)
                     for (by, end) in [(130i32, 15u32), (144, 127), (158, 36)] {
                         for (bx, d) in [(172i32, -1), (265, 1)] {
-                            if pressed
-                                && lx >= bx as usize
-                                && lx < (bx + 23) as usize
-                                && ly >= by as usize
-                                && ly < (by + 13) as usize
-                            {
+                            if pressed && lx >= bx as usize && lx < (bx + 23) as usize && ly >= by as usize && ly < (by + 13) as usize {
                                 match by {
                                     130 => {
-                                        ins.midi_channel =
-                                            (ins.midi_channel as i32 + d).clamp(0, end as i32) as u8;
+                                        ins.midi_channel = (ins.midi_channel as i32 + d).clamp(0, end as i32) as u8;
                                     }
-                                    144 => ins.midi_program =
-                                        (ins.midi_program as i32 + d).clamp(0, end as i32) as i16,
-                                    _ => ins.midi_bend =
-                                        (ins.midi_bend as i32 + d).clamp(0, end as i32) as i16,
+                                    144 => ins.midi_program = (ins.midi_program as i32 + d).clamp(0, end as i32) as i16,
+                                    _ => ins.midi_bend = (ins.midi_bend as i32 + d).clamp(0, end as i32) as i16,
                                 }
                             }
                         }
@@ -8210,8 +7783,7 @@ impl eframe::App for Ft2App {
                             _ => ins.midi_bend as usize,
                         };
                         // C setScrollBarThumbCoords fixed-thumb placement
-                        let thumb_x = 195 + ((((70 - 15) * cur) as f32 / *end as f32) + 0.5)
-                            as usize;
+                        let thumb_x = 195 + ((((70 - 15) * cur) as f32 / *end as f32) + 0.5) as usize;
                         if pressed {
                             let bias = if lx >= thumb_x && lx < thumb_x + 15 {
                                 lx as i32 - thumb_x as i32
@@ -8253,9 +7825,7 @@ impl eframe::App for Ft2App {
             }
             // help screen controls
             if self.help_shown {
-                let inrect = |x: i32, y: i32, w: i32, h: i32| {
-                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-                };
+                let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
                 if pressed {
                     if inrect(3, 155, 59, 16) {
                         self.help_shown = false;
@@ -8278,27 +7848,15 @@ impl eframe::App for Ft2App {
                         self.dragging_help_sb = true;
                     }
                     if self.dragging_help_sb {
-                        let subj_len = self
-                            .help_state
-                            .recs
-                            .get(self.help_state.subj)
-                            .map(|r| r.len())
-                            .unwrap_or(0) as u32;
+                        let subj_len = self.help_state.recs.get(self.help_state.subj).map(|r| r.len()).unwrap_or(0) as u32;
                         let (h, y0) = (143usize, 15usize);
                         let page = 15u32;
                         let end = subj_len.max(page);
-                        let thumb_h =
-                            ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
+                        let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
                         let span = h - thumb_h;
                         if span > 0 && end > page {
-                            let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0)
-                                * (end as f32 - page as f32))
-                                / span as f32)
-                                .round() as i32;
-                            help::help_scroll_set_pos(
-                                &mut self.help_state,
-                                newp.clamp(0, (end - page) as i32),
-                            );
+                            let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
+                            help::help_scroll_set_pos(&mut self.help_state, newp.clamp(0, (end - page) as i32));
                         }
                     }
                 } else if pressed {
@@ -8317,10 +7875,7 @@ impl eframe::App for Ft2App {
                     let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
                     let span = h - thumb_h;
                     if span > 0 && end > page {
-                        let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0)
-                            * (end as f32 - page as f32))
-                            / span as f32)
-                            .round() as i32;
+                        let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
                         let np = newp.clamp(0, (end - page) as i32) as u16;
                         let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
                         if np != sp {
@@ -8338,130 +7893,115 @@ impl eframe::App for Ft2App {
                 } else if self.vol_box_shown {
                     self.vol_box_input(lx, ly, pressed, held_primary);
                 } else {
-                let inrect = |x: i32, y: i32, w: i32, h: i32| {
-                    lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize
-                };
-                if pressed {
-                    for (i, b) in samp_ed::SAMP_BUTTONS.iter().enumerate() {
-                        if inrect(b.x as i32, b.y as i32, b.w as i32, b.h as i32) {
-                            self.samp_ed_press(i);
-                            break;
-                        }
-                    }
-                    // radio groups: loop type + bit depth
-                    for i in 0..3usize {
-                        let (rx, ry, rw) = samp_ed::RADIOS[i];
-                        if inrect(rx, ry, rw, 11) {
-                            self.samp_ed_set_loop_type(i);
-                        }
-                    }
-                    for i in 3..5usize {
-                        let (rx, ry, rw) = samp_ed::RADIOS[i];
-                        if inrect(rx, ry, rw, 11) {
-                            self.samp_ed_set_depth(i == 4);
-                        }
-                    }
-                }
-                // C mouse-wheel zoom (mouseZoomSampleDataIn/Out): scroll
-                // over the waveform zooms around the cursor x; egui's
-                // positive Y delta means scroll down = zoom out
-                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-                if scroll != 0.0 && (174..328).contains(&ly) {
-                    self.samp_zoom(if scroll < 0.0 { 1 } else { -1 }, lx as i32);
-                }
-                // sample data scrollbar (26,331,580,13, dynamic thumb)
-                if (26..606).contains(&lx) && (331..344).contains(&ly) {
+                    let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
                     if pressed {
-                        self.samp_ed_state.dragging_sb = true;
+                        for (i, b) in samp_ed::SAMP_BUTTONS.iter().enumerate() {
+                            if inrect(b.x as i32, b.y as i32, b.w as i32, b.h as i32) {
+                                self.samp_ed_press(i);
+                                break;
+                            }
+                        }
+                        // radio groups: loop type + bit depth
+                        for i in 0..3usize {
+                            let (rx, ry, rw) = samp_ed::RADIOS[i];
+                            if inrect(rx, ry, rw, 11) {
+                                self.samp_ed_set_loop_type(i);
+                            }
+                        }
+                        for i in 3..5usize {
+                            let (rx, ry, rw) = samp_ed::RADIOS[i];
+                            if inrect(rx, ry, rw, 11) {
+                                self.samp_ed_set_depth(i == 4);
+                            }
+                        }
                     }
-                    if held_primary && self.samp_ed_state.dragging_sb {
-                        if let Some(m) = self.module.as_ref() {
-                            let len = m
-                                .instruments
-                                .get(self.cur_instr as usize)
-                                .and_then(|o| o.as_ref())
-                                .and_then(|i| i.samples.get(self.cur_smp as usize))
-                                .map(|s| s.length.max(0))
-                                .unwrap_or(0);
-                            let end = len as u32;
-                            let page = self.samp_ed_state.view_size.max(0) as u32;
-                            if end > page {
-                                let sw = 580usize;
-                                let thumb_w =
-                                    ((((sw as f32 / end as f32) * page as f32) + 0.5) as usize).max(5);
-                                let span = sw - thumb_w;
-                                if span > 0 {
-                                    let newp = (((lx as f32 - 26.0 - thumb_w as f32 / 2.0)
-                                        * (end as f32 - page as f32))
-                                        / span as f32)
-                                        .round() as i32;
-                                    self.samp_ed_state.scr_pos =
-                                        newp.clamp(0, (end - page) as i32);
-                                    self.samp_ed_state.update_scr_pos_pub();
+                    // C mouse-wheel zoom (mouseZoomSampleDataIn/Out): scroll
+                    // over the waveform zooms around the cursor x; egui's
+                    // positive Y delta means scroll down = zoom out
+                    let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+                    if scroll != 0.0 && (174..328).contains(&ly) {
+                        self.samp_zoom(if scroll < 0.0 { 1 } else { -1 }, lx as i32);
+                    }
+                    // sample data scrollbar (26,331,580,13, dynamic thumb)
+                    if (26..606).contains(&lx) && (331..344).contains(&ly) {
+                        if pressed {
+                            self.samp_ed_state.dragging_sb = true;
+                        }
+                        if held_primary && self.samp_ed_state.dragging_sb {
+                            if let Some(m) = self.module.as_ref() {
+                                let len = m
+                                    .instruments
+                                    .get(self.cur_instr as usize)
+                                    .and_then(|o| o.as_ref())
+                                    .and_then(|i| i.samples.get(self.cur_smp as usize))
+                                    .map(|s| s.length.max(0))
+                                    .unwrap_or(0);
+                                let end = len as u32;
+                                let page = self.samp_ed_state.view_size.max(0) as u32;
+                                if end > page {
+                                    let sw = 580usize;
+                                    let thumb_w = ((((sw as f32 / end as f32) * page as f32) + 0.5) as usize).max(5);
+                                    let span = sw - thumb_w;
+                                    if span > 0 {
+                                        let newp = (((lx as f32 - 26.0 - thumb_w as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
+                                        self.samp_ed_state.scr_pos = newp.clamp(0, (end - page) as i32);
+                                        self.samp_ed_state.update_scr_pos_pub();
+                                    }
                                 }
                             }
                         }
+                    } else if pressed {
+                        self.samp_ed_state.dragging_sb = false;
                     }
-                } else if pressed {
-                    self.samp_ed_state.dragging_sb = false;
-                }
-                // waveform area: loop pin drag or range selection (C
-                // handleSampleDataMouseDown: left pin grabbed in the my<183
-                // band at [pinPos, pinPos+16], right pin in my>318)
-                // C ft2_sample_ed.c:3193: while the button is not held every
-                // pin/range drag state resets, so a released drag stops dead
-                if !held_primary {
-                    self.samp_ed_state.dragging_pin_l = false;
-                    self.samp_ed_state.dragging_pin_r = false;
-                    self.samp_ed_state.dragging_range = false;
-                    self.samp_ed_state.pin_grab_offs = 0;
-                }
-                if (174..328).contains(&ly) {
-                    if pressed {
-                        let pins = self.samp_ed_pin_scr();
-                        let lx_i = lx as i32;
-                        if let Some((pl, pr)) = pins {
-                            // C grab zones: mx in [pinPos, pinPos+16] inclusive
-                            if ly < 183 && lx_i >= pl && lx_i <= pl + 16 {
-                                self.samp_ed_state.dragging_pin_l = true;
-                                self.samp_ed_state.pin_grab_offs = (pl + 8) - lx_i;
-                            } else if ly > 318 && lx_i >= pr && lx_i <= pr + 16 {
-                                self.samp_ed_state.dragging_pin_r = true;
-                                self.samp_ed_state.pin_grab_offs = (pr + 8) - lx_i;
+                    // waveform area: loop pin drag or range selection (C
+                    // handleSampleDataMouseDown: left pin grabbed in the my<183
+                    // band at [pinPos, pinPos+16], right pin in my>318)
+                    // C ft2_sample_ed.c:3193: while the button is not held every
+                    // pin/range drag state resets, so a released drag stops dead
+                    if !held_primary {
+                        self.samp_ed_state.dragging_pin_l = false;
+                        self.samp_ed_state.dragging_pin_r = false;
+                        self.samp_ed_state.dragging_range = false;
+                        self.samp_ed_state.pin_grab_offs = 0;
+                    }
+                    if (174..328).contains(&ly) {
+                        if pressed {
+                            let pins = self.samp_ed_pin_scr();
+                            let lx_i = lx as i32;
+                            if let Some((pl, pr)) = pins {
+                                // C grab zones: mx in [pinPos, pinPos+16] inclusive
+                                if ly < 183 && lx_i >= pl && lx_i <= pl + 16 {
+                                    self.samp_ed_state.dragging_pin_l = true;
+                                    self.samp_ed_state.pin_grab_offs = (pl + 8) - lx_i;
+                                } else if ly > 318 && lx_i >= pr && lx_i <= pr + 16 {
+                                    self.samp_ed_state.dragging_pin_r = true;
+                                    self.samp_ed_state.pin_grab_offs = (pr + 8) - lx_i;
+                                } else {
+                                    self.samp_ed_state.dragging_range = true;
+                                    self.samp_ed_state.range_anchor = self.samp_ed_scr2smp(lx as i32);
+                                }
                             } else {
                                 self.samp_ed_state.dragging_range = true;
-                                self.samp_ed_state.range_anchor =
-                                    self.samp_ed_scr2smp(lx as i32);
+                                self.samp_ed_state.range_anchor = self.samp_ed_scr2smp(lx as i32);
                             }
-                        } else {
-                            self.samp_ed_state.dragging_range = true;
-                            self.samp_ed_state.range_anchor = self.samp_ed_scr2smp(lx as i32);
+                        }
+                        if held_primary {
+                            if self.samp_ed_state.dragging_pin_l || self.samp_ed_state.dragging_pin_r {
+                                self.samp_ed_drag_pins(lx as i32);
+                            } else if self.samp_ed_state.dragging_range {
+                                let cur = self.samp_ed_scr2smp(lx as i32);
+                                let a = self.samp_ed_state.range_anchor;
+                                self.samp_ed_state.rx1 = a.min(cur);
+                                self.samp_ed_state.rx2 = a.max(cur);
+                            }
                         }
                     }
-                    if held_primary {
-                        if self.samp_ed_state.dragging_pin_l || self.samp_ed_state.dragging_pin_r
-                        {
-                            self.samp_ed_drag_pins(lx as i32);
-                        } else if self.samp_ed_state.dragging_range {
-                            let cur = self.samp_ed_scr2smp(lx as i32);
-                            let a = self.samp_ed_state.range_anchor;
-                            self.samp_ed_state.rx1 = a.min(cur);
-                            self.samp_ed_state.rx2 = a.max(cur);
-                        }
-                    }
-                }
                 }
             }
             // wheel over the pattern editor steps the cursor row per notch
             // (C rowOneUpWrap/rowOneDownWrap semantics, no egui inertia: raw
             // delta only)
-            if !self.help_shown
-                && !self.about_shown
-                && !self.samp_ed_shown
-                && !self.inst_ed_shown
-                && !self.transpose_shown
-                && (174..399).contains(&ly)
-            {
+            if !self.help_shown && !self.about_shown && !self.samp_ed_shown && !self.inst_ed_shown && !self.transpose_shown && (174..399).contains(&ly) {
                 // egui 0.38 delivers wheel as raw MouseWheel events; Lines
                 // count notches directly, Point needs pixel normalization
                 let wd = ui.input(|i| {
@@ -8487,8 +8027,7 @@ impl eframe::App for Ft2App {
                     let dir = if wd > 0.0 { 1 } else { -1 };
                     let step = dir * notches;
                     if nrows_us > 0 {
-                        self.cursor_row = ((self.cursor_row as i32 + step).rem_euclid(nrows_us as i32))
-                            as u16;
+                        self.cursor_row = ((self.cursor_row as i32 + step).rem_euclid(nrows_us as i32)) as u16;
                     }
                 }
             }
@@ -8499,10 +8038,9 @@ impl eframe::App for Ft2App {
                 self.dragging_chan = false;
                 self.ie_sb = None;
             }
-            if (28..604).contains(&lx) && (385..398).contains(&ly)
-                && pressed {
-                    self.dragging_chan = true;
-                }
+            if (28..604).contains(&lx) && (385..398).contains(&ly) && pressed {
+                self.dragging_chan = true;
+            }
             if held_primary && self.dragging_chan && (28..604).contains(&lx) && (385..398).contains(&ly) {
                 if let Some(m) = self.module.as_ref() {
                     let end = m.song.num_channels as u32;
@@ -8512,10 +8050,7 @@ impl eframe::App for Ft2App {
                         let thumb_w = (((sw as f32 / end as f32) * page as f32) + 0.5) as usize;
                         let span = sw - thumb_w;
                         let newo = if span > 0 {
-                            (((lx as f32 - 28.0 - thumb_w as f32 / 2.0)
-                                * (end as f32 - page as f32))
-                                / span as f32)
-                                .round() as i32
+                            (((lx as f32 - 28.0 - thumb_w as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32
                         } else {
                             0
                         };
@@ -8534,8 +8069,7 @@ impl eframe::App for Ft2App {
                         if (3..28).contains(&lx) {
                             self.chan_offset = (self.chan_offset as i32 - 1).max(0) as usize;
                         } else if (604..629).contains(&lx) {
-                            self.chan_offset =
-                                ((self.chan_offset as i32 + 1).min(max_off)) as usize;
+                            self.chan_offset = ((self.chan_offset as i32 + 1).min(max_off)) as usize;
                         }
                     } else {
                         self.chan_offset = 0;
@@ -8546,21 +8080,17 @@ impl eframe::App for Ft2App {
             // pushbutton/checkbox/radio clicks (C testInstrVolEnvMouseDown,
             // testInstrPanEnvMouseDown and the showInstEditor widgets)
             if self.inst_ed_shown {
-                let released =
-                    ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
-                let right_released =
-                    ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
+                let released = ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
+                let right_released = ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
                 let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
                 let (mx, my) = (lx as i32, ly as i32);
 
                 // refresh scrollbar positions from the module every frame
                 if let Some(m) = self.module.as_ref() {
                     if let Some(ins) = m.instrument(self.cur_instr as usize) {
-                        let smp_i = (self.cur_smp as usize)
-                            .min(ins.samples.len().saturating_sub(1));
+                        let smp_i = (self.cur_smp as usize).min(ins.samples.len().saturating_sub(1));
                         for i in 0..7 {
-                            self.inst_ed_state.sb_pos[i] =
-                                inst_ed::field_pos(ins, i, smp_i);
+                            self.inst_ed_state.sb_pos[i] = inst_ed::field_pos(ins, i, smp_i);
                         }
                     }
                 }
@@ -8575,8 +8105,7 @@ impl eframe::App for Ft2App {
                         if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
                             if let Some((idx, pos)) = inst_ed::sb_drag(&self.inst_ed_state, mx) {
                                 if pos != self.inst_ed_state.sb_pos[idx] {
-                                    let smp_i = (self.cur_smp as usize)
-                                        .min(ins.samples.len().saturating_sub(1));
+                                    let smp_i = (self.cur_smp as usize).min(ins.samples.len().saturating_sub(1));
                                     inst_ed::set_field(ins, idx, pos, smp_i);
                                     self.inst_ed_state.sb_pos[idx] = pos;
                                     sb_changed = true;
@@ -8585,9 +8114,7 @@ impl eframe::App for Ft2App {
                         }
                     }
                     if sb_changed {
-                        if let (Some(p), Some(m)) =
-                            (self.player.as_ref(), self.module.as_ref())
-                        {
+                        if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                             if let Some(ins) = m.instrument(self.cur_instr as usize) {
                                 p.sync_instr(self.cur_instr, ins);
                             }
@@ -8599,13 +8126,7 @@ impl eframe::App for Ft2App {
                     for env in 0..2u8 {
                         let hit = match self.module.as_mut() {
                             Some(m) => match m.instrument_mut(self.cur_instr as usize) {
-                                Some(ins) => inst_ed::env_mouse_release(
-                                    &mut self.inst_ed_state,
-                                    ins,
-                                    env,
-                                    mx,
-                                    my,
-                                ),
+                                Some(ins) => inst_ed::env_mouse_release(&mut self.inst_ed_state, ins, env, mx, my),
                                 None => false,
                             },
                             None => false,
@@ -8624,17 +8145,12 @@ impl eframe::App for Ft2App {
                     let vdef_x = [200i32, 222, 245, 268, 291, 314];
                     let vdef_w = [23i32, 24, 24, 24, 24, 24];
                     for i in 0..6usize {
-                        let in_v =
-                            (175..187).contains(&my) && mx >= vdef_x[i] && mx < vdef_x[i] + vdef_w[i];
-                        let in_p =
-                            (262..274).contains(&my) && mx >= vdef_x[i] && mx < vdef_x[i] + vdef_w[i];
+                        let in_v = (175..187).contains(&my) && mx >= vdef_x[i] && mx < vdef_x[i] + vdef_w[i];
+                        let in_p = (262..274).contains(&my) && mx >= vdef_x[i] && mx < vdef_x[i] + vdef_w[i];
                         if !(in_v || in_p) {
                             continue;
                         }
-                        let env = if in_v
-                            { 0 }
-                        else
-                            { 1 };
+                        let env = if in_v { 0 } else { 1 };
                         let mut edited = false;
                         if let Some(m) = self.module.as_mut() {
                             if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
@@ -8657,9 +8173,7 @@ impl eframe::App for Ft2App {
                             }
                         }
                         if edited {
-                            if let (Some(p), Some(m)) =
-                                (self.player.as_ref(), self.module.as_ref())
-                            {
+                            if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                                 if let Some(ins) = m.instrument(self.cur_instr as usize) {
                                     p.sync_instr(self.cur_instr, ins);
                                 }
@@ -8673,21 +8187,13 @@ impl eframe::App for Ft2App {
                     let env = self.inst_ed_state.drag_env;
                     let changed = match self.module.as_mut() {
                         Some(m) => match m.instrument_mut(self.cur_instr as usize) {
-                            Some(ins) => inst_ed::env_mouse_drag(
-                                &mut self.inst_ed_state,
-                                ins,
-                                env,
-                                mx,
-                                my,
-                            ),
+                            Some(ins) => inst_ed::env_mouse_drag(&mut self.inst_ed_state, ins, env, mx, my),
                             None => false,
                         },
                         None => false,
                     };
                     if changed {
-                        if let (Some(p), Some(m)) =
-                            (self.player.as_ref(), self.module.as_ref())
-                        {
+                        if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                             if let Some(ins) = m.instrument(self.cur_instr as usize) {
                                 p.sync_instr(self.cur_instr, ins);
                             }
@@ -8697,32 +8203,32 @@ impl eframe::App for Ft2App {
 
                 if pressed {
                     self.inst_ed_state.drag = None;
-                    let inrect = |x: i32, y: i32, w: i32, h: i32| {
-                        mx >= x && mx < x + w && my >= y && my < y + h
-                    };
+                    let inrect = |x: i32, y: i32, w: i32, h: i32| mx >= x && mx < x + w && my >= y && my < y + h;
                     let mut edited = false;
                     if let Some(m) = self.module.as_mut() {
                         if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
                             // field arrows (C volDown/.../vibSweepUp)
                             let arrows: [(i32, i32, i32, usize, i32); 14] = [
-                                (521, 175, 23, 0, -1), (606, 175, 23, 0, 1),
-                                (521, 189, 23, 1, -1), (606, 189, 23, 1, 1),
-                                (521, 203, 23, 2, -1), (606, 203, 23, 2, 1),
-                                (521, 220, 23, 3, -1), (606, 220, 23, 3, 1),
-                                (521, 234, 23, 4, -1), (606, 234, 23, 4, 1),
-                                (521, 248, 23, 5, -1), (606, 248, 23, 5, 1),
-                                (521, 262, 23, 6, -1), (606, 262, 23, 6, 1),
+                                (521, 175, 23, 0, -1),
+                                (606, 175, 23, 0, 1),
+                                (521, 189, 23, 1, -1),
+                                (606, 189, 23, 1, 1),
+                                (521, 203, 23, 2, -1),
+                                (606, 203, 23, 2, 1),
+                                (521, 220, 23, 3, -1),
+                                (606, 220, 23, 3, 1),
+                                (521, 234, 23, 4, -1),
+                                (606, 234, 23, 4, 1),
+                                (521, 248, 23, 5, -1),
+                                (606, 248, 23, 5, 1),
+                                (521, 262, 23, 6, -1),
+                                (606, 262, 23, 6, 1),
                             ];
                             for &(ax, ay, aw, field, dir) in arrows.iter() {
                                 if inrect(ax, ay, aw, 13) {
                                     let end = inst_ed::INST_SCROLL_ENDS[field];
-                                    let smp_i = (self.cur_smp as usize)
-                                        .min(ins.samples.len().saturating_sub(1));
-                                    let np = inst_ed::field_scroll(
-                                        self.inst_ed_state.sb_pos[field],
-                                        end,
-                                        dir,
-                                    );
+                                    let smp_i = (self.cur_smp as usize).min(ins.samples.len().saturating_sub(1));
+                                    let np = inst_ed::field_scroll(self.inst_ed_state.sb_pos[field], end, dir);
                                     inst_ed::set_field(ins, field, np, smp_i);
                                     self.inst_ed_state.sb_pos[field] = np;
                                     edited = true;
@@ -8731,21 +8237,20 @@ impl eframe::App for Ft2App {
                             }
                             // relative-note buttons
                             if !edited {
-                                let smp_i = (self.cur_smp as usize)
-                                .min(ins.samples.len().saturating_sub(1));
-                            if inrect(441, 312, 94, 16) {
-                                inst_ed::rel_oct_up(ins, smp_i);
-                                edited = true;
-                            } else if inrect(536, 312, 93, 16) {
-                                inst_ed::rel_up(ins, smp_i);
-                                edited = true;
-                            } else if inrect(441, 329, 94, 16) {
-                                inst_ed::rel_oct_down(ins, smp_i);
-                                edited = true;
-                            } else if inrect(536, 329, 93, 16) {
-                                inst_ed::rel_down(ins, smp_i);
-                                edited = true;
-                            }
+                                let smp_i = (self.cur_smp as usize).min(ins.samples.len().saturating_sub(1));
+                                if inrect(441, 312, 94, 16) {
+                                    inst_ed::rel_oct_up(ins, smp_i);
+                                    edited = true;
+                                } else if inrect(536, 312, 93, 16) {
+                                    inst_ed::rel_up(ins, smp_i);
+                                    edited = true;
+                                } else if inrect(441, 329, 94, 16) {
+                                    inst_ed::rel_oct_down(ins, smp_i);
+                                    edited = true;
+                                } else if inrect(536, 329, 93, 16) {
+                                    inst_ed::rel_down(ins, smp_i);
+                                    edited = true;
+                                }
                             }
                             let sel = self.inst_ed_state.sel_point;
                             macro_rules! act {
@@ -8789,9 +8294,7 @@ impl eframe::App for Ft2App {
                         }
                     }
                     if edited {
-                        if let (Some(p), Some(m)) =
-                            (self.player.as_ref(), self.module.as_ref())
-                        {
+                        if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                             if let Some(ins) = m.instrument(self.cur_instr as usize) {
                                 p.sync_instr(self.cur_instr, ins);
                             }
@@ -8803,16 +8306,8 @@ impl eframe::App for Ft2App {
             // hit rects: bank buttons, swap, src/dest rows)
             if pressed {
                 self.bank_hit(lx, ly);
-                let b = if self.extended {
-                    &framework::SWAP_BANK_EXT
-                } else {
-                    &framework::SWAP_BANK
-                };
-                if lx >= b.x as usize
-                    && lx < (b.x + b.w) as usize
-                    && ly >= b.y as usize
-                    && ly < (b.y + b.h) as usize
-                {
+                let b = if self.extended { &framework::SWAP_BANK_EXT } else { &framework::SWAP_BANK };
+                if lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize {
                     self.swap_instr_bank();
                 }
                 if (5..92).contains(&ly) {
@@ -8822,18 +8317,14 @@ impl eframe::App for Ft2App {
                             // C extended switcher: column 1 (src) rows 0-3,
                             // column 2 (cur) rows 4-7
                             if (406..505).contains(&lx) && row < 4 {
-                                self.src_instr = (self.instr_bank_offset + row as u8 + 1)
-                                    .min(ft2_core::consts::MAX_INST as u8);
+                                self.src_instr = (self.instr_bank_offset + row as u8 + 1).min(ft2_core::consts::MAX_INST as u8);
                             } else if (529..628).contains(&lx) && row >= 4 {
-                                self.cur_instr = (self.instr_bank_offset + (row - 4) as u8 + 1)
-                                    .min(ft2_core::consts::MAX_INST as u8);
+                                self.cur_instr = (self.instr_bank_offset + (row - 4) as u8 + 1).min(ft2_core::consts::MAX_INST as u8);
                             }
                         } else if (424..439).contains(&lx) {
-                            self.src_instr = (self.instr_bank_offset + row as u8 + 1)
-                                .min(ft2_core::consts::MAX_INST as u8);
+                            self.src_instr = (self.instr_bank_offset + row as u8 + 1).min(ft2_core::consts::MAX_INST as u8);
                         } else if (446..585).contains(&lx) {
-                            self.cur_instr = (self.instr_bank_offset + row as u8 + 1)
-                                .min(ft2_core::consts::MAX_INST as u8);
+                            self.cur_instr = (self.instr_bank_offset + row as u8 + 1).min(ft2_core::consts::MAX_INST as u8);
                         }
                     }
                 }
@@ -8841,11 +8332,9 @@ impl eframe::App for Ft2App {
                     let row = (ly - 99) / 11;
                     if row < 5 {
                         if (424..439).contains(&lx) {
-                            self.src_smp = (self.sample_bank_offset + row as u8)
-                                .min(ft2_core::consts::MAX_SMP_PER_INST as u8 - 1);
+                            self.src_smp = (self.sample_bank_offset + row as u8).min(ft2_core::consts::MAX_SMP_PER_INST as u8 - 1);
                         } else if (446..561).contains(&lx) {
-                            self.cur_smp = (self.sample_bank_offset + row as u8)
-                                .min(ft2_core::consts::MAX_SMP_PER_INST as u8 - 1);
+                            self.cur_smp = (self.sample_bank_offset + row as u8).min(ft2_core::consts::MAX_SMP_PER_INST as u8 - 1);
                         }
                     }
                 }
@@ -8859,16 +8348,11 @@ impl eframe::App for Ft2App {
                 if self.dragging_smp_sb {
                     let (h, y0) = (28usize, 112usize);
                     let (end, page) = (16u32, 5u32);
-                    let thumb_h =
-                        ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
+                    let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
                     let span = h - thumb_h;
                     if span > 0 && end > page {
-                        let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0)
-                            * (end as f32 - page as f32))
-                            / span as f32)
-                            .round() as i32;
-                        self.sample_bank_offset =
-                            newp.clamp(0, (end - page) as i32) as u8;
+                        let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
+                        self.sample_bank_offset = newp.clamp(0, (end - page) as i32) as u8;
                     }
                 }
             } else if pressed {
@@ -8904,11 +8388,7 @@ impl eframe::App for Ft2App {
                     eprintln!("[recdbg] exit-about press lx={lx} ly={ly}");
                 }
                 let b = &framework::EXIT_ABOUT;
-                if lx >= b.x as usize
-                    && lx < b.x as usize + b.w as usize
-                    && ly >= b.y as usize
-                    && ly < b.y as usize + b.h as usize
-                {
+                if lx >= b.x as usize && lx < b.x as usize + b.w as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize {
                     self.about_shown = false;
                 }
             }
@@ -8917,12 +8397,7 @@ impl eframe::App for Ft2App {
                 let tr = framework::TRANSP_BUTTONS
                     .iter()
                     .enumerate()
-                    .find(|(_, b)| {
-                        lx >= b.x as usize
-                            && lx < b.x as usize + b.w as usize
-                            && ly >= b.y as usize
-                            && ly < b.y as usize + b.h as usize
-                    })
+                    .find(|(_, b)| lx >= b.x as usize && lx < b.x as usize + b.w as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
                     .map(|(idx, _)| {
                         let row = idx / 8;
                         let all_ins = idx / 4 % 2 == 1;
@@ -8957,15 +8432,43 @@ impl eframe::App for Ft2App {
                     ("rec_patt", &framework::REC_PATT),
                     ("stop", &framework::STOP),
                     ("pos_up", &framework::POSED_POS_UP),
-                    ("pos_down", if self.extended { &framework::POSED_POS_DOWN_EXT } else { &framework::POSED_POS_DOWN }),
+                    (
+                        "pos_down",
+                        if self.extended {
+                            &framework::POSED_POS_DOWN_EXT
+                        } else {
+                            &framework::POSED_POS_DOWN
+                        },
+                    ),
                     ("ins", &framework::POSED_INS),
                     ("del", if self.extended { &framework::POSED_DEL_EXT } else { &framework::POSED_DEL }),
                     ("patt_up", if self.extended { &framework::POSED_PATT_UP_EXT } else { &framework::POSED_PATT_UP }),
-                    ("patt_down", if self.extended { &framework::POSED_PATT_DOWN_EXT } else { &framework::POSED_PATT_DOWN }),
+                    (
+                        "patt_down",
+                        if self.extended {
+                            &framework::POSED_PATT_DOWN_EXT
+                        } else {
+                            &framework::POSED_PATT_DOWN
+                        },
+                    ),
                     ("len_up", if self.extended { &framework::POSED_LEN_UP_EXT } else { &framework::POSED_LEN_UP }),
-                    ("len_down", if self.extended { &framework::POSED_LEN_DOWN_EXT } else { &framework::POSED_LEN_DOWN }),
+                    (
+                        "len_down",
+                        if self.extended {
+                            &framework::POSED_LEN_DOWN_EXT
+                        } else {
+                            &framework::POSED_LEN_DOWN
+                        },
+                    ),
                     ("rep_up", if self.extended { &framework::POSED_REP_UP_EXT } else { &framework::POSED_REP_UP }),
-                    ("rep_down", if self.extended { &framework::POSED_REP_DOWN_EXT } else { &framework::POSED_REP_DOWN }),
+                    (
+                        "rep_down",
+                        if self.extended {
+                            &framework::POSED_REP_DOWN_EXT
+                        } else {
+                            &framework::POSED_REP_DOWN
+                        },
+                    ),
                     ("bpm_up", &framework::BPM_UP),
                     ("bpm_down", &framework::BPM_DOWN),
                     ("speed_up", &framework::SPEED_UP),
@@ -8997,12 +8500,7 @@ impl eframe::App for Ft2App {
                     ("shrink", &framework::SHRINK_PATT),
                 ]
                 .iter()
-                .find(|(_, b)| {
-                    lx >= b.x as usize
-                        && lx < b.x as usize + b.w as usize
-                        && ly >= b.y as usize
-                        && ly < b.y as usize + b.h as usize
-                })
+                .find(|(_, b)| lx >= b.x as usize && lx < b.x as usize + b.w as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
                 .map(|(id, _)| *id);
                 match hit {
                     Some("rec_sng") | Some("rec_patt") => {
@@ -9185,15 +8683,15 @@ impl eframe::App for Ft2App {
                         }
                     }
                     // C pbToggleLogo / pbToggleBadge: the FT2 logo and the "by" badge
-            // are bitmapFlag buttons; clicking swaps sprite variant (two
-            // panel states: unpressed/pressed frames per variant)
-            Some("logo") => {
-                self.logo_type ^= 1;
-            }
-            Some("badge") => {
-                self.badge_type ^= 1;
-            }
-            Some("disk_op") => {
+                    // are bitmapFlag buttons; clicking swaps sprite variant (two
+                    // panel states: unpressed/pressed frames per variant)
+                    Some("logo") => {
+                        self.logo_type ^= 1;
+                    }
+                    Some("badge") => {
+                        self.badge_type ^= 1;
+                    }
+                    Some("disk_op") => {
                         if self.disk_op_shown {
                             self.disk_op_shown = false;
                             self.dp_held = None;
@@ -9202,9 +8700,7 @@ impl eframe::App for Ft2App {
                                 .parent()
                                 .map(|d| d.to_path_buf())
                                 .filter(|d| d.is_dir())
-                                .unwrap_or_else(|| {
-                                    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
-                                });
+                                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")));
                             self.disk_op_state = Some(diskop::DiskOpState::new(dir));
                             self.disk_op_shown = true;
                             // C diskOp_StartDirReadThread mouseAnimOn
@@ -9239,24 +8735,21 @@ impl eframe::App for Ft2App {
             if std::env::var_os("FT2_KEYTRACE").is_some() {
                 let n = ui.input(|i| i.events.len());
                 if n > 0 {
-                    let kinds: Vec<String> = ui.input(|i| {
-                        i.events
-                            .iter()
-                            .map(|e| format!("{e:?}"))
-                            .collect()
-                    });
+                    let kinds: Vec<String> = ui.input(|i| i.events.iter().map(|e| format!("{e:?}")).collect());
                     eprintln!("[keydbg] frame events={n}: {kinds:?}");
                 }
             }
-            let pressed_key = ui.input(|i| i.events.iter().find_map(|e| match e {
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    physical_key,
-                    ..
-                } => Some((*key, *physical_key)),
-                _ => None,
-            }));
+            let pressed_key = ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        physical_key,
+                        ..
+                    } => Some((*key, *physical_key)),
+                    _ => None,
+                })
+            });
             let mods = ui.input(|i| i.modifiers);
             if let Some((k, pk)) = pressed_key {
                 if std::env::var_os("FT2_KEYTRACE").is_some() {
@@ -9264,12 +8757,8 @@ impl eframe::App for Ft2App {
                 }
                 // side info may arrive on the logical key or on the physical
                 // one depending on the platform keymap path
-                let right = |side: egui::Key, pk: Option<egui::Key>| {
-                    k == side || pk == Some(side)
-                };
-                if self.nibbles_shown
-                    && (self.nibbles.help || self.nibbles.highs)
-                {
+                let right = |side: egui::Key, pk: Option<egui::Key>| k == side || pk == Some(side);
+                if self.nibbles_shown && (self.nibbles.help || self.nibbles.highs) {
                     // any key closes an open help/highs panel
                     self.nibbles.help = false;
                     self.nibbles.highs = false;
@@ -9331,10 +8820,12 @@ impl eframe::App for Ft2App {
                 }
             }
             // C testNoteKeysRelease on key-up (ft2_keyboard.c:99)
-            let released_key = ui.input(|i| i.events.iter().find_map(|e| match e {
-                egui::Event::Key { key, pressed: false, .. } => Some(*key),
-                _ => None,
-            }));
+            let released_key = ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key, pressed: false, .. } => Some(*key),
+                    _ => None,
+                })
+            });
             if let Some(k) = released_key {
                 self.note_release(k);
             }
@@ -9345,37 +8836,29 @@ impl eframe::App for Ft2App {
         // the band on ui.scopesShown as of the event, mirrored here by the
         // frame-start panel snapshot
         if !panels_at_input {
-        if let Some(nch) = self.module.as_ref().map(|m| m.song.num_channels) {
-            let rects = pattern::scope_rects(nch);
-            if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
-                if panel_resp.inner.rect.contains(pos) {
-                    let local = (pos - panel_resp.inner.rect.min) / 2.0;
-                    let (lx, ly) = (local.x as usize, local.y as usize);
-                    let hit = rects
-                        .iter()
-                        .position(|&(x, y, w, h)| lx >= x && lx < x + w && ly >= y && ly < y + h);
-                    let pressed = ui.input(|i| {
-                        i.pointer.button_pressed(egui::PointerButton::Primary)
-                            || i.pointer.button_pressed(egui::PointerButton::Secondary)
-                    });
-                    if std::env::var_os("FT2_RECDBG").is_some() {
-                        eprintln!("[recdbg] scope band lx={lx} ly={ly} hit={hit:?} pressed={pressed}");
-                    }
-                    if let (Some(i), true) = (hit, pressed) {
-                        // C channelMode (ft2_scopes.c:190): left = mute
-                        // toggle; right+left together = solo; right alone =
-                        // rec toggle (a muted channel gets unmuted first)
-                        let left = ui.input(|i| {
-                            i.pointer.button_pressed(egui::PointerButton::Primary)
-                        });
-                        let right = ui.input(|i| {
-                            i.pointer.button_pressed(egui::PointerButton::Secondary)
-                        });
-                        self.scope_click(i, left, right);
+            if let Some(nch) = self.module.as_ref().map(|m| m.song.num_channels) {
+                let rects = pattern::scope_rects(nch);
+                if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+                    if panel_resp.inner.rect.contains(pos) {
+                        let local = (pos - panel_resp.inner.rect.min) / 2.0;
+                        let (lx, ly) = (local.x as usize, local.y as usize);
+                        let hit = rects.iter().position(|&(x, y, w, h)| lx >= x && lx < x + w && ly >= y && ly < y + h);
+                        let pressed =
+                            ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary) || i.pointer.button_pressed(egui::PointerButton::Secondary));
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] scope band lx={lx} ly={ly} hit={hit:?} pressed={pressed}");
+                        }
+                        if let (Some(i), true) = (hit, pressed) {
+                            // C channelMode (ft2_scopes.c:190): left = mute
+                            // toggle; right+left together = solo; right alone =
+                            // rec toggle (a muted channel gets unmuted first)
+                            let left = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
+                            let right = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
+                            self.scope_click(i, left, right);
+                        }
                     }
                 }
             }
-        }
         }
     }
 }
@@ -9400,11 +8883,7 @@ impl Ft2App {
                 for i in 0..sr.buttons.len() {
                     let bx = (632 - tx) / 2 + i as i32 * 100;
                     let by = sr.y as i32 + 42;
-                    if lx >= bx as usize
-                        && lx < (bx + 80) as usize
-                        && ly >= by as usize
-                        && ly < (by + 16) as usize
-                    {
+                    if lx >= bx as usize && lx < (bx + 80) as usize && ly >= by as usize && ly < (by + 16) as usize {
                         self.sys_held = Some([bx as u16, by as u16, 80, 16]);
                         let action = sr.action.clone();
                         self.sysreq = None;
@@ -9511,17 +8990,13 @@ impl Ft2App {
             }
             SysAction::ExtOp(op) => {
                 if choice == 1 {
-                    if let Some(len) = self
-                        .module
-                        .as_ref()
-                        .and_then(|m| {
-                            m.instruments
-                                .get(self.cur_instr as usize)
-                                .and_then(|o| o.as_ref())
-                                .and_then(|i| i.samples.get(self.cur_smp as usize))
-                                .map(|s| s.length.max(0))
-                        })
-                    {
+                    if let Some(len) = self.module.as_ref().and_then(|m| {
+                        m.instruments
+                            .get(self.cur_instr as usize)
+                            .and_then(|o| o.as_ref())
+                            .and_then(|i| i.samples.get(self.cur_smp as usize))
+                            .map(|s| s.length.max(0))
+                    }) {
                         self.samp_ext_apply(*op, len);
                     }
                 }
@@ -9536,12 +9011,7 @@ impl Ft2App {
                             .map(|s| write_wav_range(path, s, Some((*r1, *r2))))
                     });
                     if matches!(res, Some(Err(_))) {
-                        self.open_sysreq(
-                            vec!["OK"],
-                            SysAction::None,
-                            "System message",
-                            "General I/O error during saving! Is the file in use?",
-                        );
+                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during saving! Is the file in use?");
                     }
                 }
             }
@@ -9576,23 +9046,23 @@ impl Ft2App {
         let pats: Vec<usize> = {
             let Some(m) = self.module.as_ref() else { return };
             match kind {
-            RemapRange::Song => m
-                .song
-                .orders
-                .iter()
-                .take(m.song.song_length as usize)
-                .map(|o| *o as usize)
-                .filter(|o| *o < m.patterns.len())
-                .collect(),
-            RemapRange::Block => {
-                if mk[2] == mk[3] {
-                    vec![edit_idx]
-                } else {
-                    (mk[0] as usize..=mk[1] as usize).collect()
+                RemapRange::Song => m
+                    .song
+                    .orders
+                    .iter()
+                    .take(m.song.song_length as usize)
+                    .map(|o| *o as usize)
+                    .filter(|o| *o < m.patterns.len())
+                    .collect(),
+                RemapRange::Block => {
+                    if mk[2] == mk[3] {
+                        vec![edit_idx]
+                    } else {
+                        (mk[0] as usize..=mk[1] as usize).collect()
+                    }
                 }
+                _ => vec![edit_idx],
             }
-            _ => vec![edit_idx],
-        }
         };
         let Some(m) = self.module.as_mut() else { return };
         let nch = m.song.num_channels;
@@ -9607,13 +9077,7 @@ impl Ft2App {
                     }
                     let in_range = match kind {
                         RemapRange::Track => ch == cursor_ch,
-                        RemapRange::Block => {
-                            mk[2] != mk[3]
-                                && row >= mk[2] as usize
-                                && row <= mk[3] as usize
-                                && ch >= mk[0] as usize
-                                && ch <= mk[1] as usize
-                        }
+                        RemapRange::Block => mk[2] != mk[3] && row >= mk[2] as usize && row <= mk[3] as usize && ch >= mk[0] as usize && ch <= mk[1] as usize,
                         _ => true,
                     };
                     if in_range && p.notes[idx].instr == src {
@@ -9650,10 +9114,7 @@ impl Ft2App {
                 let rows = m.pattern_num_rows[ep].max(1) as usize;
                 let p = ft2_core::data::Pattern {
                     num_rows: rows,
-                    notes: vec![
-                        ft2_core::data::PatternNote::default();
-                        rows * ft2_core::consts::MAX_CHANNELS
-                    ],
+                    notes: vec![ft2_core::data::PatternNote::default(); rows * ft2_core::consts::MAX_CHANNELS],
                 };
                 let notes = p.notes.clone();
                 m.patterns[ep] = Some(p);
@@ -9727,9 +9188,7 @@ impl Ft2App {
             p.play_mode(mode, row);
             self.play_mode = mode as u8;
             self.playing = true;
-            if mode == ft2_core::consts::PLAYMODE_RECSONG
-                || mode == ft2_core::consts::PLAYMODE_RECPATT
-            {
+            if mode == ft2_core::consts::PLAYMODE_RECSONG || mode == ft2_core::consts::PLAYMODE_RECPATT {
                 self.edit_mode = false;
             }
         }
@@ -9776,18 +9235,19 @@ impl Ft2App {
             None => return,
         };
         if rows > 256 / 2 {
-            self.open_sysreq(
-                vec!["OK"],
-                SysAction::None,
-                "System message",
-                "Pattern is too long to be expanded!",
-            );
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Pattern is too long to be expanded!");
             return;
         }
         if let Some(m) = self.module.as_mut() {
             if let Some(Some(p)) = m.patterns.get_mut(idx) {
                 let old = p.notes.clone();
-                let zero = ft2_core::data::PatternNote { note: 0, instr: 0, vol: 0, efx: 0, efx_data: 0 };
+                let zero = ft2_core::data::PatternNote {
+                    note: 0,
+                    instr: 0,
+                    vol: 0,
+                    efx: 0,
+                    efx_data: 0,
+                };
                 let mut new = Vec::with_capacity(rows * 2 * 32);
                 for r in 0..rows {
                     for ch in 0..32 {
@@ -9813,12 +9273,7 @@ impl Ft2App {
             None => return,
         };
         if rows <= 1 {
-            self.open_sysreq(
-                vec!["OK"],
-                SysAction::None,
-                "System message",
-                "Pattern is too short to be shrunk!",
-            );
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Pattern is too short to be shrunk!");
         } else {
             self.open_sysreq(vec!["Yes", "No"], SysAction::Shrink, "System request", "Shrink pattern?");
         }
@@ -9863,24 +9318,14 @@ impl Ft2App {
                     self.open_file(&path);
                 }
                 ui.separator();
-                if ui
-                    .add_enabled(self.module.is_some() && !self.playing, egui::Button::new("Play"))
-                    .clicked()
-                {
+                if ui.add_enabled(self.module.is_some() && !self.playing, egui::Button::new("Play")).clicked() {
                     self.play();
                 }
                 if ui.add_enabled(self.playing, egui::Button::new("Stop")).clicked() {
                     self.stop();
                 }
                 ui.separator();
-                ui.colored_label(
-                    if self.playing {
-                        egui::Color32::LIGHT_GREEN
-                    } else {
-                        egui::Color32::GRAY
-                    },
-                    &self.status,
-                );
+                ui.colored_label(if self.playing { egui::Color32::LIGHT_GREEN } else { egui::Color32::GRAY }, &self.status);
             });
         });
 
@@ -9896,10 +9341,7 @@ impl Ft2App {
             ui.horizontal(|ui| {
                 ui.heading(&name);
                 ui.separator();
-                ui.monospace(format!(
-                    "{} ch  {} BPM  speed {}",
-                    module.song.num_channels, module.song.bpm, module.song.speed
-                ));
+                ui.monospace(format!("{} ch  {} BPM  speed {}", module.song.num_channels, module.song.bpm, module.song.speed));
             });
             ui.separator();
 
@@ -9933,46 +9375,36 @@ impl Ft2App {
                 return;
             };
             let num_ch = module.song.num_channels.min(MAX_CHANNELS);
-            ui.monospace(format!(
-                "pattern {patt_idx}  ({}/{})",
-                pattern.num_rows,
-                num_ch
-            ));
+            ui.monospace(format!("pattern {patt_idx}  ({}/{})", pattern.num_rows, num_ch));
             let patt_data = pattern.clone();
 
             let mut pending_select: Option<(usize, usize, usize)> = None;
             egui::ScrollArea::vertical().show(ui, |ui| {
-                egui::Grid::new("pattern")
-                    .num_columns(num_ch + 1)
-                    .show(ui, |ui| {
-                        for r in 0..patt_data.num_rows {
-                            let is_cur = r as u8 == row;
-                            let row_label = format!("{r:02X}");
-                            let row_resp = ui.selectable_label(is_cur, row_label);
-                            if row_resp.clicked() {
-                                pending_seek = Some((song_pos as i16, r as i16));
-                            }
-                            for ch in 0..num_ch {
-                                let n = patt_data.get(r, ch);
-                                let txt = cell_text(&n);
-                                let is_sel = self
-                                    .selected
-                                    .is_some_and(|(sp, sr, sc)| {
-                                        sp == patt_idx && sr == r && sc == ch
-                                    });
-                                let rt = if is_cur {
-                                    egui::RichText::new(txt).color(egui::Color32::LIGHT_GREEN)
-                                } else {
-                                    egui::RichText::new(txt)
-                                };
-                                let resp = ui.selectable_label(is_sel, rt);
-                                if resp.clicked() {
-                                    pending_select = Some((patt_idx, r, ch));
-                                }
-                            }
-                            ui.end_row();
+                egui::Grid::new("pattern").num_columns(num_ch + 1).show(ui, |ui| {
+                    for r in 0..patt_data.num_rows {
+                        let is_cur = r as u8 == row;
+                        let row_label = format!("{r:02X}");
+                        let row_resp = ui.selectable_label(is_cur, row_label);
+                        if row_resp.clicked() {
+                            pending_seek = Some((song_pos as i16, r as i16));
                         }
-                    });
+                        for ch in 0..num_ch {
+                            let n = patt_data.get(r, ch);
+                            let txt = cell_text(&n);
+                            let is_sel = self.selected.is_some_and(|(sp, sr, sc)| sp == patt_idx && sr == r && sc == ch);
+                            let rt = if is_cur {
+                                egui::RichText::new(txt).color(egui::Color32::LIGHT_GREEN)
+                            } else {
+                                egui::RichText::new(txt)
+                            };
+                            let resp = ui.selectable_label(is_sel, rt);
+                            if resp.clicked() {
+                                pending_select = Some((patt_idx, r, ch));
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
             });
             if let Some((sp, r)) = pending_seek {
                 self.seek(sp, r);
@@ -10001,40 +9433,21 @@ impl Ft2App {
                         ui.horizontal(|ui| {
                             ui.label(format!("Cell ({pi},{r:02X},{ch}):"));
                             ui.label("note");
-                            changed |= ui
-                                .add(egui::DragValue::new(&mut cell.note).range(0..=97).speed(1))
-                                .changed();
+                            changed |= ui.add(egui::DragValue::new(&mut cell.note).range(0..=97).speed(1)).changed();
                             ui.label(note_name.clone());
                             ui.label("instr");
-                            changed |= ui
-                                .add(egui::DragValue::new(&mut cell.instr).range(0..=255).speed(1))
-                                .changed();
+                            changed |= ui.add(egui::DragValue::new(&mut cell.instr).range(0..=255).speed(1)).changed();
                             ui.label("vol");
-                            changed |= ui
-                                .add(egui::DragValue::new(&mut cell.vol).range(0..=255).speed(1))
-                                .changed();
+                            changed |= ui.add(egui::DragValue::new(&mut cell.vol).range(0..=255).speed(1)).changed();
                             ui.label("efx");
-                            changed |= ui
-                                .add(egui::DragValue::new(&mut cell.efx).range(0..=35).speed(1))
-                                .changed();
+                            changed |= ui.add(egui::DragValue::new(&mut cell.efx).range(0..=35).speed(1)).changed();
                             ui.label("data");
-                            changed |= ui
-                                .add(
-                                    egui::DragValue::new(&mut cell.efx_data)
-                                        .range(0..=255)
-                                        .speed(1),
-                                )
-                                .changed();
+                            changed |= ui.add(egui::DragValue::new(&mut cell.efx_data).range(0..=255).speed(1)).changed();
                         });
                     }
                 }
                 if changed {
-                    if let Some(p) = self
-                        .module
-                        .as_ref()
-                        .and_then(|m| m.patterns.get(pi))
-                        .and_then(|p| p.as_ref())
-                    {
+                    if let Some(p) = self.module.as_ref().and_then(|m| m.patterns.get(pi)).and_then(|p| p.as_ref()) {
                         edit_send = Some((pi, r, ch, p.notes[r * MAX_CHANNELS + ch]));
                     }
                 }
@@ -10074,10 +9487,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
     let orders = [0u8; 64];
     let state = if let Some(module) = &module_owned {
         let song = &module.song;
-        let dump_pos: usize = std::env::var("FT2_DUMP_POS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
+        let dump_pos: usize = std::env::var("FT2_DUMP_POS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let edit_pattern = song.orders[dump_pos % song.song_length as usize] as usize;
         let mut instr_names: [&str; 8] = [""; 8];
         for i in 0..8 {
@@ -10123,7 +9533,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             instr_names,
             sample_names,
             src_instr: 1,
-                        cur_instr: 1,
+            cur_instr: 1,
             src_smp: 0,
             cur_smp: 0,
             instr_bank_offset: 0,
@@ -10170,10 +9580,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
     let (notes, num_rows) = module_owned
         .as_ref()
         .map(|m| {
-            let dump_pos: usize = std::env::var("FT2_DUMP_POS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0);
+            let dump_pos: usize = std::env::var("FT2_DUMP_POS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
             let patt = m.song.orders[dump_pos % m.song.song_length as usize] as usize;
             match m.patterns.get(patt) {
                 Some(Some(p)) => (&p.notes[..], p.num_rows),
@@ -10245,21 +9652,14 @@ fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(pos) = args.iter().position(|a| a == "--dump-video") {
         if let Some(path) = args.get(pos + 1) {
-            let module = args
-                .iter()
-                .skip(pos + 2)
-                .find(|a| std::path::Path::new(a).is_file())
-                .map(|s| s.as_str());
+            let module = args.iter().skip(pos + 2).find(|a| std::path::Path::new(a).is_file()).map(|s| s.as_str());
             dump_video(path, module);
             return Ok(());
         }
     }
 
     // Optional: `ft2-gui song.xm` auto-loads the module on startup.
-    let initial = args
-        .iter()
-        .find(|a| !a.starts_with('-') && std::path::Path::new(a).is_file())
-        .cloned();
+    let initial = args.iter().find(|a| !a.starts_with('-') && std::path::Path::new(a).is_file()).cloned();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1264.0, 800.0]),
@@ -10331,9 +9731,6 @@ fn egui_key_note_offset(k: egui::Key) -> Option<u8> {
     Some(off)
 }
 
-
-
-
 /// C's filename validation chain: empty, leading dot, illegal characters
 fn validate_filename(name: &str) -> Option<&'static str> {
     if name.is_empty() {
@@ -10364,11 +9761,7 @@ fn write_wav(path: &std::path::Path, s: &ft2_core::data::Sample) -> std::io::Res
     write_wav_range(path, s, None)
 }
 
-fn write_wav_range(
-    path: &std::path::Path,
-    s: &ft2_core::data::Sample,
-    range: Option<(i32, i32)>,
-) -> std::io::Result<()> {
+fn write_wav_range(path: &std::path::Path, s: &ft2_core::data::Sample, range: Option<(i32, i32)>) -> std::io::Result<()> {
     use std::io::Write;
     let full = s.length.max(0) as usize;
     let (r1, r2) = range.unwrap_or((0, s.length.max(0)));
@@ -10479,13 +9872,7 @@ fn write_recorded(s: &mut ft2_core::data::Sample, data: &[i16], len: i32) {
     s.length = len;
     s.flags |= ft2_core::consts::SAMPLE_16BIT;
     let mut pcm = ft2_core::data::SamplePcm::from_i16(data);
-    s.left_edge_taps = ft2_core::data::fix_sample_edges(
-        &mut pcm,
-        s.length,
-        s.loop_start,
-        s.loop_length,
-        s.flags,
-    );
+    s.left_edge_taps = ft2_core::data::fix_sample_edges(&mut pcm, s.length, s.loop_start, s.loop_length, s.flags);
     s.pcm = Some(std::sync::Arc::new(pcm));
 }
 
@@ -10536,9 +9923,7 @@ mod btn_tests {
             key_on: [0; 32],
             pal_err_flag: false,
             pal_err_msg: String::new(),
-            midi_queue: std::sync::Arc::new(std::sync::Mutex::new(
-                std::collections::VecDeque::new(),
-            )),
+            midi_queue: std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             midi_conn: None,
             midi_sel: 0,
             midi_vib: [0; 32],
@@ -10557,7 +9942,7 @@ mod btn_tests {
             edit_mode: false,
             editor_pattern: None,
             edit_row_skip: 1,
-                        cur_instr: 1,
+            cur_instr: 1,
             track_copy_buff: vec![ft2_core::data::PatternNote::default(); 256],
             ptn_copy_buff: vec![ft2_core::data::PatternNote::default(); 256 * 32],
             blk_copy_buff: vec![ft2_core::data::PatternNote::default(); 256 * 32],
@@ -10568,7 +9953,8 @@ mod btn_tests {
             block_copied: false,
             copy_mask_enable: true,
             copy_mask: [1; 5],
-            transp_mask: [0; 5], scopes: None,
+            transp_mask: [0; 5],
+            scopes: None,
             last_frame: std::time::Instant::now(),
             transpose_shown: false,
             adv_edit_shown: false,
@@ -10744,7 +10130,11 @@ mod btn_tests {
             let m = a.module.as_mut().unwrap();
             let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
             p.notes[0] = ft2_core::data::PatternNote {
-                note: 49, instr: 2, vol: 0x10, efx: 0x0C, efx_data: 1,
+                note: 49,
+                instr: 2,
+                vol: 0x10,
+                efx: 0x0C,
+                efx_data: 1,
             };
         }
         a.delete_cell(false, false, false);
@@ -10768,7 +10158,11 @@ mod btn_tests {
             let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
             for i in 0..4 {
                 p.notes[i * 32] = ft2_core::data::PatternNote {
-                    note: 49, instr: 2, vol: 0x10, efx: 0x0C, efx_data: 1,
+                    note: 49,
+                    instr: 2,
+                    vol: 0x10,
+                    efx: 0x0C,
+                    efx_data: 1,
                 };
             }
         }
@@ -11067,7 +10461,7 @@ mod btn_tests {
     fn software_mouse_cursor_blits_c_sprite_per_c() {
         let mut a = app();
         a.mouse_busy_frames = 0; // idle shape for this check
-        // idle shape 0, normal mode: block 0 of the sheet
+                                 // idle shape 0, normal mode: block 0 of the sheet
         let mut before: Vec<u8> = Vec::new();
         for y in 100..123 {
             for x in 100..126 {
@@ -11090,14 +10484,8 @@ mod btn_tests {
         // the blit must reproduce sheet block 0 exactly (white pointer +
         // black border; the framebuffer starts black so unchanged black
         // pixels are indistinguishable)
-        let sheet_white = crate::gfxdata::MOUSE_CURSORS[..26 * 23]
-            .iter()
-            .filter(|v| **v == 12)
-            .count();
-        let sheet_black = crate::gfxdata::MOUSE_CURSORS[..26 * 23]
-            .iter()
-            .filter(|v| **v == 0)
-            .count();
+        let sheet_white = crate::gfxdata::MOUSE_CURSORS[..26 * 23].iter().filter(|v| **v == 12).count();
+        let sheet_black = crate::gfxdata::MOUSE_CURSORS[..26 * 23].iter().filter(|v| **v == 0).count();
         assert_eq!(white, sheet_white);
         assert!(black >= sheet_black / 2, "black border painted");
         let _ = before;
@@ -11153,10 +10541,7 @@ mod btn_tests {
                 }
             }
         }
-        let sheet_white = crate::gfxdata::MOUSE_BUSY_CLOCK[..26 * 23]
-            .iter()
-            .filter(|v| **v == 12)
-            .count();
+        let sheet_white = crate::gfxdata::MOUSE_BUSY_CLOCK[..26 * 23].iter().filter(|v| **v == 12).count();
         assert_eq!(busy_white, sheet_white);
         let _ = busy_before;
     }
@@ -11256,12 +10641,7 @@ mod btn_tests {
         a.note_entry_pk(egui::Key::CapsLock, None);
         let first = {
             let m = a.module.as_ref().unwrap();
-            let p = m
-                .patterns
-                .get(a.patt_idx().unwrap_or(0))
-                .unwrap()
-                .as_ref()
-                .unwrap();
+            let p = m.patterns.get(a.patt_idx().unwrap_or(0)).unwrap().as_ref().unwrap();
             p.notes[row0 as usize * 32 + a.cursor_ch].note
         };
         assert_eq!(first, ft2_core::consts::NOTE_OFF);
@@ -11270,12 +10650,7 @@ mod btn_tests {
         a.note_entry_pk(egui::Key::A, Some(egui::Key::IntlBackslash));
         let second = {
             let m = a.module.as_ref().unwrap();
-            let p = m
-                .patterns
-                .get(a.patt_idx().unwrap_or(0))
-                .unwrap()
-                .as_ref()
-                .unwrap();
+            let p = m.patterns.get(a.patt_idx().unwrap_or(0)).unwrap().as_ref().unwrap();
             p.notes[row1 as usize * 32 + a.cursor_ch].note
         };
         assert_eq!(second, ft2_core::consts::NOTE_OFF);
@@ -11299,10 +10674,7 @@ mod btn_tests {
         // triangle over one 4-sample cycle
         assert_eq!(smpfx::wave_sample(0, 4, 1), vec![0, 32767, 0, -32767]);
         // square flips every half wave
-        assert_eq!(
-            smpfx::wave_sample(3, 4, 1),
-            vec![32767, 32767, -32767, -32767]
-        );
+        assert_eq!(smpfx::wave_sample(3, 4, 1), vec![32767, 32767, -32767, -32767]);
     }
 
     #[test]
@@ -11310,9 +10682,7 @@ mod btn_tests {
         let a = app();
         let mut smp = ft2_core::data::Sample::new_empty();
         smp.length = 4;
-        smp.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-            &[1000, 1000, 1000, 1000],
-        )));
+        smp.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&[1000, 1000, 1000, 1000])));
         smp.flags = ft2_core::consts::LOOP_DISABLED;
         // amplitude 50% via the fixed-point scale
         smpfx::set_amp(&mut smp, 50, 0, 4);
@@ -11328,9 +10698,7 @@ mod btn_tests {
         // high-pass blocks DC
         let mut smp2 = ft2_core::data::Sample::new_empty();
         smp2.length = 64;
-        smp2.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-            &[1000i16; 64],
-        )));
+        smp2.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&[1000i16; 64])));
         let linear = a.module.as_ref().map(|m| m.linear_periods).unwrap_or(true);
         let mut f = smpfx::setup_hp(&smp2, linear, 0.27, 0, true);
         smpfx::apply_reso_filter(&mut smp2, &mut f, 0, 64, false);
@@ -11375,20 +10743,45 @@ mod btn_tests {
     fn type_text(a: &mut Ft2App, text: &str) {
         for c in text.chars() {
             let k = match c {
-                'a' => egui::Key::A, 'b' => egui::Key::B, 'c' => egui::Key::C,
-                'd' => egui::Key::D, 'e' => egui::Key::E, 'f' => egui::Key::F,
-                'g' => egui::Key::G, 'h' => egui::Key::H, 'i' => egui::Key::I,
-                'j' => egui::Key::J, 'k' => egui::Key::K, 'l' => egui::Key::L,
-                'm' => egui::Key::M, 'n' => egui::Key::N, 'o' => egui::Key::O,
-                'p' => egui::Key::P, 'q' => egui::Key::Q, 'r' => egui::Key::R,
-                's' => egui::Key::S, 't' => egui::Key::T, 'u' => egui::Key::U,
-                'v' => egui::Key::V, 'w' => egui::Key::W, 'x' => egui::Key::X,
-                'y' => egui::Key::Y, 'z' => egui::Key::Z,
-                '0' => egui::Key::Num0, '1' => egui::Key::Num1, '2' => egui::Key::Num2,
-                '3' => egui::Key::Num3, '4' => egui::Key::Num4, '5' => egui::Key::Num5,
-                '6' => egui::Key::Num6, '7' => egui::Key::Num7, '8' => egui::Key::Num8,
+                'a' => egui::Key::A,
+                'b' => egui::Key::B,
+                'c' => egui::Key::C,
+                'd' => egui::Key::D,
+                'e' => egui::Key::E,
+                'f' => egui::Key::F,
+                'g' => egui::Key::G,
+                'h' => egui::Key::H,
+                'i' => egui::Key::I,
+                'j' => egui::Key::J,
+                'k' => egui::Key::K,
+                'l' => egui::Key::L,
+                'm' => egui::Key::M,
+                'n' => egui::Key::N,
+                'o' => egui::Key::O,
+                'p' => egui::Key::P,
+                'q' => egui::Key::Q,
+                'r' => egui::Key::R,
+                's' => egui::Key::S,
+                't' => egui::Key::T,
+                'u' => egui::Key::U,
+                'v' => egui::Key::V,
+                'w' => egui::Key::W,
+                'x' => egui::Key::X,
+                'y' => egui::Key::Y,
+                'z' => egui::Key::Z,
+                '0' => egui::Key::Num0,
+                '1' => egui::Key::Num1,
+                '2' => egui::Key::Num2,
+                '3' => egui::Key::Num3,
+                '4' => egui::Key::Num4,
+                '5' => egui::Key::Num5,
+                '6' => egui::Key::Num6,
+                '7' => egui::Key::Num7,
+                '8' => egui::Key::Num8,
                 '9' => egui::Key::Num9,
-                ' ' => egui::Key::Space, '-' => egui::Key::Minus, '.' => egui::Key::Period,
+                ' ' => egui::Key::Space,
+                '-' => egui::Key::Minus,
+                '.' => egui::Key::Period,
                 _ => continue,
             };
             a.sfx_input_key(k);
@@ -11407,14 +10800,7 @@ mod btn_tests {
         type_text(&mut a, "newdir");
         a.sfx_input_key(egui::Key::Enter);
         assert!(dir.join("newdir").is_dir());
-        let idx = a
-            .disk_op_state
-            .as_ref()
-            .unwrap()
-            .entries
-            .iter()
-            .position(|e| e.name == "newdir")
-            .unwrap();
+        let idx = a.disk_op_state.as_ref().unwrap().entries.iter().position(|e| e.name == "newdir").unwrap();
         // C rename mode: input prefilled, confirm renames
         a.diskop_mode = 2;
         a.diskop_list_click(idx);
@@ -11426,14 +10812,7 @@ mod btn_tests {
         assert!(dir.join("newdir2").is_dir());
         assert!(!dir.join("newdir").exists());
         // C delete mode: yes-confirm then remove
-        let idx = a
-            .disk_op_state
-            .as_ref()
-            .unwrap()
-            .entries
-            .iter()
-            .position(|e| e.name == "newdir2")
-            .unwrap();
+        let idx = a.disk_op_state.as_ref().unwrap().entries.iter().position(|e| e.name == "newdir2").unwrap();
         a.diskop_mode = 1;
         a.diskop_list_click(idx);
         let sr = a.sysreq.as_ref().unwrap();
@@ -11569,10 +10948,7 @@ mod btn_tests {
         // guards: default palettes and the hardware-mouse color
         assert!(config::pal_edit_guard(st).is_none());
         st.active_pal = 0;
-        assert_eq!(
-            config::pal_edit_guard(st),
-            Some("Default colors cannot be modified.")
-        );
+        assert_eq!(config::pal_edit_guard(st), Some("Default colors cannot be modified."));
         st.active_pal = 11;
         st.pal_edit_sel = 3;
         st.software_mouse = false;
@@ -11907,8 +11283,20 @@ mod btn_tests {
         for row in 0..p0.num_rows.min(8) {
             for ch in 0..m.song.num_channels.min(8) {
                 assert_eq!(
-                    (q0.get(row, ch).note, q0.get(row, ch).instr, q0.get(row, ch).vol, q0.get(row, ch).efx, q0.get(row, ch).efx_data),
-                    (p0.get(row, ch).note, p0.get(row, ch).instr, p0.get(row, ch).vol, p0.get(row, ch).efx, p0.get(row, ch).efx_data),
+                    (
+                        q0.get(row, ch).note,
+                        q0.get(row, ch).instr,
+                        q0.get(row, ch).vol,
+                        q0.get(row, ch).efx,
+                        q0.get(row, ch).efx_data
+                    ),
+                    (
+                        p0.get(row, ch).note,
+                        p0.get(row, ch).instr,
+                        p0.get(row, ch).vol,
+                        p0.get(row, ch).efx,
+                        p0.get(row, ch).efx_data
+                    ),
                     "row {row} ch {ch}"
                 );
             }
@@ -12019,7 +11407,7 @@ mod btn_tests {
         assert_eq!(ie_sb_pos(265 + 2, 7, 15), 15);
         assert_eq!(ie_sb_pos(195 + 7 + 27, 7, 15), 7); // 27*15/55 = 7.36 -> 7
         assert_eq!(ie_sb_pos(195 + 7 + 28, 7, 127), 65); // 28*127/55 = 64.58 + 0.5 -> 65
-        // thumb placement: cur 8 of end 15 -> thumb_x 224
+                                                         // thumb placement: cur 8 of end 15 -> thumb_x 224
         let cur = 8usize;
         let end = 15u32;
         let thumb_x = 195 + ((((70 - 15) * cur) as f32 / end as f32) + 0.5) as usize;
@@ -12039,16 +11427,10 @@ mod btn_tests {
         assert_eq!((POSED_DEL_EXT.x, POSED_DEL_EXT.y), (74, 35));
         assert_eq!((POSED_LEN_UP_EXT.x, POSED_LEN_UP_EXT.y), (180, 3));
         assert_eq!((POSED_REP_UP_EXT.x, POSED_REP_UP_EXT.y), (180, 17));
-        assert_eq!(
-            (SWAP_BANK_EXT.x, SWAP_BANK_EXT.y, SWAP_BANK_EXT.w, SWAP_BANK_EXT.h),
-            (162, 35, 53, 16)
-        );
+        assert_eq!((SWAP_BANK_EXT.x, SWAP_BANK_EXT.y, SWAP_BANK_EXT.w, SWAP_BANK_EXT.h), (162, 35, 53, 16));
         assert_eq!((PATT_UP_EXT.x, PATT_UP_EXT.y), (267, 37));
         assert_eq!((PTN_LEN_UP_EXT.x, PTN_LEN_UP_EXT.y), (348, 37));
-        assert_eq!(
-            (EXIT_EXT_PATT.x, EXIT_EXT_PATT.y, EXIT_EXT_PATT.w, EXIT_EXT_PATT.h),
-            (115, 35, 46, 16)
-        );
+        assert_eq!((EXIT_EXT_PATT.x, EXIT_EXT_PATT.y, EXIT_EXT_PATT.w, EXIT_EXT_PATT.h), (115, 35, 46, 16));
         let mut a = app();
         a.extended = true;
         a.instr_bank_swapped = false;
@@ -12145,9 +11527,7 @@ mod btn_tests {
         // resample +12 h.tones doubles the length by nearest-neighbour picks
         let mut s = ft2_core::data::Sample::new_empty();
         s.length = 8;
-        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-            &[100, 200, 300, 400, 500, 600, 700, 800],
-        )));
+        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&[100, 200, 300, 400, 500, 600, 700, 800])));
         smp_tools::resample_apply(&mut s, 12);
         assert_eq!(s.length, 16);
         let buf = s.pcm.as_ref().unwrap().as_i16();
@@ -12171,14 +11551,10 @@ mod btn_tests {
         // mix at balance 50 averages the two samples
         let mut d = ft2_core::data::Sample::new_empty();
         d.length = 4;
-        d.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-            &[1000, 1000, 1000, 1000],
-        )));
+        d.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&[1000, 1000, 1000, 1000])));
         let mut src = ft2_core::data::Sample::new_empty();
         src.length = 4;
-        src.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-            &[2000, 2000, 2000, 2000],
-        )));
+        src.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&[2000, 2000, 2000, 2000])));
         smp_tools::mix_apply(&mut d, Some(&src), 50);
         let dbuf = d.pcm.as_ref().unwrap().as_i16();
         assert_eq!(dbuf[pad], 1500);
@@ -12204,16 +11580,12 @@ mod btn_tests {
     fn samp_ext_ops_match_c_semantics() {
         let mut a = app();
         if let Some(m) = a.module.as_mut() {
-            if let Some(ins) = m
-                .instruments
-                .get_mut(a.cur_instr as usize)
-                .and_then(|o| o.as_mut())
-            {
+            if let Some(ins) = m.instruments.get_mut(a.cur_instr as usize).and_then(|o| o.as_mut()) {
                 if let Some(s) = ins.samples.get_mut(a.cur_smp as usize) {
                     s.length = 8;
-                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-                        &[0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0007, 0x0008],
-                    )));
+                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&[
+                        0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0007, 0x0008,
+                    ])));
                 }
             }
         }
@@ -12244,7 +11616,15 @@ mod btn_tests {
                 .unwrap();
             s.pcm.as_ref().unwrap().as_i16()[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + 4].to_vec()
         };
-        assert_eq!(buf, vec![(0x0004u16 ^ 0x8000) as i16, (0x0003u16 ^ 0x8000) as i16, (0x0002u16 ^ 0x8000) as i16, (0x0001u16 ^ 0x8000) as i16]);
+        assert_eq!(
+            buf,
+            vec![
+                (0x0004u16 ^ 0x8000) as i16,
+                (0x0003u16 ^ 0x8000) as i16,
+                (0x0002u16 ^ 0x8000) as i16,
+                (0x0001u16 ^ 0x8000) as i16
+            ]
+        );
         // Fix DC over the marked range subtracts the rounded mean of the
         // (already sign-flipped) values: mean(-32764..-32767) = -32765
         a.samp_ed_state.rx1 = 0;
@@ -12266,15 +11646,9 @@ mod btn_tests {
         a.samp_ed_state.rx1 = 0;
         a.samp_ed_state.rx2 = 0;
         if let Some(m) = a.module.as_mut() {
-            if let Some(ins) = m
-                .instruments
-                .get_mut(a.cur_instr as usize)
-                .and_then(|o| o.as_mut())
-            {
+            if let Some(ins) = m.instruments.get_mut(a.cur_instr as usize).and_then(|o| o.as_mut()) {
                 if let Some(s) = ins.samples.get_mut(a.cur_smp as usize) {
-                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(
-                        &[1, 2, 3, 4],
-                    )));
+                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(&[1, 2, 3, 4])));
                 }
             }
         }
@@ -12300,16 +11674,10 @@ mod btn_tests {
         let mut a = app();
         // give the current sample data
         if let Some(m) = a.module.as_mut() {
-            if let Some(ins) = m
-                .instruments
-                .get_mut(a.cur_instr as usize)
-                .and_then(|o| o.as_mut())
-            {
+            if let Some(ins) = m.instruments.get_mut(a.cur_instr as usize).and_then(|o| o.as_mut()) {
                 if let Some(s) = ins.samples.get_mut(a.cur_smp as usize) {
                     s.length = 64;
-                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-                        &[1000i16; 64],
-                    )));
+                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&[1000i16; 64])));
                 }
             }
         }
@@ -12378,8 +11746,7 @@ mod btn_tests {
     fn sampling_honors_config_device_selection_and_rate() {
         let mut a = app();
         // a named device that does not exist fails like C's SDL open
-        a.config_state.dev_in =
-            vec![config::DEFAULT_AUDIO_DEV.to_string(), "no such device".to_string()];
+        a.config_state.dev_in = vec![config::DEFAULT_AUDIO_DEV.to_string(), "no such device".to_string()];
         a.config_state.dev_in_sel = 1;
         a.config_state.input_rate = 2; // 96 kHz
         a.start_sampling(false);
@@ -12407,19 +11774,11 @@ mod btn_tests {
         // instrument 1 of camelmag carries empty samples; give the current
         // slot a sine so the zoomed-in path has data to draw
         if let Some(m) = a.module.as_mut() {
-            if let Some(ins) = m
-                .instruments
-                .get_mut(a.cur_instr as usize)
-                .and_then(|o| o.as_mut())
-            {
+            if let Some(ins) = m.instruments.get_mut(a.cur_instr as usize).and_then(|o| o.as_mut()) {
                 if let Some(s) = ins.samples.get_mut(a.cur_smp as usize) {
-                    let data: Vec<i16> = (0..1024)
-                        .map(|i| ((32767.0 * ((i as f64) * 0.05).sin()) as i32) as i16)
-                        .collect();
+                    let data: Vec<i16> = (0..1024).map(|i| ((32767.0 * ((i as f64) * 0.05).sin()) as i32) as i16).collect();
                     s.length = 1024;
-                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-                        &data,
-                    )));
+                    s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&data)));
                 }
             }
         }
@@ -12434,15 +11793,7 @@ mod btn_tests {
                 .and_then(|i| i.samples.get(a.cur_smp as usize)),
         );
         st.view_size = 512; // zoomed-in view of the first half
-        samp_ed::draw_sample_editor(
-            &mut a.video,
-            &mut st,
-            a.module.as_ref().unwrap(),
-            a.cur_instr.into(),
-            a.cur_smp,
-            None,
-            None,
-        );
+        samp_ed::draw_sample_editor(&mut a.video, &mut st, a.module.as_ref().unwrap(), a.cur_instr.into(), a.cur_smp, None, None);
         a.samp_ed_state = st;
         // C writeWaveform: center line in PAL_DESKTOP over a cleared area;
         // at x=0 the sine starts at the center so the waveform overwrites
@@ -12484,9 +11835,7 @@ mod btn_tests {
         assert_eq!(samp_ed::vol_snap(37), 37);
         let mut smp = ft2_core::data::Sample::new_empty();
         smp.length = 4;
-        smp.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(
-            &[1000, -2000, 3000, -4000],
-        )));
+        smp.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&[1000, -2000, 3000, -4000])));
         assert!((samp_ed::max_scale(&smp) - 32767.0 / 4000.0 * 100.0).abs() < 0.01);
         samp_ed::apply_vol(&mut smp, 50.0, 100.0, 0, 4);
         let buf = smp.pcm.as_ref().unwrap().as_i16();
@@ -12518,7 +11867,7 @@ mod btn_tests {
         assert_eq!(rects[0].1, 95);
         assert_eq!(rects[11].1, 134); // second row
         assert_eq!(rects[11].0, 3); // x offset resets per row
-        // row widths come from SCOPE_LENS[10]
+                                    // row widths come from SCOPE_LENS[10]
         assert_eq!(rects[0].2, crate::pattern::SCOPE_LENS[10][0] as usize);
     }
 
@@ -12703,7 +12052,11 @@ mod btn_tests {
         {
             let m = a.module.as_mut().unwrap();
             let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
-            p.notes[4 * 32 + 1] = PatternNote { note: 40, instr: 1, ..Default::default() };
+            p.notes[4 * 32 + 1] = PatternNote {
+                note: 40,
+                instr: 1,
+                ..Default::default()
+            };
         }
         // alt+F4 copies the marked block
         a.check_modified_key(egui::Key::F4, false, false, true);
@@ -12742,8 +12095,16 @@ mod btn_tests {
         {
             let m = a.module.as_mut().unwrap();
             let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
-            p.notes[4 * 32 + 1] = PatternNote { note: 40, instr: 1, ..Default::default() };
-            p.notes[5 * 32 + 1] = PatternNote { note: 42, instr: 1, ..Default::default() };
+            p.notes[4 * 32 + 1] = PatternNote {
+                note: 40,
+                instr: 1,
+                ..Default::default()
+            };
+            p.notes[5 * 32 + 1] = PatternNote {
+                note: 42,
+                instr: 1,
+                ..Default::default()
+            };
         }
         a.check_modified_key(egui::Key::F2, false, false, true);
         assert_eq!(cell(&a, 7, 4, 1).note, 41);
@@ -12753,11 +12114,8 @@ mod btn_tests {
 
     #[test]
     fn help_screen_clears_scope_band_per_c() {
-        let module =
-            ft2_core::loader::load_module_auto(&std::fs::read("/tmp/xmtest/camelmag.xm").unwrap())
-                .unwrap();
-        let notes: &[ft2_core::data::PatternNote] =
-            &module.patterns[module.song.orders[0] as usize].as_ref().unwrap().notes;
+        let module = ft2_core::loader::load_module_auto(&std::fs::read("/tmp/xmtest/camelmag.xm").unwrap()).unwrap();
+        let notes: &[ft2_core::data::PatternNote] = &module.patterns[module.song.orders[0] as usize].as_ref().unwrap().notes;
         let muted = [false; 32];
         let rec = [false; 32];
         let distinct = |help: bool| -> usize {
@@ -12927,9 +12285,7 @@ mod btn_tests {
         about::draw_about_screen(&mut v, &mut st, "v0 (test)");
         // logo region non-empty
         let logo_x = (632 - about::ABOUT_LOGO_W) / 2;
-        let any_logo = v.rgb_overlay[30 * 632 + logo_x..30 * 632 + logo_x + about::ABOUT_LOGO_W]
-            .iter()
-            .any(|&p| p != 0);
+        let any_logo = v.rgb_overlay[30 * 632 + logo_x..30 * 632 + logo_x + about::ABOUT_LOGO_W].iter().any(|&p| p != 0);
         assert!(any_logo);
         // starfield leaves markers somewhere in the region
         let region_start = (3 * 632 + 3) as usize;
@@ -12960,11 +12316,7 @@ mod btn_tests {
             for y in r.y.max(0)..(r.y + r.h).max(0) {
                 for x in r.x.max(0)..(r.x + r.w).max(0) {
                     let p = v.rgb_overlay[(y as usize) * 632 + x as usize];
-                    assert!(
-                        p & 0xFF00_0000 != 0xFE00_0000,
-                        "star pixel over skip rect {:?}",
-                        r
-                    );
+                    assert!(p & 0xFF00_0000 != 0xFE00_0000, "star pixel over skip rect {:?}", r);
                 }
             }
         }
@@ -13025,8 +12377,16 @@ mod btn_tests {
             let m = a.module.as_mut().unwrap();
             let patt = m.song.orders[0] as usize;
             let p = m.patterns.get_mut(patt).unwrap().as_mut().unwrap();
-            p.notes[2 * 32 + 1] = ft2_core::data::PatternNote { note: 60, instr: 1, ..Default::default() };
-            p.notes[3 * 32 + 1] = ft2_core::data::PatternNote { note: 50, instr: 1, ..Default::default() };
+            p.notes[2 * 32 + 1] = ft2_core::data::PatternNote {
+                note: 60,
+                instr: 1,
+                ..Default::default()
+            };
+            p.notes[3 * 32 + 1] = ft2_core::data::PatternNote {
+                note: 50,
+                instr: 1,
+                ..Default::default()
+            };
         }
         // C loop is half-open [markY1, markY2): only row 2 shifts yet
         a.transpose_notes(3, 12, true);
@@ -13054,12 +12414,7 @@ mod btn_tests {
     fn loop_pin_drag_moves_one_end_like_c() {
         let mut a = app();
         // ins1 smp0: give it a forward loop
-        if let Some(ins) = a
-            .module
-            .as_mut()
-            .and_then(|m| m.instruments.get_mut(1))
-            .and_then(|o| o.as_mut())
-        {
+        if let Some(ins) = a.module.as_mut().and_then(|m| m.instruments.get_mut(1)).and_then(|o| o.as_mut()) {
             let s = &mut ins.samples[0];
             s.flags |= ft2_core::consts::LOOP_FORWARD;
             s.loop_start = 100;
@@ -13118,9 +12473,7 @@ mod btn_tests {
                 .and_then(|i| i.samples.first()),
         );
         // screen x past the right pin (pos 200)
-        let far = a
-            .samp_ed_state
-            .smp_pos2_scr_pub((len.unwrap_or(0) * 3) / 4, len.unwrap_or(0));
+        let far = a.samp_ed_state.smp_pos2_scr_pub((len.unwrap_or(0) * 3) / 4, len.unwrap_or(0));
         let (ls0, ll0) = a
             .module
             .as_ref()

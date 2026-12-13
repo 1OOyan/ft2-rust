@@ -7,7 +7,7 @@
 
 use crate::framework::{draw_framework, draw_push_button, draw_scrollbar_v, PushButton};
 use crate::gfxdata::{CHECKBOX_GFX_H, CHECKBOX_GFX_PIXELS, CHECKBOX_GFX_W, RADIOBUTTON_GFX_H, RADIOBUTTON_GFX_PIXELS, RADIOBUTTON_GFX_W};
-use crate::video::{Video, Font, PAL_BLCKTXT, PAL_BCKGRND, PAL_DESKTOP, PAL_FORGRND, PAL_PATTEXT};
+use crate::video::{Font, Video, PAL_BCKGRND, PAL_BLCKTXT, PAL_DESKTOP, PAL_FORGRND, PAL_PATTEXT};
 
 pub const ENTRY_NUM: usize = 15; // C DISKOP_ENTRY_NUM
 const ROW_H: usize = 11; // C FONT1_CHAR_H + 1
@@ -35,17 +35,94 @@ pub struct DiskOpState {
     pub held: Option<[u16; 4]>,
 }
 
-const B_SAVE: PushButton = PushButton { x: 70, y: 2, w: 58, h: 16, cap1: "Save", cap2: None };
-const B_DELETE: PushButton = PushButton { x: 70, y: 19, w: 58, h: 16, cap1: "Delete", cap2: None };
-const B_RENAME: PushButton = PushButton { x: 70, y: 36, w: 58, h: 16, cap1: "Rename", cap2: None };
-const B_MAKEDIR: PushButton = PushButton { x: 70, y: 53, w: 58, h: 16, cap1: "Make dir.", cap2: None };
-const B_REFRESH: PushButton = PushButton { x: 70, y: 70, w: 58, h: 16, cap1: "Refresh", cap2: None };
-const B_SETPATH: PushButton = PushButton { x: 70, y: 87, w: 58, h: 16, cap1: "Set path", cap2: None };
-const B_EXIT: PushButton = PushButton { x: 70, y: 121, w: 58, h: 19, cap1: "Exit", cap2: None };
-const B_PARENT: PushButton = PushButton { x: 134, y: 2, w: 31, h: 13, cap1: "../", cap2: None };
-const B_ROOT: PushButton = PushButton { x: 134, y: 16, w: 31, h: 12, cap1: "/", cap2: None };
-const B_LIST_UP: PushButton = PushButton { x: 335, y: 2, w: 18, h: 13, cap1: "\x01", cap2: None };
-const B_LIST_DOWN: PushButton = PushButton { x: 335, y: 158, w: 18, h: 13, cap1: "\x02", cap2: None };
+const B_SAVE: PushButton = PushButton {
+    x: 70,
+    y: 2,
+    w: 58,
+    h: 16,
+    cap1: "Save",
+    cap2: None,
+};
+const B_DELETE: PushButton = PushButton {
+    x: 70,
+    y: 19,
+    w: 58,
+    h: 16,
+    cap1: "Delete",
+    cap2: None,
+};
+const B_RENAME: PushButton = PushButton {
+    x: 70,
+    y: 36,
+    w: 58,
+    h: 16,
+    cap1: "Rename",
+    cap2: None,
+};
+const B_MAKEDIR: PushButton = PushButton {
+    x: 70,
+    y: 53,
+    w: 58,
+    h: 16,
+    cap1: "Make dir.",
+    cap2: None,
+};
+const B_REFRESH: PushButton = PushButton {
+    x: 70,
+    y: 70,
+    w: 58,
+    h: 16,
+    cap1: "Refresh",
+    cap2: None,
+};
+const B_SETPATH: PushButton = PushButton {
+    x: 70,
+    y: 87,
+    w: 58,
+    h: 16,
+    cap1: "Set path",
+    cap2: None,
+};
+const B_EXIT: PushButton = PushButton {
+    x: 70,
+    y: 121,
+    w: 58,
+    h: 19,
+    cap1: "Exit",
+    cap2: None,
+};
+const B_PARENT: PushButton = PushButton {
+    x: 134,
+    y: 2,
+    w: 31,
+    h: 13,
+    cap1: "../",
+    cap2: None,
+};
+const B_ROOT: PushButton = PushButton {
+    x: 134,
+    y: 16,
+    w: 31,
+    h: 12,
+    cap1: "/",
+    cap2: None,
+};
+const B_LIST_UP: PushButton = PushButton {
+    x: 335,
+    y: 2,
+    w: 18,
+    h: 13,
+    cap1: "\x01",
+    cap2: None,
+};
+const B_LIST_DOWN: PushButton = PushButton {
+    x: 335,
+    y: 158,
+    w: 18,
+    h: 13,
+    cap1: "\x02",
+    cap2: None,
+};
 
 impl DiskOpState {
     pub fn new(path: std::path::PathBuf) -> Self {
@@ -70,7 +147,11 @@ impl DiskOpState {
     pub fn refresh(&mut self) {
         let mut list: Vec<Entry> = Vec::new();
         if self.cur_path.parent().is_some() {
-            list.push(Entry { name: "..".into(), is_dir: true, size: 0 });
+            list.push(Entry {
+                name: "..".into(),
+                is_dir: true,
+                size: 0,
+            });
         }
         let mut dirs: Vec<String> = Vec::new();
         let mut files: Vec<(String, i64)> = Vec::new();
@@ -78,11 +159,7 @@ impl DiskOpState {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                let size = if is_dir {
-                    0
-                } else {
-                    e.metadata().map(|m| m.len() as i64).unwrap_or(0)
-                };
+                let size = if is_dir { 0 } else { e.metadata().map(|m| m.len() as i64).unwrap_or(0) };
                 if is_dir {
                     dirs.push(name);
                 } else if self.show_all || Self::keeps(&name, self.item) {
@@ -149,8 +226,17 @@ pub fn draw_diskop(v: &mut Video, st: &DiskOpState) {
         }
     };
     for b in [
-        &B_SAVE, &B_DELETE, &B_RENAME, &B_MAKEDIR, &B_REFRESH, &B_SETPATH, &B_EXIT, &B_PARENT,
-        &B_ROOT, &B_LIST_UP, &B_LIST_DOWN,
+        &B_SAVE,
+        &B_DELETE,
+        &B_RENAME,
+        &B_MAKEDIR,
+        &B_REFRESH,
+        &B_SETPATH,
+        &B_EXIT,
+        &B_PARENT,
+        &B_ROOT,
+        &B_LIST_UP,
+        &B_LIST_DOWN,
     ] {
         draw_push_button(v, b, hb(held, b));
     }
@@ -160,16 +246,7 @@ pub fn draw_diskop(v: &mut Video, st: &DiskOpState) {
     v.text_out_shadow(Font::Font1, 85, 108, PAL_FORGRND, PAL_DESKTOP, "All files");
 
     // scrollbar (C SB_DISKOP_LIST at 335,15,18,143 dynamic)
-    draw_scrollbar_v(
-        v,
-        335,
-        15,
-        18,
-        143,
-        ENTRY_NUM as u32,
-        st.entries.len() as u32,
-        st.dir_pos.max(0) as u32,
-    );
+    draw_scrollbar_v(v, 335, 15, 18, 143, ENTRY_NUM as u32, st.entries.len() as u32, st.dir_pos.max(0) as u32);
 
     // item selector
     v.text_out_shadow(Font::Font1, 5, 3, PAL_FORGRND, PAL_DESKTOP, "Item:");

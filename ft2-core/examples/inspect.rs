@@ -27,7 +27,14 @@ fn main() {
                         for (si, s) in ins.samples.iter().enumerate() {
                             println!(
                                 "{} ins{} smp{} flags={:#04x} loop={} len={} ls={} ll={}",
-                                a, ii, si, s.flags, s.flags & 3, s.length, s.loop_start, s.loop_length
+                                a,
+                                ii,
+                                si,
+                                s.flags,
+                                s.flags & 3,
+                                s.length,
+                                s.loop_start,
+                                s.loop_length
                             );
                         }
                     }
@@ -80,24 +87,11 @@ fn main() {
             }
         }
         let num_patterns = module.patterns.iter().filter(|p| p.is_some()).count();
-        let total_rows: usize = module
-            .patterns
-            .iter()
-            .flatten()
-            .map(|p| p.num_rows)
-            .sum();
+        let total_rows: usize = module.patterns.iter().flatten().map(|p| p.num_rows).sum();
 
         println!(
             "OK  channels={} orders={} patterns={} rows={} samples(pcm)={} (8bit={} 16bit={}) BPM={} speed={}",
-            module.song.num_channels,
-            module.song.song_length,
-            num_patterns,
-            total_rows,
-            num_samples,
-            n8,
-            n16,
-            module.song.bpm,
-            module.song.speed,
+            module.song.num_channels, module.song.song_length, num_patterns, total_rows, num_samples, n8, n16, module.song.bpm, module.song.speed,
         );
 
         // render + analyze

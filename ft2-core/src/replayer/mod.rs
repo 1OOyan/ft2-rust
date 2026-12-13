@@ -70,8 +70,7 @@ impl Engine {
             let remainder = inv_period % (12 * 16 * 4);
             let shift_value = (14 - quotient) & 31;
 
-            let mut ft2_delta =
-                ((self.log_tab[remainder as usize] as u64 * self.frequency_mul_factor as u64) >> 24) as u32;
+            let mut ft2_delta = ((self.log_tab[remainder as usize] as u64 * self.frequency_mul_factor as u64) >> 24) as u32;
             ft2_delta >>= shift_value;
             ft2_delta as i32
         } else {
@@ -332,11 +331,7 @@ impl Engine {
             match ins.samples.get(smp as usize) {
                 Some(s) => {
                     let final_note = note as i16 + s.relative_note as i16;
-                    if s.pcm.is_none()
-                        || s.length <= 0
-                        || final_note <= 0
-                        || final_note >= 120
-                    {
+                    if s.pcm.is_none() || s.length <= 0 || final_note <= 0 || final_note >= 120 {
                         return;
                     }
                 }
@@ -346,8 +341,7 @@ impl Engine {
         {
             let ch = &mut self.channels[ch_idx];
             if ins_num != 0 && note != crate::consts::NOTE_OFF {
-                ch.copy_of_instr_and_note =
-                    (ch.copy_of_instr_and_note & 0x00FF) | ((ins_num as u16) << 8);
+                ch.copy_of_instr_and_note = (ch.copy_of_instr_and_note & 0x00FF) | ((ins_num as u16) << 8);
                 ch.instr_num = ins_num;
             }
             ch.copy_of_instr_and_note = (ch.copy_of_instr_and_note & 0xFF00) | (note as u16);
@@ -379,26 +373,13 @@ impl Engine {
     /// editor preview path: the selected sample is installed in the reserved
     /// instrument slot 130, the channel is pointed at it and triggered at
     /// the given offset/length (length 0 = whole sample).
-    pub fn play_sample(
-        &mut self,
-        ch_num: u8,
-        ins_num: u8,
-        smp_num: u8,
-        note: u8,
-        offset: i32,
-        length: i32,
-    ) {
+    pub fn play_sample(&mut self, ch_num: u8, ins_num: u8, smp_num: u8, note: u8, offset: i32, length: i32) {
         let ch_idx = ch_num as usize;
         if ch_idx >= self.channels.len() {
             return;
         }
         let (mut play_smp, vol, mut play_ins) = {
-            let ins = match self
-                .module
-                .instruments
-                .get(ins_num as usize)
-                .and_then(|o| o.as_ref())
-            {
+            let ins = match self.module.instruments.get(ins_num as usize).and_then(|o| o.as_ref()) {
                 Some(ins) => ins,
                 None => return,
             };
@@ -454,17 +435,10 @@ impl Engine {
         let instr_num = self.channels[ch_idx].instr_num as usize;
         // Copy the instrument data we need so the module borrow ends here; the
         // envelope helpers below take &mut self.
-        let (vol_env, pan_env, auto_vib_depth, auto_vib_rate, auto_vib_type) =
-            match self.module.instrument(instr_num) {
-                Some(ins) => (
-                    ins.vol_env.clone(),
-                    ins.pan_env.clone(),
-                    ins.auto_vib.depth,
-                    ins.auto_vib.rate,
-                    ins.auto_vib.typ,
-                ),
-                None => return,
-            };
+        let (vol_env, pan_env, auto_vib_depth, auto_vib_rate, auto_vib_type) = match self.module.instrument(instr_num) {
+            Some(ins) => (ins.vol_env.clone(), ins.pan_env.clone(), ins.auto_vib.depth, ins.auto_vib.rate, ins.auto_vib.typ),
+            None => return,
+        };
 
         // --- fadeout on key off ---
         {
@@ -493,9 +467,7 @@ impl Engine {
             }
 
             // volume = globalVol * outVol * fadeoutVol * envVal
-            let vol = (global_volume as i32)
-                * (self.channels[ch_idx].out_vol as i32)
-                * (self.channels[ch_idx].fadeout_vol as i32);
+            let vol = (global_volume as i32) * (self.channels[ch_idx].out_vol as i32) * (self.channels[ch_idx].fadeout_vol as i32);
             let mut f_vol = (vol as f32) * (1.0 / (64.0 * 64.0 * 32768.0));
             if use_env {
                 // FT2 shifts envVal >>8 then scales; we keep full precision:
@@ -590,8 +562,7 @@ impl Engine {
             // cast through int16_t (amps above 32767, i.e. depth > 128, become
             // negative), the product is shifted, wrapped back to int16_t, and
             // then sign-extended into the u16 period sum.
-            let auto_vib_val: i16 =
-                ((auto_vib_val as i32 * (auto_vib_amp as i16) as i32) >> (6 + 8)) as i16;
+            let auto_vib_val: i16 = ((auto_vib_val as i32 * (auto_vib_amp as i16) as i32) >> (6 + 8)) as i16;
             let mut tmp_period = (self.channels[ch_idx].out_period as i32) + auto_vib_val as i32;
             // C: uint16_t tmpPeriod = outPeriod + autoVibVal; then an unsigned
             // >= 32000 check, so a negative sum wraps huge and also lands on 0.
@@ -624,23 +595,21 @@ impl Engine {
             let mut env_pos = pos + 1;
             if env.looping() {
                 env_pos -= 1;
-                if env_pos == env.loop_end as usize
-                    && (!env.sustain_on() || env_pos != env.sustain as usize || !ch.key_off) {
-                        env_pos = env.loop_start as usize;
-                        ch.vol_env_tick = env.points[env_pos].0 as u16;
-                        ch.vol_env_value = (((env.points[env_pos].1 as i8) as i32) << 8) as i16;
-                    }
+                if env_pos == env.loop_end as usize && (!env.sustain_on() || env_pos != env.sustain as usize || !ch.key_off) {
+                    env_pos = env.loop_start as usize;
+                    ch.vol_env_tick = env.points[env_pos].0 as u16;
+                    ch.vol_env_value = (((env.points[env_pos].1 as i8) as i32) << 8) as i16;
+                }
                 env_pos += 1;
             }
 
             if env_pos < env.length as usize {
                 let mut env_interpolate_flag = true;
-                if env.sustain_on() && !ch.key_off
-                    && env_pos - 1 == env.sustain as usize {
-                        env_pos -= 1;
-                        ch.vol_env_delta = 0;
-                        env_interpolate_flag = false;
-                    }
+                if env.sustain_on() && !ch.key_off && env_pos - 1 == env.sustain as usize {
+                    env_pos -= 1;
+                    ch.vol_env_delta = 0;
+                    env_interpolate_flag = false;
+                }
 
                 if env_interpolate_flag {
                     ch.vol_env_pos = env_pos as u8;
@@ -699,23 +668,21 @@ impl Engine {
             let mut env_pos = pos + 1;
             if env.looping() {
                 env_pos -= 1;
-                if env_pos == env.loop_end as usize
-                    && (!env.sustain_on() || env_pos != env.sustain as usize || !ch.key_off) {
-                        env_pos = env.loop_start as usize;
-                        ch.pan_env_tick = env.points[env_pos].0 as u16;
-                        ch.pan_env_value = (((env.points[env_pos].1 as i8) as i32) << 8) as i16;
-                    }
+                if env_pos == env.loop_end as usize && (!env.sustain_on() || env_pos != env.sustain as usize || !ch.key_off) {
+                    env_pos = env.loop_start as usize;
+                    ch.pan_env_tick = env.points[env_pos].0 as u16;
+                    ch.pan_env_value = (((env.points[env_pos].1 as i8) as i32) << 8) as i16;
+                }
                 env_pos += 1;
             }
 
             if env_pos < env.length as usize {
                 let mut env_interpolate_flag = true;
-                if env.sustain_on() && !ch.key_off
-                    && env_pos - 1 == env.sustain as usize {
-                        env_pos -= 1;
-                        ch.pan_env_delta = 0;
-                        env_interpolate_flag = false;
-                    }
+                if env.sustain_on() && !ch.key_off && env_pos - 1 == env.sustain as usize {
+                    env_pos -= 1;
+                    ch.pan_env_delta = 0;
+                    env_interpolate_flag = false;
+                }
 
                 if env_interpolate_flag {
                     ch.pan_env_pos = env_pos as u8;
@@ -945,11 +912,7 @@ impl Engine {
         let bpm = self.module.song.bpm;
         if (MIN_BPM as u16..=MAX_BPM as u16).contains(&bpm) {
             let idx = (bpm - MIN_BPM as u16) as usize;
-            self.module.song.playback_seconds_frac56fp = self
-                .module
-                .song
-                .playback_seconds_frac56fp
-                .wrapping_add(self.song_tick_duration_56fp[idx]);
+            self.module.song.playback_seconds_frac56fp = self.module.song.playback_seconds_frac56fp.wrapping_add(self.song_tick_duration_56fp[idx]);
             if self.module.song.playback_seconds_frac56fp >= (1u64 << 56) {
                 self.module.song.playback_seconds_frac56fp &= (1u64 << 56) - 1;
                 let mut seconds = self.module.song.playback_seconds;
@@ -986,10 +949,7 @@ impl Engine {
             for i in 0..num_channels {
                 let p = row_notes[i];
                 if std::env::var_os("FT2_RECDBG").is_some() && p.note != 0 {
-                    eprintln!(
-                        "[recdbg] row read patt={patt_num} row={row} ch={i} note={}",
-                        p.note
-                    );
+                    eprintln!("[recdbg] row read patt={patt_num} row={row} ch={i} note={}", p.note);
                 }
                 self.get_new_note(i, &p);
                 self.update_vol_pan_auto_vib(i);
