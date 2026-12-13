@@ -89,7 +89,7 @@ pub enum Command {
 /// FT2_RECDBG wall-clock helper (epoch ms) for the play/stop latency probe.
 fn recdbg(msg: &str) {
     if std::env::var_os("FT2_RECDBG").is_some() {
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
         eprintln!("[recdbg] {msg} t={t}");
     }
 }
@@ -588,6 +588,9 @@ impl Player {
 
     /// Replace one pattern on the audio thread (length nudges, expand/shrink).
     /// Push config-screen values to the engine on the audio thread.
+    // the config snapshot is one logical record; splitting it into structs
+    // would churn every call site for no engine-side gain
+    #[allow(clippy::too_many_arguments)]
     pub fn config_apply(&self, interp: u8, amp: u8, master_vol: u16, bit_depth32: bool, vol_ramp: bool, precise_bpm: bool, midi_clock_out: bool) {
         let _ = self.cmd_tx.send(Command::Config {
             interp,
