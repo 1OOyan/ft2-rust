@@ -461,6 +461,12 @@ pub struct PatternState<'a> {
     pub line_colors: bool,
     /// config.ptnChnNumbers: channel numbering row
     pub chan_nums: bool,
+    /// config.ptnFrmWrk: the pattern framework border lines
+    pub framework: bool,
+    /// C specialFlags LINED_SCOPES: the lined scope draw routines
+    pub lined: bool,
+    /// config.interpolation: scope sample interpolation mode
+    pub interp: u8,
     /// config.maxChansShown: visible channel columns (4/6/8/12)
     pub max_chans: u8,
     /// ui.helpScreenShown: C handleRedrawing (ft2_video.c:1018) skips
@@ -940,15 +946,32 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
             let mut drew_wave = false;
             if let Some(sc) = s.scopes.as_deref_mut() {
                 if let Some(chs) = sc.ch.get_mut(i) {
-                    let pts = ft2_core::scope::draw_points(chs, len);
-                    if !pts.is_empty() {
-                        for (x, dy) in pts.iter().enumerate() {
-                            let y = liney as i32 + *dy;
-                            if y >= yoff as i32 && y < (yoff + SCOPE_HEIGHT) as i32 {
-                                v.px(xoffs + x, y as usize, PAL_PATTEXT);
+                    if s.lined {
+                        // C linedScopeDraw* : interpolated samples joined by
+                        // scopeLine segments instead of one pixel per column
+                        let segs = ft2_core::scope::draw_points_lined(chs, len, s.interp);
+                        if !segs.is_empty() {
+                            for (x, o1, o2) in segs {
+                                for (px, py) in ft2_core::scope::scope_line_pixels(x, o1, o2) {
+                                    let y = liney as i32 + py;
+                                    if px >= 0 && y >= yoff as i32 && y < (yoff + SCOPE_HEIGHT) as i32 {
+                                        v.px((xoffs as i32 + px) as usize, y as usize, PAL_PATTEXT);
+                                    }
+                                }
                             }
+                            drew_wave = true;
                         }
-                        drew_wave = true;
+                    } else {
+                        let pts = ft2_core::scope::draw_points(chs, len);
+                        if !pts.is_empty() {
+                            for (x, dy) in pts.iter().enumerate() {
+                                let y = liney as i32 + *dy;
+                                if y >= yoff as i32 && y < (yoff + SCOPE_HEIGHT) as i32 {
+                                    v.px(xoffs + x, y as usize, PAL_PATTEXT);
+                                }
+                            }
+                            drew_wave = true;
+                        }
                     }
                 }
             }
@@ -1012,24 +1035,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
             (175, 291, 107, 177, 283, 293, 13, 13)
         };
 
-    if s.extended {
-        // C ft2_pattern_draw.c:84-88 extended framework lines
-        v.v_line(0, 69, 330, PAL_DSKTOP1);
-        v.v_line(631, 68, 331, PAL_DSKTOP2);
-        v.v_line(1, 69, 330, PAL_DESKTOP);
-        v.v_line(630, 69, 330, PAL_DESKTOP);
-    } else {
-        v.v_line(0, 174, 225, PAL_DSKTOP1);
-        v.v_line(631, 173, 226, PAL_DSKTOP2);
-        v.v_line(1, 174, 225, PAL_DESKTOP);
-        v.v_line(630, 174, 225, PAL_DESKTOP);
-    }
-    v.h_line(0, 173, 631, PAL_DSKTOP1);
-    v.h_line(1, 174, 630, PAL_DESKTOP);
-    if !chan_scroll {
-        v.h_line(1, 398, 630, PAL_DESKTOP);
-        v.h_line(0, 399, 632, PAL_DSKTOP2);
-    } else {
+    if chan_scroll {
         // channel scrollbar framework + scrollbar (28,385,576,13)
         draw_framework(v, 0, 383, 632, 17, true);
         // C's framework leaves the inner top corners at DESKTOP, not DSKTOP1
@@ -1059,6 +1065,27 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
         // button mirrors the left one.
         blit_scroll_arrow_btn(v, 3, 385, false);
         blit_scroll_arrow_btn_r(v, 604, 385);
+    }
+
+    // C ft2_pattern_draw.c:80 gates the pattern framework on ptnFrmWrk
+    if s.framework {
+        if s.extended {
+            v.v_line(0, 69, 330, PAL_DSKTOP1);
+            v.v_line(631, 68, 331, PAL_DSKTOP2);
+            v.v_line(1, 69, 330, PAL_DESKTOP);
+            v.v_line(630, 69, 330, PAL_DESKTOP);
+        } else {
+            v.v_line(0, 174, 225, PAL_DSKTOP1);
+            v.v_line(631, 173, 226, PAL_DSKTOP2);
+            v.v_line(1, 174, 225, PAL_DESKTOP);
+            v.v_line(630, 174, 225, PAL_DESKTOP);
+        }
+        v.h_line(0, 173, 631, PAL_DSKTOP1);
+        v.h_line(1, 174, 630, PAL_DESKTOP);
+        if !chan_scroll {
+            v.h_line(1, 398, 630, PAL_DESKTOP);
+            v.h_line(0, 399, 632, PAL_DSKTOP2);
+        }
     }
 
     // current-row band

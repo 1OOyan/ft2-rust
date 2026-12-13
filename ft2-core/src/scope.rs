@@ -213,3 +213,175 @@ fn raw_point_raw(s: &ScopeCh, pos: i64) -> Option<i32> {
     let idx = crate::consts::SMP_LEFT_PAD as i64 + pos;
     pcm.at(idx)
 }
+
+/// C scopeLine pixel walk (ft2_scopedraw.c): the first pixel, then the
+/// neighbouring pixel when the segment is flat, otherwise the Bresenham-style
+/// descent from y1 to y2 with the occasional one-pixel x step
+pub fn scope_line_pixels(x: i32, y1: i32, y2: i32) -> Vec<(i32, i32)> {
+    let mut out = vec![(x, y1)];
+    let dy = y2 - y1;
+    if dy == 0 {
+        out.push((x + 1, y1));
+        return out;
+    }
+    let mut ay = dy.abs();
+    let mut d = 1 - ay;
+    ay <<= 1;
+    let (mut cx, mut cy) = (x, y1);
+    let dir = if y1 > y2 { -1 } else { 1 };
+    while cy != y2 {
+        if d >= 0 {
+            d -= ay;
+            cx += 1;
+        }
+        d += 2;
+        cy += dir;
+        out.push((cx, cy));
+    }
+    out
+}
+
+/// C's interpolated scope sample (SCOPE_GET_INTERPOLATED_SMP*): the read
+/// position swaps to the pingpong mirror on backwards passes, the loop
+/// variants fall back to the left-edge taps past the loop start, and the
+/// interpolation mode picks no-interpolation / 2-point linear / 4-point
+/// cubic B-spline on the fractional read position
+fn lined_sample(s: &ScopeCh, pos: i64, frac: u32, interp: u8, backwards: bool, f_volume: f32) -> i32 {
+    let pingpong = s.loop_type == 2;
+    let actual = if backwards && pingpong { (s.sample_end - 1) - (pos - s.loop_start) } else { pos };
+    let f_frac = if backwards && pingpong { !frac } else { frac };
+    let taps = crate::consts::SMP_LEFT_PAD as i64 - 1;
+    let tap = s.has_loop && actual <= s.loop_start + taps && s.loop_type != 0;
+    let base = actual - if tap { taps } else { 0 };
+    let p = |k: i64| raw_point_raw(s, base + k).unwrap_or(0) as f32;
+    let bits = if s.sample16 { 16 } else { 8 };
+    let scale = 1.0f32 / (1u32 << (bits - 1)) as f32;
+    let x = (f_frac >> (SCOPE_FRAC_BITS - 31)) as f32 * (1.0 / (1u64 << 31) as f32);
+    let f = match interp {
+        0 => p(0),
+        1 => {
+            let (p1, p2) = (p(0), p(1));
+            p1 + (p2 - p1) * x
+        }
+        _ => {
+            let (p1, p2, p3, p4) = (p(-1), p(0), p(1), p(2));
+            let a = (p4 - p1) * (1.0f32 / 6.0f32) + (p2 - p3) * (3.0f32 / 6.0f32);
+            let b = (p1 + p3) * (3.0f32 / 6.0f32) - p2;
+            let c = (p3 - p1) * (3.0f32 / 6.0f32);
+            let d = (p1 + p3) * (1.0f32 / 6.0f32) + p2 * (4.0f32 / 6.0f32);
+            ((a * x + b) * x + c) * x + d
+        }
+    };
+    (f * scale * f_volume).floor() as i32
+}
+
+fn lined_handle_pos(s: &mut ScopeCh, position: &mut i64, backwards: &mut bool) {
+    if *position >= s.sample_end {
+        match s.loop_type {
+            2 => {
+                if s.loop_length >= 2 {
+                    let overflow = *position - s.sample_end;
+                    let cycles = overflow / s.loop_length;
+                    let phase = overflow % s.loop_length;
+                    *position = s.loop_start + phase;
+                    if cycles & 1 == 0 {
+                        *backwards = !*backwards;
+                    }
+                } else {
+                    *position = s.loop_start;
+                }
+                s.has_loop = true;
+            }
+            1 => {
+                if s.loop_length >= 2 {
+                    *position = s.loop_start + (*position - s.sample_end) % s.loop_length;
+                } else {
+                    *position = s.loop_start;
+                }
+                s.has_loop = true;
+            }
+            _ => {
+                s.active = false;
+                *position = s.sample_end;
+            }
+        }
+    }
+}
+
+/// C's lined scope draw routines: interpolated samples connected segment by
+/// segment (scopeLine) instead of one pixel per column, one segment fewer
+/// than columns because LINED_SCOPE_INIT decrements the width
+pub fn draw_points_lined(s: &mut ScopeCh, width: usize, interp: u8) -> Vec<(i32, i32, i32)> {
+    let mut out = Vec::new();
+    if !s.active || s.volume == 0 {
+        return out;
+    }
+    let f_volume = s.volume as f32 * (36.0 / 2.0) / 32768.0;
+    let mut position = s.position;
+    let mut position_frac = s.position_frac;
+    let mut backwards = s.backwards;
+    let mut off1 = -lined_sample(s, position, (position_frac & 0xFFFF_FFFF) as u32, interp, backwards, f_volume);
+    position_frac = position_frac.wrapping_add(s.draw_delta as u64);
+    position += (position_frac >> SCOPE_FRAC_BITS) as i64;
+    position_frac &= (1u64 << SCOPE_FRAC_BITS) - 1;
+    lined_handle_pos(s, &mut position, &mut backwards);
+    for i in 1..width {
+        let off2 = -lined_sample(s, position, (position_frac & 0xFFFF_FFFF) as u32, interp, backwards, f_volume);
+        out.push((i as i32, off1, off2));
+        off1 = off2;
+        position_frac = position_frac.wrapping_add(s.draw_delta as u64);
+        position += (position_frac >> SCOPE_FRAC_BITS) as i64;
+        position_frac &= (1u64 << SCOPE_FRAC_BITS) - 1;
+        lined_handle_pos(s, &mut position, &mut backwards);
+    }
+    s.position = position;
+    s.position_frac = position_frac;
+    s.backwards = backwards;
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C scopeLine: a flat segment emits the neighbouring pixel, a sloped
+    /// one walks with the Bresenham x step
+    #[test]
+    fn scope_line_pixels_match_c_walk() {
+        assert_eq!(scope_line_pixels(0, 5, 5), vec![(0, 5), (1, 5)]);
+        assert_eq!(scope_line_pixels(0, 0, 2), vec![(0, 0), (0, 1), (1, 2)]);
+        assert_eq!(scope_line_pixels(0, 2, 0), vec![(0, 2), (0, 1), (1, 0)]);
+    }
+
+    /// C lined routines: one segment fewer than columns, and a constant
+    /// sample lands at the volume-scaled amplitude
+    #[test]
+    fn lined_segments_are_one_per_column_minus_one() {
+        let pcm = std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&vec![16384i16; 32]));
+        let mut s = ScopeCh {
+            active: true,
+            volume: 32768,
+            sample16: true,
+            loop_type: 0,
+            has_loop: false,
+            backwards: false,
+            position: 0,
+            position_frac: 0,
+            delta: 0,
+            draw_delta: 0,
+            sample_end: 32,
+            loop_start: 0,
+            loop_length: 0,
+            loop_end: 32,
+            pcm: Some(pcm),
+            last_instr: 255,
+            last_smp: 255,
+        };
+        let segs = draw_points_lined(&mut s, 6, 0);
+        assert_eq!(segs.len(), 5);
+        // f_volume = 32768 * (36/2) / 32768 = 18; 16384/32768 * 18 = 9
+        for (i, seg) in segs.iter().enumerate() {
+            assert_eq!(*seg, (i as i32 + 1, -9, -9), "segment {i}");
+        }
+    }
+}

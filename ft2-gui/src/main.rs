@@ -7454,6 +7454,9 @@ impl eframe::App for Ft2App {
             notes,
             num_rows,
             extended: self.extended,
+            framework: self.config_state.framework,
+            lined: self.config_state.scope == 1,
+            interp: self.config_state.interp,
             help: self.help_shown,
             muted: &self.muted,
             rec: &self.rec,
@@ -10366,6 +10369,9 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         &mut pattern::PatternState {
             help: false,
             extended: std::env::var("FT2_DUMP_EXT").is_ok(),
+            framework: true,
+            lined: false,
+            interp: 1,
             num_channels: module_owned.as_ref().map(|m| m.song.num_channels).unwrap_or(8),
             // matches the C reference capture state: argv load auto-plays and
             // the capture was stopped with the pattern cursor at row 2
@@ -13188,6 +13194,9 @@ mod btn_tests {
                 &mut pattern::PatternState {
                     help,
                     extended: false,
+                    framework: true,
+                    lined: false,
+                    interp: 1,
                     num_channels: module.song.num_channels,
                     curr_row: 0,
                     notes,
@@ -13851,5 +13860,74 @@ mod btn_tests {
         assert_eq!(a.module.as_ref().unwrap().pattern_num_rows[patt] as usize, (rows0 + 1) * 2);
         a.song_nudge(Some("shrink"));
         assert_eq!(a.module.as_ref().unwrap().pattern_num_rows[patt] as usize, rows0 + 1);
+    }
+}
+
+#[cfg(test)]
+mod framework_gate_tests {
+    #[test]
+    fn pattern_framework_gate_matches_c() {
+        let Some(data) = ft2_core::test_module_bytes() else {
+            panic!("no test module in /tmp/xmtest");
+        };
+        let module = ft2_core::loader::load_module_auto(&data).unwrap();
+        let notes: &[ft2_core::data::PatternNote] = &module.patterns[module.song.orders[0] as usize].as_ref().unwrap().notes;
+        let muted = [false; 32];
+        let rec = [false; 32];
+        let draw = |framework: bool| -> Vec<u8> {
+            let mut v = crate::video::Video::new();
+            crate::pattern::draw_pattern_region(
+                &mut v,
+                &mut crate::pattern::PatternState {
+                    help: false,
+                    extended: false,
+                    framework,
+                    lined: false,
+                    interp: 1,
+                    num_channels: module.song.num_channels,
+                    curr_row: 0,
+                    notes,
+                    num_rows: 64,
+                    muted: &muted,
+                    rec: &rec,
+                    cursor_ch: 0,
+                    cursor_slot: 0,
+                    chan_offset: 0,
+                    stretch: false,
+                    show_zeroes: false,
+                    alt_layout: true,
+                    acc: false,
+                    show_vol: true,
+                    font: 0,
+                    line_colors: true,
+                    chan_nums: true,
+                    max_chans: 8,
+                    mark: [0; 4],
+                    held_btn: None,
+                    scopes: None,
+                    transpose: false,
+                    adv_edit: false,
+                    inst_ext: false,
+                    ie_midi_on: false,
+                    ie_mute: false,
+                    ie_ch: 0,
+                    ie_prg: 0,
+                    ie_bend: 0,
+                    se_ext: false,
+                    adv_src_instr: 1,
+                    adv_cur_instr: 1,
+                    adv_mask_enable: false,
+                    adv_copy_mask: [false; 5],
+                    adv_paste_mask: [false; 5],
+                    adv_transp_mask: [false; 5],
+                    about: false,
+                },
+            );
+            v.fb.clone()
+        };
+        let on = draw(true);
+        let off = draw(false);
+        let diff = (0..on.len()).filter(|&i| on[i] != off[i]).count();
+        assert!(diff > 1000, "framework border pixels missing: {diff}");
     }
 }
