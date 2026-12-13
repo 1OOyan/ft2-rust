@@ -94,6 +94,8 @@ struct SampCopyMeta {
 
 /// MIDI byte queue shared between the midir callback thread and the GUI
 type MidiQueue = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<[u8; 3]>>>;
+/// F8 arrival timestamps (µs) for the clock-slave smoothing (design §9)
+type MidiTsQueue = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<u64>>>;
 
 struct Ft2App {
     player: Option<Player>,
@@ -252,9 +254,18 @@ struct Ft2App {
     /// MIDI input: events queued by the midir callback thread
     midi_queue: MidiQueue,
     /// live midir connection (kept alive to keep the port open)
-    midi_conn: Option<midir::MidiInputConnection<MidiQueue>>,
+    midi_conn: Option<midir::MidiInputConnection<(MidiQueue, MidiTsQueue)>>,
     /// selected MIDI input device index (C midi.inputDeviceNum)
     midi_sel: usize,
+    /// MIDI out: live connection + selected port (design §3.2)
+    midi_out_conn: Option<midir::MidiOutputConnection>,
+    midi_out_sel: usize,
+    /// F8 arrival timestamps (µs) for the clock-slave smoothing
+    midi_clock_ts: MidiTsQueue,
+    clock_ema_bpm: f64,
+    clock_last_ts: u64,
+    /// last program sent per MIDI channel (PC last-wins on aggregation)
+    pc_last: [u8; 16],
     /// GUI mirror of the engine channels' live MIDI vibrato/pitch state
     midi_vib: [u16; 32],
     midi_pitch_arr: [i16; 32],
@@ -624,6 +635,12 @@ impl Ft2App {
             midi_queue: std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             midi_conn: None,
             midi_sel: 0,
+            midi_out_conn: None,
+            midi_out_sel: 0,
+            midi_clock_ts: std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
+            clock_ema_bpm: 0.0,
+            clock_last_ts: 0,
+            pc_last: [0xFF; 16],
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
@@ -2303,8 +2320,8 @@ impl Ft2App {
                 let page = diskop::ENTRY_NUM as u32;
                 let end = st.entries.len() as u32;
                 let cur = st.dir_pos.max(0) as u32;
-                let (bx, by, bw, bh) = (335i32, 15i32, 18i32, 143i32);
-                let (ty, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
+                let (by, bh) = (15i32, 143i32);
+                let (_, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
                 let my = ly as i32;
                 let (dbias, last_y) = self.dp_sb_drag.unwrap();
                 if my != last_y {
@@ -6426,6 +6443,35 @@ impl Ft2App {
             self.midi_sel = 0;
         }
         self.midi_open_sel();
+        self.midi_out_scan();
+    }
+
+    /// The output pane mirrors the input scan (design §4)
+    fn midi_out_scan(&mut self) {
+        self.config_state.midi_out_devs = config::midi_output_ports();
+        if self.midi_out_sel >= self.config_state.midi_out_devs.len() {
+            self.midi_out_sel = 0;
+        }
+    }
+
+    /// Open the selected MIDI output port (design §3.2)
+    fn midi_out_open_sel(&mut self) {
+        self.midi_out_conn = None;
+        let idx = self.midi_out_sel;
+        if idx >= self.config_state.midi_out_devs.len() {
+            return;
+        }
+        let Ok(mo) = midir::MidiOutput::new("FT2 clone") else {
+            return;
+        };
+        let ports = mo.ports();
+        if idx >= ports.len() {
+            return;
+        }
+        let name = mo.port_name(&ports[idx]).unwrap_or_else(|_| format!("port {idx}"));
+        if let Ok(conn) = mo.connect(&ports[idx], &name) {
+            self.midi_out_conn = Some(conn);
+        }
     }
 
     /// C openMidiInDevice: close the old connection and open the selected
@@ -6445,11 +6491,12 @@ impl Ft2App {
             return;
         }
         let q = self.midi_queue.clone();
+        let tsq = self.midi_clock_ts.clone();
         self.midi_conn = mi
             .connect(
                 &ports[idx],
                 "ft2-gui",
-                move |_ts: u64, msg: &[u8], q: &mut std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<[u8; 3]>>>| {
+                move |_ts: u64, msg: &[u8], (q, tsq): &mut (std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<[u8; 3]>>>, MidiTsQueue)| {
                     if msg.len() >= 2 && msg[0] > 127 && msg[0] < 240 {
                         let mut e = [0u8; 3];
                         e[0] = msg[0];
@@ -6460,9 +6507,22 @@ impl Ft2App {
                         if let Ok(mut qg) = q.lock() {
                             qg.push_back(e);
                         }
+                    } else if msg.len() >= 1 && msg[0] >= 0xF8 {
+                        // realtime bytes queue too so the clock slave (§9)
+                        // can see F8/FA/FC; F8 carries its timestamp
+                        let mut e = [0u8; 3];
+                        e[0] = msg[0];
+                        if let Ok(mut qg) = q.lock() {
+                            qg.push_back(e);
+                        }
+                        if msg[0] == 0xF8 {
+                            if let Ok(mut tg) = tsq.lock() {
+                                tg.push_back(_ts);
+                            }
+                        }
                     }
                 },
-                q,
+                (q, tsq),
             )
             .ok();
     }
@@ -6481,6 +6541,15 @@ impl Ft2App {
         let mut sync = false;
         for ev in evs {
             let st = ev[0];
+            if st >= 0xF8 && self.config_state.midi_clock_in {
+                match st {
+                    0xF8 => self.midi_clock_slave_f8(),
+                    0xFA => self.play(),
+                    0xFC => self.stop(),
+                    _ => {}
+                }
+                continue;
+            }
             let chn = (st & 0xF) as usize;
             let valid = self.config_state.midi_all_chn || chn == (self.config_state.midi_chn as usize).saturating_sub(1);
             if (128..=143).contains(&st) {
@@ -6495,6 +6564,110 @@ impl Ft2App {
         }
         if sync {
             self.sync_midi_chans();
+        }
+    }
+
+    /// Drain the engine MIDI ring once per frame and send through the map
+    /// (design §3.2); 512 events is the whole ring, so one frame never
+    /// carries over backlog.
+    fn midi_out_poll(&mut self) {
+        let Some(p) = self.player.as_ref() else { return };
+        let q = p.midi_events();
+        if q.len() == 0 {
+            return;
+        }
+        for _ in 0..512 {
+            let Some(ev) = q.pop() else { break };
+            self.midi_out_event(ev);
+        }
+    }
+
+    /// One drained event → raw bytes on the output connection through the
+    /// tracker→MIDI map; aggregation is emergent (two rows, same MIDI
+    /// channel = merged stream, PC last-wins).
+    fn midi_out_event(&mut self, ev: ft2_core::midi_out::MidiOutEvent) {
+        use ft2_core::midi_out::MidiOutEvent as E;
+        if !self.config_state.midi_out_enable {
+            return;
+        }
+        // translate first (the map and the PC cache borrow self), then hand
+        // the finished message to the connection
+        let msg: Option<([u8; 3], usize)> = match ev {
+            E::Clock => Some(([0xF8, 0, 0], 1)),
+            E::Start => Some(([0xFA, 0, 0], 1)),
+            E::Stop => Some(([0xFC, 0, 0], 1)),
+            E::NoteOn { ch, note, vel, .. } => self.midi_map_ch(ch).map(|mc| ([0x90 | mc, note, vel], 3)),
+            E::NoteOff { ch, note } => self.midi_map_ch(ch).map(|mc| ([0x80 | mc, note, 0], 3)),
+            E::InstrSet { ch, ins } => {
+                let mc = match self.midi_map_ch(ch) {
+                    Some(m) => m,
+                    None => return,
+                };
+                let prog = self
+                    .module
+                    .as_ref()
+                    .and_then(|m| m.instruments.get(ins as usize))
+                    .and_then(|o| o.as_ref())
+                    .filter(|i| i.midi_on)
+                    .map(|i| i.midi_program.clamp(0, 127) as u8);
+                let prog = match prog {
+                    Some(p) => p,
+                    None => return,
+                };
+                if self.pc_last[mc as usize] == prog {
+                    return;
+                }
+                self.pc_last[mc as usize] = prog;
+                Some(([0xC0 | mc, prog, 0], 3))
+            }
+        };
+        let Some((msg, len)) = msg else { return };
+        if let Some(conn) = self.midi_out_conn.as_mut() {
+            let _ = conn.send(&msg[..len]);
+        }
+    }
+
+    /// tracker channel → MIDI channel (0-based), None when the row is off
+    fn midi_map_ch(&self, ch: u8) -> Option<u8> {
+        let v = self.config_state.midi_map.get(ch as usize).copied().unwrap_or(0xFF);
+        if v == 0xFF {
+            None
+        } else {
+            Some(v - 1)
+        }
+    }
+
+    /// C has no MIDI clock; design §9 slave: F8 interval → smoothed BPM
+    fn midi_clock_slave_f8(&mut self) {
+        let ts = {
+            let mut g = ft2_core::mtx_lock(&self.midi_clock_ts);
+            g.pop_front()
+        };
+        let Some(ts) = ts else { return };
+        if self.clock_last_ts != 0 {
+            let dt = ts.wrapping_sub(self.clock_last_ts) as f64; // µs
+            if dt > 0.0 {
+                // 24 ppqn: a quarter note is 24 pulses
+                let bpm = 2_500_000.0 / dt;
+                if (32.0..=250.0).contains(&bpm) {
+                    let a = 1.0 / self.config_state.midi_clock_smooth.max(1) as f64;
+                    self.clock_ema_bpm = if self.clock_ema_bpm == 0.0 {
+                        bpm
+                    } else {
+                        self.clock_ema_bpm * (1.0 - a) + bpm * a
+                    };
+                }
+            }
+        }
+        self.clock_last_ts = ts;
+        if self.clock_ema_bpm > 0.0 {
+            let bpm = (self.clock_ema_bpm + 0.5) as u16;
+            if let Some(m) = self.module.as_mut() {
+                m.song.bpm = bpm.clamp(32, 250);
+            }
+            if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+                p.song_edits(m);
+            }
         }
     }
 
@@ -7089,6 +7262,7 @@ impl eframe::App for Ft2App {
         // config's window-size radio like C's windowModeUpscaleFactor
         let f = win_scale(self.config_state.window_size) as f32;
         self.midi_poll();
+        self.midi_out_poll();
         // C software mouse: track the pointer in design coords and hide the
         // OS cursor while the software mouse is on (cbSoftwareMouse)
         self.cur_mouse = match ui.input(|i| i.pointer.latest_pos()) {
@@ -10677,6 +10851,12 @@ mod btn_tests {
             midi_queue: std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             midi_conn: None,
             midi_sel: 0,
+            midi_out_conn: None,
+            midi_out_sel: 0,
+            midi_clock_ts: std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
+            clock_ema_bpm: 0.0,
+            clock_last_ts: 0,
+            pc_last: [0xFF; 16],
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],

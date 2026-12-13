@@ -111,6 +111,15 @@ pub struct ConfigState {
     pub midi_sens: u16,
     /// MIDI clock master enable (design §9)
     pub midi_clock_out: bool,
+    /// MIDI out pane state (design §3/§4)
+    pub midi_out_enable: bool,
+    pub midi_out_dev: usize,
+    pub midi_out_devs: Vec<String>,
+    /// tracker channel → MIDI channel map (0xFF = off, 1..=16)
+    pub midi_map: [u8; 32],
+    /// MIDI clock slave enable + smoothing (design §9)
+    pub midi_clock_in: bool,
+    pub midi_clock_smooth: u8,
     pub def_mods: String,
     pub def_instrs: String,
     pub def_samps: String,
@@ -176,6 +185,14 @@ pub fn midi_input_ports() -> Vec<String> {
     mi.ports().iter().filter_map(|p| mi.port_name(p).ok()).collect()
 }
 
+/// Output ports for the MIDI out pane (design §4)
+pub fn midi_output_ports() -> Vec<String> {
+    let Ok(mo) = midir::MidiOutput::new("FT2 clone") else {
+        return Vec::new();
+    };
+    mo.ports().iter().filter_map(|p| mo.port_name(p).ok()).collect()
+}
+
 impl Default for ConfigState {
     fn default() -> Self {
         Self {
@@ -238,6 +255,12 @@ impl Default for ConfigState {
             midi_at_on: false,
             midi_sens: 100,
             midi_clock_out: false,
+            midi_out_enable: false,
+            midi_out_dev: 0,
+            midi_out_devs: Vec::new(),
+            midi_map: std::array::from_fn(|i| (i + 1) as u8),
+            midi_clock_in: false,
+            midi_clock_smooth: 8,
             def_mods: String::new(),
             def_instrs: String::new(),
             def_samps: String::new(),
