@@ -595,7 +595,9 @@ mod entered_cell_playback_tests {
     use crate::data::{Pattern, PatternNote};
 
     fn loaded() -> Engine {
-        let data = std::fs::read("/tmp/xmtest/camelmag.xm").unwrap();
+        let Some(data) = crate::test_module_bytes() else {
+            return Engine::new(48000); // corpus optional
+        };
         let m = crate::loader::load_module_auto(&data).unwrap();
         let mut e = Engine::new(48000);
         e.load_module(m);

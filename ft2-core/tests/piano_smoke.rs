@@ -5,10 +5,8 @@ use ft2_core::loader::load_module_auto;
 
 #[test]
 fn piano_snapshot_lights_playing_notes() {
-    let bytes = std::fs::read("/tmp/xmtest/camelmag.xm");
-    let bytes = match bytes {
-        Ok(b) => b,
-        Err(_) => return, // corpus optional
+    let Some(bytes) = ft2_core::test_module_bytes() else {
+        return; // corpus optional
     };
     let module = load_module_auto(&bytes).unwrap();
     let piano = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));

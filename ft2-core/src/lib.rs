@@ -48,3 +48,27 @@ pub fn mtx_lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         Err(p) => p.into_inner(),
     }
 }
+
+/// Optional test corpus: the first existing module among the non-camelmag
+/// set, or `FT2_TEST_MODULE` when set. None when no corpus file is present,
+/// so optional tests can skip instead of panicking.
+pub fn test_module_path() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("FT2_TEST_MODULE") {
+        let pb = std::path::PathBuf::from(p);
+        if pb.is_file() {
+            return Some(pb);
+        }
+    }
+    let dir = std::path::Path::new("/tmp/xmtest");
+    for name in ["rotten.xm", "benxarpaq_song.xm", "crisp.xm", "selma_song.xm", "warrior_of_xaxxa.xm"] {
+        let pb = dir.join(name);
+        if pb.is_file() {
+            return Some(pb);
+        }
+    }
+    None
+}
+
+pub fn test_module_bytes() -> Option<Vec<u8>> {
+    test_module_path().and_then(|p| std::fs::read(p).ok())
+}

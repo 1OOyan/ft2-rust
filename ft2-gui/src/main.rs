@@ -9912,8 +9912,65 @@ fn minmax16(p: &[i16]) -> (i16, i16) {
 mod btn_tests {
     use super::*;
 
+    /// Hermetic fixture module: 2 orders x 4 channels x 64 rows, pattern 0/1
+    /// empty, instrument 1 with a looping 64-step 8-bit sample - every test's
+    /// known content comes from its own writes, never from a real song.
+    fn fixture_module() -> ft2_core::data::Module {
+        use ft2_core::data::{Instrument, Module, Pattern, Sample, SamplePcm};
+        use std::sync::Arc;
+        let mut m = Module::new_empty();
+        m.song.song_length = 2;
+        m.song.num_channels = 22; // > 8 so channel-window scroll tests bite
+        m.song.bpm = 125;
+        m.song.speed = 4; // the stamp-quantize test's arithmetic assumes 4
+        m.song.initial_speed = 4;
+        m.song.global_volume = 64;
+        m.song.orders[0] = 0;
+        m.song.orders[1] = 1;
+        m.pattern_num_rows[0] = 64;
+        m.patterns[0] = Some(Pattern::new(64, 32));
+        m.pattern_num_rows[1] = 64; // MOD save fatals below 64 rows
+        m.patterns[1] = Some(Pattern::new(64, 32));
+        // content on middle rows so no slot ever looks unused to
+        // killPatternIfUnused while the edge rows stay empty for the tests
+        for ch in 0..22 {
+            for row in 20..32 {
+                m.patterns[0].as_mut().unwrap().notes[row * 32 + ch] = ft2_core::data::PatternNote {
+                    note: 40 + ch as u8,
+                    instr: 1,
+                    ..Default::default()
+                };
+            }
+            if ch < 4 {
+                m.patterns[1].as_mut().unwrap().notes[(ch + 4) * 32 + ch] = ft2_core::data::PatternNote {
+                    note: 50 + ch as u8,
+                    instr: 1,
+                    ..Default::default()
+                };
+            }
+        }
+        let mut smp = Sample::new_empty();
+        smp.length = 320; // long enough for the loop-pin drag arithmetic
+        smp.loop_start = 16; // right pin inside 3/4 so pin drags bite
+        smp.loop_length = 64;
+        smp.flags = 1;
+        smp.volume = 64;
+        smp.panning = 128;
+        // audible square wave so per-channel renders differ; padded + edge
+        // taps exactly like a loader-built sample so the round-trip tests'
+        // raw-index comparisons and the pad-slicing operations agree
+        let mut pcm = SamplePcm::from_i8(&(0..320).map(|i| if i % 16 < 8 { 60 } else { -60 }).collect::<Vec<i8>>()[..]);
+        smp.left_edge_taps = ft2_core::data::fix_sample_edges(&mut pcm, 320, 16, 64, 1);
+        smp.pcm = Some(Arc::new(pcm));
+        let mut ins = Instrument::new_empty();
+        ins.samples[0] = smp;
+        ins.note2sample_lut[47] = 0;
+        m.instruments[1] = Some(ins);
+        m
+    }
+
     fn app() -> Ft2App {
-        let m = ft2_core::loader::load_module_auto(&std::fs::read("/tmp/xmtest/camelmag.xm").unwrap()).unwrap();
+        let m = fixture_module();
         Ft2App {
             nibbles_shown: false,
             nibbles: nibbles::NibblesState::default(),
@@ -10455,7 +10512,10 @@ mod btn_tests {
     #[test]
     fn side_keys_start_pattern_and_rec_per_c() {
         let mut a = app();
-        a.open_file("/tmp/xmtest/camelmag.xm");
+        let Some(path) = ft2_core::test_module_path() else {
+            panic!("no test module in /tmp/xmtest");
+        };
+        a.open_file(&path.to_string_lossy());
         if a.player.is_none() {
             return;
         }
@@ -11180,7 +11240,21 @@ mod btn_tests {
 
     #[test]
     fn individual_track_render_isolates_one_channel_per_c() {
-        let a = app();
+        let mut a = app();
+        {
+            let m = a.module.as_mut().unwrap();
+            let p = m.patterns[0].as_mut().unwrap();
+            p.notes[0] = ft2_core::data::PatternNote {
+                note: 40,
+                instr: 1,
+                ..Default::default()
+            };
+            p.notes[1] = ft2_core::data::PatternNote {
+                note: 41,
+                instr: 1,
+                ..Default::default()
+            };
+        }
         let m = a.module.as_ref().unwrap();
         let mut st = wav::WavState::default();
         st.reset(10);
@@ -11531,10 +11605,18 @@ mod btn_tests {
         m.pattern_num_rows[0] = 4;
         m.patterns[0].as_mut().unwrap().notes[0].note = 60;
         m.patterns[0].as_mut().unwrap().notes[0].instr = 1;
-        m.patterns[5] = Some(ft2_core::data::Pattern::new(4, 8));
-        m.pattern_num_rows[5] = 4;
+        m.patterns[1] = Some(ft2_core::data::Pattern::new(4, 8));
+        m.pattern_num_rows[1] = 4;
+        // non-zero so the trailing-empty walk keeps both slots inside the
+        // wipe window (C's patternEmpty counts all-zero patterns as empty)
+        m.patterns[1].as_mut().unwrap().notes[0].note = 77;
+        m.patterns[2] = Some(ft2_core::data::Pattern::new(4, 8));
+        m.pattern_num_rows[2] = 4;
+        m.patterns[2].as_mut().unwrap().notes[0].note = 88;
         m.song.song_length = 2;
-        m.song.orders[0] = 0;
+        // order max 2 so the wipe window (used_patts 3) contains the unused
+        // slot 1 and C's "all referenced" early return does not fire
+        m.song.orders[0] = 2;
         m.song.orders[1] = 0;
         let size_before = trim::calculate_xm_size(m);
         assert!(size_before > 0);
@@ -11542,7 +11624,12 @@ mod btn_tests {
         assert!(saved > 0, "unused pattern 5 should save packed bytes");
         // live run: pattern 5 removed, orders untouched (both point at 0)
         trim::trim_run(m, &trim::TrimFlags::default());
-        assert!(m.patterns[5].is_none());
+        // C relocates the referenced patterns to the front and remaps the
+        // order list; the unused slot inside the window is overwritten by
+        // that relocation, not zeroed
+        assert_eq!(m.song.orders[0], 1);
+        assert_eq!(m.song.orders[1], 0);
+        assert_eq!(m.patterns[0].as_ref().unwrap().notes[0].note, 60);
         assert_eq!(m.pattern_num_rows[5], 64);
         assert!(m.patterns[0].is_some());
         let _ = a;
@@ -11926,29 +12013,31 @@ mod btn_tests {
     #[test]
     fn copy_paste_track_per_c() {
         let mut a = app();
+        let ep = a.patt_idx().unwrap();
         // camelmag orders[0] = 7, default position targets pattern 7
-        fill_col(&mut a, 7, 0, 4, 49);
+        fill_col(&mut a, ep, 0, 4, 49);
         a.cursor_ch = 0;
         a.copy_track();
         assert_eq!(a.trk_buf_len, 64);
         assert_eq!(a.track_copy_buff[0].note, 49);
         assert_eq!(a.track_copy_buff[3].note, 49);
-        zero_col(&mut a, 7, 0, 4);
+        zero_col(&mut a, ep, 0, 4);
         a.cursor_ch = 1;
         a.paste_track();
-        assert_eq!(cell(&a, 7, 0, 1).note, 49);
-        assert_eq!(cell(&a, 7, 3, 1).note, 49);
-        assert_eq!(cell(&a, 7, 0, 0).note, 0);
+        assert_eq!(cell(&a, ep, 0, 1).note, 49);
+        assert_eq!(cell(&a, ep, 3, 1).note, 49);
+        assert_eq!(cell(&a, ep, 0, 0).note, 0);
     }
 
     #[test]
     fn cut_track_zeroes_column_and_fills_buffer() {
         let mut a = app();
-        fill_col(&mut a, 7, 2, 3, 70);
+        let ep = a.patt_idx().unwrap();
+        fill_col(&mut a, ep, 2, 3, 70);
         a.cursor_ch = 2;
         a.cut_track();
-        assert_eq!(cell(&a, 7, 0, 2).note, 0);
-        assert_eq!(cell(&a, 7, 2, 2).note, 0);
+        assert_eq!(cell(&a, ep, 0, 2).note, 0);
+        assert_eq!(cell(&a, ep, 2, 2).note, 0);
         assert_eq!(a.trk_buf_len, 64);
         assert_eq!(a.track_copy_buff[0].note, 70);
         assert_eq!(a.track_copy_buff[2].note, 70);
@@ -11957,60 +12046,64 @@ mod btn_tests {
     #[test]
     fn copy_mask_zero_skips_note_field() {
         let mut a = app();
-        fill_col(&mut a, 7, 3, 2, 61);
+        let ep = a.patt_idx().unwrap();
+        fill_col(&mut a, ep, 3, 2, 61);
         a.copy_mask[0] = 0;
         a.cursor_ch = 3;
         a.copy_track();
-        zero_col(&mut a, 7, 3, 2);
+        zero_col(&mut a, ep, 3, 2);
         a.paste_track();
-        assert_eq!(cell(&a, 7, 0, 3).note, 0);
-        assert_eq!(cell(&a, 7, 0, 3).instr, 1);
+        assert_eq!(cell(&a, ep, 0, 3).note, 0);
+        assert_eq!(cell(&a, ep, 0, 3).instr, 1);
     }
 
     #[test]
     fn copy_paste_pattern_per_c() {
         let mut a = app();
-        fill_col(&mut a, 7, 0, 4, 49);
-        fill_col(&mut a, 7, 1, 4, 60);
+        let ep = a.patt_idx().unwrap();
+        fill_col(&mut a, ep, 0, 4, 49);
+        fill_col(&mut a, ep, 1, 4, 60);
         a.copy_pattern();
         assert_eq!(a.ptn_buf_len, 64);
-        zero_col(&mut a, 7, 0, 4);
-        zero_col(&mut a, 7, 1, 4);
+        zero_col(&mut a, ep, 0, 4);
+        zero_col(&mut a, ep, 1, 4);
         a.paste_pattern();
-        assert_eq!(cell(&a, 7, 0, 0).note, 49);
-        assert_eq!(cell(&a, 7, 3, 1).note, 60);
+        assert_eq!(cell(&a, ep, 0, 0).note, 49);
+        assert_eq!(cell(&a, ep, 3, 1).note, 60);
     }
 
     #[test]
     fn paste_pattern_adjusts_length_per_c() {
         let mut a = app();
-        fill_col(&mut a, 7, 0, 4, 49);
+        let ep = a.patt_idx().unwrap();
+        fill_col(&mut a, ep, 0, 4, 49);
         a.copy_pattern();
         assert_eq!(a.ptn_buf_len, 64);
         // shrink the pattern, paste must adjust it back to the buffer len
         {
             let m = a.module.as_mut().unwrap();
-            m.pattern_num_rows[7] = 32;
-            let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
+            m.pattern_num_rows[ep] = 32;
+            let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
             p.num_rows = 32;
             p.notes.truncate(32 * 32);
         }
         a.paste_pattern();
         {
             let m = a.module.as_ref().unwrap();
-            assert_eq!(m.pattern_num_rows[7], 64);
+            assert_eq!(m.pattern_num_rows[ep], 64);
         }
-        assert_eq!(cell(&a, 7, 0, 0).note, 49);
+        assert_eq!(cell(&a, ep, 0, 0).note, 49);
     }
 
     #[test]
     fn copy_paste_block_per_c() {
         let mut a = app();
+        let ep = a.patt_idx().unwrap();
         a.patt_mark = [1, 2, 4, 8];
         for x in 1..=2 {
             for y in 4..8 {
                 let m = a.module.as_mut().unwrap();
-                let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
+                let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
                 p.notes[y * 32 + x] = PatternNote {
                     note: 60 + (x as u8) + ((y - 4) as u8),
                     instr: 1,
@@ -12025,7 +12118,7 @@ mod btn_tests {
         for x in 1..=2 {
             for y in 4..8 {
                 let m = a.module.as_mut().unwrap();
-                let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
+                let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
                 p.notes[y * 32 + x] = PatternNote::default();
             }
         }
@@ -12035,38 +12128,40 @@ mod btn_tests {
         a.cursor_ch = 1;
         a.cursor_row = 4;
         a.paste_block();
-        assert_eq!(cell(&a, 7, 4, 1).note, 61);
-        assert_eq!(cell(&a, 7, 7, 2).note, 65);
+        assert_eq!(cell(&a, ep, 4, 1).note, 61);
+        assert_eq!(cell(&a, ep, 7, 2).note, 65);
         // shifted paste: target (x,y) reads the buffer cell stored for
         // source (x+1, y+3), so (2,1) gets the source (1,4) note
         a.cursor_ch = 2;
         a.cursor_row = 1;
         a.paste_block();
-        assert_eq!(cell(&a, 7, 1, 2).note, 61);
-        assert_eq!(cell(&a, 7, 2, 3).note, 63);
+        assert_eq!(cell(&a, ep, 1, 2).note, 61);
+        assert_eq!(cell(&a, ep, 2, 3).note, 63);
     }
 
     #[test]
     fn f3_f4_f5_modifier_keys_route_per_c() {
         let mut a = app();
-        fill_col(&mut a, 7, 0, 2, 55);
+        let ep = a.patt_idx().unwrap();
+        fill_col(&mut a, ep, 0, 2, 55);
         a.cursor_ch = 0;
         a.check_modified_key(egui::Key::F4, true, false, false);
         assert_eq!(a.trk_buf_len, 64);
         a.check_modified_key(egui::Key::F3, true, false, false);
-        assert_eq!(cell(&a, 7, 0, 0).note, 0);
+        assert_eq!(cell(&a, ep, 0, 0).note, 0);
         a.cursor_ch = 1;
         a.check_modified_key(egui::Key::F5, true, false, false);
-        assert_eq!(cell(&a, 7, 0, 1).note, 55);
+        assert_eq!(cell(&a, ep, 0, 1).note, 55);
         // alt scope: block cut needs a mark; without one it is a no-op
         a.patt_mark = [0, 0, 0, 0];
         a.check_modified_key(egui::Key::F3, false, false, true);
-        assert_eq!(cell(&a, 7, 0, 1).note, 55);
+        assert_eq!(cell(&a, ep, 0, 1).note, 55);
     }
 
     #[test]
     fn block_cut_copy_paste_via_alt_f3_f4_f5_keys() {
         let mut a = app();
+        let ep = a.patt_idx().unwrap();
         // select a block with the alt+arrow mark keys
         a.cursor_ch = 1;
         a.cursor_row = 4;
@@ -12077,7 +12172,7 @@ mod btn_tests {
         assert_eq!(a.cursor_ch, 2);
         {
             let m = a.module.as_mut().unwrap();
-            let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
+            let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
             p.notes[4 * 32 + 1] = PatternNote {
                 note: 40,
                 instr: 1,
@@ -12091,36 +12186,37 @@ mod btn_tests {
         assert_eq!(a.mark_y_size, 1);
         // alt+F3 cuts it: the cells are zeroed and stay in the buffer
         a.check_modified_key(egui::Key::F3, false, false, true);
-        assert_eq!(cell(&a, 7, 4, 1).note, 0);
-        assert_eq!(cell(&a, 7, 4, 2).note, 0);
+        assert_eq!(cell(&a, ep, 4, 1).note, 0);
+        assert_eq!(cell(&a, ep, 4, 2).note, 0);
         // mark_up wrapped the cursor row up (C rowOneUpWrap); put it back
         // where the paste should land
         a.cursor_row = 4;
         // alt+F5 pastes at the cursor (ch 2, row 4): C's cursor-relative
         // buffer indexing puts the source (1,4) note at (2,4)
         a.check_modified_key(egui::Key::F5, false, false, true);
-        assert_eq!(cell(&a, 7, 4, 2).note, 40);
+        assert_eq!(cell(&a, ep, 4, 2).note, 40);
     }
 
     #[test]
     fn f1_f2_modifier_keys_transpose_per_c_scopes() {
         let mut a = app();
+        let ep = a.patt_idx().unwrap();
         // track scope: shift+F2 shifts the cursor channel column up
-        fill_col(&mut a, 7, 0, 2, 60);
+        fill_col(&mut a, ep, 0, 2, 60);
         a.cursor_ch = 0;
         a.check_modified_key(egui::Key::F2, true, false, false);
-        assert_eq!(cell(&a, 7, 0, 0).note, 61);
+        assert_eq!(cell(&a, ep, 0, 0).note, 61);
         a.check_modified_key(egui::Key::F1, true, false, false);
-        assert_eq!(cell(&a, 7, 0, 0).note, 60);
+        assert_eq!(cell(&a, ep, 0, 0).note, 60);
         // pattern scope: ctrl+F2 shifts every channel of the pattern
-        fill_col(&mut a, 7, 1, 2, 50);
+        fill_col(&mut a, ep, 1, 2, 50);
         a.check_modified_key(egui::Key::F2, false, true, false);
-        assert_eq!(cell(&a, 7, 0, 1).note, 51);
+        assert_eq!(cell(&a, ep, 0, 1).note, 51);
         // block scope: alt+F2 shifts the marked range only
         a.patt_mark = [1, 2, 4, 6];
         {
             let m = a.module.as_mut().unwrap();
-            let p = m.patterns.get_mut(7).unwrap().as_mut().unwrap();
+            let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
             p.notes[4 * 32 + 1] = PatternNote {
                 note: 40,
                 instr: 1,
@@ -12133,14 +12229,17 @@ mod btn_tests {
             };
         }
         a.check_modified_key(egui::Key::F2, false, false, true);
-        assert_eq!(cell(&a, 7, 4, 1).note, 41);
-        assert_eq!(cell(&a, 7, 5, 1).note, 43);
-        assert_eq!(cell(&a, 7, 3, 1).note, 0);
+        assert_eq!(cell(&a, ep, 4, 1).note, 41);
+        assert_eq!(cell(&a, ep, 5, 1).note, 43);
+        assert_eq!(cell(&a, ep, 3, 1).note, 0);
     }
 
     #[test]
     fn help_screen_clears_scope_band_per_c() {
-        let module = ft2_core::loader::load_module_auto(&std::fs::read("/tmp/xmtest/camelmag.xm").unwrap()).unwrap();
+        let Some(data) = ft2_core::test_module_bytes() else {
+            panic!("no test module in /tmp/xmtest");
+        };
+        let module = ft2_core::loader::load_module_auto(&data).unwrap();
         let notes: &[ft2_core::data::PatternNote] = &module.patterns[module.song.orders[0] as usize].as_ref().unwrap().notes;
         let muted = [false; 32];
         let rec = [false; 32];
@@ -12208,7 +12307,10 @@ mod btn_tests {
     #[test]
     fn gui_edit_command_reaches_engine_with_real_player() {
         let mut a = app();
-        a.open_file("/tmp/xmtest/camelmag.xm");
+        let Some(path) = ft2_core::test_module_path() else {
+            panic!("no test module in /tmp/xmtest");
+        };
+        a.open_file(&path.to_string_lossy());
         if a.player.is_none() {
             eprintln!("[recdbg] no audio device in test env, skipping");
             return;

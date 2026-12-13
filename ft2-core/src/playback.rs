@@ -625,7 +625,10 @@ mod edit_cmd_tests {
             eprintln!("[recdbg] no audio device, skipping");
             return;
         };
-        let data = std::fs::read("/tmp/xmtest/camelmag.xm").unwrap();
+        let Some(data) = crate::test_module_bytes() else {
+            eprintln!("[recdbg] no test module, skipping");
+            return;
+        };
         player.load(data);
         std::thread::sleep(std::time::Duration::from_millis(400));
         player.play_mode(crate::consts::PLAYMODE_SONG, 0);
