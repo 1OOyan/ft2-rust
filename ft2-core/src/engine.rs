@@ -35,7 +35,7 @@ pub struct Engine {
     /// Stop de-click: samples left of the fade applied when the song stops
     /// (render_stereo consume loop scales the wire down, then kills voices).
     pub(crate) stop_fade: u32,
-    /// Total samples of the stop de-click fade (~250 ms at 48 kHz): long enough
+    /// Total samples of the stop de-click fade (~100 ms at 48 kHz): long enough
     /// that whatever still rings at fade end is scaled down inside the ramp
     /// instead of being hard-killed mid-wave (the audible stop click).
     pub(crate) stop_fade_total: u32,
@@ -85,6 +85,10 @@ pub struct Engine {
 }
 
 static TL_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+static OUT_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+/// FT2_OUTDUMP standing probe: records the post-fade engine samples from the
+/// stop command onward so engine-vs-wire divergences can be told apart.
+static OUT_ARM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static CT_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 
 impl Engine {
@@ -102,7 +106,7 @@ impl Engine {
             wav_reached_end: false,
             bxx_overflow: false,
             stop_fade: 0,
-            stop_fade_total: 12000,
+            stop_fade_total: 4800,
             audio_freq,
             interpolation: INTERPOLATION_SINC8, // ft2-clone default (sinc, 8 point)
             volume_ramping: true,
@@ -376,6 +380,9 @@ impl Engine {
         // the port rings the remaining sound through a short fade and kills
         // the voices in render_stereo when it ends
         self.stop_fade = self.stop_fade_total;
+        if std::env::var_os("FT2_OUTDUMP").is_some() {
+            OUT_ARM.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if std::env::var_os("FT2_RECDBG").is_some() {
             let ringing = self.voices.iter().filter(|v| v.active).count();
             eprintln!("[recdbg] stop_playing armed fade {} ringing-ish voices {}", self.stop_fade, ringing);
@@ -602,12 +609,28 @@ impl Engine {
                     // the stop, ~-34 dB when the fade ends and the voices
                     // die, so the wire never jumps loud -> digital zero
                     let t = 1.0 - self.stop_fade as f32 / self.stop_fade_total as f32;
-                    let f = (-4.0 * t).exp();
+                    // exp release times (1-t) so the curve lands on exact zero:
+                    // the voice kill afterwards then starts from silence
+                    let f = (-4.0 * t).exp() * (1.0 - t);
                     l *= f;
                     r *= f;
                     self.stop_fade -= 1;
                     if self.stop_fade == 0 {
                         self.stop_voices();
+                        OUT_ARM.store(false, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                if OUT_ARM.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Ok(path) = std::env::var("FT2_OUTDUMP") {
+                        use std::io::Write;
+                        let mut g = crate::mtx_lock(&OUT_FILE);
+                        if g.is_none() {
+                            *g = std::fs::File::create(path).ok();
+                        }
+                        if let Some(f) = g.as_mut() {
+                            let _ = f.write_all(&l.to_le_bytes());
+                            let _ = f.write_all(&r.to_le_bytes());
+                        }
                     }
                 }
                 out_l[out_pos + i] = l;
