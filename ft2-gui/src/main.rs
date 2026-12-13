@@ -6770,9 +6770,15 @@ impl Ft2App {
             }
         }
         if c < 0 || kch >= 0 {
+            if std::env::var_os("FT2_RECDBG").is_some() {
+                eprintln!("[recdbg] jam blocked note={note} ch={c} kch={kch} key_on={:?}", &self.key_on[..nch.min(8)]);
+            }
             return;
         }
         self.key_on[c as usize] = note;
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!("[recdbg] jam fire note={note} ch={c} ins={}", self.cur_instr);
+        }
         if let Some(p) = self.player.as_ref() {
             p.play_tone(c as u8, self.cur_instr, note, -1);
         }

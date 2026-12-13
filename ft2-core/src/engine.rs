@@ -811,8 +811,16 @@ mod tests {
         let mut r = vec![0.0f32; 44100 * 2];
         e.render_stereo(&mut l, &mut r);
         let peak1 = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
-        eprintln!("peak0 {peak0} peak1 {peak1}");
+        // the jam path: play_tone triggers a voice directly without a pattern
+        e.start_playing(0, 0);
+        e.play_tone(0, 1, 40, -1);
+        let mut l = vec![0.0f32; 44100 * 2];
+        let mut r = vec![0.0f32; 44100 * 2];
+        e.render_stereo(&mut l, &mut r);
+        let peak2 = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
+        eprintln!("peak0 {peak0} peak1 {peak1} peak2 {peak2}");
         assert!(peak0 > 0.0, "baseline silent");
         assert!(peak1 > 0.0, "post-zap silent");
+        assert!(peak2 > 0.0, "post-zap jam silent");
     }
 }
