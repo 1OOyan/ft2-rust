@@ -5736,6 +5736,14 @@ impl Ft2App {
         self.playing = false;
         self.play_mode = 0;
         self.cursor_row = self.position.map_or(0, |(_, _, r)| r) as u16;
+        // C stopPlaying copies the editor-tracked position back into the song
+        // (song.songPos = editor.songPos, song.row = editor.row); the GUI's
+        // stopped-state readouts live in module.song, so the playback
+        // position lands there instead of the stale load-time order
+        if let (Some(m), Some((sp, _, r))) = (self.module.as_mut(), self.position) {
+            m.song.song_pos = sp as i16;
+            m.song.row = r as i16;
+        }
         if let Some(p) = self.player.as_ref() {
             p.stop();
             self.status = "stopped".to_string();
@@ -10597,12 +10605,17 @@ mod btn_tests {
     fn stop_syncs_cursor_to_the_playback_row_per_c() {
         let mut a = app();
         a.playing = true;
-        a.position = Some((0, 0, 14));
+        a.position = Some((1, 0, 14));
         a.cursor_row = 3;
         a.stop();
         assert_eq!(a.cursor_row, 14);
         assert!(!a.playing);
         assert_eq!(a.play_mode, 0);
+        // C copies the tracked position back into the song, so the stopped
+        // readouts keep the order playback stopped on
+        let m = a.module.as_ref().unwrap();
+        assert_eq!(m.song.song_pos, 1);
+        assert_eq!(m.song.row, 14);
     }
 
     fn app() -> Ft2App {
