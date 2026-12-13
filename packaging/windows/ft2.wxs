@@ -11,9 +11,7 @@
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
-        <Directory Id="INSTALLFOLDER" Name="FT2 clone">
-          <Directory Id="BINFOLDER" Name="bin" />
-        </Directory>
+        <Directory Id="INSTALLFOLDER" Name="FT2 clone" />
       </Directory>
       <Directory Id="ProgramMenuFolder">
         <Directory Id="ApplicationProgramsFolder" Name="FT2 clone" />
@@ -28,7 +26,7 @@
                   Name="FT2 clone" Target="[!FT2GuiExe]" WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
       </Component>
-      <Component Id="FT2Cli" Guid="*" Directory="BINFOLDER">
+      <Component Id="FT2Cli" Guid="*">
         <File Id="FT2CliExe" Name="ft2-cli.exe"
               Source="$(env.FT2_WIN_BIN)\ft2-cli.exe" KeyPath="yes" />
       </Component>

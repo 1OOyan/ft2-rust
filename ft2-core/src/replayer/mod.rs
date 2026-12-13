@@ -227,6 +227,8 @@ impl Engine {
             self.key_off(ch_idx);
             return;
         }
+        // same lift as play_tone: a triggered voice is a legitimate write
+        self.stop_silent = false;
 
         // From effect Rxy (retrig) we didn't check the note yet.
         let mut note = note;
@@ -316,6 +318,10 @@ impl Engine {
         if ch_idx >= self.channels.len() {
             return;
         }
+        // a fresh voice is a legitimate write: lift the post-stop silence
+        // clamp so idle jamming rings like C's, whose mixer callback runs
+        // whether or not the song plays
+        self.stop_silent = false;
         // C: instr[insNum] with instr[0] == NULL; the Rust instruments vec
         // mirrors that 1-based layout (index 0 is a placeholder)
         let ins = match self.module.instruments.get(ins_num as usize).and_then(|o| o.as_ref()) {

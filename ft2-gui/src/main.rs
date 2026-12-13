@@ -8964,6 +8964,14 @@ impl eframe::App for Ft2App {
                 let right_released = ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
                 let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
                 let (mx, my) = (lx as i32, ly as i32);
+                if std::env::var_os("FT2_RECDBG").is_some() && pressed {
+                    let pos = ui.input(|i| i.pointer.latest_pos()).unwrap_or_default();
+                    eprintln!(
+                        "[recdbg] coord probe pos={pos:?} min={:?} sx={sx} sy={sy} mx={mx} my={my} ppe={}",
+                        panel_resp.inner.rect.min,
+                        ui.ctx().pixels_per_point()
+                    );
+                }
 
                 // refresh scrollbar positions from the module every frame
                 if let Some(m) = self.module.as_ref() {
@@ -9046,6 +9054,18 @@ impl eframe::App for Ft2App {
                         };
                         if hit {
                             self.inst_ed_state.drag_env = env;
+                            if std::env::var_os("FT2_RECDBG").is_some() {
+                                let pts: Vec<(i32, i32)> = self
+                                    .module
+                                    .as_ref()
+                                    .and_then(|m| m.instrument(self.cur_instr as usize))
+                                    .map(|ins| {
+                                        let e = if env == 0 { &ins.vol_env } else { &ins.pan_env };
+                                        e.points.iter().take(4).map(|p| (p.0 as i32, p.1 as i32)).collect()
+                                    })
+                                    .unwrap_or_default();
+                                eprintln!("[recdbg] env press env={env} mx={mx} my={my} sel={:?} pts={pts:?}", self.inst_ed_state.sel_point);
+                            }
                             break;
                         }
                     }
@@ -9098,6 +9118,9 @@ impl eframe::App for Ft2App {
 
                 if held && self.inst_ed_state.drag.is_some() {
                     let env = self.inst_ed_state.drag_env;
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] env drag arm env={env} mx={mx} my={my} drag={:?}", self.inst_ed_state.drag);
+                    }
                     let changed = match self.module.as_mut() {
                         Some(m) => match m.instrument_mut(self.cur_instr as usize) {
                             Some(ins) => inst_ed::env_mouse_drag(&mut self.inst_ed_state, ins, env, mx, my),
@@ -9105,6 +9128,9 @@ impl eframe::App for Ft2App {
                         },
                         None => false,
                     };
+                    if std::env::var_os("FT2_RECDBG").is_some() && changed {
+                        eprintln!("[recdbg] env drag moved env={env} mx={mx} my={my}");
+                    }
                     if changed {
                         if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                             if let Some(ins) = m.instrument(self.cur_instr as usize) {
