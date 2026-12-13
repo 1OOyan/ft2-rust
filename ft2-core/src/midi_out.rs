@@ -84,6 +84,10 @@ impl MidiEventQueue {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.tail - g.head
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 #[cfg(test)]

@@ -421,10 +421,10 @@ impl Engine {
         self.module.song.global_volume = 64;
         // MIDI out: release every sounding channel and announce the stop
         if let Some(q) = self.midi_queue.clone() {
-            for i in 0..MAX_CHANNELS {
-                let n = self.channels[i].midi_last_note;
+            for (i, ch) in self.channels.iter_mut().enumerate() {
+                let n = ch.midi_last_note;
                 if n != 0 {
-                    self.channels[i].midi_last_note = 0;
+                    ch.midi_last_note = 0;
                     q.push(crate::midi_out::MidiOutEvent::NoteOff { ch: i as u8, note: n });
                 }
             }
