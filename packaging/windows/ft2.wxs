@@ -10,7 +10,7 @@
     <Media Id="1" Cabinet="ft2.cab" EmbedCab="yes" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="ProgramFiles64Folder">
+      <Directory Id="ProgramFilesFolder">
         <Directory Id="INSTALLFOLDER" Name="FT2 clone" />
       </Directory>
       <Directory Id="ProgramMenuFolder">
@@ -22,9 +22,18 @@
       <Component Id="FT2Gui" Guid="*">
         <File Id="FT2GuiExe" Name="ft2-gui.exe"
               Source="$(env.FT2_WIN_BIN)\ft2-gui.exe" KeyPath="yes" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+      </Component>
+      <!-- ICE57/ICE64: the start-menu shortcut is per-user data, so it lives in
+           its own component with the shortcut as keypath and the folder in the
+           RemoveFile table -->
+      <Component Id="FT2Shortcut" Guid="{60E35A00-672B-4576-82E2-602400CC755B}">
+        <!-- ICE18/43/57: the per-user shortcut component carries an HKCU registry
+             keypath so its per-user data never rides a per-machine keypath -->
+        <RegistryValue Root="HKCU" Key="Software\FT2 clone port" Name="installed" Type="integer" Value="1" KeyPath="yes" />
         <Shortcut Id="StartMenuShortcut" Directory="ApplicationProgramsFolder"
                   Name="FT2 clone" Target="[!FT2GuiExe]" WorkingDirectory="INSTALLFOLDER" />
-        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveAppFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
       </Component>
       <Component Id="FT2Cli" Guid="*">
         <File Id="FT2CliExe" Name="ft2-cli.exe"

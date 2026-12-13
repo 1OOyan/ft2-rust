@@ -267,6 +267,8 @@ struct Ft2App {
     win_resizable_set: bool,
     /// last content_rect the resize audit trace saw (FT2_RECDBG only)
     last_content_rect: (f32, f32),
+    /// the quit confirmation was answered Yes: the close command may ride
+    quit_confirmed: bool,
     /// GUI mirror of the engine channels' live MIDI vibrato/pitch state
     midi_vib: [u16; 32],
     midi_pitch_arr: [i16; 32],
@@ -378,6 +380,8 @@ enum SysAction {
     DiskOpBigLoad(std::path::PathBuf),
     /// C unsaved-changes request before loading a new song: yes loads it
     LoadSongConfirm(std::path::PathBuf),
+    /// C SDL_QUIT on a modified song: yes quits anyway
+    Quit,
     /// C stereo sample request: 1 left, 2 right, 3 mix
     SmpStereo(std::path::PathBuf),
     /// C overwrite confirmation before writing the saved item
@@ -654,6 +658,7 @@ impl Ft2App {
             win_buttons_set: false,
             win_resizable_set: false,
             last_content_rect: (0.0, 0.0),
+            quit_confirmed: false,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
@@ -5814,6 +5819,20 @@ impl Ft2App {
         self.sample_bank_offset = (self.cur_smp / 5) * 5;
     }
 
+    /// C ft2_events.c:468 SDL_QUIT tail: a sysreq on screen swallows the quit
+    /// event (`if (ui.sysReqShown) continue`), an unmodified song leaves at
+    /// once, a modified one raises askUnsavedChanges(ASK_TYPE_QUIT) and only
+    /// Yes lets go. Returns (cancel_close, raise_dialog).
+    fn quit_gate(&self) -> (bool, bool) {
+        if self.sysreq.is_some() {
+            return (true, false);
+        }
+        if !self.song_modified {
+            return (false, false);
+        }
+        (true, true)
+    }
+
     fn play(&mut self) {
         if std::env::var_os("FT2_RECDBG").is_some() {
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
@@ -7910,6 +7929,29 @@ impl eframe::App for Ft2App {
                 self.last_content_rect = (cr.width(), cr.height());
             }
         }
+        // C ft2_events.c:468: the WM close request runs the quit gate before
+        // eframe is allowed to shut down
+        if ui.input(|i| i.viewport().close_requested()) && !self.quit_confirmed {
+            let (cancel, raise) = self.quit_gate();
+            if std::env::var_os("FT2_RECDBG").is_some() {
+                eprintln!("[recdbg] quit gate cancel={cancel} raise={raise} modified={}", self.song_modified);
+            }
+            if cancel {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            if raise {
+                self.open_sysreq(
+                    vec!["Yes", "No"],
+                    SysAction::Quit,
+                    "System request",
+                    "You have unsaved changes in your song. Do you still want to quit and lose ALL changes?",
+                );
+            }
+        }
+        if self.quit_confirmed {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+
         let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
         let panel_resp = panel.show(ui, |ui| {
             // the panel's own available rect is the window interior in both
@@ -9029,7 +9071,16 @@ impl eframe::App for Ft2App {
                         let mut changed = false;
                         if let Some(m) = self.module.as_mut() {
                             if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
+                                if std::env::var_os("FT2_RECDBG").is_some() {
+                                    eprintln!(
+                                        "[recdbg] piano click note={note} cur_smp={} lut_before={} pressed={pressed}",
+                                        self.cur_smp, ins.note2sample_lut[note as usize]
+                                    );
+                                }
                                 changed = inst_ed::piano_write_lut(ins, note, self.cur_smp);
+                                if std::env::var_os("FT2_RECDBG").is_some() {
+                                    eprintln!("[recdbg] piano after note={note} lut={} changed={changed}", ins.note2sample_lut[note as usize]);
+                                }
                             }
                         }
                         if changed {
@@ -9872,6 +9923,11 @@ impl Ft2App {
             SysAction::DiskOpBigLoad(path) => {
                 if choice == 1 {
                     self.diskop_load_file(path.clone());
+                }
+            }
+            SysAction::Quit => {
+                if choice == 1 {
+                    self.quit_confirmed = true;
                 }
             }
             SysAction::LoadSongConfirm(path) => {
@@ -10933,6 +10989,20 @@ mod btn_tests {
     }
 
     #[test]
+    fn quit_gate_per_c_sdl_quit() {
+        let mut a = app();
+        // unmodified: the close rides through, no dialog
+        a.song_modified = false;
+        assert_eq!(a.quit_gate(), (false, false));
+        // modified: cancel and raise C's askUnsavedChanges text
+        a.song_modified = true;
+        assert_eq!(a.quit_gate(), (true, true));
+        // a sysreq on screen swallows the quit event like C's continue
+        a.open_sysreq(vec!["Yes", "No"], SysAction::None, "System request", "t");
+        assert_eq!(a.quit_gate(), (true, false));
+    }
+
+    #[test]
     fn unsaved_changes_gate_and_save_clear_match_c() {
         let mut a = app();
         let target = ft2_core::test_module_file();
@@ -11057,6 +11127,7 @@ mod btn_tests {
             win_buttons_set: false,
             win_resizable_set: false,
             last_content_rect: (0.0, 0.0),
+            quit_confirmed: false,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
