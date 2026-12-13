@@ -2558,6 +2558,66 @@ impl Ft2App {
                     }
                 }
             }
+            1 => {
+                // C loadInstr: .xi into the current instrument; anything else
+                // falls back to the sample-slot path (sample loader pending)
+                if self.cur_instr == 0 {
+                    self.open_sysreq(
+                        vec!["OK"],
+                        SysAction::None,
+                        "System message",
+                        "The zero-instrument cannot hold intrument data.",
+                    );
+                    return;
+                }
+                let bytes = match std::fs::read(&path) {
+                    Ok(b) => b,
+                    Err(_) => {
+                        self.open_sysreq(
+                            vec!["OK"],
+                            SysAction::None,
+                            "System message",
+                            "General I/O error during loading! Is the file in use?",
+                        );
+                        return;
+                    }
+                };
+                match ft2_core::loader::load_xi(&bytes) {
+                    Ok(out) if out.num_samples_file > 0 => {
+                        if out.num_samples_file > 16 {
+                            self.warn_queue.push((
+                                "System message",
+                                "Warning: The instrument contained >16 samples. The extra samples were discarded!",
+                            ));
+                        }
+                        if out.stereo_warning {
+                            self.warn_queue.push((
+                                "System message",
+                                "Warning: The instrument contained stereo sample(s). They were mixed to mono!",
+                            ));
+                        }
+                        self.drain_warns();
+                        let idx = self.cur_instr as usize;
+                        if let Some(m) = self.module.as_mut() {
+                            if let Some(slot) = m.instruments.get_mut(idx) {
+                                *slot = Some(out.ins.clone());
+                            }
+                        }
+                        if let Some(p) = self.player.as_ref() {
+                            p.sync_instr(self.cur_instr, &out.ins);
+                        }
+                        self.cur_smp = 0;
+                    }
+                    _ => {
+                        if let Some(st) = self.disk_op_state.as_mut() {
+                            st.filename = name;
+                        }
+                        self.disk_op_shown = false;
+                        self.dp_held = None;
+                        self.open_file(&path.to_string_lossy());
+                    }
+                }
+            }
             _ => {
                 if let Some(st) = self.disk_op_state.as_mut() {
                     st.filename = name;
@@ -10571,6 +10631,40 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn xi_instrument_file_roundtrips_through_the_loader() {
+        let a = app();
+        let m = a.module.as_ref().unwrap();
+        let ins = m.instruments.get(1).unwrap().as_ref().unwrap();
+        let bytes = ft2_core::saver::save_instr(ins).unwrap();
+        let out = ft2_core::loader::load_xi(&bytes).unwrap();
+        assert!(out.num_samples_file >= 1);
+        assert_eq!(out.ins.name, ins.name);
+        assert_eq!(out.ins.note2sample_lut, ins.note2sample_lut);
+        assert_eq!(out.ins.vol_env.length, ins.vol_env.length);
+        assert_eq!(out.ins.vol_env.flags, ins.vol_env.flags);
+        assert_eq!(out.ins.pan_env.loop_end, ins.pan_env.loop_end);
+        assert_eq!(out.ins.auto_vib.depth, ins.auto_vib.depth);
+        assert_eq!(out.ins.fadeout, ins.fadeout);
+        assert_eq!(out.ins.midi_channel, ins.midi_channel);
+        // sample headers and delta-decoded data match the source
+        let s0 = &out.ins.samples[0];
+        let src = &ins.samples[0];
+        assert_eq!(s0.length, src.length);
+        assert_eq!(s0.loop_start, src.loop_start);
+        assert_eq!(s0.loop_length, src.loop_length);
+        assert_eq!(s0.volume, src.volume);
+        assert_eq!(s0.flags, src.flags);
+        assert_eq!(s0.panning, src.panning);
+        let a0 = s0.pcm.as_ref().unwrap();
+        let b0 = src.pcm.as_ref().unwrap();
+        for i in 0..src.length.min(64) {
+            assert_eq!(a0.at(i as i64).unwrap(), b0.at(i as i64).unwrap());
+        }
+        // a non-xi file is refused with C's fallback marker
+        assert!(ft2_core::loader::load_xi(b"not an instrument file at all!!").is_err());
     }
 
     #[test]

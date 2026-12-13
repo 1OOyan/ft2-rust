@@ -6,6 +6,7 @@ pub mod it;
 pub mod mod_loader;
 pub mod s3m;
 pub mod xpat;
+pub mod xi;
 mod reader;
 pub mod sanitize;
 mod xm;
@@ -13,6 +14,7 @@ mod xm;
 pub use it::load_it;
 pub use reader::{Reader, ReadError};
 pub use s3m::load_s3m;
+pub use xi::load_xi;
 pub use xpat::{load_pattern_file, load_track_file};
 pub use xm::load_xm;
 
