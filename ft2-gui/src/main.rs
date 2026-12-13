@@ -8236,6 +8236,69 @@ impl eframe::App for Ft2App {
                             }
                         }
                     }
+                    // C editSampleData (ft2_sample_ed.c:3030): right-button
+                    // hand-editing paints the waveform line; press pauses
+                    // audio, release refixes the edges and marks the song
+                    // modified (C mouseButtonUpHandler right branch)
+                    let right_pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
+                    let right_released = ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
+                    let right_held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary));
+                    let other_drag = self.samp_ed_state.dragging_pin_l
+                        || self.samp_ed_state.dragging_pin_r
+                        || self.samp_ed_state.dragging_range
+                        || self.samp_ed_state.dragging_sb;
+                    if (174..328).contains(&ly) && !other_drag {
+                        if right_pressed {
+                            let len = self.module.as_ref().map(|m| {
+                                m.instruments
+                                    .get(self.cur_instr as usize)
+                                    .and_then(|o| o.as_ref())
+                                    .and_then(|i| i.samples.get(self.cur_smp as usize))
+                                    .map(|s| s.length.max(0))
+                                    .unwrap_or(0)
+                            });
+                            let len = len.unwrap_or(0);
+                            samp_ed::edit_sample_press(&mut self.samp_ed_state, len, lx as i32, ly as i32);
+                            if let Some(p) = self.player.as_ref() {
+                                p.pause(true);
+                            }
+                        }
+                        if right_held && self.samp_ed_state.edit_draw.is_some() {
+                            let shift = ui.input(|i| i.modifiers.shift);
+                            if let Some(m) = self.module.as_mut() {
+                                if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
+                                    if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
+                                        if let Some(pcm) = s.pcm.as_mut() {
+                                            let pcm = std::sync::Arc::make_mut(pcm);
+                                            let is16 = s.flags & ft2_core::consts::SAMPLE_16BIT != 0;
+                                            samp_ed::edit_sample_drag(&mut self.samp_ed_state, pcm, is16, s.length.max(0), lx as i32, ly as i32, shift);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if right_released && self.samp_ed_state.edit_draw.take().is_some() {
+                            if let Some(m) = self.module.as_mut() {
+                                if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
+                                    if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
+                                        if let Some(pcm) = s.pcm.as_mut() {
+                                            let pcm = std::sync::Arc::make_mut(pcm);
+                                            ft2_core::data::fix_sample_edges(pcm, s.length, s.loop_start, s.loop_length, s.flags);
+                                        }
+                                    }
+                                }
+                            }
+                            self.song_modified = true;
+                            if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+                                if let Some(ins) = m.instrument(self.cur_instr as usize) {
+                                    p.sync_instr(self.cur_instr, ins);
+                                }
+                            }
+                            if let Some(p) = self.player.as_ref() {
+                                p.pause(false);
+                            }
+                        }
+                    }
                 }
             }
             // C mouseWheelHandler (ft2_mouse.c:457): region dispatch -

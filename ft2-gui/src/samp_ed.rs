@@ -95,6 +95,9 @@ pub struct SampEdState {
     pub dragging_pin_r: bool,
     /// C mouseXOffs: (pin center - grab x) so the pin follows the grab point
     pub pin_grab_offs: i32,
+    /// C editSampleData drag bookkeeping: (lastDrawX, lastDrawY,
+    /// lastMouseX, lastMouseY); None while no hand-edit is in progress.
+    pub edit_draw: Option<(i32, i32, i32, i32)>,
 }
 
 impl Default for SampEdState {
@@ -116,6 +119,7 @@ impl Default for SampEdState {
             dragging_pin_l: false,
             dragging_pin_r: false,
             pin_grab_offs: 0,
+            edit_draw: None,
         };
         s.update_view_size();
         s
@@ -199,6 +203,74 @@ impl SampEdState {
         let d = (self.d_scr_pos_scaled + x as f64) * self.d_scr2smp_mul;
         (d as i32).min(len)
     }
+}
+
+/// C mouseYToSampleY (ft2_sample_ed.c:3020): the waveform area's y maps to
+/// a 0..255 value, rounded, inverted.
+pub fn mouse_to_sample_y(my: i32) -> i32 {
+    let my = my - 174; // C ft2_sample_ed.c:3024: the waveform area starts at y 174
+    let t = ((my as f64) * (256.0 / SAMPLE_AREA_HEIGHT as f64) + 0.5) as i32;
+    255 - t.clamp(0, 255)
+}
+
+/// C editSampleData press: remember the start point, audio pauses outside.
+pub fn edit_sample_press(st: &mut SampEdState, len: i32, mx: i32, my: i32) {
+    let x = st.scr2_smp_pos(mx, len);
+    let y = mouse_to_sample_y(my);
+    st.edit_draw = Some((x, y, mx, my));
+}
+
+/// C editSampleData held branch: paint the line (or single value) between
+/// the previous and current point into the logical PCM, C's exact math and
+/// clamps included (the i counter starts at the clamped start, C's quirk).
+pub fn edit_sample_drag(st: &mut SampEdState, pcm: &mut ft2_core::data::SamplePcm, is16: bool, len: i32, mx: i32, my: i32, shift: bool) -> bool {
+    let Some((mut last_dx, mut last_dy, last_mx, last_my)) = st.edit_draw else {
+        return false;
+    };
+    if mx == last_mx && my == last_my {
+        return false;
+    }
+    let mut p = if mx != last_mx { st.scr2_smp_pos(mx, len) } else { last_dx };
+    let mut vl = if !shift && my != last_my { mouse_to_sample_y(my) } else { last_dy };
+    let r = p;
+    let rvl = vl;
+    // C swaps x and y so p <= lastDrawX before drawing
+    if p > last_dx {
+        std::mem::swap(&mut p, &mut last_dx);
+        std::mem::swap(&mut vl, &mut last_dy);
+    }
+    let start = p.max(0);
+    let end = (last_dx + 1).min(len);
+    let Some(buf) = pcm.as_i16_mut() else {
+        return false;
+    };
+    let pad = ft2_core::consts::SMP_LEFT_PAD as i64;
+    let mut changed = false;
+    if p == last_dx {
+        let v: i32 = if is16 { ((vl << 8) ^ 0x8000) as i32 } else { (vl ^ 0x80) as i32 };
+        for rl in start..end {
+            let o = pad + rl as i64;
+            if o >= 0 && (o as usize) < buf.len() {
+                buf[o as usize] = v as i16;
+                changed = true;
+            }
+        }
+    } else if last_dx - p != 0 {
+        let y = last_dy - vl;
+        let x = last_dx - p;
+        let dmul = 1.0 / x as f64;
+        for (i, rl) in (start..end).enumerate() {
+            let tvl = ((y * i as i32) as f64 * dmul) as i32 + vl;
+            let v: i32 = if is16 { (tvl << 8) ^ 0x8000 } else { tvl ^ 0x80 };
+            let o = pad + rl as i64;
+            if o >= 0 && (o as usize) < buf.len() {
+                buf[o as usize] = v as i16;
+                changed = true;
+            }
+        }
+    }
+    st.edit_draw = Some((r, rvl, mx, my));
+    changed
 }
 
 /// C getSampleDataPeak over the logical [index, index+length) range; returns
@@ -706,6 +778,31 @@ pub fn max_scale(sample: &ft2_core::data::Sample) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_sample_drag_paints_per_c() {
+        let mut st = SampEdState::default();
+        st.view_size = 632;
+        st.scr_pos = 0;
+        st.update_view_size_pub();
+        st.update_scr_pos_pub();
+        let mut pcm = ft2_core::data::SamplePcm::from_i16(&vec![0i16; 64]);
+        // horizontal paint at y 250 (value 129) from x 10 to 20
+        edit_sample_press(&mut st, 64, 10, 250);
+        assert_eq!(st.edit_draw, Some((10, 129, 10, 250)));
+        assert!(edit_sample_drag(&mut st, &mut pcm, true, 64, 20, 250, false));
+        let v = ((129i32) << 8) ^ 0x8000;
+        for i in 10..21 {
+            assert_eq!(pcm.at((ft2_core::consts::SMP_LEFT_PAD + i) as i64), Some(v));
+        }
+        // vertical drag at fixed x writes the single point
+        edit_sample_press(&mut st, 64, 5, 200);
+        assert!(edit_sample_drag(&mut st, &mut pcm, true, 64, 5, 220, false));
+        let v2 = ((179i32) << 8) ^ 0x8000;
+        assert_eq!(pcm.at((ft2_core::consts::SMP_LEFT_PAD + 5) as i64), Some(v2));
+        // a no-move drag paints nothing
+        assert!(!edit_sample_drag(&mut st, &mut pcm, true, 64, 5, 220, false));
+    }
 
     /// C fixLoopGadgets: looping samples show the pin sprites at the loop
     /// positions; the pin line pixels must land in the framebuffer.
