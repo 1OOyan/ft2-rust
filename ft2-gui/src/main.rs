@@ -209,6 +209,8 @@ struct Ft2App {
     nib_over_pending: bool,
     /// C loadConfigOrSetDefaults at startup
     cfg_startup_done: bool,
+    /// last applied window upscale factor (fixed-size window, C sets no resizable flag)
+    win_scale_applied: u32,
     /// C okBoxThreadSafe queue: MOD-save warnings shown one by one
     warn_queue: Vec<(&'static str, &'static str)>,
     dragging_help_sb: bool,
@@ -438,6 +440,17 @@ fn ie_sb_pos(lx: i32, bias: i32, end: u32) -> usize {
     (((sp as f32 * end as f32) / 55.0 + 0.5) as i32).clamp(0, end as i32) as usize
 }
 
+/// Upscale factor of the fixed-size window: C sets no SDL_WINDOW_RESIZABLE and
+/// sizes the window SCREEN_W/H * windowModeUpscaleFactor, where WINSIZE_AUTO
+/// picks the largest factor that fits the screen. egui 0.38 exposes no monitor
+/// size, so the port fixes AUTO at 2x; indices 1..4 map straight to 1x..4x.
+fn win_scale(ws: u8) -> u32 {
+    match ws {
+        0 => 2,
+        n => (n as u32).clamp(1, 4),
+    }
+}
+
 impl Ft2App {
     fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         Self {
@@ -565,6 +578,7 @@ impl Ft2App {
             nib_was_playing: false,
             nib_over_pending: false,
             cfg_startup_done: false,
+            win_scale_applied: 2,
             warn_queue: Vec::new(),
             dragging_help_sb: false,
             dragging_mark: false,
@@ -6684,13 +6698,16 @@ impl eframe::App for Ft2App {
             self.ensure_pattern(ep);
         }
         self.poll_player();
+        // Fixed window: design pixels are window pixels / f; f follows the
+        // config's window-size radio like C's windowModeUpscaleFactor
+        let f = win_scale(self.config_state.window_size) as f32;
         self.midi_poll();
         // C software mouse: track the pointer in design coords and hide the
         // OS cursor while the software mouse is on (cbSoftwareMouse)
         self.cur_mouse = match ui.input(|i| i.pointer.latest_pos()) {
             Some(pos) => {
                 let min = self.panel_min.unwrap_or_else(|| egui::pos2(0.0, 0.0));
-                let local = (pos - min) / 2.0;
+                let local = (pos - min) / f;
                 if local.x >= 0.0 && local.y >= 0.0 {
                     Some((local.x as usize, local.y as usize))
                 } else {
@@ -6767,6 +6784,12 @@ impl eframe::App for Ft2App {
                     }
                 }
             }
+        }
+        // Fixed-size window: apply the configured upscale factor as a viewport
+        // command whenever it changes (config load or the window-size radios)
+        if f as u32 != self.win_scale_applied {
+            self.win_scale_applied = f as u32;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(632.0 * f, 400.0 * f)));
         }
         // C game-over box raised here, outside the module borrow
         if self.nib_over_pending {
@@ -7225,7 +7248,7 @@ impl eframe::App for Ft2App {
 
         let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
         let panel_resp = panel.show(ui, |ui| {
-            let img = egui::Image::from_texture(&tex).fit_to_exact_size(egui::vec2((video::SCREEN_W * 2) as f32, (video::SCREEN_H * 2) as f32));
+            let img = egui::Image::from_texture(&tex).fit_to_exact_size(egui::vec2(video::SCREEN_W as f32 * f, video::SCREEN_H as f32 * f));
             ui.add(img)
         });
         self.panel_min = Some(panel_resp.inner.rect.min);
@@ -7446,7 +7469,7 @@ impl eframe::App for Ft2App {
             }
             if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
                 if panel_resp.inner.rect.contains(pos) {
-                    let local = (pos - panel_resp.inner.rect.min) / 2.0;
+                    let local = (pos - panel_resp.inner.rect.min) / f;
                     let (lx, ly) = (local.x, local.y);
                     if let Some(m) = self.module.as_ref() {
                         let chans_vis = m.song.num_channels.min(8);
@@ -7481,7 +7504,7 @@ impl eframe::App for Ft2App {
             let pressed_l = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
             let pressed_r = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
             let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
-            let locald = (pos - panel_resp.inner.rect.min) / 2.0;
+            let locald = (pos - panel_resp.inner.rect.min) / f;
             let (dlx, dly) = (locald.x, locald.y);
             let pattern_mode = !self.help_shown && !self.about_shown && !self.samp_ed_shown && !self.inst_ed_shown && !self.transpose_shown;
             if pattern_mode {
@@ -7526,7 +7549,7 @@ impl eframe::App for Ft2App {
         if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
             let pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
             let released_primary = ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
-            let local = (pos - panel_resp.inner.rect.min) / 2.0;
+            let local = (pos - panel_resp.inner.rect.min) / f;
             let (mut lx, mut ly) = (local.x as usize, local.y as usize);
             let pressed_r = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
             if (pressed || pressed_r) && !self.sysreq.is_some() {
@@ -8840,7 +8863,7 @@ impl eframe::App for Ft2App {
                 let rects = pattern::scope_rects(nch);
                 if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
                     if panel_resp.inner.rect.contains(pos) {
-                        let local = (pos - panel_resp.inner.rect.min) / 2.0;
+                        let local = (pos - panel_resp.inner.rect.min) / f;
                         let (lx, ly) = (local.x as usize, local.y as usize);
                         let hit = rects.iter().position(|&(x, y, w, h)| lx >= x && lx < x + w && ly >= y && ly < y + h);
                         let pressed =
@@ -9662,7 +9685,7 @@ fn main() -> eframe::Result<()> {
     let initial = args.iter().find(|a| !a.starts_with('-') && std::path::Path::new(a).is_file()).cloned();
 
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1264.0, 800.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1264.0, 800.0]).with_resizable(false),
         ..Default::default()
     };
     eframe::run_native(
@@ -10025,6 +10048,7 @@ mod btn_tests {
             nib_was_playing: false,
             nib_over_pending: false,
             cfg_startup_done: false,
+            win_scale_applied: 2,
             warn_queue: Vec::new(),
             dragging_help_sb: false,
             dragging_mark: false,
@@ -11324,6 +11348,17 @@ mod btn_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn window_scale_maps_config_indices_per_c() {
+        // C windowFlags: AUTO picks the largest fitting factor (the port fixes
+        // it at 2x because egui 0.38 exposes no monitor size); 1..4 are 1x..4x
+        assert_eq!(win_scale(0), 2);
+        assert_eq!(win_scale(1), 1);
+        assert_eq!(win_scale(2), 2);
+        assert_eq!(win_scale(3), 3);
+        assert_eq!(win_scale(4), 4);
     }
 
     #[test]
