@@ -6125,11 +6125,9 @@ impl Ft2App {
         if self.cursor_slot != 0 {
             return;
         }
-        // C scancodeKeyToNote (ft2_keyboard.c:48): Caps Lock and the non-US
-        // backslash key enter NOTE_OFF instead of a pitched note
-        let note_off_key = k == egui::Key::CapsLock
-            || pk == Some(egui::Key::CapsLock)
-            || pk == Some(egui::Key::IntlBackslash);
+        // left Alt enters NOTE_OFF (user-requested deviation; C uses Caps
+        // Lock / NonUsBackslash, ft2_keyboard.c:48)
+        let note_off_key = k == egui::Key::AltLeft || pk == Some(egui::Key::AltLeft);
         if note_off_key {
             let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
                 || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
@@ -9004,6 +9002,9 @@ impl eframe::App for Ft2App {
                         self.song_nudge_chan_add(hit == Some("add_chan"));
                     }
                     Some("rowadd_up") => {
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] rowadd_up hit lx={lx} ly={ly}");
+                        }
                         self.edit_row_skip = if self.edit_row_skip == 16 { 0 } else { self.edit_row_skip + 1 };
                     }
                     Some("rowadd_down") => {
@@ -9176,6 +9177,13 @@ impl eframe::App for Ft2App {
                     self.toggle_transport();
                 } else if self.side_transport_key(k, pk, mods.ctrl) {
                     // C side-key transports consumed the event
+                } else if k == egui::Key::AltLeft || pk == Some(egui::Key::AltLeft) {
+                    // user-requested deviation from C: left Alt enters
+                    // NOTE_OFF (C uses Caps Lock / NonUsBackslash,
+                    // ft2_keyboard.c:48); the Alt keydown itself arrives
+                    // with mods.alt already set, so it is checked before
+                    // the modifier-combo branch
+                    self.note_entry_pk(egui::Key::AltLeft, None);
                 } else if mods.shift || mods.ctrl || mods.alt {
                     // C checkModifiedKeys (ft2_keyboard.c:703) consumes the
                     // combo before general handling whenever a modifier is
@@ -10933,9 +10941,9 @@ mod btn_tests {
         a.edit_mode = true;
         a.config_state.multi_edit = false;
         a.cursor_slot = 0;
-        // C scancodeKeyToNote (ft2_keyboard.c:48): Caps Lock enters NOTE_OFF
+        // left Alt enters NOTE_OFF (user-requested deviation from C)
         let row0 = a.cursor_row;
-        a.note_entry_pk(egui::Key::CapsLock, None);
+        a.note_entry_pk(egui::Key::AltLeft, None);
         let first = {
             let m = a.module.as_ref().unwrap();
             let p = m
@@ -10947,9 +10955,9 @@ mod btn_tests {
             p.notes[row0 as usize * 32 + a.cursor_ch].note
         };
         assert_eq!(first, ft2_core::consts::NOTE_OFF);
-        // the non-US backslash key arrives on the physical key only
+        // the physical key path works the same for left Alt
         let row1 = a.cursor_row;
-        a.note_entry_pk(egui::Key::A, Some(egui::Key::IntlBackslash));
+        a.note_entry_pk(egui::Key::A, Some(egui::Key::AltLeft));
         let second = {
             let m = a.module.as_ref().unwrap();
             let p = m

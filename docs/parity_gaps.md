@@ -37,6 +37,7 @@ diskop_button). Statuses: DONE / PARTIAL / DEAD (drawn, no handler) / MISSING.
 | 14 | ~~Name text boxes~~ | DONE: right-click activates the sample/instrument name boxes, left-click the song name, with C's caret placement, in-place editing and maxc caps |
 | 15 | Pushbutton hold-repeat | C's per-button preDelay/delayFrames auto-repeat while held is not ported (all buttons fire once per press) — known accepted deviation |
 | 16 | Mouse cursors | DONE: gen_gfxdata decodes C's ft2_bmp_mouse.c sheets (13 idle blocks = 3 mouse modes x 4 idle shapes + text-edit, busy clock 5 frames, busy hourglass 22 frames) into palette-index arrays; ft2-gui hides the OS cursor and blits the selected 26x23 block at the pointer with C's text-edit bias (-2,-6), disk-op delete/rename mode blocks and C's busy animation rates (clock ping-pong every 7 frames, hourglass cycle every 5); winit cannot install a custom X cursor image so both mouse modes draw the sprite (documented deviation) |
+| 17 | Note-off key | User-approved deviation: left Alt enters NOTE_OFF (C scancodeKeyToNote uses Caps Lock / NonUsBackslash, ft2_keyboard.c:48); Caps Lock was rejected as too invasive on the user's keyboard. Side effect: Alt combos (Alt+D etc.) also fire the note-off when the Alt keydown itself is processed |
 
 ## 4. Verified done (no action)
 
