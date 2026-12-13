@@ -260,6 +260,9 @@ impl Player {
                             }
                             e.module.song.song_length = song_length;
                             e.module.song.song_loop_start = song_loop_start;
+                            if std::env::var_os("FT2_RECDBG").is_some() {
+                                eprintln!("[recdbg] recv SongEdits loop_start={song_loop_start} len={song_length}");
+                            }
                             e.module.song.bpm = bpm;
                             e.module.song.speed = speed;
                             e.module.song.initial_speed = initial_speed;

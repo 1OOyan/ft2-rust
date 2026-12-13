@@ -998,6 +998,9 @@ impl Engine {
                     self.module.song.song_pos += 1;
                     if self.module.song.song_pos >= self.module.song.song_length as i16 {
                         self.wav_reached_end = true;
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] song end wrap to loop_start={}", self.module.song.song_loop_start);
+                        }
                         self.module.song.song_pos = self.module.song.song_loop_start as i16;
                     }
                 }

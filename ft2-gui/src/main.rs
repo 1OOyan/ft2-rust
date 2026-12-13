@@ -5788,11 +5788,17 @@ impl Ft2App {
             "rep_up" => {
                 if song.song_loop_start < song.song_length - 1 {
                     song.song_loop_start += 1;
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] rep_up gui mirror loop_start={}", song.song_loop_start);
+                    }
                 }
             }
             "rep_down" => {
                 if song.song_loop_start > 0 {
                     song.song_loop_start -= 1;
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] rep_down gui mirror loop_start={}", song.song_loop_start);
+                    }
                 }
             }
             "bpm_up" => {
