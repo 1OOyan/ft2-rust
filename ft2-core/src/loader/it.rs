@@ -519,287 +519,334 @@ fn load_it_sample(data: &[u8], hdr: &[u8]) -> Sample {
     s
 }
 
-/// Convert one pattern cell's effect (C's IT -> FT2 switch on 'A'+(efx-1)).
+fn it_efx_speed(p: &mut PatternNote) {
+    // set speed
+    if p.efx_data == 0 {
+        p.efx = 0;
+        p.efx_data = 0;
+    } else {
+        p.efx = 0xF;
+        if p.efx_data > 31 {
+            p.efx_data = 31;
+        }
+    }
+}
+
+fn it_efx_volume_slide(p: &mut PatternNote, mem: &mut ItMem) {
+    // volume slide
+    if p.efx_data == 0 {
+        let last = mem.last_dxy[mem.chn];
+        let last_was_fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
+        if last_was_fine {
+            p.efx_data = last;
+        }
+    } else {
+        mem.last_dxy[mem.chn] = p.efx_data;
+    }
+    if (p.efx_data & 0x0F) == 0x0F && (p.efx_data >> 4) > 0 {
+        p.efx = 0xE;
+        p.efx_data = 0xA0 + (p.efx_data >> 4);
+    } else if (p.efx_data >> 4) == 0x0F && (p.efx_data & 0x0F) > 0 {
+        p.efx = 0xE;
+        p.efx_data = 0xB0 + (p.efx_data & 0x0F);
+    } else {
+        p.efx = 0xA;
+    }
+}
+
+fn it_efx_porta_down(p: &mut PatternNote, mem: &mut ItMem) {
+    // portamento down
+    if p.efx_data == 0 {
+        let last = mem.last_exy[mem.chn];
+        let fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
+        let extra = (last & 0x0F) == 0x0E || (last >> 4) == 0x0E;
+        if fine || extra {
+            p.efx_data = last;
+        }
+    } else {
+        mem.last_exy[mem.chn] = p.efx_data;
+    }
+    if (p.efx_data as i16) < 224 {
+        p.efx = 0x2;
+    } else if (p.efx_data >> 4) == 0x0E {
+        p.efx = 16 + (b'X' - b'G');
+        p.efx_data = 0x20 + (p.efx_data & 0x0F);
+    } else if (p.efx_data >> 4) == 0x0F {
+        p.efx = 0xE;
+        p.efx_data = 0x20 + (p.efx_data & 0x0F);
+    }
+}
+
+fn it_efx_porta_up(p: &mut PatternNote, mem: &mut ItMem) {
+    // portamento up
+    if p.efx_data == 0 {
+        let last = mem.last_fxy[mem.chn];
+        let fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
+        let extra = (last & 0x0F) == 0x0E || (last >> 4) == 0x0E;
+        if fine || extra {
+            p.efx_data = last;
+        }
+    } else {
+        mem.last_fxy[mem.chn] = p.efx_data;
+    }
+    if (p.efx_data as i16) < 224 {
+        p.efx = 0x1;
+    } else if (p.efx_data >> 4) == 0x0E {
+        p.efx = 16 + (b'X' - b'G');
+        p.efx_data = 0x10 + (p.efx_data & 0x0F);
+    } else if (p.efx_data >> 4) == 0x0F {
+        p.efx = 0xE;
+        p.efx_data = 0x10 + (p.efx_data & 0x0F);
+    }
+}
+
+fn it_efx_tone_porta(p: &mut PatternNote, mem: &ItMem, compat_gxx: bool) {
+    // tone portamento
+    p.efx = 3;
+    // remove illegal slides (this is not quite right, but good enough)
+    if !compat_gxx && p.instr != 0 && p.instr != mem.last_g_instr[mem.chn] {
+        p.efx = 0;
+        p.efx_data = 0;
+    }
+}
+
+fn it_efx_vibrato(p: &mut PatternNote, old_effects: bool) {
+    // vibrato
+    p.efx = 4;
+    if !old_effects && p.efx_data > 0 {
+        p.efx_data = (p.efx_data & 0xF0) | ((p.efx_data & 0x0F) >> 1);
+    }
+}
+
+fn it_efx_tremor(p: &mut PatternNote) {
+    // tremor
+    p.efx = 16 + (b'T' - b'G');
+    let mut on_time = (p.efx_data >> 4) as i8;
+    if on_time > 0 {
+        on_time -= 1; // closer to IT2 (but still off)
+    }
+    let mut off_time = (p.efx_data & 0x0F) as i8;
+    if off_time > 0 {
+        off_time -= 1;
+    }
+    p.efx_data = ((on_time as u8) << 4) | (off_time as u8);
+}
+
+fn it_efx_arpeggio(p: &mut PatternNote, mem: &mut ItMem) {
+    // arpeggio (FT2 = reversed order)
+    p.efx = 0;
+    if p.efx_data != 0 {
+        let swapped = p.efx_data.rotate_left(4);
+        mem.last_jxy[mem.chn] = swapped;
+        p.efx_data = swapped;
+    } else {
+        p.efx_data = mem.last_jxy[mem.chn];
+    }
+}
+
+fn it_efx_vol_slide_vib(p: &mut PatternNote, mem: &mut ItMem) {
+    // volume slide + vibrato
+    if p.efx_data == 0 {
+        let last = mem.last_kxy[mem.chn];
+        let last_was_fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
+        if last_was_fine {
+            p.efx_data = last;
+        }
+    } else {
+        mem.last_kxy[mem.chn] = p.efx_data;
+    }
+    if (p.efx_data & 0x0F) == 0x0F && (p.efx_data >> 4) > 0 {
+        if p.vol == 0 {
+            p.vol = 1 + 203; // IT2 vibrato of param 0 (to be converted)
+        }
+        p.efx = 0xE;
+        p.efx_data = 0xA0 + (p.efx_data >> 4);
+    } else if (p.efx_data >> 4) == 0x0F && (p.efx_data & 0x0F) > 0 {
+        if p.vol == 0 {
+            p.vol = 1 + 203;
+        }
+        p.efx = 0xE;
+        p.efx_data = 0xB0 + (p.efx_data & 0x0F);
+    } else {
+        p.efx = 0x6;
+    }
+}
+
+fn it_efx_vol_slide_tp(p: &mut PatternNote, mem: &mut ItMem) {
+    // volume slide + tone portamento
+    if p.efx_data == 0 {
+        let last = mem.last_lxy[mem.chn];
+        let last_was_fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
+        if last_was_fine {
+            p.efx_data = last;
+        }
+    } else {
+        mem.last_lxy[mem.chn] = p.efx_data;
+    }
+    if (p.efx_data & 0x0F) == 0x0F && (p.efx_data >> 4) > 0 {
+        if p.vol == 0 {
+            p.vol = 1 + 193; // IT2 tone portamento of param 0
+        }
+        p.efx = 0xE;
+        p.efx_data = 0xA0 + (p.efx_data >> 4);
+    } else if (p.efx_data >> 4) == 0x0F && (p.efx_data & 0x0F) > 0 {
+        if p.vol == 0 {
+            p.vol = 1 + 193;
+        }
+        p.efx = 0xE;
+        p.efx_data = 0xB0 + (p.efx_data & 0x0F);
+    } else {
+        p.efx = 0x5;
+    }
+}
+
+fn it_efx_set_offset(p: &mut PatternNote, mem: &mut ItMem, instruments: &[Option<Instrument>], old_effects: bool) {
+    // set sample offset
+    p.efx = 0x9;
+    if p.efx_data > 0 {
+        mem.last_oxx[mem.chn] = p.efx_data;
+    }
+    // handle offsets past the end of the sample
+    if mem.last_instr[mem.chn] > 0 && mem.last_oxx[mem.chn] > 0 && p.note > 0 && p.note <= 96 {
+        if let Some(ins) = instruments.get(mem.last_instr[mem.chn] as usize).and_then(|i| i.as_ref()) {
+            let sample = ins.note2sample_lut[(p.note - 1) as usize];
+            if (sample as usize) < MAX_SMP_PER_INST {
+                let s = &ins.samples[sample as usize];
+                if s.length > 0 {
+                    let loop_enabled = (s.flags & (LOOP_FORWARD | LOOP_PINGPONG)) != 0;
+                    let sample_end = if loop_enabled { s.loop_start + s.loop_length } else { s.length };
+                    if (mem.last_oxx[mem.chn] as u64) * 256 >= sample_end as u64 {
+                        if old_effects {
+                            if loop_enabled {
+                                p.efx_data = (sample_end >> 8) as u8;
+                            }
+                        } else {
+                            p.efx = 0;
+                            p.efx_data = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn it_efx_pan_slide(p: &mut PatternNote) {
+    // panning slide
+    p.efx = 16 + (b'P' - b'G');
+    if (p.efx_data >> 4) == 0 {
+        let mut param = (((p.efx_data & 0x0F) * 255) + 32) / 64;
+        if param > 15 {
+            param = 15;
+        }
+        p.efx_data = param << 4;
+    } else if (p.efx_data & 0x0F) == 0 {
+        let mut param = (((p.efx_data >> 4) * 255) + 32) / 64;
+        if param > 15 {
+            param = 15;
+        }
+        p.efx_data = param;
+    }
+}
+
+fn it_efx_retrigger(p: &mut PatternNote) {
+    // note retrigger
+    p.efx = 16 + (b'R' - b'G');
+    if (p.efx_data & 0xF0) == 0x00 {
+        p.efx_data |= 0x80;
+    }
+}
+
+fn it_efx_special(p: &mut PatternNote) {
+    // special effects
+    match p.efx_data >> 4 {
+        0x1 => p.efx = 0xE3, // set glissando control
+        0x3 => {
+            if (p.efx_data & 0x0F) > 2 {
+                p.efx = 0;
+                p.efx_data = 0;
+            } else {
+                p.efx = 0xE4;
+            }
+        }
+        0x4 => {
+            if (p.efx_data & 0x0F) > 2 {
+                p.efx = 0;
+                p.efx_data = 0;
+            } else {
+                p.efx = 0xE7;
+            }
+        }
+        0x8 => {
+            p.efx = 0x08;
+            p.efx_data = (p.efx_data << 4) | (p.efx_data & 0x0F);
+        }
+        0xB => p.efx = 0xE6, // pattern loop
+        0xC => p.efx = 0xEC, // note cut
+        0xD => p.efx = 0xED, // note delay
+        0xE => p.efx = 0xEE, // pattern delay
+        _ => {
+            p.efx = 0;
+            p.efx_data = 0;
+        }
+    }
+}
+
+fn it_efx_tempo(p: &mut PatternNote) {
+    // set tempo (BPM); tempo slide is not supported
+    p.efx = 0xF;
+    if p.efx_data < 32 {
+        p.efx = 0;
+        p.efx_data = 0;
+    }
+}
+
+fn it_efx_global_slide(p: &mut PatternNote) {
+    // global volume slide (IT2 0..128 -> FT2 0..64)
+    p.efx = 16 + (b'H' - b'G');
+    if (p.efx_data >> 4) == 0 {
+        let param = p.efx_data & 0x0F;
+        if param > 1 {
+            p.efx_data = param >> 1;
+        }
+    } else if (p.efx_data & 0x0F) == 0 {
+        let param = p.efx_data >> 4;
+        if param > 1 {
+            p.efx_data = (param >> 1) << 4;
+        }
+    }
+}
+
+/// Convert one pattern cell's effect (C's IT -> FT2 switch on 'A'+(efx-1));
+/// the arms live in their own helpers so the switch stays a dispatcher
 fn convert_it_effect(p: &mut PatternNote, old_effects: bool, compat_gxx: bool, mem: &mut ItMem, instruments: &[Option<Instrument>]) {
     if p.efx == 0 {
         p.efx_data = 0;
     } else {
         let it_efx = b'A'.wrapping_add(p.efx.wrapping_sub(1));
         match it_efx {
-            b'A' => {
-                // set speed
-                if p.efx_data == 0 {
-                    p.efx = 0;
-                    p.efx_data = 0;
-                } else {
-                    p.efx = 0xF;
-                    if p.efx_data > 31 {
-                        p.efx_data = 31;
-                    }
-                }
-            }
+            b'A' => it_efx_speed(p),
             b'B' => p.efx = 0xB, // position jump
             b'C' => p.efx = 0xD, // pattern break
-            b'D' => {
-                // volume slide
-                if p.efx_data == 0 {
-                    let last = mem.last_dxy[mem.chn];
-                    let last_was_fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
-                    if last_was_fine {
-                        p.efx_data = last;
-                    }
-                } else {
-                    mem.last_dxy[mem.chn] = p.efx_data;
-                }
-                if (p.efx_data & 0x0F) == 0x0F && (p.efx_data >> 4) > 0 {
-                    p.efx = 0xE;
-                    p.efx_data = 0xA0 + (p.efx_data >> 4);
-                } else if (p.efx_data >> 4) == 0x0F && (p.efx_data & 0x0F) > 0 {
-                    p.efx = 0xE;
-                    p.efx_data = 0xB0 + (p.efx_data & 0x0F);
-                } else {
-                    p.efx = 0xA;
-                }
-            }
-            b'E' => {
-                // portamento down
-                if p.efx_data == 0 {
-                    let last = mem.last_exy[mem.chn];
-                    let fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
-                    let extra = (last & 0x0F) == 0x0E || (last >> 4) == 0x0E;
-                    if fine || extra {
-                        p.efx_data = last;
-                    }
-                } else {
-                    mem.last_exy[mem.chn] = p.efx_data;
-                }
-                if (p.efx_data as i16) < 224 {
-                    p.efx = 0x2;
-                } else if (p.efx_data >> 4) == 0x0E {
-                    p.efx = 16 + (b'X' - b'G');
-                    p.efx_data = 0x20 + (p.efx_data & 0x0F);
-                } else if (p.efx_data >> 4) == 0x0F {
-                    p.efx = 0xE;
-                    p.efx_data = 0x20 + (p.efx_data & 0x0F);
-                }
-            }
-            b'F' => {
-                // portamento up
-                if p.efx_data == 0 {
-                    let last = mem.last_fxy[mem.chn];
-                    let fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
-                    let extra = (last & 0x0F) == 0x0E || (last >> 4) == 0x0E;
-                    if fine || extra {
-                        p.efx_data = last;
-                    }
-                } else {
-                    mem.last_fxy[mem.chn] = p.efx_data;
-                }
-                if (p.efx_data as i16) < 224 {
-                    p.efx = 0x1;
-                } else if (p.efx_data >> 4) == 0x0E {
-                    p.efx = 16 + (b'X' - b'G');
-                    p.efx_data = 0x10 + (p.efx_data & 0x0F);
-                } else if (p.efx_data >> 4) == 0x0F {
-                    p.efx = 0xE;
-                    p.efx_data = 0x10 + (p.efx_data & 0x0F);
-                }
-            }
-            b'G' => {
-                // tone portamento
-                p.efx = 3;
-                // remove illegal slides (this is not quite right, but good enough)
-                if !compat_gxx && p.instr != 0 && p.instr != mem.last_g_instr[mem.chn] {
-                    p.efx = 0;
-                    p.efx_data = 0;
-                }
-            }
-            b'H' => {
-                // vibrato
-                p.efx = 4;
-                if !old_effects && p.efx_data > 0 {
-                    p.efx_data = (p.efx_data & 0xF0) | ((p.efx_data & 0x0F) >> 1);
-                }
-            }
-            b'I' => {
-                // tremor
-                p.efx = 16 + (b'T' - b'G');
-                let mut on_time = (p.efx_data >> 4) as i8;
-                if on_time > 0 {
-                    on_time -= 1; // closer to IT2 (but still off)
-                }
-                let mut off_time = (p.efx_data & 0x0F) as i8;
-                if off_time > 0 {
-                    off_time -= 1;
-                }
-                p.efx_data = ((on_time as u8) << 4) | (off_time as u8);
-            }
-            b'J' => {
-                // arpeggio (FT2 = reversed order)
-                p.efx = 0;
-                if p.efx_data != 0 {
-                    let swapped = p.efx_data.rotate_left(4);
-                    mem.last_jxy[mem.chn] = swapped;
-                    p.efx_data = swapped;
-                } else {
-                    p.efx_data = mem.last_jxy[mem.chn];
-                }
-            }
-            b'K' => {
-                // volume slide + vibrato
-                if p.efx_data == 0 {
-                    let last = mem.last_kxy[mem.chn];
-                    let last_was_fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
-                    if last_was_fine {
-                        p.efx_data = last;
-                    }
-                } else {
-                    mem.last_kxy[mem.chn] = p.efx_data;
-                }
-                if (p.efx_data & 0x0F) == 0x0F && (p.efx_data >> 4) > 0 {
-                    if p.vol == 0 {
-                        p.vol = 1 + 203; // IT2 vibrato of param 0 (to be converted)
-                    }
-                    p.efx = 0xE;
-                    p.efx_data = 0xA0 + (p.efx_data >> 4);
-                } else if (p.efx_data >> 4) == 0x0F && (p.efx_data & 0x0F) > 0 {
-                    if p.vol == 0 {
-                        p.vol = 1 + 203;
-                    }
-                    p.efx = 0xE;
-                    p.efx_data = 0xB0 + (p.efx_data & 0x0F);
-                } else {
-                    p.efx = 0x6;
-                }
-            }
-            b'L' => {
-                // volume slide + tone portamento
-                if p.efx_data == 0 {
-                    let last = mem.last_lxy[mem.chn];
-                    let last_was_fine = (last & 0x0F) == 0x0F || (last >> 4) == 0x0F;
-                    if last_was_fine {
-                        p.efx_data = last;
-                    }
-                } else {
-                    mem.last_lxy[mem.chn] = p.efx_data;
-                }
-                if (p.efx_data & 0x0F) == 0x0F && (p.efx_data >> 4) > 0 {
-                    if p.vol == 0 {
-                        p.vol = 1 + 193; // IT2 tone portamento of param 0
-                    }
-                    p.efx = 0xE;
-                    p.efx_data = 0xA0 + (p.efx_data >> 4);
-                } else if (p.efx_data >> 4) == 0x0F && (p.efx_data & 0x0F) > 0 {
-                    if p.vol == 0 {
-                        p.vol = 1 + 193;
-                    }
-                    p.efx = 0xE;
-                    p.efx_data = 0xB0 + (p.efx_data & 0x0F);
-                } else {
-                    p.efx = 0x5;
-                }
-            }
-            b'O' => {
-                // set sample offset
-                p.efx = 0x9;
-                if p.efx_data > 0 {
-                    mem.last_oxx[mem.chn] = p.efx_data;
-                }
-                // handle offsets past the end of the sample
-                if mem.last_instr[mem.chn] > 0 && mem.last_oxx[mem.chn] > 0 && p.note > 0 && p.note <= 96 {
-                    if let Some(ins) = instruments.get(mem.last_instr[mem.chn] as usize).and_then(|i| i.as_ref()) {
-                        let sample = ins.note2sample_lut[(p.note - 1) as usize];
-                        if (sample as usize) < MAX_SMP_PER_INST {
-                            let s = &ins.samples[sample as usize];
-                            if s.length > 0 {
-                                let loop_enabled = (s.flags & (LOOP_FORWARD | LOOP_PINGPONG)) != 0;
-                                let sample_end = if loop_enabled { s.loop_start + s.loop_length } else { s.length };
-                                if (mem.last_oxx[mem.chn] as u64) * 256 >= sample_end as u64 {
-                                    if old_effects {
-                                        if loop_enabled {
-                                            p.efx_data = (sample_end >> 8) as u8;
-                                        }
-                                    } else {
-                                        p.efx = 0;
-                                        p.efx_data = 0;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            b'P' => {
-                // panning slide
-                p.efx = 16 + (b'P' - b'G');
-                if (p.efx_data >> 4) == 0 {
-                    let mut param = (((p.efx_data & 0x0F) * 255) + 32) / 64;
-                    if param > 15 {
-                        param = 15;
-                    }
-                    p.efx_data = param << 4;
-                } else if (p.efx_data & 0x0F) == 0 {
-                    let mut param = (((p.efx_data >> 4) * 255) + 32) / 64;
-                    if param > 15 {
-                        param = 15;
-                    }
-                    p.efx_data = param;
-                }
-            }
-            b'Q' => {
-                // note retrigger
-                p.efx = 16 + (b'R' - b'G');
-                if (p.efx_data & 0xF0) == 0x00 {
-                    p.efx_data |= 0x80;
-                }
-            }
+            b'D' => it_efx_volume_slide(p, mem),
+            b'E' => it_efx_porta_down(p, mem),
+            b'F' => it_efx_porta_up(p, mem),
+            b'G' => it_efx_tone_porta(p, mem, compat_gxx),
+            b'H' => it_efx_vibrato(p, old_effects),
+            b'I' => it_efx_tremor(p),
+            b'J' => it_efx_arpeggio(p, mem),
+            b'K' => it_efx_vol_slide_vib(p, mem),
+            b'L' => it_efx_vol_slide_tp(p, mem),
+            b'O' => it_efx_set_offset(p, mem, instruments, old_effects),
+            b'P' => it_efx_pan_slide(p),
+            b'Q' => it_efx_retrigger(p),
             b'R' => {
                 // tremolo
                 p.efx = 7;
                 p.efx_data = (p.efx_data & 0xF0) | ((p.efx_data & 0x0F) >> 1);
             }
-            b'S' => {
-                // special effects
-                match p.efx_data >> 4 {
-                    0x1 => p.efx = 0xE3, // set glissando control
-                    0x3 => {
-                        if (p.efx_data & 0x0F) > 2 {
-                            p.efx = 0;
-                            p.efx_data = 0;
-                        } else {
-                            p.efx = 0xE4;
-                        }
-                    }
-                    0x4 => {
-                        if (p.efx_data & 0x0F) > 2 {
-                            p.efx = 0;
-                            p.efx_data = 0;
-                        } else {
-                            p.efx = 0xE7;
-                        }
-                    }
-                    0x8 => {
-                        p.efx = 0x08;
-                        p.efx_data = (p.efx_data << 4) | (p.efx_data & 0x0F);
-                    }
-                    0xB => p.efx = 0xE6, // pattern loop
-                    0xC => p.efx = 0xEC, // note cut
-                    0xD => p.efx = 0xED, // note delay
-                    0xE => p.efx = 0xEE, // pattern delay
-                    _ => {
-                        p.efx = 0;
-                        p.efx_data = 0;
-                    }
-                }
-            }
-            b'T' => {
-                // set tempo (BPM); tempo slide is not supported
-                p.efx = 0xF;
-                if p.efx_data < 32 {
-                    p.efx = 0;
-                    p.efx_data = 0;
-                }
-            }
+            b'S' => it_efx_special(p),
+            b'T' => it_efx_tempo(p),
             // C's ft2_load_it.c:1064 carries the same
             // 16 + ('G' - 'G') template leftover, so the port
             // mirrors it byte for byte
@@ -812,21 +859,7 @@ fn convert_it_effect(p: &mut PatternNote, old_effects: bool, compat_gxx: bool, m
                     p.efx_data = 64;
                 }
             }
-            b'W' => {
-                // global volume slide (IT2 0..128 -> FT2 0..64)
-                p.efx = 16 + (b'H' - b'G');
-                if (p.efx_data >> 4) == 0 {
-                    let param = p.efx_data & 0x0F;
-                    if param > 1 {
-                        p.efx_data = param >> 1;
-                    }
-                } else if (p.efx_data & 0x0F) == 0 {
-                    let param = p.efx_data >> 4;
-                    if param > 1 {
-                        p.efx_data = (param >> 1) << 4;
-                    }
-                }
-            }
+            b'W' => it_efx_global_slide(p),
             b'X' => p.efx = 8, // set 8-bit panning
             _ => {
                 p.efx = 0;
