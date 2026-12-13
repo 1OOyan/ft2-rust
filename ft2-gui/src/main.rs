@@ -2262,7 +2262,6 @@ impl Ft2App {
             // scrollbar is a real drag control (sbDiskOpSetPos assigns
             // FReq_DirPos); a thumb grab follows the pointer, an
             // outside-thumb grab jumps with C's half-thumb bias
-            let held_primary = ui.input(|i| i.pointer.primary_down());
             let (bx, by, bw, bh) = (335i32, 15i32, 18i32, 143i32);
             if lx >= bx as usize && lx < (bx + bw) as usize && ly >= by as usize && ly < (by + bh) as usize {
                 if let Some(st) = self.disk_op_state.as_ref() {
@@ -2278,13 +2277,6 @@ impl Ft2App {
                             self.diskop_sb_move(my, bias, by, bh, orig, th, end);
                         }
                         self.dp_sb_drag = Some((bias, my));
-                    } else if held_primary {
-                        if let Some((dbias, last_y)) = self.dp_sb_drag {
-                            if my != last_y {
-                                self.dp_sb_drag = Some((dbias, my));
-                                self.diskop_sb_move(my, dbias, by, bh, orig, th, end);
-                            }
-                        }
                     }
                 }
             }
@@ -2302,6 +2294,24 @@ impl Ft2App {
         if released {
             self.dp_held = None;
             self.dp_sb_drag = None;
+        }
+        // C handleScrollBarsWhileMouseDown: once grabbed, the drag follows the
+        // pointer anywhere (C keeps lastUsedObjectID across moves), so the
+        // tracking cannot live inside the pressed branch
+        if self.dp_sb_drag.is_some() && !pressed && !released && ui.input(|i| i.pointer.primary_down()) {
+            if let Some(st) = self.disk_op_state.as_ref() {
+                let page = diskop::ENTRY_NUM as u32;
+                let end = st.entries.len() as u32;
+                let cur = st.dir_pos.max(0) as u32;
+                let (bx, by, bw, bh) = (335i32, 15i32, 18i32, 143i32);
+                let (ty, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
+                let my = ly as i32;
+                let (dbias, last_y) = self.dp_sb_drag.unwrap();
+                if my != last_y {
+                    self.dp_sb_drag = Some((dbias, my));
+                    self.diskop_sb_move(my, dbias, by, bh, orig, th, end);
+                }
+            }
         }
         if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             self.diskop_activate();
