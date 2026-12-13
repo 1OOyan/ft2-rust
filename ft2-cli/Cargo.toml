@@ -10,6 +10,6 @@ name = "ft2-cli"
 path = "src/main.rs"
 
 [dependencies]
-ft2-core = { path = "../ft2-core", features = ["playback"] }
+ft2-core = { version = "0.1.0", path = "../ft2-core", features = ["playback"] }
 [lints]
 workspace = true

@@ -1,0 +1,50 @@
+# Supply-chain gate adopted from ~/repo/endpoint_compliance/deny.toml: advisories
+# from the RustSec database, the license set the graph actually resolves to,
+# and source bans. Every non-permissive entry below is a measured decision with
+# its reason; the ledger lives in docs/DEBT.md.
+
+[advisories]
+version = 3
+db-urls = ["https://github.com/rustsec/advisory-db"]
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "Zlib",
+    # Font data licenses: epaint's default fonts ship under the SIL Open Font
+    # License and the Ubuntu font license; both are data licenses, not copyleft
+    # on the program using the font bytes.
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    # Copyleft entries, measured and accepted with reasons (docs/DEBT.md):
+    # self_cell 1.3.0 (GPL-2.0-only) reaches the binary through epaint's own
+    # dependency choice (egui -> epaint -> self_cell), and r-efi 7.2.0
+    # (LGPL-2.1-or-later) resolves in the lockfile but is not compiled into
+    # this workspace's Linux target. Neither is modified or redistributed yet;
+    # revisit both if the port is ever published.
+    "GPL-2.0-only",
+    "LGPL-2.1-or-later",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -12,7 +12,7 @@ path = "src/main.rs"
 [dependencies]
 cpal = "0.18.2"
 eframe = "0.38"
-ft2-core = { path = "../ft2-core", features = ["playback"] }
+ft2-core = { version = "0.1.0", path = "../ft2-core", features = ["playback"] }
 midir = "0.11.2"
 
 [lints]

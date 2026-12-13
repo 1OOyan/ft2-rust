@@ -1,0 +1,55 @@
+# docs/DEBT.md — the lint ledger
+
+The lint standard lives in the root Cargo.toml (`[workspace.lints]`), with the
+thresholds in clippy.toml and the formatting/toolchain pins in rustfmt.toml and
+rust-toolchain.toml, all adopted from ~/repo/endpoint_compliance. The rule that
+standard carries is: a level is the level the tree actually carries, measured
+the day it was written, and every exception is written down — here, with its
+count. Gates that are red cannot prove the rest green, so the lints below stay
+unadopted (or site-allowed) until a dedicated round pays them down; the counts
+are the ratchet: a round that lowers one rewrites its entry.
+
+## Measured 2026-12-13, rustc/clippy 1.100.1, `--workspace --all-targets`
+
+| lint | sites | state | why it stands |
+| --- | --- | --- | --- |
+| clippy::needless_range_loop | 63 | allowed workspace-wide | parity loops index C's arrays with side-effecting bodies; rewriting them iterator-first is its own round |
+| clippy::unwrap_used | 68 outside tests | unadopted | lock()/Arc unwraps in hot paths; a rewrite to match/let-else changes tick latency, own round |
+| clippy::expect_used | 4 outside tests | unadopted | same round as unwrap_used |
+| clippy::print_stdout | 33 | unadopted | mostly examples and the dump/inspect tools; product code uses eprintln traces |
+| clippy::too_many_lines | 122 | unadopted | ui()/draw dispatchers mirror C's frame loops; splitting them is the GUI refactor round |
+| clippy::cognitive_complexity | 122 | unadopted | same rounds |
+| clippy::useless_let_if_seq | 13 | unadopted (nursery not enabled) | nursery tier off until its zero-carry lints are chosen |
+| clippy::branches_sharing_code | 6 | unadopted (nursery) | same |
+| clippy::needless_pass_by_ref_mut | 9 | unadopted (nursery) | same |
+| clippy::cast_* (pedantic family) | 206 cast_possible_truncation alone | unadopted (pedantic off) | the engine is a bit-width mirror of C; every cast is a parity decision |
+| clippy::too_many_arguments | 7 | site-allowed with reasons | widget/draw parameter lists mirror C's rect+state tuples |
+
+Denied and at zero: clippy::all (minus the allow above), derive_partial_eq_without_eq,
+needless_collect, literal_string_with_formatting_args, undocumented_unsafe_blocks,
+rustc warnings, unsafe_op_in_unsafe_fn.
+
+## Supply chain (cargo-deny 0.22.3, checked 2026-12-13)
+
+advisories ok, bans ok, licenses ok, sources ok. The license allow list carries
+two copyleft entries with reasons: self_cell 1.3.0 (GPL-2.0-only) reaches the
+binary through epaint's own dependency choice (egui -> epaint -> self_cell), and
+r-efi 7.2.0 (LGPL-2.1-or-later) resolves in the lockfile but is not compiled
+into this workspace's Linux target. Neither crate is modified or redistributed;
+revisit both before publishing.
+
+## Unsafe inventory (cargo-geiger 0.14.0)
+
+First-party code carries zero unsafe blocks and zero unsafe fns (measured by
+grep and by geiger's per-package lines). The unsafe surface of the build graph
+lives entirely in dependencies (audio backends, windowing, decoders: 21 unsafe
+crates / 992 unsafe fns in the ft2-core graph); those pins move with
+cargo-deny's advisory gate, not with this tree.
+
+## User-approved product deviations (not debt, decisions)
+
+Wheel-pattern scrolling is discrete notches, the edit cursor is keyboard-only,
+the mouse cursor is a framebuffer sprite because winit cannot install a custom
+X cursor image, note-off cuts envelope-less instruments outright at the user's
+request, and top panels swallow the frame's input while they are up (C's
+per-region ui.scopesShown gates).
