@@ -604,14 +604,13 @@ impl Engine {
             }
 
             if env_pos < env.length as usize {
-                let mut env_interpolate_flag = true;
-                if env.sustain_on() && !ch.key_off && env_pos - 1 == env.sustain as usize {
+                let hold = env.sustain_on() && !ch.key_off && env_pos - 1 == env.sustain as usize;
+                if hold {
                     env_pos -= 1;
                     ch.vol_env_delta = 0;
-                    env_interpolate_flag = false;
                 }
 
-                if env_interpolate_flag {
+                if !hold {
                     ch.vol_env_pos = env_pos as u8;
                     let x0 = env.points[env_pos - 1].0;
                     let x1 = env.points[env_pos].0;
@@ -677,14 +676,13 @@ impl Engine {
             }
 
             if env_pos < env.length as usize {
-                let mut env_interpolate_flag = true;
-                if env.sustain_on() && !ch.key_off && env_pos - 1 == env.sustain as usize {
+                let hold = env.sustain_on() && !ch.key_off && env_pos - 1 == env.sustain as usize;
+                if hold {
                     env_pos -= 1;
                     ch.pan_env_delta = 0;
-                    env_interpolate_flag = false;
                 }
 
-                if env_interpolate_flag {
+                if !hold {
                     ch.pan_env_pos = env_pos as u8;
                     let x0 = env.points[env_pos - 1].0;
                     let x1 = env.points[env_pos].0;

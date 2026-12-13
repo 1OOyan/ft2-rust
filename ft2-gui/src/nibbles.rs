@@ -351,19 +351,20 @@ fn move_tick(st: &mut NibblesState) {
         return;
     }
     // eating (C: NI_Screen >= 16, pays (i&15)*999*(level+1))
-    let mut j = 0;
-    if st.number_live && st.p1[0] == (st.number_x, st.number_y) {
+    let live = st.number_live;
+    let p1_hit = live && st.p1[0] == (st.number_x, st.number_y);
+    let p2_hit = live && st.num_players == 1 && st.p2[0] == (st.number_x, st.number_y) && !p1_hit;
+    if p1_hit {
         st.p1_score += (st.number & 15) * 999 * (st.level + 1);
         st.number_live = false;
         st.p1_no_clear = st.p1.len() as i32 >> 1;
-        j = 1;
     }
-    if st.num_players == 1 && st.number_live && st.p2[0] == (st.number_x, st.number_y) {
+    if p2_hit {
         st.p2_score += (st.number & 15) * 999 * (st.level + 1);
         st.number_live = false;
         st.p2_no_clear = st.p2.len() as i32 >> 1;
-        j = 1;
     }
+    let j = if p1_hit || p2_hit { 1 } else { 0 };
     // C: score decays 17 per move, clamped at 0
     st.p1_score = (st.p1_score - 17).max(0);
     if st.num_players == 1 {

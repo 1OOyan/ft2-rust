@@ -707,7 +707,7 @@ impl Ft2App {
 
     /// Push the edited instrument to the engine copy (C edits the single
     /// shared module in-process).
-    fn samp_sync(&mut self) {
+    fn samp_sync(&self) {
         if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
             if let Some(Some(ins)) = m.instruments.get(self.cur_instr as usize) {
                 p.sync_instr(self.cur_instr, ins);
@@ -748,7 +748,7 @@ impl Ft2App {
 
     /// C sampPlayWave/Range/Display: preview through the reserved sample
     /// slot (Engine::play_sample).
-    fn samp_play(&mut self, offset: i32, length: i32) {
+    fn samp_play(&self, offset: i32, length: i32) {
         if let Some(p) = self.player.as_ref() {
             let note = self.samp_ed_state.note_nr as u8;
             p.play_sample(self.cursor_ch as u8, self.cur_instr, self.cur_smp, note, offset, length);
@@ -1012,8 +1012,6 @@ impl Ft2App {
             }
             st.view_size = view;
             st.scr_pos = scr.max(0) as i32;
-            st.update_view_size_pub();
-            st.update_scr_pos_pub();
         } else {
             if st.old_view_size == len {
                 return;
@@ -1037,9 +1035,9 @@ impl Ft2App {
                 }
                 st.scr_pos = scr;
             }
-            st.update_view_size_pub();
-            st.update_scr_pos_pub();
         }
+        st.update_view_size_pub();
+        st.update_scr_pos_pub();
     }
 
     fn samp_ed_view_op(&mut self, op: usize) {
@@ -2663,7 +2661,6 @@ impl Ft2App {
                                     self.cursor_row = nr as u16;
                                 }
                             }
-                            self.sync_pattern(ep);
                         } else {
                             // C loadTrack: the cursor channel column only
                             let cur = self.module.as_ref().map(|m| m.pattern_num_rows[ep].max(1) as usize).unwrap_or(0);
@@ -2678,8 +2675,8 @@ impl Ft2App {
                                     }
                                 }
                             }
-                            self.sync_pattern(ep);
                         }
+                        self.sync_pattern(ep);
                         if let Some(st) = self.disk_op_state.as_mut() {
                             st.filename = name;
                         }
@@ -5106,7 +5103,7 @@ impl Ft2App {
         }
     }
 
-    fn sync_cur_instrument(&mut self) {
+    fn sync_cur_instrument(&self) {
         if let (Some(pl), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
             if let Some(ins) = m.instruments.get(self.cur_instr as usize).and_then(|o| o.as_ref()) {
                 pl.sync_instr(self.cur_instr, ins);
@@ -5550,7 +5547,7 @@ impl Ft2App {
         }
     }
 
-    fn seek(&mut self, song_pos: i16, row: i16) {
+    fn seek(&self, song_pos: i16, row: i16) {
         if let Some(p) = self.player.as_ref() {
             p.seek(song_pos, row);
         }
@@ -5975,10 +5972,7 @@ impl Ft2App {
     /// C recordNote (ft2_edit.c:336) with the jam velocity variant used by
     /// the MIDI input handler (vol -1 = use the sample's volume)
     fn record_note_v(&mut self, note: u8, vol_in: i8) {
-        let mut vol = vol_in;
-        if note == ft2_core::consts::NOTE_OFF {
-            vol = 0;
-        }
+        let vol = if note == ft2_core::consts::NOTE_OFF { 0 } else { vol_in };
         let recmode = self.play_mode == 4 || self.play_mode == 5;
         let multi_edit = self.config_state.multi_edit;
         let editmode = self.edit_mode;
@@ -6204,7 +6198,7 @@ impl Ft2App {
         *sync = true;
     }
 
-    fn sync_midi_chans(&mut self) {
+    fn sync_midi_chans(&self) {
         if let Some(p) = self.player.as_ref() {
             p.midi_chans(self.midi_vib, self.midi_pitch_arr);
         }
@@ -7012,7 +7006,7 @@ impl eframe::App for Ft2App {
             if self.help_shown {
                 // C showHelpScreen hides the top screen; the pattern editor
                 // stays visible below
-                help::draw_help_screen(&mut self.video, &mut self.help_state, self.held_btn);
+                help::draw_help_screen(&mut self.video, &self.help_state, self.held_btn);
             } else {
                 let mut state = state;
                 state.held_btn = self.held_btn;
@@ -7066,7 +7060,7 @@ impl eframe::App for Ft2App {
                     } else {
                         None
                     };
-                    samp_ed::draw_sample_editor(&mut self.video, &mut st, m, key.0, key.1, self.held_btn, pos_line);
+                    samp_ed::draw_sample_editor(&mut self.video, &st, m, key.0, key.1, self.held_btn, pos_line);
                     self.samp_ed_state = st;
                     // C writeSample: old_* track the last drawn view
                     self.samp_ed_state.old_view_size = self.samp_ed_state.view_size;
@@ -7351,7 +7345,6 @@ impl eframe::App for Ft2App {
                             }
                         }
                     }
-                    self.cursor_slot = 0;
                 } else {
                     if self.cursor_ch + 1 >= nch {
                         self.cursor_ch = 0;
@@ -7362,8 +7355,8 @@ impl eframe::App for Ft2App {
                             self.chan_offset += 1;
                         }
                     }
-                    self.cursor_slot = 0;
                 }
+                self.cursor_slot = 0;
             }
             // INSERT / BACKSPACE (C ft2_keyboard.c:573/582): shift variants
             // insert/delete a whole pattern line, plain variants work on the
@@ -11828,7 +11821,7 @@ mod btn_tests {
                 .and_then(|i| i.samples.get(a.cur_smp as usize)),
         );
         st.view_size = 512; // zoomed-in view of the first half
-        samp_ed::draw_sample_editor(&mut a.video, &mut st, a.module.as_ref().unwrap(), a.cur_instr.into(), a.cur_smp, None, None);
+        samp_ed::draw_sample_editor(&mut a.video, &st, a.module.as_ref().unwrap(), a.cur_instr.into(), a.cur_smp, None, None);
         a.samp_ed_state = st;
         // C writeWaveform: center line in PAL_DESKTOP over a cleared area;
         // at x=0 the sine starts at the center so the waveform overwrites

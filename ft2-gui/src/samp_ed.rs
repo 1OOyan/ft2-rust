@@ -426,7 +426,7 @@ fn blit_pin(v: &mut Video, x: i32, y: i32, frame: usize) {
 }
 
 /// C showSampleEditor draw surface + updateSampleEditor readouts.
-pub fn draw_sample_editor(v: &mut Video, st: &mut SampEdState, module: &Module, cur_instr: u16, cur_smp: u8, held: Option<[u16; 4]>, pos_line: Option<i32>) {
+pub fn draw_sample_editor(v: &mut Video, st: &SampEdState, module: &Module, cur_instr: u16, cur_smp: u8, held: Option<[u16; 4]>, pos_line: Option<i32>) {
     let s = module
         .instruments
         .get(cur_instr as usize)
@@ -735,7 +735,7 @@ mod tests {
         let mut v = Video::new();
         let mut st = SampEdState::default();
         st.on_sample_change(m.instruments[0].as_ref().and_then(|i| i.samples.first()));
-        draw_sample_editor(&mut v, &mut st, &m, 1, 0, None, None);
+        draw_sample_editor(&mut v, &st, &m, 1, 0, None, None);
 
         // pins at smpPos2Scr(400)-8 and smpPos2Scr(600)-8, y 174..328
         let scr_l = st.smp_pos2_scr_pub(400, 1000);

@@ -522,19 +522,15 @@ fn write_envelope(v: &mut Video, module: &Module, env_num: i32, cur_instr: u16, 
 
 fn draw_scrollbar_h(v: &mut Video, x: usize, y: usize, w: usize, h: usize, end: u32, pos: u32) {
     v.fill_rect(x, y, w, h, PAL_BCKGRND);
-    let thumb_x: usize;
-    let thumb_w: usize;
-    if end == 0 {
-        thumb_x = x + 1;
-        thumb_w = w - 2;
+    let (thumb_x, thumb_w) = if end == 0 {
+        (x + 1, w - 2)
     } else {
         let pos = pos.min(end);
         let length = (w - FIXED_THUMB_SIZE) as f64;
         let d = (length / end as f64) * pos as f64;
         let tx = x + (d + 0.5) as usize;
-        thumb_x = tx.min(x + w - FIXED_THUMB_SIZE);
-        thumb_w = FIXED_THUMB_SIZE;
-    }
+        (tx.min(x + w - FIXED_THUMB_SIZE), FIXED_THUMB_SIZE)
+    };
     let (thumb_y, thumb_h) = (y + 1, h - 2);
     v.fill_rect(thumb_x, thumb_y, thumb_w, thumb_h, PAL_BUTTONS);
     // unpressed inner borders
@@ -751,11 +747,10 @@ pub fn draw_inst_editor(
             } else if a >= 10 {
                 v.char_out(Font::Font1, 498, 205, PAL_FORGRND, sign);
                 v.char_out(Font::Font1, 505, 205, PAL_FORGRND, b'0' + ((a / 10) % 10));
-                v.char_out(Font::Font1, 512, 205, PAL_FORGRND, b'0' + (a % 10));
             } else {
                 v.char_out(Font::Font1, 505, 205, PAL_FORGRND, sign);
-                v.char_out(Font::Font1, 512, 205, PAL_FORGRND, b'0' + (a % 10));
             }
+            v.char_out(Font::Font1, 512, 205, PAL_FORGRND, b'0' + (a % 10));
         }
     }
     if let Some(i) = ins {

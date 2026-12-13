@@ -408,35 +408,32 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
             f.extend_from_slice(&n[..nl]);
         }
         f.extend(std::iter::repeat_n(0u8, 22 - nl));
-        let mut length: u16 = 0;
-        let mut finetune = 0u8;
-        let mut volume = 0u8;
-        let mut loop_start: u16 = 0;
-        let mut loop_length: u16 = 0;
-        if let (Some(ins), Some(s)) = (ins, ins.and_then(|i| i.samples.first())) {
+        let (length, finetune, volume, loop_start, loop_length) = if let (Some(ins), Some(s)) = (ins, ins.and_then(|i| i.samples.first())) {
             let _ = ins;
             let len = (s.length >> 1).min(u16::MAX as i32) as u16;
-            let mut ls = s.loop_start >> 1;
-            let mut ll = s.loop_length >> 1;
             let loop_type = crate::consts::get_loop_type(s.flags);
-            if loop_type == crate::consts::LOOP_DISABLED {
-                ls = 0;
-                ll = 1;
+            let ls0 = s.loop_start >> 1;
+            let ll0 = s.loop_length >> 1;
+            let (ls, ll) = if loop_type == crate::consts::LOOP_DISABLED {
+                (0i32, 1)
             } else {
-                if ll == 0 {
-                    ll = 1;
+                let ll1 = if ll0 == 0 { 1 } else { ll0 };
+                if ls0 + ll1 > len as i32 {
+                    (0, 1)
+                } else {
+                    (ls0, ll1)
                 }
-                if ls + ll > len as i32 {
-                    ls = 0;
-                    ll = 1;
-                }
-            }
-            length = len;
-            finetune = (s.finetune as u8) >> 4; // C FINETUNE_XM2MOD
-            volume = s.volume;
-            loop_start = ls as u16;
-            loop_length = ll as u16;
-        }
+            };
+            (
+                len,
+                (s.finetune as u8) >> 4, // C FINETUNE_XM2MOD
+                s.volume,
+                ls as u16,
+                ll as u16,
+            )
+        } else {
+            (0, 0, 0, 0, 0)
+        };
         f.extend_from_slice(&length.to_be_bytes());
         f.push(finetune);
         f.push(volume);
@@ -512,22 +509,6 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
             continue;
         }
         let len = (s.length >> 1).min(u16::MAX as i32) as u16;
-        let loop_type = crate::consts::get_loop_type(s.flags);
-        let mut ls = s.loop_start >> 1;
-        let mut ll = s.loop_length >> 1;
-        if loop_type == crate::consts::LOOP_DISABLED {
-            ls = 0;
-            ll = 1;
-        } else {
-            if ll == 0 {
-                ll = 1;
-            }
-            if ls + ll > len as i32 {
-                ls = 0;
-                ll = 1;
-            }
-        }
-        let _ = (ls, ll);
         let sample_bytes = len as usize * 2;
         let pcm = s.pcm.as_ref().unwrap();
         if pcm.is_16bit() {

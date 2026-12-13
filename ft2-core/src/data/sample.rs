@@ -185,18 +185,14 @@ pub fn fix_sample_edges(pcm: &mut SamplePcm, length: i32, loop_start: i32, loop_
         return Vec::new(); // empty sample (ft2-clone: dataPtr == NULL || length <= 0)
     }
 
-    let mut loop_type = get_loop_type(flags);
-    let mut ls = loop_start;
-    let mut ll = loop_length;
-    let mut le = loop_start + loop_length; // ft2-clone: loopEnd = loopStart + loopLength
-
+    let loop_type0 = get_loop_type(flags);
     // FT2 treats a loop with loopLength <= 0 as disabled.
-    if loop_type != LOOP_DISABLED && ll <= 0 {
-        loop_type = LOOP_DISABLED;
-        ls = 0;
-        ll = 0;
-        le = 0;
-    }
+    let (loop_type, ls, ll, le) = if loop_type0 != LOOP_DISABLED && loop_length <= 0 {
+        (LOOP_DISABLED, 0, 0, 0)
+    } else {
+        // ft2-clone: loopEnd = loopStart + loopLength
+        (loop_type0, loop_start, loop_length, loop_start + loop_length)
+    };
 
     // Left edge: all negative taps equal the first sample point.
     let first = pcm_read(pcm, 0);

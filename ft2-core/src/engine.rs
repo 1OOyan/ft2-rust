@@ -158,7 +158,7 @@ impl Engine {
 
     /// C ft2_audio.c:828-850: push per-channel (instr, piano note) after each
     /// tick; the note gate is songPlaying && CF_UPDATE_PERIOD && !keyOff.
-    fn update_piano_snapshot(&mut self) {
+    fn update_piano_snapshot(&self) {
         let shared = self.piano_notes.clone();
         let env_shared = self.env_mirrors.clone();
         let mut v = match shared.lock() {

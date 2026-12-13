@@ -19,15 +19,19 @@ are the ratchet: a round that lowers one rewrites its entry.
 | clippy::print_stdout | 33 | unadopted | mostly examples and the dump/inspect tools; product code uses eprintln traces |
 | clippy::too_many_lines | 122 | unadopted | ui()/draw dispatchers mirror C's frame loops; splitting them is the GUI refactor round |
 | clippy::cognitive_complexity | 122 | unadopted | same rounds |
-| clippy::useless_let_if_seq | 13 | unadopted (nursery not enabled) | nursery tier off until its zero-carry lints are chosen |
-| clippy::branches_sharing_code | 6 | unadopted (nursery) | same |
-| clippy::needless_pass_by_ref_mut | 9 | unadopted (nursery) | same |
+| clippy::useless_let_if_seq | 0 | denied | paid down 2026-12-13: let-mut + if-seq blocks became single if-expressions or hoisted flags (sample loop geometry, S3M name/length paths, mixer loop type, replayer env sustain hold, saver header tuple, record_note vol, nibbles eat hits, scrollbar thumb) |
+| clippy::branches_sharing_code | 0 | denied | paid down 2026-12-13: shared tails hoisted out of if/else (MOD row reset, S3M xtra offset, inst-ext digit glyph, sample view publish, track paste sync, channel move slot reset) |
+| clippy::needless_pass_by_ref_mut | 0 | denied | paid down 2026-12-13: nine signatures dropped the unused mut (engine piano snapshot, mixer scope_trigger, help/sample-editor draw surfaces, samp_sync/samp_play/sync_cur_instrument/seek/sync_midi_chans) |
 | clippy::cast_* (pedantic family) | 206 cast_possible_truncation alone | unadopted (pedantic off) | the engine is a bit-width mirror of C; every cast is a parity decision |
 | clippy::too_many_arguments | 7 | site-allowed with reasons | widget/draw parameter lists mirror C's rect+state tuples |
 
-Denied and at zero: clippy::all (minus the allow above), derive_partial_eq_without_eq,
+Denied and at zero: clippy::all (minus the allow above), useless_let_if_seq,
+branches_sharing_code, needless_pass_by_ref_mut, derive_partial_eq_without_eq,
 needless_collect, literal_string_with_formatting_args, undocumented_unsafe_blocks,
-rustc warnings, unsafe_op_in_unsafe_fn.
+rustc warnings, unsafe_op_in_unsafe_fn. Measuring a lint this tree does not carry
+needs a temporary per-lint workspace entry: the command-line -W flags lose to the
+workspace levels, and `[workspace.lints.rust] warnings = "deny"` escalates every
+clippy warning to an error, so a measurement run relaxes both for its duration.
 
 ## Supply chain (cargo-deny 0.22.3, checked 2026-12-13)
 

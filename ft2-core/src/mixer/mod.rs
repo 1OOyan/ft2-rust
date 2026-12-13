@@ -99,7 +99,7 @@ impl Engine {
 
     /// C scopeTrigger: copy sample geometry + play offset into the scope
     /// mirror; illegal params or overflowed offset deactivate the scope.
-    fn scope_trigger(&mut self, ch_idx: usize, scope_data: &(Option<std::sync::Arc<crate::data::SamplePcm>>, u8, i32, i32, i32), position: i32) {
+    fn scope_trigger(&self, ch_idx: usize, scope_data: &(Option<std::sync::Arc<crate::data::SamplePcm>>, u8, i32, i32, i32), position: i32) {
         let (pcm, flags, length, loop_start, loop_length) = scope_data;
         if let Ok(mut sc) = self.scopes.lock() {
             if ch_idx >= sc.ch.len() {
@@ -110,10 +110,7 @@ impl Engine {
                 chs.active = false;
                 return;
             }
-            let mut loop_type = flags & 3;
-            if *loop_length < 1 {
-                loop_type = 0;
-            }
+            let loop_type = if *loop_length < 1 { 0 } else { flags & 3 };
             let loop_end = loop_start + loop_length;
             chs.pcm = pcm.clone();
             chs.sample16 = flags & crate::consts::SAMPLE_16BIT != 0;

@@ -283,7 +283,7 @@ fn big_text_out_half(v: &mut Video, x_pos: i32, y_pos: i32, color: u8, lower_hal
 }
 
 /// Draw the help screen chrome + content over the main chrome region.
-pub fn draw_help_screen(v: &mut Video, st: &mut HelpState, held: Option<[u16; 4]>) {
+pub fn draw_help_screen(v: &mut Video, st: &HelpState, held: Option<[u16; 4]>) {
     draw_framework(v, 0, 0, 128, 173, true);
     draw_framework(v, 128, 0, 504, 173, true);
     draw_framework(v, 130, 2, 479, 169, false);

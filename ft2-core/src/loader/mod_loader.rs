@@ -302,10 +302,8 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
     for i in 0..num_patterns {
         if patterns[i].as_ref().is_some_and(|p| p.notes.iter().all(|n| *n == PatternNote::default())) {
             patterns[i] = None;
-            module.pattern_num_rows[i] = 64;
-        } else {
-            module.pattern_num_rows[i] = 64;
         }
+        module.pattern_num_rows[i] = 64;
     }
     module.patterns.clear();
     module.patterns.resize(MAX_PATTERNS, None);

@@ -152,11 +152,10 @@ pub fn load_iff(bytes: &[u8]) -> Result<SmpOut, &'static str> {
         SamplePcm::I8(bytes[body..body + nbytes].iter().map(|&v| v as i8).collect())
     }));
     set_sample_c4_hz(&mut s, sample_rate);
-    let mut name_set = false;
-    if name != 0 && name_len > 0 {
+    let name_set = name != 0 && name_len > 0;
+    if name_set {
         let nl = name_len.min(22);
         s.name[..nl].copy_from_slice(&bytes[name..name + nl]);
-        name_set = true;
     }
     Ok(SmpOut {
         sample: s,
@@ -240,8 +239,7 @@ pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'
             data.extend_from_slice(&tmp);
         }
     }
-    let mut length = (data.len() / nch) as i32;
-    if nch == 2 {
+    let length = if nch == 2 {
         let half = data.len() / 2;
         match action {
             STEREO_LEFT => {
@@ -267,11 +265,11 @@ pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'
             }
         }
         data.truncate(half);
-        length = half as i32;
-    }
-    if length > MAX_SAMPLE_LEN {
-        length = MAX_SAMPLE_LEN;
-    }
+        half as i32
+    } else {
+        (data.len() / nch) as i32
+    };
+    let length = length.min(MAX_SAMPLE_LEN);
     let mut s = Sample::new_empty();
     s.flags |= crate::consts::SAMPLE_16BIT;
     s.length = length;
@@ -514,8 +512,7 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
     let mut s = Sample::new_empty();
     if bits == 8 {
         let mut buf: Vec<i8> = bytes[data..data + sample_length].iter().map(|&v| v as i8).collect();
-        let mut length = sample_length as i32;
-        if stereo {
+        let length = if stereo {
             let half = sample_length / 2;
             match stereo_action {
                 STEREO_LEFT => {
@@ -541,8 +538,10 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
                 }
             }
             buf.truncate(half);
-            length = half as i32;
-        }
+            half as i32
+        } else {
+            sample_length as i32
+        };
         for v in buf.iter_mut() {
             *v ^= 0x80u8 as i8;
         }
@@ -553,8 +552,7 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
         for i in 0..sample_length / 2 {
             buf.push(u16le(bytes, data + i * 2) as i16);
         }
-        let mut length = (sample_length / 2) as i32;
-        if stereo {
+        let length = if stereo {
             let half = sample_length / 4;
             match stereo_action {
                 STEREO_LEFT => {
@@ -581,8 +579,10 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
                 }
             }
             buf.truncate(half);
-            length = half as i32;
-        }
+            half as i32
+        } else {
+            (sample_length / 2) as i32
+        };
         s.flags |= crate::consts::SAMPLE_16BIT;
         s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(buf)));
         s.length = length;
@@ -668,10 +668,8 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
         if flags & 0x20 != 0 {
             let pan = u16le(bytes, o).min(255) as u8;
             s.panning = pan;
-            o += 2;
-        } else {
-            o += 2;
         }
+        o += 2;
         if o + 2 <= bytes.len() {
             let vol = u16le(bytes, o).min(256);
             s.volume = ((vol + 2) / 4) as u8;
