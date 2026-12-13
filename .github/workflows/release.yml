@@ -150,6 +150,8 @@ jobs:
           sc.exe config msiserver start= auto | Out-Null
           Start-Service msiserver -ErrorAction SilentlyContinue
           Get-Service msiserver | Format-Table Name,Status -AutoSize | Out-String
+          # the step only reports: sc.exe's own exit code must not fail the job
+          exit 0
       - name: the version without its v
         shell: bash
         run: echo "FT2_MSI_VERSION=${TAG#v}" >> "$GITHUB_ENV"
