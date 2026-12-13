@@ -950,15 +950,30 @@ fn convert_it_vol_column(p: &mut PatternNote) {
     }
 }
 
-/// Load an .IT file into a [`Module`].
-pub fn load_it(data: &[u8]) -> Result<Module> {
+/// C IT header fields kept by the loader (the ID, row highlight, created
+/// with tracker version and the global/mixing volume bytes are read and
+/// dropped exactly like C)
+struct ItHdr {
+    name: [u8; 20],
+    ord_num: u16,
+    ins_num: u16,
+    smp_num: u16,
+    pat_num: u16,
+    cmwt: u16,
+    flags: u16,
+    speed: u8,
+    bpm: u8,
+}
+
+/// C header walk with the size validations (ft2_load_it.c header)
+fn it_header(data: &[u8]) -> Result<ItHdr> {
     if data.len() < IT_HEADER_SIZE {
         return Err(LoadError::TooSmall);
     }
     let mut r = Reader::new(data);
-    let id: Vec<u8> = r.read_bytes(4)?.to_vec();
-    let song_name: Vec<u8> = r.read_bytes(26)?.to_vec();
-    let row_highlight = r.read_u16()?;
+    let _id: Vec<u8> = r.read_bytes(4)?.to_vec();
+    let name: Vec<u8> = r.read_bytes(26)?.to_vec();
+    let _row_highlight = r.read_u16()?;
     let ord_num = r.read_u16()?;
     let ins_num = r.read_u16()?;
     let smp_num = r.read_u16()?;
@@ -971,30 +986,29 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
     let _mixing_vol = r.read_u8()?;
     let speed = r.read_u8()?;
     let bpm = r.read_u8()?;
-
-    let _ = id;
-    let _ = row_highlight;
-
     if ord_num > 257 || ins_num > 256 || smp_num > 256 || pat_num > 256 {
         return Err(LoadError::Corrupt);
     }
+    let mut n20 = [0u8; 20];
+    n20.copy_from_slice(&name[..20]);
+    Ok(ItHdr {
+        name: n20,
+        ord_num,
+        ins_num,
+        smp_num,
+        pat_num,
+        cmwt,
+        flags,
+        speed,
+        bpm,
+    })
+}
 
-    let old_format = cmwt < 0x200;
-    let song_uses_instruments = flags & 4 != 0;
-    let old_effects = flags & 16 != 0;
-    let compat_gxx = flags & 32 != 0;
-
-    let mut module = Module::new_empty();
-    module.linear_periods = flags & 8 != 0;
-    module.song.name[..20].copy_from_slice(&song_name[..20]);
-    module.song.speed = speed as u16;
-    module.song.initial_speed = speed as u16;
-    module.song.bpm = bpm as u16;
-
-    // ---- order list (254 separators skipped, 255 terminates) ----
-    let orders_start = IT_HEADER_SIZE;
+/// C order list walk: 254 separators skipped, 255 terminates
+fn it_orders(data: &[u8]) -> Vec<u8> {
+    let mut orders = vec![0u8; MAX_ORDERS];
     let mut song_length = 0usize;
-    let mut o = orders_start;
+    let mut o = IT_HEADER_SIZE;
     while o < data.len() && song_length < MAX_ORDERS - 1 {
         let patt = data[o];
         o += 1;
@@ -1004,31 +1018,40 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
         if patt == 255 {
             break;
         }
-        module.song.orders[song_length] = patt;
+        orders[song_length] = patt;
         song_length += 1;
     }
-    module.song.song_length = song_length as u16;
+    orders.truncate(song_length);
+    orders
+}
 
-    // ---- offset tables ----
-    let tables_off = IT_HEADER_SIZE + ord_num as usize;
-    let ins_offs: Vec<usize> = (0..ins_num as usize).map(|i| le_u32(data, tables_off + i * 4) as usize).collect();
-    let smp_offs_base = tables_off + ins_num as usize * 4;
-    let smp_offs: Vec<usize> = (0..smp_num as usize).map(|i| le_u32(data, smp_offs_base + i * 4) as usize).collect();
-    let pat_offs_base = smp_offs_base + smp_num as usize * 4;
-    let pat_offs: Vec<usize> = (0..pat_num as usize).map(|i| le_u32(data, pat_offs_base + i * 4) as usize).collect();
+/// C instrument/sample/pattern offset tables plus the sample headers
+fn it_tables(data: &[u8], h: &ItHdr) -> (Vec<usize>, Vec<usize>, Vec<Vec<u8>>) {
+    let tables_off = IT_HEADER_SIZE + h.ord_num as usize;
+    let ins_offs: Vec<usize> = (0..h.ins_num as usize).map(|i| le_u32(data, tables_off + i * 4) as usize).collect();
+    let smp_offs_base = tables_off + h.ins_num as usize * 4;
+    let smp_offs: Vec<usize> = (0..h.smp_num as usize).map(|i| le_u32(data, smp_offs_base + i * 4) as usize).collect();
+    let pat_offs_base = smp_offs_base + h.smp_num as usize * 4;
+    let pat_offs: Vec<usize> = (0..h.pat_num as usize).map(|i| le_u32(data, pat_offs_base + i * 4) as usize).collect();
+    let smp_hdrs: Vec<Vec<u8>> = smp_offs.iter().take(h.smp_num as usize).map(|&o| read_padded(data, o, SMP_HDR_SIZE)).collect();
+    (ins_offs, pat_offs, smp_hdrs)
+}
 
-    // ---- sample headers ----
-    let mut smp_hdrs: Vec<Vec<u8>> = Vec::with_capacity(smp_num as usize);
-    for &o in smp_offs.iter().take(smp_num as usize) {
-        smp_hdrs.push(read_padded(data, o, SMP_HDR_SIZE));
-    }
-
-    // ---- instruments / samples-as-instruments ----
-    let num_ins = (ins_num as usize).min(MAX_INST);
-    let mut sample_lists: Vec<Vec<u8>> = Vec::new();
-
+/// C instrument loop: samples-as-instruments when the song carries no
+/// instruments, real instruments otherwise (old and new header formats)
+fn it_instruments(module: &mut Module, data: &[u8], smp_hdrs: &[Vec<u8>], ins_offs: &[usize], h: &ItHdr, song_uses_instruments: bool, old_format: bool) {
     if !song_uses_instruments {
-        let n = (smp_num as usize).min(MAX_INST);
+        it_instruments_from_samples(module, data, smp_hdrs, h);
+    } else {
+        it_instruments_real(module, data, smp_hdrs, ins_offs, h, old_format);
+    }
+}
+
+/// C samples-as-instruments: every sample becomes its own one-sample
+/// instrument when the song carries no instruments
+fn it_instruments_from_samples(module: &mut Module, data: &[u8], smp_hdrs: &[Vec<u8>], h: &ItHdr) {
+    {
+        let n = (h.smp_num as usize).min(MAX_INST);
         for i in 0..n {
             let hdr = &smp_hdrs[i];
             let mut ins = Instrument::new_empty();
@@ -1044,9 +1067,14 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
                 ins.samples[0].length = 0;
             }
             module.instruments[1 + i] = Some(ins);
-            sample_lists.push(vec![i as u8]);
         }
-    } else {
+    }
+}
+
+/// C real instruments, old and new header formats
+fn it_instruments_real(module: &mut Module, data: &[u8], smp_hdrs: &[Vec<u8>], ins_offs: &[usize], h: &ItHdr, old_format: bool) {
+    {
+        let num_ins = (h.ins_num as usize).min(MAX_INST);
         for i in 0..num_ins {
             let mut ins = Instrument::new_empty();
             let (sample_list, note_lut) = if old_format {
@@ -1085,13 +1113,110 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
                 ins.samples[j] = s;
             }
             module.instruments[1 + i] = Some(ins);
-            sample_lists.push(sample_list);
         }
     }
+}
 
-    // ---- patterns ----
+/// C one packed cell's masked field decode against the per-channel last
+/// note; false = the packed buffer ran out mid-cell (C breaks out)
+fn it_cell(buf: &[u8], bo: &mut usize, ch: usize, mask: u8, cell: &mut PatternNote, last: &mut [PatternNote]) -> bool {
+    it_cell_repeat(mask, cell, last, ch);
+    it_cell_fields(buf, bo, ch, mask, cell, last)
+}
+
+/// C copies the repeated fields from the per-channel last note where the
+/// mask says so (bits 16/32/64/128)
+fn it_cell_repeat(mask: u8, cell: &mut PatternNote, last: &[PatternNote], ch: usize) {
+    if mask & 16 != 0 {
+        cell.note = last[ch].note;
+    }
+    if mask & 32 != 0 {
+        cell.instr = last[ch].instr;
+    }
+    if mask & 64 != 0 {
+        cell.vol = last[ch].vol;
+    }
+    if mask & 128 != 0 {
+        cell.efx = last[ch].efx;
+        cell.efx_data = last[ch].efx_data;
+    }
+}
+
+/// C reads the present fields (bits 1/2/4/8) into the cell and the
+/// per-channel last note; false = the packed buffer ran out mid-cell
+fn it_cell_fields(buf: &[u8], bo: &mut usize, ch: usize, mask: u8, cell: &mut PatternNote, last: &mut [PatternNote]) -> bool {
+    if !it_cell_note(buf, bo, ch, mask, cell, last) {
+        return false;
+    }
+    it_cell_rest(buf, bo, ch, mask, cell, last)
+}
+
+/// C note byte decode: the packed note table plus the off/empty sentinels
+fn it_cell_note(buf: &[u8], bo: &mut usize, ch: usize, mask: u8, cell: &mut PatternNote, last: &mut [PatternNote]) -> bool {
+    if mask & 1 != 0 {
+        if *bo >= buf.len() {
+            return false;
+        }
+        let note_byte = buf[*bo];
+        *bo += 1;
+        let mut note = note_byte;
+        if note < 120 {
+            note += 1;
+            if !(12..96 + 12).contains(&note) {
+                note = 0;
+            } else {
+                note -= 12;
+            }
+        } else if note != 254 {
+            note = NOTE_OFF;
+        }
+        if note > NOTE_OFF && note != 254 {
+            note = 0;
+        }
+        cell.note = note;
+        last[ch].note = note;
+    }
+    true
+}
+
+/// C instrument, volume and effect bytes with their last-note updates
+fn it_cell_rest(buf: &[u8], bo: &mut usize, ch: usize, mask: u8, cell: &mut PatternNote, last: &mut [PatternNote]) -> bool {
+    if mask & 2 != 0 {
+        if *bo >= buf.len() {
+            return false;
+        }
+        let ins = buf[*bo];
+        *bo += 1;
+        cell.instr = if ins > MAX_INST as u8 { 0 } else { ins };
+        last[ch].instr = cell.instr;
+    }
+    if mask & 4 != 0 {
+        if *bo >= buf.len() {
+            return false;
+        }
+        let v = buf[*bo];
+        *bo += 1;
+        cell.vol = 1 + v;
+        last[ch].vol = cell.vol;
+    }
+    if mask & 8 != 0 {
+        if *bo + 1 >= buf.len() {
+            return false;
+        }
+        cell.efx = buf[*bo];
+        *bo += 1;
+        cell.efx_data = buf[*bo];
+        *bo += 1;
+        last[ch].efx = cell.efx;
+        last[ch].efx_data = cell.efx_data;
+    }
+    true
+}
+
+/// C packed pattern walk: token pump over the packed buffer into patterns,
+/// returning the highest channel seen
+fn it_patterns(module: &mut Module, data: &[u8], pat_offs: &[usize], num_patts: usize) -> usize {
     let mut max_ch: usize = 0;
-    let num_patts = pat_num as usize;
     for i in 0..num_patts {
         if pat_offs[i] == 0 {
             continue;
@@ -1107,128 +1232,66 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
         }
 
         let buf = read_padded(data, off + 8, length);
-        let mut last_mask = [0u8; 64];
-        let mut last_note: Vec<PatternNote> = vec![PatternNote::default(); 64];
-        let mut patt = Pattern::new(num_rows, MAX_CHANNELS);
-
-        let mut bytes_read = 0usize;
-        let mut row = 0usize;
-        let mut bo = 0usize;
-        while bytes_read < length && row < num_rows {
-            let byte = buf[bo];
-            bo += 1;
-            bytes_read += 1;
-
-            if byte == 0 {
-                row += 1;
-                continue;
-            }
-
-            let ch = ((byte - 1) & 63) as usize;
-            if ch > max_ch {
-                max_ch = ch;
-            }
-
-            if byte & 128 != 0 {
-                if bo >= buf.len() {
-                    break;
-                }
-                last_mask[ch] = buf[bo];
-                bo += 1;
-                bytes_read += 1;
-            }
-
-            let mask = last_mask[ch];
-            // C starts each cell from zero and copies repeated fields from the
-            // per-channel last note only where the mask says so
-            let mut cell = PatternNote::default();
-            if mask & 16 != 0 {
-                cell.note = last_note[ch].note;
-            }
-            if mask & 32 != 0 {
-                cell.instr = last_note[ch].instr;
-            }
-            if mask & 64 != 0 {
-                cell.vol = last_note[ch].vol;
-            }
-            if mask & 128 != 0 {
-                cell.efx = last_note[ch].efx;
-                cell.efx_data = last_note[ch].efx_data;
-            }
-
-            if mask & 1 != 0 {
-                if bo >= buf.len() {
-                    break;
-                }
-                let note_byte = buf[bo];
-                bo += 1;
-                bytes_read += 1;
-                let mut note = note_byte;
-                if note < 120 {
-                    note += 1;
-                    if !(12..96 + 12).contains(&note) {
-                        note = 0;
-                    } else {
-                        note -= 12;
-                    }
-                } else if note != 254 {
-                    note = NOTE_OFF;
-                }
-                if note > NOTE_OFF && note != 254 {
-                    note = 0;
-                }
-                cell.note = note;
-                last_note[ch].note = note;
-            }
-            if mask & 2 != 0 {
-                if bo >= buf.len() {
-                    break;
-                }
-                let ins = buf[bo];
-                bo += 1;
-                bytes_read += 1;
-                cell.instr = if ins > MAX_INST as u8 { 0 } else { ins };
-                last_note[ch].instr = cell.instr;
-            }
-            if mask & 4 != 0 {
-                if bo >= buf.len() {
-                    break;
-                }
-                let v = buf[bo];
-                bo += 1;
-                bytes_read += 1;
-                cell.vol = 1 + v;
-                last_note[ch].vol = cell.vol;
-            }
-            if mask & 8 != 0 {
-                if bo + 1 >= buf.len() {
-                    break;
-                }
-                cell.efx = buf[bo];
-                bo += 1;
-                bytes_read += 1;
-                cell.efx_data = buf[bo];
-                bo += 1;
-                bytes_read += 1;
-                last_note[ch].efx = cell.efx;
-                last_note[ch].efx_data = cell.efx_data;
-            }
-
-            if ch < MAX_CHANNELS {
-                patt.notes[row * MAX_CHANNELS + ch] = cell;
-            }
+        let (patt, ch_max) = it_pattern_tokens(&buf, length, num_rows);
+        if ch_max > max_ch {
+            max_ch = ch_max;
         }
-
         if i < MAX_PATTERNS {
             module.patterns[i] = Some(patt);
             module.pattern_num_rows[i] = num_rows as i16;
         }
     }
+    max_ch
+}
 
-    let num_channels = (((max_ch + 1) + 1) & !1).min(MAX_CHANNELS);
-    module.song.num_channels = num_channels;
+/// C packed token pump: rows and masked cells out of one pattern buffer
+fn it_pattern_tokens(buf: &[u8], length: usize, num_rows: usize) -> (Pattern, usize) {
+    let mut max_ch: usize = 0;
+    let mut last_mask = [0u8; 64];
+    let mut last_note: Vec<PatternNote> = vec![PatternNote::default(); 64];
+    let mut patt = Pattern::new(num_rows, MAX_CHANNELS);
 
-    // ---- effect + volume column conversion pass ----
+    let mut bytes_read = 0usize;
+    let mut row = 0usize;
+    let mut bo = 0usize;
+    while bytes_read < length && row < num_rows {
+        let byte = buf[bo];
+        bo += 1;
+        bytes_read += 1;
+
+        if byte == 0 {
+            row += 1;
+            continue;
+        }
+
+        let ch = ((byte - 1) & 63) as usize;
+        if ch > max_ch {
+            max_ch = ch;
+        }
+
+        if byte & 128 != 0 {
+            if bo >= buf.len() {
+                break;
+            }
+            last_mask[ch] = buf[bo];
+            bo += 1;
+            bytes_read += 1;
+        }
+
+        let mut cell = PatternNote::default();
+        if !it_cell(buf, &mut bo, ch, last_mask[ch], &mut cell, &mut last_note) {
+            break;
+        }
+
+        if ch < MAX_CHANNELS {
+            patt.notes[row * MAX_CHANNELS + ch] = cell;
+        }
+    }
+    (patt, max_ch)
+}
+
+/// C effect + volume column conversion pass over every loaded pattern
+fn it_convert_pass(module: &mut Module, num_patts: usize, num_channels: usize, old_effects: bool, compat_gxx: bool) {
     let mut mem = ItMem::new();
     for i in 0..num_patts {
         let Some(patt) = module.patterns[i].as_mut() else {
@@ -1260,7 +1323,35 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
             }
         }
     }
+}
 
+/// Load an .IT file into a [`Module`].
+pub fn load_it(data: &[u8]) -> Result<Module> {
+    let h = it_header(data)?;
+    let old_format = h.cmwt < 0x200;
+    let song_uses_instruments = h.flags & 4 != 0;
+    let old_effects = h.flags & 16 != 0;
+    let compat_gxx = h.flags & 32 != 0;
+
+    let mut module = Module::new_empty();
+    module.linear_periods = h.flags & 8 != 0;
+    module.song.name[..20].copy_from_slice(&h.name);
+    module.song.speed = h.speed as u16;
+    module.song.initial_speed = h.speed as u16;
+    module.song.bpm = h.bpm as u16;
+
+    let orders = it_orders(data);
+    module.song.song_length = orders.len() as u16;
+    module.song.orders[..orders.len()].copy_from_slice(&orders);
+
+    let (ins_offs, pat_offs, smp_hdrs) = it_tables(data, &h);
+    it_instruments(&mut module, data, &smp_hdrs, &ins_offs, &h, song_uses_instruments, old_format);
+    let max_ch = it_patterns(&mut module, data, &pat_offs, h.pat_num as usize);
+    let num_channels = (((max_ch + 1) + 1) & !1).min(MAX_CHANNELS);
+    module.song.num_channels = num_channels;
+
+    // ---- effect + volume column conversion pass ----
+    it_convert_pass(&mut module, h.pat_num as usize, num_channels, old_effects, compat_gxx);
     Ok(module)
 }
 

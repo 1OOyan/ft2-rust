@@ -5639,6 +5639,21 @@ impl Ft2App {
     /// ft2-clone's pbPosEd* / pbBPM* / pbSpeed* / pbEditPatt* / pbPattLen* /
     /// expandPattern / shrinkPattern. Mutates the GUI module copy and pushes
     /// the result to the audio thread.
+    /// C pos-editor song-position arrows: ft2_pushbuttons.c:59-60 pairs the
+    /// up glyph with pbPosEdPosDown (decSongPos, floor 0) and the down glyph
+    /// with pbPosEdPosUp (incSongPos, clamped to the last order)
+    fn pos_ed_seek(&mut self, up: bool) {
+        let Some(m) = self.module.as_ref() else { return };
+        let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
+        let len = m.song.song_length;
+        let np = if up { sp.saturating_sub(1) } else { (sp + 1).min(len.saturating_sub(1)) };
+        self.seek(np.min(len.saturating_sub(1)) as i16, r as i16);
+        if self.player.is_none() {
+            // headless mirror: the live app reads position from the player
+            self.position = Some((np.min(len.saturating_sub(1)), 0, 0));
+        }
+    }
+
     fn song_nudge(&mut self, hit: Option<&str>) {
         let hit = match hit {
             Some(h) => h,
@@ -8826,12 +8841,7 @@ impl eframe::App for Ft2App {
                         self.cursor_row = self.position.map_or(0, |(_, _, r)| r) as u16;
                     }
                     Some("pos_up") | Some("pos_down") => {
-                        if let Some(m) = self.module.as_ref() {
-                            let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
-                            let len = m.song.song_length;
-                            let np = if hit == Some("pos_up") { sp + 1 } else { sp.wrapping_sub(1) };
-                            self.seek(np.min(len - 1) as i16, r as i16);
-                        }
+                        self.pos_ed_seek(hit == Some("pos_up"));
                     }
                     _ => self.song_nudge(hit),
                 }
@@ -12896,6 +12906,30 @@ mod btn_tests {
         let before = a.video.palette.clone();
         a.apply_saved_palette();
         assert_eq!(a.video.palette, before);
+    }
+
+    #[test]
+    fn pos_ed_arrows_follow_c_glyph_pairs() {
+        let mut a = app();
+        {
+            let m = a.module.as_mut().unwrap();
+            m.song.song_length = 4;
+            m.song.orders[2] = 0;
+            m.song.orders[3] = 1;
+        }
+        let len = a.module.as_ref().unwrap().song.song_length;
+        a.position = Some((2, 0, 0));
+        a.pos_ed_seek(true); // up glyph = C's decSongPos
+        assert_eq!(a.position.unwrap().0, 1);
+        a.pos_ed_seek(true);
+        assert_eq!(a.position.unwrap().0, 0);
+        a.pos_ed_seek(true); // floor at 0 like C
+        assert_eq!(a.position.unwrap().0, 0);
+        a.pos_ed_seek(false); // down glyph = C's incSongPos
+        assert_eq!(a.position.unwrap().0, 1);
+        a.position = Some((len - 1, 0, 0));
+        a.pos_ed_seek(false); // clamp at the last order like C
+        assert_eq!(a.position.unwrap().0, len - 1);
     }
 
     #[test]
