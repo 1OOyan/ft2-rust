@@ -260,6 +260,8 @@ struct Ft2App {
     fs_step: u8,
     fs_settle: u32,
     fs_wait: u32,
+    /// config-sourced fullscreen requests queue here until the pump is idle
+    fs_pending: bool,
     win_buttons_set: bool,
     /// GUI mirror of the engine channels' live MIDI vibrato/pitch state
     midi_vib: [u16; 32],
@@ -644,6 +646,7 @@ impl Ft2App {
             fs_step: 0,
             fs_settle: 0,
             fs_wait: 0,
+            fs_pending: false,
             win_buttons_set: false,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
@@ -2111,7 +2114,11 @@ impl Ft2App {
                     if inrect(r.0, r.1, r.2, r.3) {
                         match i {
                             0 => st.vsync = !st.vsync,
-                            1 => st.fullscreen = !st.fullscreen,
+                            1 => {
+                                st.fullscreen = !st.fullscreen;
+                                self.fullscreen = st.fullscreen;
+                                self.fs_pending = true;
+                            }
                             2 => st.stretched = !st.stretched,
                             _ => st.pixel_filter = !st.pixel_filter,
                         }
@@ -4837,6 +4844,10 @@ impl Ft2App {
         st.window_size = ws;
         st.vsync = l.window_flags & config_io::FORCE_VSYNC_OFF == 0;
         st.fullscreen = l.window_flags & config_io::START_IN_FULLSCR != 0;
+        if st.fullscreen {
+            self.fullscreen = true;
+            self.fs_pending = true;
+        }
         self.logo_type = l.logo;
         self.badge_type = l.badge;
         // C zeroes the table when the stored checksum does not match
@@ -7117,6 +7128,99 @@ impl Ft2App {
     }
 }
 
+/// Window commands the fullscreen pump issues; the pump decides through
+/// pure methods so the request sequencing can be tested without a viewport
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum FsCmd {
+    Resizable(bool),
+    Decorations(bool),
+    Fullscreen(bool),
+    InnerSize(f32, f32),
+}
+
+impl Ft2App {
+    /// Alt+Enter: flips the live fullscreen state and starts the pump, but
+    /// only while the pump is idle - a request mid-flight would interleave
+    /// contradictory window commands (the flaky half-toggle the user hit)
+    fn fs_request(&mut self) {
+        if self.fs_step == 0 && self.fs_wait == 0 && !self.fs_pending {
+            self.fullscreen = !self.fullscreen;
+            self.fs_step = 1;
+            self.fs_settle = 60;
+        }
+    }
+
+    /// One pump frame. Step 1 lifts the parity pin and drops the WM
+    /// decorations (whose frame left the black side gap), waits thirty
+    /// frames for the WM to settle, then step 2 asks for the fullscreen
+    /// state itself and, on the way out, restores the fixed inner size.
+    /// Config-sourced requests queue through fs_pending and only take
+    /// effect when the pump is idle. Returns the commands to send and
+    /// whether the titlebar button request must be resent because the
+    /// decorations came back.
+    fn fs_tick(&mut self, f: f32) -> (Vec<FsCmd>, bool) {
+        let mut cmds = Vec::new();
+        let mut buttons = false;
+        if self.fs_pending && self.fs_step == 0 && self.fs_wait == 0 {
+            self.fs_pending = false;
+            self.fs_step = 1;
+            self.fs_settle = 60;
+        }
+        match self.fs_step {
+            1 if self.fs_wait == 0 => {
+                cmds.push(FsCmd::Resizable(self.fullscreen));
+                cmds.push(FsCmd::Decorations(!self.fullscreen));
+                if !self.fullscreen {
+                    buttons = true;
+                }
+                self.fs_step = 2;
+                self.fs_wait = 30;
+            }
+            2 if self.fs_wait == 0 => {
+                cmds.push(FsCmd::Fullscreen(self.fullscreen));
+                if !self.fullscreen {
+                    cmds.push(FsCmd::InnerSize(632.0 * f, 400.0 * f));
+                }
+                self.fs_step = 0;
+            }
+            _ => {}
+        }
+        if self.fs_wait > 0 {
+            self.fs_wait -= 1;
+        }
+        if self.fs_settle > 0 {
+            self.fs_settle -= 1;
+        }
+        (cmds, buttons)
+    }
+
+    /// The parity pin: C's window cannot be resized, so any user resize is
+    /// undone on the next frame while windowed and settled
+    fn fs_watchdog(&self, f: f32, cw: f32, ch: f32) -> Option<FsCmd> {
+        if self.fullscreen || self.fs_settle > 0 {
+            return None;
+        }
+        let (tw, th) = (632.0 * f, 400.0 * f);
+        if (cw - tw).abs() > 1.0 || (ch - th).abs() > 1.0 {
+            Some(FsCmd::InnerSize(tw, th))
+        } else {
+            None
+        }
+    }
+
+    /// Design-pixel scale: the framebuffer always fills the window, so the
+    /// pointer mapping follows the measured panel leaving the fixed size
+    /// rather than the fullscreen flag - clicks stay aligned through the WM
+    /// resize transition in both directions
+    fn fs_scale(&self, f: f32) -> (f32, f32) {
+        if self.panel_size.x > 1.0 && ((self.panel_size.x - 632.0 * f).abs() > 1.0 || (self.panel_size.y - 400.0 * f).abs() > 1.0) {
+            (self.panel_size.x / 632.0, self.panel_size.y / 400.0)
+        } else {
+            (f, f)
+        }
+    }
+}
+
 impl eframe::App for Ft2App {
     /// FT2 replica rendering: the 632x400 software framebuffer (chrome +
     /// pattern region) uploaded as a nearest-filtered texture, shown 1:1 at
@@ -7128,42 +7232,23 @@ impl eframe::App for Ft2App {
         // fullscreen request pumps over frames: this WM ignores winit's
         // fullscreen state, so the port maximizes instead (step 1 lifts the
         // parity pin the WM honors over the maximize request, step 2 asks)
-        match self.fs_step {
-            1 if self.fs_wait == 0 => {
-                // entering fullscreen lifts the parity pin and drops the WM
-                // decorations, whose frame is what left the black side gap
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Resizable(self.fullscreen));
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Decorations(!self.fullscreen));
-                self.fs_step = 2;
-                self.fs_wait = 30;
-            }
-            2 if self.fs_wait == 0 => {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-                if !self.fullscreen {
-                    let f = self.win_scale_applied as f32;
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(632.0 * f, 400.0 * f)));
-                }
-                self.fs_step = 0;
-            }
-            _ => {}
-        }
-        if self.fs_wait > 0 {
-            self.fs_wait -= 1;
-        }
-        // the parity pin is enforced by a snap-back watchdog instead of the
-        // WM hint: C's window cannot be resized, so any user resize is undone
-        // on the next frame while fullscreen is down, and the fullscreen /
-        // maximize requests need the resizable hint free
-        if !self.fullscreen && self.fs_settle == 0 {
-            let f = self.win_scale_applied as f32;
-            let (tw, th) = (632.0 * f, 400.0 * f);
-            let sz = ui.ctx().content_rect();
-            if (sz.width() - tw).abs() > 1.0 || (sz.height() - th).abs() > 1.0 {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(tw, th)));
+        let (cmds, buttons) = self.fs_tick(self.win_scale_applied as f32);
+        for c in cmds {
+            match c {
+                FsCmd::Resizable(v) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Resizable(v)),
+                FsCmd::Decorations(v) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Decorations(v)),
+                FsCmd::Fullscreen(v) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(v)),
+                FsCmd::InnerSize(w, h) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h))),
             }
         }
-        if self.fs_settle > 0 {
-            self.fs_settle -= 1;
+        if buttons {
+            // the WM re-adds its own titlebar buttons when the decorations
+            // return; resend the close-only request on the next frame
+            self.win_buttons_set = false;
+        }
+        let wd = ui.ctx().content_rect();
+        if let Some(FsCmd::InnerSize(w, h)) = self.fs_watchdog(self.win_scale_applied as f32, wd.width(), wd.height()) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
         }
         let prev = self.last_frame_us.swap(now_us, std::sync::atomic::Ordering::Relaxed);
         if std::env::var_os("FT2_RECDBG").is_some() && now_us - prev > 50_000 {
@@ -7204,12 +7289,8 @@ impl eframe::App for Ft2App {
         }
         // fullscreen stretches the framebuffer over the whole window, so the
         // design-pixel mapping becomes per-axis instead of the uniform factor;
-        // the scale comes from the panel interior measured last frame
-        let (sx, sy) = if self.fullscreen && self.panel_size.x > 1.0 {
-            (self.panel_size.x / 632.0, self.panel_size.y / 400.0)
-        } else {
-            (f, f)
-        };
+        // fs_scale follows the measured panel, not the flag
+        let (sx, sy) = self.fs_scale(f);
         self.midi_poll();
         // C software mouse: track the pointer in design coords and hide the
         // OS cursor while the software mouse is on (cbSoftwareMouse)
@@ -9520,10 +9601,9 @@ impl eframe::App for Ft2App {
                     // since C carries no fullscreen binding. The parity pin
                     // keeps the window non-resizable, which the WM honors
                     // over the fullscreen request, so the pin lifts a frame
-                    // before the request and returns after
-                    self.fullscreen = !self.fullscreen;
-                    self.fs_step = 1;
-                    self.fs_settle = 60;
+                    // before the request and returns after; requests arriving
+                    // mid-pump are dropped by fs_request
+                    self.fs_request();
                 } else if self.nibbles_shown && (self.nibbles.help || self.nibbles.highs) {
                     // any key closes an open help/highs panel
                     self.nibbles.help = false;
@@ -10871,6 +10951,7 @@ mod btn_tests {
             fs_step: 0,
             fs_settle: 0,
             fs_wait: 0,
+            fs_pending: false,
             win_buttons_set: false,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
@@ -13860,6 +13941,92 @@ mod btn_tests {
         assert_eq!(a.module.as_ref().unwrap().pattern_num_rows[patt] as usize, (rows0 + 1) * 2);
         a.song_nudge(Some("shrink"));
         assert_eq!(a.module.as_ref().unwrap().pattern_num_rows[patt] as usize, rows0 + 1);
+    }
+
+    /// The fullscreen pump must emit complete ordered request sequences on
+    /// every toggle and drop requests arriving mid-pump - the flaky
+    /// half-toggle a mashed Alt+Enter used to produce
+    #[test]
+    fn fs_pump_sequence_and_spam_guard() {
+        let mut a = app();
+        a.fs_request();
+        assert!(a.fullscreen && a.fs_step == 1 && a.fs_settle == 60);
+        // a second press mid-pump is dropped
+        a.fs_request();
+        assert!(a.fullscreen && a.fs_step == 1);
+        let (cmds, buttons) = a.fs_tick(2.0);
+        assert_eq!(
+            cmds,
+            vec![FsCmd::Resizable(true), FsCmd::Decorations(false)],
+            "step 1 lifts the pin and drops the decorations"
+        );
+        assert!(!buttons);
+        assert_eq!(a.fs_step, 2);
+        // the settle window passes before the fullscreen request (the wait
+        // counter decrements on the step-1 frame itself, so thirty-one more
+        // frames carry it to zero)
+        let mut fired = false;
+        for _ in 0..40 {
+            let (c, _) = a.fs_tick(2.0);
+            if !c.is_empty() {
+                assert!(!fired);
+                assert_eq!(c, vec![FsCmd::Fullscreen(true)]);
+                fired = true;
+                break;
+            }
+        }
+        assert!(fired, "the fullscreen request fires after the settle window");
+        assert_eq!(a.fs_step, 0);
+        // toggling back: the decorations return and the titlebar button
+        // request is resent on the step-1 frame
+        a.fs_request();
+        assert!(!a.fullscreen);
+        let mut saw_buttons = false;
+        let mut last: Vec<FsCmd> = Vec::new();
+        for _ in 0..32 {
+            let (c, b) = a.fs_tick(2.0);
+            if b {
+                saw_buttons = true;
+            }
+            if !c.is_empty() {
+                last = c;
+            }
+        }
+        assert!(saw_buttons, "the titlebar button request resends when decorations return");
+        assert_eq!(last, vec![FsCmd::Fullscreen(false), FsCmd::InnerSize(1264.0, 800.0)]);
+    }
+
+    /// Config-sourced requests queue until the pump is idle, and the pointer
+    /// scale follows the measured panel instead of the flag
+    #[test]
+    fn fs_pending_defers_and_scale_follows_panel() {
+        let mut a = app();
+        a.fs_step = 2;
+        a.fs_wait = 5;
+        a.fullscreen = true;
+        a.fs_pending = true;
+        let (c, _) = a.fs_tick(2.0);
+        assert!(c.is_empty() && a.fs_pending, "pending waits for the pump");
+        for _ in 0..5 {
+            let _ = a.fs_tick(2.0);
+        }
+        let (c, _) = a.fs_tick(2.0);
+        assert_eq!(c, vec![FsCmd::Resizable(true), FsCmd::Decorations(false)]);
+        assert!(!a.fs_pending);
+        // windowed: uniform scale; fullscreen or mid-transition: per-axis
+        a.panel_size = egui::vec2(1264.0, 800.0);
+        assert_eq!(a.fs_scale(2.0), (2.0, 2.0));
+        a.panel_size = egui::vec2(1920.0, 1162.0);
+        let s = a.fs_scale(2.0);
+        assert_ne!(s, (2.0, 2.0));
+        assert!((s.0 - 1920.0 / 632.0).abs() < 1e-6);
+        // the watchdog only bites while windowed and settled
+        a.fullscreen = false;
+        a.fs_settle = 0;
+        assert_eq!(a.fs_watchdog(2.0, 1264.0, 800.0), None);
+        assert_eq!(a.fs_watchdog(2.0, 900.0, 600.0), Some(FsCmd::InnerSize(1264.0, 800.0)));
+        a.fs_settle = 10;
+        assert_eq!(a.fs_watchdog(2.0, 900.0, 600.0), None);
     }
 }
 
