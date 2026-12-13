@@ -6477,6 +6477,20 @@ impl Ft2App {
         if i >= 32 {
             return;
         }
+        // C gates the whole band on ui.scopesShown, which hideTopScreen
+        // clears for every top panel (about, help, config, disk op,
+        // nibbles, trim, wav renderer): a hidden scope band must never
+        // take clicks, or an invisible click mutes a channel by accident
+        if self.config_shown
+            || self.disk_op_shown
+            || self.about_shown
+            || self.help_shown
+            || self.nibbles_shown
+            || self.trim_shown
+            || self.wav_shown
+        {
+            return;
+        }
         let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
         if left && right {
             let others_muted = (0..nch.min(32)).any(|k| k != i && self.muted[k]);
@@ -9234,8 +9248,8 @@ impl eframe::App for Ft2App {
         }
 
         // scope clicks: left toggles mute (clicking a muted channel unmutes
-        // and arms rec), right solos the channel (C channelMode); top
-        // screens (config / disk op) consume input over their band
+        // and arms rec), right solos the channel (C channelMode); the
+        // hidden-band guard lives inside scope_click
         if !self.config_shown && !self.disk_op_shown {
         if let Some(nch) = self.module.as_ref().map(|m| m.song.num_channels) {
             let rects = pattern::scope_rects(nch);
@@ -10624,6 +10638,11 @@ mod btn_tests {
     fn scope_click_mute_arm_solo_per_c_channel_mode() {
         let mut a = app();
         let nch = a.module.as_ref().unwrap().song.num_channels;
+        // a top panel over the band eats the click (C ui.scopesShown gate)
+        a.about_shown = true;
+        a.scope_click(0, true, false);
+        assert!(!a.muted[0]);
+        a.about_shown = false;
         // left toggles mute
         a.scope_click(3, true, false);
         assert!(a.muted[3]);
