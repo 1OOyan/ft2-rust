@@ -90,14 +90,20 @@ jobs:
           ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           fetch-depth: 0
       - name: rust toolchain
+        # same probe as ci.yml: the guest carries a system-wide rustup under
+        # C:\ProgramData\cargo\bin, rustup-init refuses to install over it, and the
+        # rust-toolchain.toml pin is honoured by whichever rustup is found
         shell: powershell
         run: |
-          if (!(Test-Path "$env:USERPROFILE\.cargo\bin\rustc.exe")) {
+          $bins = @("$env:USERPROFILE\.cargo\bin", "$env:ProgramData\cargo\bin")
+          $rustbin = $bins | Where-Object { Test-Path (Join-Path $_ "rustc.exe") } | Select-Object -First 1
+          if (-not $rustbin) {
             Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile "$env:RUNNER_TEMP\rustup-init.exe" -UseBasicParsing
             & "$env:RUNNER_TEMP\rustup-init.exe" -y --default-toolchain stable --profile minimal
+            $rustbin = "$env:USERPROFILE\.cargo\bin"
           }
-          Add-Content $env:GITHUB_PATH "$env:USERPROFILE\.cargo\bin"
-          & "$env:USERPROFILE\.cargo\bin\rustc.exe" --version
+          Add-Content $env:GITHUB_PATH $rustbin
+          & (Join-Path $rustbin "rustc.exe") --version
       - name: WiX 3.14, verified before it runs
         shell: powershell
         run: |

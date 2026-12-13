@@ -66,15 +66,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: rust toolchain
-        # The guest ships without cargo; rustup is the only installer the job trusts, and the
-        # toolchain pin lives in rust-toolchain.toml which rustup honours on first build.
+        # The guest carries a system-wide rustup under C:\ProgramData\cargo\bin (measured
+        # 2026-12-13: rustc 1.100.0 there, USERPROFILE empty), and rustup-init refuses to
+        # install over an existing rust; probe both bins and install only when neither has
+        # rustc. The toolchain pin lives in rust-toolchain.toml which rustup honours on
+        # first build.
         shell: powershell
         run: |
-          if (!(Test-Path "$env:USERPROFILE\.cargo\bin\rustc.exe")) {
+          $bins = @("$env:USERPROFILE\.cargo\bin", "$env:ProgramData\cargo\bin")
+          $rustbin = $bins | Where-Object { Test-Path (Join-Path $_ "rustc.exe") } | Select-Object -First 1
+          if (-not $rustbin) {
             Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile "$env:RUNNER_TEMP\rustup-init.exe" -UseBasicParsing
             & "$env:RUNNER_TEMP\rustup-init.exe" -y --default-toolchain stable --profile minimal
+            $rustbin = "$env:USERPROFILE\.cargo\bin"
           }
-          & "$env:USERPROFILE\.cargo\bin\rustc.exe" --version
+          Add-Content $env:GITHUB_PATH $rustbin
+          & (Join-Path $rustbin "rustc.exe") --version
       - name: release build
         shell: bash
         run: cargo build --release --workspace
