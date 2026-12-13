@@ -7135,13 +7135,21 @@ impl eframe::App for Ft2App {
         // Fixed window: design pixels are window pixels / f; f follows the
         // config's window-size radio like C's windowModeUpscaleFactor
         let f = win_scale(self.config_state.window_size) as f32;
+        // fullscreen stretches the framebuffer over the whole window, so the
+        // design-pixel mapping becomes per-axis instead of the uniform factor
+        let (sx, sy) = if self.fullscreen {
+            let r = ui.ctx().content_rect();
+            (r.width() / 632.0, r.height() / 400.0)
+        } else {
+            (f, f)
+        };
         self.midi_poll();
         // C software mouse: track the pointer in design coords and hide the
         // OS cursor while the software mouse is on (cbSoftwareMouse)
         self.cur_mouse = match ui.input(|i| i.pointer.latest_pos()) {
             Some(pos) => {
                 let min = self.panel_min.unwrap_or_else(|| egui::pos2(0.0, 0.0));
-                let local = (pos - min) / f;
+                let local = (pos - min) / egui::vec2(sx, sy);
                 if local.x >= 0.0 && local.y >= 0.0 {
                     Some((local.x as usize, local.y as usize))
                 } else {
@@ -7690,7 +7698,7 @@ impl eframe::App for Ft2App {
 
         let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
         let panel_resp = panel.show(ui, |ui| {
-            let img = egui::Image::from_texture(&tex).fit_to_exact_size(egui::vec2(video::SCREEN_W as f32 * f, video::SCREEN_H as f32 * f));
+            let img = egui::Image::from_texture(&tex).fit_to_exact_size(egui::vec2(video::SCREEN_W as f32 * sx, video::SCREEN_H as f32 * sy));
             ui.add(img)
         });
         self.panel_min = Some(panel_resp.inner.rect.min);
@@ -7908,7 +7916,7 @@ impl eframe::App for Ft2App {
             }
             if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
                 if panel_resp.inner.rect.contains(pos) {
-                    let local = (pos - panel_resp.inner.rect.min) / f;
+                    let local = (pos - panel_resp.inner.rect.min) / egui::vec2(sx, sy);
                     let (lx, ly) = (local.x, local.y);
                     if let Some(m) = self.module.as_ref() {
                         let chans_vis = m.song.num_channels.min(8);
@@ -7943,7 +7951,7 @@ impl eframe::App for Ft2App {
             let pressed_l = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
             let pressed_r = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
             let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
-            let locald = (pos - panel_resp.inner.rect.min) / f;
+            let locald = (pos - panel_resp.inner.rect.min) / egui::vec2(sx, sy);
             let (dlx, dly) = (locald.x, locald.y);
             let pattern_mode = !self.help_shown && !self.about_shown && !self.samp_ed_shown && !self.inst_ed_shown && !self.transpose_shown;
             if pattern_mode {
@@ -9490,7 +9498,7 @@ impl eframe::App for Ft2App {
                 let rects = pattern::scope_rects(nch);
                 if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
                     if panel_resp.inner.rect.contains(pos) {
-                        let local = (pos - panel_resp.inner.rect.min) / f;
+                        let local = (pos - panel_resp.inner.rect.min) / egui::vec2(sx, sy);
                         let (lx, ly) = (local.x as usize, local.y as usize);
                         let hit = rects.iter().position(|&(x, y, w, h)| lx >= x && lx < x + w && ly >= y && ly < y + h);
                         let pressed =
