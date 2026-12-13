@@ -6481,6 +6481,12 @@ impl Ft2App {
         // clears for every top panel (about, help, config, disk op,
         // nibbles, trim, wav renderer): a hidden scope band must never
         // take clicks, or an invisible click mutes a channel by accident
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!(
+                "[recdbg] scope_click i={i} left={left} right={right} about={} help={} cfg={} dp={}",
+                self.about_shown, self.help_shown, self.config_shown, self.disk_op_shown
+            );
+        }
         if self.config_shown
             || self.disk_op_shown
             || self.about_shown
@@ -6959,6 +6965,31 @@ impl eframe::App for Ft2App {
         // cannot install a custom X cursor image, so both modes hide the OS
         // cursor and draw the sprite here
         ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+        // top-panel snapshot at frame start: C gates each input region on
+        // the screen flags as of the event, so an Exit button closing a
+        // panel mid-frame must not re-arm the handlers underneath it (the
+        // exit-about block overlaps the second scope row, and without the
+        // snapshot that click muted the channel hidden below the panel)
+        let panels_at_input = self.about_shown
+            || self.help_shown
+            || self.nibbles_shown
+            || self.trim_shown
+            || self.wav_shown
+            || self.config_shown
+            || self.disk_op_shown;
+        if std::env::var_os("FT2_RECDBG").is_some() && panels_at_input {
+            static LAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !LAST.swap(panels_at_input, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "[recdbg] panels up: about={} help={} nib={} trim={} wav={} cfg={} dp={}",
+                    self.about_shown, self.help_shown, self.nibbles_shown, self.trim_shown,
+                    self.wav_shown, self.config_shown, self.disk_op_shown
+                );
+            }
+        } else if std::env::var_os("FT2_RECDBG").is_some() {
+            static LAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            LAST.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
         // C mouse busy animation: clock ping-pongs every 7 frames, hourglass
         // cycles every 5 (ft2_mouse.c:245-283)
         self.mouse_anim_tick = self.mouse_anim_tick.wrapping_add(1);
@@ -7870,7 +7901,11 @@ impl eframe::App for Ft2App {
             if nib_swallowed {
                 self.nibbles_input(lx, ly, pressed, released_primary);
             }
-            let swallowed = dp_swallowed || cfg_swallowed || nib_swallowed || sysreq_open;
+            let swallowed = dp_swallowed
+                || cfg_swallowed
+                || nib_swallowed
+                || sysreq_open
+                || panels_at_input;
             if cfg_swallowed {
                 self.config_input(ui, lx, ly, pressed, released_primary);
             }
@@ -8818,6 +8853,9 @@ impl eframe::App for Ft2App {
                 }
             }
             if pressed && self.about_shown {
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] exit-about press lx={lx} ly={ly}");
+                }
                 let b = &framework::EXIT_ABOUT;
                 if lx >= b.x as usize
                     && lx < b.x as usize + b.w as usize
@@ -9248,9 +9286,10 @@ impl eframe::App for Ft2App {
         }
 
         // scope clicks: left toggles mute (clicking a muted channel unmutes
-        // and arms rec), right solos the channel (C channelMode); the
-        // hidden-band guard lives inside scope_click
-        if !self.config_shown && !self.disk_op_shown {
+        // and arms rec), right solos the channel (C channelMode); C gates
+        // the band on ui.scopesShown as of the event, mirrored here by the
+        // frame-start panel snapshot
+        if !panels_at_input {
         if let Some(nch) = self.module.as_ref().map(|m| m.song.num_channels) {
             let rects = pattern::scope_rects(nch);
             if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
@@ -9264,6 +9303,9 @@ impl eframe::App for Ft2App {
                         i.pointer.button_pressed(egui::PointerButton::Primary)
                             || i.pointer.button_pressed(egui::PointerButton::Secondary)
                     });
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] scope band lx={lx} ly={ly} hit={hit:?} pressed={pressed}");
+                    }
                     if let (Some(i), true) = (hit, pressed) {
                         // C channelMode (ft2_scopes.c:190): left = mute
                         // toggle; right+left together = solo; right alone =
