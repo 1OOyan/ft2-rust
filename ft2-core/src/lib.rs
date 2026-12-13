@@ -83,8 +83,10 @@ fn fixture_module_xm() -> Option<Vec<u8>> {
     None
 }
 
-/// Self-contained fixture module: one order, one 64-row pattern, one
-/// square-wave sample on instrument 1 with note 40 on the first row. CI
+/// Self-contained fixture module: one order, one 64-row pattern with a note
+/// on every row, one half-second square-wave sample on instrument 1. The row
+/// density and the long sample keep a voice ringing at any instant, so
+/// snapshot-style tests see a live voice at every render boundary. CI
 /// runners carry no /tmp/xmtest corpus, so the byte and file accessors fall
 /// back to serializing this module instead of skipping.
 pub fn fixture_module() -> data::Module {
@@ -98,20 +100,22 @@ pub fn fixture_module() -> data::Module {
     m.song.orders[0] = 0;
     m.pattern_num_rows[0] = 64;
     let mut notes = vec![PatternNote::default(); 64 * 32];
-    notes[0] = PatternNote {
-        note: 40,
-        instr: 1,
-        vol: 64,
-        efx: 0,
-        efx_data: 0,
-    };
+    for row in 0..64 {
+        notes[row * 32] = PatternNote {
+            note: 40 + (row % 24) as u8,
+            instr: 1,
+            vol: 64,
+            efx: 0,
+            efx_data: 0,
+        };
+    }
     m.patterns[0] = Some(Pattern { num_rows: 64, notes });
     let mut smp = Sample::new_empty();
-    smp.length = 320;
+    smp.length = 22050;
     smp.volume = 64;
     smp.panning = 128;
-    let mut pcm = SamplePcm::from_i8(&(0..320).map(|i| if i % 16 < 8 { 60 } else { -60 }).collect::<Vec<i8>>()[..]);
-    smp.left_edge_taps = data::fix_sample_edges(&mut pcm, 320, 16, 64, 1);
+    let mut pcm = SamplePcm::from_i8(&(0..22050).map(|i| if i % 16 < 8 { 60 } else { -60 }).collect::<Vec<i8>>()[..]);
+    smp.left_edge_taps = data::fix_sample_edges(&mut pcm, 22050, 16, 64, 1);
     smp.pcm = Some(Arc::new(pcm));
     let mut ins = Instrument::new_empty();
     ins.samples[0] = smp;

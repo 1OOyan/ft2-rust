@@ -10901,7 +10901,7 @@ mod btn_tests {
     #[test]
     fn unsaved_changes_gate_and_save_clear_match_c() {
         let mut a = app();
-        let target = std::path::PathBuf::from("/tmp/xmtest/camelmag.xm");
+        let target = ft2_core::test_module_file();
         // C ft2_diskop.c:742: modified song raises the Yes/No request first
         a.song_modified = true;
         a.diskop_load_file(target.clone());
