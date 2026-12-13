@@ -31,7 +31,8 @@ const KERNEL1_RATIO_LIMIT: f64 = 1.1875;
 const KERNEL2_RATIO_LIMIT: f64 = 1.5000;
 const KERNEL3_RATIO_LIMIT: f64 = 2.0000;
 
-const MY_PI: f64 = 3.14159265358979323846264338327950288;
+/// Same value as C's sinc kernel literal PI; std's constant is bit-identical
+const MY_PI: f64 = std::f64::consts::PI;
 
 struct SincKernelConfig {
     kaiser_beta: f64,

@@ -739,6 +739,10 @@ fn convert_it_effect(
                     p.efx_data = 0;
                 }
             }
+            // C's ft2_load_it.c:1064 carries the same
+            // 16 + ('G' - 'G') template leftover, so the port
+            // mirrors it byte for byte
+            #[allow(clippy::eq_op)]
             b'V' => {
                 // set global volume (IT2 0..128 -> FT2 0..64)
                 p.efx = 16 + (b'G' - b'G');

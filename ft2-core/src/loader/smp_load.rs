@@ -185,11 +185,22 @@ fn probe_audio(bytes: &[u8], ext: &str) -> Option<(usize, u32)> {
         .probe(&hint, mss, fmt_opts, meta_opts)
         .ok()?;
     let tracks = format.tracks();
+    // first track that actually carries audio parameters; a track without
+    // them is skipped rather than aborting the probe
     for t in tracks.iter() {
-        let cp = t.codec_params.as_ref()?;
-        let audio = cp.audio()?;
-        let nch = audio.channels.as_ref()?.count();
-        let rate = audio.sample_rate?;
+        let Some(cp) = t.codec_params.as_ref() else {
+            continue;
+        };
+        let Some(audio) = cp.audio() else {
+            continue;
+        };
+        let Some(chs) = audio.channels.as_ref() else {
+            continue;
+        };
+        let nch = chs.count();
+        let Some(rate) = audio.sample_rate else {
+            continue;
+        };
         return Some((nch, rate));
     }
     None
