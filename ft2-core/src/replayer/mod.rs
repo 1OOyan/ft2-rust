@@ -945,9 +945,7 @@ impl Engine {
                 .collect();
 
             for (i, &p) in row_notes.iter().enumerate().take(num_channels) {
-                if std::env::var_os("FT2_RECDBG").is_some() && p.note != 0 {
-                    eprintln!("[recdbg] row read patt={patt_num} row={row} ch={i} note={}", p.note);
-                }
+                if std::env::var_os("FT2_RECDBG").is_some() && p.note != 0 {}
                 self.get_new_note(i, &p);
                 self.update_vol_pan_auto_vib(i);
             }

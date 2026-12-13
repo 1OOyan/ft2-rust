@@ -375,7 +375,9 @@ impl Engine {
         // the voices in render_stereo when it ends
         self.stop_fade = self.stop_fade_total;
         if std::env::var_os("FT2_RECDBG").is_some() {
-            eprintln!("[recdbg] stop_playing armed fade {}", self.stop_fade);
+            let ringing = self.voices.iter().filter(|v| v.active).count();
+            eprintln!("[recdbg] stop_playing armed fade {} ringing-ish voices {}", self.stop_fade, ringing);
+            eprintln!("[recdbg] mix head {:?}", &self.mix_buffer_l[..4]);
         }
         // C stopPlaying keeps the song where playback stopped: songPos/row/
         // pattNum come from the editor's tracked position (the engine's own
@@ -588,7 +590,11 @@ impl Engine {
                 let mut r = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
                 if self.stop_fade > 0 {
                     if std::env::var_os("FT2_RECDBG").is_some() && self.stop_fade == self.stop_fade_total {
-                        eprintln!("[recdbg] fade consume start");
+                        eprintln!("[recdbg] fade call cb frames={}", out_l.len());
+                        eprintln!(
+                            "[recdbg] fade consume start mix0={} v0act={} v0volL={} mul={}",
+                            self.mix_buffer_l[0], self.voices[0].active, self.voices[0].f_curr_volume_l, mul
+                        );
                     }
                     let f = self.stop_fade as f32 / self.stop_fade_total as f32;
                     l *= f;
@@ -602,6 +608,9 @@ impl Engine {
                 out_r[out_pos + i] = r;
                 self.mix_buffer_l[i] = 0.0;
                 self.mix_buffer_r[i] = 0.0;
+            }
+            if std::env::var_os("FT2_RECDBG").is_some() && self.stop_fade != self.stop_fade_total {
+                eprintln!("[recdbg] fade after chunk stop_fade={}", self.stop_fade);
             }
             out_pos += cb;
         } // while out_pos < n
