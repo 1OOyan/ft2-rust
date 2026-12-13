@@ -11539,9 +11539,7 @@ mod btn_tests {
     #[test]
     fn side_keys_start_pattern_and_rec_per_c() {
         let mut a = app();
-        let Some(path) = ft2_core::test_module_path() else {
-            panic!("no test module in /tmp/xmtest");
-        };
+        let path = ft2_core::test_module_file();
         a.open_file(&path.to_string_lossy());
         if a.player.is_none() {
             return;
@@ -13407,9 +13405,7 @@ mod btn_tests {
     #[test]
     fn gui_edit_command_reaches_engine_with_real_player() {
         let mut a = app();
-        let Some(path) = ft2_core::test_module_path() else {
-            panic!("no test module in /tmp/xmtest");
-        };
+        let path = ft2_core::test_module_file();
         a.open_file(&path.to_string_lossy());
         if a.player.is_none() {
             eprintln!("[recdbg] no audio device in test env, skipping");
@@ -13950,7 +13946,7 @@ mod btn_tests {
         a.edit_note(60);
         assert!(a.song_modified);
         // C ft2_diskop.c:742: the request defers the load
-        let path = ft2_core::test_module_path().unwrap();
+        let path = ft2_core::test_module_file();
         let before = a.module.as_ref().unwrap().song.name;
         a.diskop_load_file(path.clone());
         assert!(a.sysreq.is_some(), "the unsaved-changes request must gate the load");

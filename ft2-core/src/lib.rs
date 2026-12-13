@@ -70,5 +70,68 @@ pub fn test_module_path() -> Option<std::path::PathBuf> {
 }
 
 pub fn test_module_bytes() -> Option<Vec<u8>> {
-    test_module_path().and_then(|p| std::fs::read(p).ok())
+    test_module_path().and_then(|p| std::fs::read(p).ok()).or_else(fixture_module_xm)
+}
+
+#[cfg(feature = "playback")]
+fn fixture_module_xm() -> Option<Vec<u8>> {
+    Some(crate::saver::save_xm(&fixture_module(), "ft2"))
+}
+
+#[cfg(not(feature = "playback"))]
+fn fixture_module_xm() -> Option<Vec<u8>> {
+    None
+}
+
+/// Self-contained fixture module: one order, one 64-row pattern, one
+/// square-wave sample on instrument 1 with note 40 on the first row. CI
+/// runners carry no /tmp/xmtest corpus, so the byte and file accessors fall
+/// back to serializing this module instead of skipping.
+pub fn fixture_module() -> data::Module {
+    use data::{Instrument, Module, Pattern, PatternNote, Sample, SamplePcm};
+    use std::sync::Arc;
+    let mut m = Module::new_empty();
+    m.song.song_length = 1;
+    m.song.global_volume = 64;
+    m.song.bpm = 125;
+    m.song.speed = 4;
+    m.song.orders[0] = 0;
+    m.pattern_num_rows[0] = 64;
+    let mut notes = vec![PatternNote::default(); 64 * 32];
+    notes[0] = PatternNote {
+        note: 40,
+        instr: 1,
+        vol: 64,
+        efx: 0,
+        efx_data: 0,
+    };
+    m.patterns[0] = Some(Pattern { num_rows: 64, notes });
+    let mut smp = Sample::new_empty();
+    smp.length = 320;
+    smp.volume = 64;
+    smp.panning = 128;
+    let mut pcm = SamplePcm::from_i8(&(0..320).map(|i| if i % 16 < 8 { 60 } else { -60 }).collect::<Vec<i8>>()[..]);
+    smp.left_edge_taps = data::fix_sample_edges(&mut pcm, 320, 16, 64, 1);
+    smp.pcm = Some(Arc::new(pcm));
+    let mut ins = Instrument::new_empty();
+    ins.samples[0] = smp;
+    ins.note2sample_lut[39] = 0; // note 40 resolves to slot 0
+    m.instruments[1] = Some(ins);
+    m
+}
+
+/// Test module as a file: the corpus path when present, otherwise the
+/// fixture serialized once into the temp dir so path-taking tests also run
+/// without the corpus.
+pub fn test_module_file() -> std::path::PathBuf {
+    if let Some(p) = test_module_path() {
+        return p;
+    }
+    let pb = std::env::temp_dir().join("ft2_test_fixture.xm");
+    if !pb.is_file() {
+        if let Some(bytes) = fixture_module_xm() {
+            let _ = std::fs::write(&pb, bytes);
+        }
+    }
+    pb
 }

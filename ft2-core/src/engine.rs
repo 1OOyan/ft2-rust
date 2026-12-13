@@ -770,13 +770,36 @@ mod tests {
     use super::*;
 
     /// C zapSong keeps the replayer playable: a note entered after a zap must
-    /// render audio, not silence with a live-looking scope
+    /// render audio, not silence with a live-looking scope. The module is an
+    /// inline fixture, not the /tmp/xmtest corpus: CI runners carry no corpus.
     #[test]
     fn audio_survives_zap() {
-        let Some(bytes) = crate::test_module_bytes() else {
-            panic!("no test module");
+        use crate::data::{Instrument, Module, Pattern, Sample, SamplePcm};
+        use std::sync::Arc;
+        let mut module = Module::new_empty();
+        module.song.song_length = 1;
+        module.song.orders[0] = 0;
+        module.pattern_num_rows[0] = 64;
+        let mut pat = Pattern::new(64, 32);
+        pat.notes[0] = crate::data::PatternNote {
+            note: 40,
+            instr: 1,
+            vol: 64,
+            efx: 0,
+            efx_data: 0,
         };
-        let module = crate::loader::load_module_auto(&bytes).unwrap();
+        module.patterns[0] = Some(pat);
+        let mut smp = Sample::new_empty();
+        smp.length = 320;
+        smp.volume = 64;
+        smp.panning = 128;
+        let mut pcm = SamplePcm::from_i8(&(0..320).map(|i| if i % 16 < 8 { 60 } else { -60 }).collect::<Vec<i8>>()[..]);
+        smp.left_edge_taps = crate::data::fix_sample_edges(&mut pcm, 320, 16, 64, 1);
+        smp.pcm = Some(Arc::new(pcm));
+        let mut ins = Instrument::new_empty();
+        ins.samples[0] = smp;
+        ins.note2sample_lut[39] = 0; // note 40 resolves to slot 0
+        module.instruments[1] = Some(ins);
         let mut e = Engine::new(44100);
         e.load_module(module);
         e.set_reference_freq(44100, 44100);
