@@ -28,7 +28,7 @@ impl Pattern {
     /// Rows are always stored `MAX_CHANNELS` wide (matching FT2's TRACK_WIDTH);
     /// `num_channels` only limits how many cells the loader fills.
     pub fn new(num_rows: usize, _num_channels: usize) -> Self {
-        Pattern {
+        Self {
             num_rows,
             notes: vec![PatternNote::default(); num_rows * MAX_CHANNELS],
         }
@@ -80,7 +80,7 @@ pub struct Song {
 impl Song {
     /// Default empty song, matching `setupReplayer()`'s initial values.
     pub fn new_empty() -> Self {
-        Song {
+        Self {
             name: [0; 20],
             orders: [0; MAX_ORDERS],
             song_length: 1,
@@ -124,7 +124,7 @@ pub struct Module {
 impl Module {
     /// An empty module with FT2's default settings (8 channels, 125 BPM, speed 6).
     pub fn new_empty() -> Self {
-        Module {
+        Self {
             song: Song::new_empty(),
             linear_periods: true,
             instruments: {

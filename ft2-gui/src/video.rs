@@ -96,53 +96,53 @@ pub enum Font {
 impl Font {
     fn char_w(self) -> usize {
         match self {
-            Font::Font1 => FONT1_W / 128,
-            Font::Font2 => FONT2_W / 128,
-            Font::Font3 => FONT3_W / 43,
-            Font::Font4 => 8,
-            Font::Font6 => 7,
-            Font::Font8 => 5,
+            Self::Font1 => FONT1_W / 128,
+            Self::Font2 => FONT2_W / 128,
+            Self::Font3 => FONT3_W / 43,
+            Self::Font4 => 8,
+            Self::Font6 => 7,
+            Self::Font8 => 5,
         }
     }
     fn char_h(self) -> usize {
         match self {
-            Font::Font1 => FONT1_H,
-            Font::Font2 => FONT2_H,
-            Font::Font3 => FONT3_H,
-            Font::Font4 => 8,
-            Font::Font6 => 8,
-            Font::Font8 => 7,
+            Self::Font1 => FONT1_H,
+            Self::Font2 => FONT2_H,
+            Self::Font3 => FONT3_H,
+            Self::Font4 => 8,
+            Self::Font6 => 8,
+            Self::Font8 => 7,
         }
     }
     fn stride(self) -> usize {
         match self {
-            Font::Font1 => FONT1_W,
-            Font::Font2 => FONT2_W,
-            Font::Font3 => FONT3_W,
-            Font::Font4 => FONT4_W,
-            Font::Font6 => FONT6_W,
-            Font::Font8 => FONT8_W,
+            Self::Font1 => FONT1_W,
+            Self::Font2 => FONT2_W,
+            Self::Font3 => FONT3_W,
+            Self::Font4 => FONT4_W,
+            Self::Font6 => FONT6_W,
+            Self::Font8 => FONT8_W,
         }
     }
     fn pixels(self) -> &'static [u8] {
         match self {
-            Font::Font1 => &FONT1_PIXELS,
-            Font::Font2 => &FONT2_PIXELS,
-            Font::Font3 => &FONT3_PIXELS,
-            Font::Font4 => &FONT4_PIXELS,
-            Font::Font6 => &FONT6_PIXELS,
-            Font::Font8 => &FONT8_PIXELS,
+            Self::Font1 => &FONT1_PIXELS,
+            Self::Font2 => &FONT2_PIXELS,
+            Self::Font3 => &FONT3_PIXELS,
+            Self::Font4 => &FONT4_PIXELS,
+            Self::Font6 => &FONT6_PIXELS,
+            Self::Font8 => &FONT8_PIXELS,
         }
     }
     /// Advance width of a glyph (proportional for fonts 1/2).
     fn advance(self, chr: u8) -> usize {
         match self {
-            Font::Font1 => FONT1_WIDTHS[(chr & 0x7F) as usize] as usize,
-            Font::Font2 => FONT2_WIDTHS[(chr & 0x7F) as usize] as usize,
-            Font::Font3 => FONT3_W / 43,
-            Font::Font4 => 8,
-            Font::Font6 => 7,
-            Font::Font8 => 5,
+            Self::Font1 => FONT1_WIDTHS[(chr & 0x7F) as usize] as usize,
+            Self::Font2 => FONT2_WIDTHS[(chr & 0x7F) as usize] as usize,
+            Self::Font3 => FONT3_W / 43,
+            Self::Font4 => 8,
+            Self::Font6 => 7,
+            Self::Font8 => 5,
         }
     }
 }
@@ -164,7 +164,7 @@ pub struct Video {
 
 impl Video {
     pub fn new() -> Self {
-        Video {
+        Self {
             fb: vec![PAL_BCKGRND; SCREEN_W * SCREEN_H],
             palette: default_palette(DEFAULT_PAL_NUM),
             rgb_overlay: vec![0; SCREEN_W * SCREEN_H],

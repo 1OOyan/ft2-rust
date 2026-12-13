@@ -49,7 +49,7 @@ const B_LIST_DOWN: PushButton = PushButton { x: 335, y: 158, w: 18, h: 13, cap1:
 
 impl DiskOpState {
     pub fn new(path: std::path::PathBuf) -> Self {
-        let mut s = DiskOpState {
+        let mut s = Self {
             cur_path: path,
             entries: Vec::new(),
             dir_pos: 0,
@@ -196,7 +196,7 @@ pub fn draw_diskop(v: &mut Video, st: &DiskOpState) {
     // current path (C displayCurrPath)
     v.fill_rect(4, 145, 162, 10, PAL_DESKTOP);
     let path = st.cur_path.to_string_lossy().into_owned();
-    if crate::video::text_width(Font::Font1, &path) as usize <= 162 {
+    if crate::video::text_width(Font::Font1, &path) <= 162 {
         v.text_out(Font::Font1, 4, 145, PAL_FORGRND, &path);
     } else {
         // tail: ".." + last segment (C's non-Windows fallback)
@@ -252,7 +252,7 @@ fn blit_checkbox(v: &mut Video, checked: bool) {
         for px in 0..CHECKBOX_GFX_W {
             let idx = CHECKBOX_GFX_PIXELS[frame * CHECKBOX_GFX_W * (CHECKBOX_GFX_H / 8) + py * CHECKBOX_GFX_W + px];
             if idx != 127 {
-                v.px((70 + px) as usize, (106 + py) as usize, idx);
+                v.px(70 + px, 106 + py, idx);
             }
         }
     }

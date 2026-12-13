@@ -7,6 +7,24 @@ edition = "2021"
 version = "0.1.0"
 license = "BSD-3-Clause"
 
+# Lint standard adopted from ~/repo/endpoint_compliance: one lint set for the
+# whole workspace, every crate opting in with lints.workspace = true. Levels
+# are the levels this tree carries, measured 2026-12-13: clippy::all denies
+# with needless_range_loop allowed (63 parity-loop sites, docs/DEBT.md ledger);
+# the zero-carry lints deny outright; the rest stay unadopted with their
+# counts in docs/DEBT.md until a dedicated round pays them down.
+[workspace.lints.clippy]
+all = { level = "deny", priority = -3 }
+needless_range_loop = "allow"
+derive_partial_eq_without_eq = "deny"
+needless_collect = "deny"
+literal_string_with_formatting_args = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[workspace.lints.rust]
+warnings = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
 [profile.release]
 opt-level = 3
 lto = true

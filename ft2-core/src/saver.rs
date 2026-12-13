@@ -71,7 +71,7 @@ fn pack_patt(m: &Module, patt: usize) -> Vec<u8> {
 fn padded_name(dst: &mut Vec<u8>, name: &[u8], max: usize, pad: u8) {
     let len = name.iter().take(max).position(|&c| c == 0).unwrap_or(max);
     dst.extend_from_slice(&name[..len]);
-    dst.extend(std::iter::repeat(pad).take(max - len));
+    dst.extend(std::iter::repeat_n(pad, max - len));
 }
 
 /// C samp2Delta (ft2_replayer.c:2596): in-place diff of consecutive samples
@@ -203,7 +203,7 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
             ih.extend_from_slice(&ins.midi_program.to_le_bytes());
             ih.extend_from_slice(&ins.midi_bend.to_le_bytes());
             ih.push(ins.mute as i8 as u8);
-            ih.extend(std::iter::repeat(0u8).take(15)); // junk
+            ih.extend(std::iter::repeat_n(0u8, 15)); // junk
             for k in 0..a {
                 let s = ins.samples.get(k);
                 let mut sh: Vec<u8> = Vec::new();
@@ -231,7 +231,7 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
                     }
                     None => {
                         sh.extend_from_slice(&[0u8; 1 + 1 + 1 + 1 + 1 + 1]);
-                        sh.extend(std::iter::repeat(b' ').take(22));
+                        sh.extend(std::iter::repeat_n(b' ', 22));
                     }
                 }
                 ih.extend_from_slice(&sh);
@@ -249,8 +249,8 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
             let ins = ins.unwrap();
             for k in 0..a {
                 if let Some(s) = ins.samples.get(k) {
-                    if s.pcm.is_some() {
-                        f.extend_from_slice(&delta_encode(s.pcm.as_ref().unwrap(), s.length));
+                    if let Some(p) = s.pcm.as_ref() {
+                        f.extend_from_slice(&delta_encode(p, s.length));
                     }
                 }
             }
@@ -410,7 +410,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
     // ---- header ----
     let name = m.song.name.iter().take(20).position(|&c| c == 0).unwrap_or(20);
     f.extend_from_slice(&m.song.name[..name]);
-    f.extend(std::iter::repeat(0u8).take(20 - name));
+    f.extend(std::iter::repeat_n(0u8, 20 - name));
     for i in 1..=31 {
         let ins = m.instrument(i);
         let n = ins.map(|i| &i.name[..]);
@@ -421,7 +421,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
         if let Some(n) = n {
             f.extend_from_slice(&n[..nl]);
         }
-        f.extend(std::iter::repeat(0u8).take(22 - nl));
+        f.extend(std::iter::repeat_n(0u8, 22 - nl));
         let mut length: u16 = 0;
         let mut finetune = 0u8;
         let mut volume = 0u8;
@@ -440,7 +440,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
                 if ll == 0 {
                     ll = 1;
                 }
-                if ls as i32 + ll as i32 > len as i32 {
+                if ls + ll > len as i32 {
                     ls = 0;
                     ll = 1;
                 }
@@ -536,7 +536,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
             if ll == 0 {
                 ll = 1;
             }
-            if ls as i32 + ll as i32 > len as i32 {
+            if ls + ll > len as i32 {
                 ls = 0;
                 ll = 1;
             }
@@ -603,9 +603,7 @@ pub fn save_instr(ins: &crate::data::Instrument) -> Result<Vec<u8>, &'static str
     let prog = b"Fasttracker II clone";
     let pl = prog.len().min(20);
     out.extend_from_slice(&prog[..pl]);
-    for _ in pl..20 {
-        out.push(b' ');
-    }
+    out.extend(std::iter::repeat_n(b' ', 20 - pl));
     out.extend_from_slice(&0x0102u16.to_le_bytes());
     out.extend_from_slice(&ins.note2sample_lut);
     for env in [&ins.vol_env, &ins.pan_env] {
@@ -634,9 +632,7 @@ pub fn save_instr(ins: &crate::data::Instrument) -> Result<Vec<u8>, &'static str
     out.extend_from_slice(&ins.midi_program.to_le_bytes());
     out.extend_from_slice(&ins.midi_bend.to_le_bytes());
     out.push(ins.mute as u8);
-    for _ in 0..15 {
-        out.push(0);
-    }
+    out.extend(std::iter::repeat_n(0u8, 15));
     out.extend_from_slice(&(ns as i16).to_le_bytes());
     // sample headers (40 bytes each, XM layout, 16-bit lengths doubled)
     for i in 0..ns {
@@ -661,9 +657,7 @@ pub fn save_instr(ins: &crate::data::Instrument) -> Result<Vec<u8>, &'static str
         let snl = s.name.iter().position(|&c| c == 0).unwrap_or(22).min(22);
         out.push(snl as u8);
         out.extend_from_slice(&s.name[..snl]);
-        for _ in snl..22 {
-            out.push(0);
-        }
+        out.extend(std::iter::repeat_n(0u8, 22 - snl));
     }
     // sample data: delta-encoded like C's samp2Delta
     for i in 0..ns {

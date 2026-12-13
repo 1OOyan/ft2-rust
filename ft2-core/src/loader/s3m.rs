@@ -109,7 +109,7 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
     if smp_type != 16 {
         return Err(LoadError::Corrupt);
     }
-    if ffi < 1 || ffi > 2 {
+    if !(1..=2).contains(&ffi) {
         return Err(LoadError::Corrupt);
     }
     if num_samples > MAX_INST as i32 {
@@ -270,7 +270,7 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
                     let efx = tn.efx;
                     if efx == 8 || efx == 21 {
                         tn.efx_data = alastvibnfo[chn];
-                    } else if (efx >= 4 && efx <= 12) || (efx >= 17 && efx <= 19) {
+                    } else if (4..=12).contains(&efx) || (17..=19).contains(&efx) {
                         tn.efx_data = alastnfo[chn];
                     }
                     // same effect as last one -> clear data unless J/S or fine slides
@@ -359,7 +359,7 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
         }
 
         let ins_idx = i + 1;
-        if ins_idx > MAX_INST as usize {
+        if ins_idx > MAX_INST {
             continue;
         }
 
@@ -482,12 +482,12 @@ fn convert_st3_effect(tn: &mut PatternNote, last_gxx: u8) {
         5 | 6 => {
             // E/F -> fine or normal pitch slides
             if (tn.efx_data & 0xF0) >= 0xE0 {
-                let tmp;
-                if (tn.efx_data & 0xF0) == 0xE0 {
-                    tmp = 0x21;
+                
+                let tmp = if (tn.efx_data & 0xF0) == 0xE0 {
+                    0x21
                 } else {
-                    tmp = 0xE;
-                }
+                    0xE
+                };
                 tn.efx_data &= 0x0F;
                 if tn.efx == 5 {
                     tn.efx_data |= 0x20;

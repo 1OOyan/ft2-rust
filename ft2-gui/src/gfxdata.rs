@@ -331,7 +331,7 @@ pub const FONT1_PIXELS: [u8; 10240] = [
 
 pub const FONT2_W: usize = 2048;
 pub const FONT2_H: usize = 20;
-pub const FONT2_PIXELS: [u8; 40960] = [
+pub static FONT2_PIXELS: [u8; 40960] = [
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
@@ -1659,7 +1659,7 @@ pub const FONT3_PIXELS: [u8; 1204] = [
 
 pub const FONT4_W: usize = 624;
 pub const FONT4_H: usize = 64;
-pub const FONT4_PIXELS: [u8; 39936] = [
+pub static FONT4_PIXELS: [u8; 39936] = [
     0,1,1,1,1,1,0,0,0,0,0,1,1,0,0,0,0,1,1,1,1,1,0,0,0,1,1,1,1,1,0,0,
     1,1,0,0,0,1,1,0,1,1,1,1,1,1,1,0,0,1,1,1,1,1,1,0,1,1,1,1,1,1,1,0,
     0,1,1,1,1,1,0,0,0,1,1,1,1,1,1,0,0,1,1,1,1,1,0,0,1,1,1,1,1,1,0,0,
@@ -3014,7 +3014,7 @@ pub const SCOPE_REC_PIXELS: [u8; 52] = [
 
 pub const SCOPE_MUTE_W: usize = 162;
 pub const SCOPE_MUTE_H: usize = 324;
-pub const SCOPE_MUTE_PIXELS: [u8; 52488] = [
+pub static SCOPE_MUTE_PIXELS: [u8; 52488] = [
     10,6,11,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,11,11,11,11,11,11,11,6,6,6,
     6,10,10,10,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
     0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
@@ -4665,7 +4665,7 @@ pub const SCOPE_MUTE_HEIGHTS: [u16; 16] = [
     27, 27, 26, 25, 25, 25, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
 ];
 pub const SCOPE_MUTE_OFFS: [usize; 16] = [
-    0, 1 * SCOPE_MUTE_W * 27, 2 * SCOPE_MUTE_W * 27, 3 * SCOPE_MUTE_W * 27, 4 * SCOPE_MUTE_W * 27, 5 * SCOPE_MUTE_W * 27, 6 * SCOPE_MUTE_W * 27, 7 * SCOPE_MUTE_W * 27, 8 * SCOPE_MUTE_W * 27, 8 * SCOPE_MUTE_W * 27, 9 * SCOPE_MUTE_W * 27, 9 * SCOPE_MUTE_W * 27, 10 * SCOPE_MUTE_W * 27, 10 * SCOPE_MUTE_W * 27, 11 * SCOPE_MUTE_W * 27, 11 * SCOPE_MUTE_W * 27,
+    0, SCOPE_MUTE_W * 27, 2 * SCOPE_MUTE_W * 27, 3 * SCOPE_MUTE_W * 27, 4 * SCOPE_MUTE_W * 27, 5 * SCOPE_MUTE_W * 27, 6 * SCOPE_MUTE_W * 27, 7 * SCOPE_MUTE_W * 27, 8 * SCOPE_MUTE_W * 27, 8 * SCOPE_MUTE_W * 27, 9 * SCOPE_MUTE_W * 27, 9 * SCOPE_MUTE_W * 27, 10 * SCOPE_MUTE_W * 27, 10 * SCOPE_MUTE_W * 27, 11 * SCOPE_MUTE_W * 27, 11 * SCOPE_MUTE_W * 27,
 ];
 
 pub const MOUSE_CURSOR_W: usize = 26;
@@ -5743,7 +5743,7 @@ pub const LOOP_PINS_PIXELS: [u8; 9856] = [
 
 pub const LOGO_BADGES_W: usize = 154;
 pub const LOGO_BADGES_H: usize = 128;
-pub const LOGO_BADGES_PIXELS: [u8; 19712] = [
+pub static LOGO_BADGES_PIXELS: [u8; 19712] = [
     9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,
     9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,
     9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,
@@ -6469,7 +6469,7 @@ pub const BY_BADGES_PIXELS: [u8; 3200] = [
 
 pub const NIBBLES_STAGES_W: usize = 530;
 pub const NIBBLES_STAGES_H: usize = 75;
-pub const NIBBLES_STAGES_PIXELS: [u8; 39750] = [
+pub static NIBBLES_STAGES_PIXELS: [u8; 39750] = [
     0,2,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,
     5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,0,2,5,5,5,5,5,5,5,5,5,
     5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,

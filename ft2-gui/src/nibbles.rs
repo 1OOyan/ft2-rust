@@ -11,6 +11,7 @@
 //!    (number & 15) * 999 * (level + 1)
 //!  - growth via NoClear = len >> 1 after eating, skipped in surround mode
 //!  - direction buffer holds 8 entries (nibblesAddBuffer)
+//!
 //! Levels' wall sprites and the high-score table are not ported.
 
 use crate::framework::{draw_framework, draw_push_button, PushButton};
@@ -40,17 +41,13 @@ pub const HELP_LINES: [&str; 12] = [
 
 /// C highScoreType (ft2_config.h:93): name capped at 21 chars by sanitize
 #[derive(Clone)]
+#[derive(Default)]
 pub struct HighScore {
     pub name: String,
     pub score: i32,
     pub level: u8,
 }
 
-impl Default for HighScore {
-    fn default() -> Self {
-        Self { name: String::new(), score: 0, level: 0 }
-    }
-}
 
 pub fn default_scores() -> Vec<HighScore> {
     vec![HighScore::default(); 10]
@@ -58,7 +55,7 @@ pub fn default_scores() -> Vec<HighScore> {
 
 /// C game-over insert (ft2_nibbles.c:470-495): shift the table down and
 /// insert; true when the entry landed at rank 0 (the "cheated" box)
-pub fn highscore_insert(scores: &mut Vec<HighScore>, name: &str, score: i32, level: u8) -> bool {
+pub fn highscore_insert(scores: &mut [HighScore], name: &str, score: i32, level: u8) -> bool {
     if score <= scores[9].score {
         return false;
     }
@@ -130,7 +127,7 @@ pub struct NibblesState {
 
 impl Default for NibblesState {
     fn default() -> Self {
-        NibblesState {
+        Self {
             playing: false,
             num_players: 0,
             surround: false,
@@ -429,12 +426,11 @@ fn grow(st: &mut NibblesState, p: usize) {
 /// C nibblesInvalid: edges when wrap is off, then NI_Screen 1..15 (walls;
 /// bodies are not stored in NI_Screen, so C has no self-collision).
 fn invalid(st: &NibblesState, x: i32, y: i32, d: i32) -> bool {
-    if !st.wrap {
-        if (x == 0 && d == 0) || (x == 50 && d == 2) || (y == 0 && d == 3) || (y == 22 && d == 1) {
+    if !st.wrap
+        && ((x == 0 && d == 0) || (x == 50 && d == 2) || (y == 0 && d == 3) || (y == 22 && d == 1)) {
             return true;
         }
-    }
-    if x < 0 || x >= GRID_W || y < 0 || y >= GRID_H {
+    if !(0..GRID_W).contains(&x) || !(0..GRID_H).contains(&y) {
         return true;
     }
     let v = st.walls[(y * GRID_W + x) as usize];
@@ -690,8 +686,10 @@ mod tests {
 
     #[test]
     fn one_player_has_no_second_snake() {
-        let mut st = NibblesState::default();
-        st.num_players = 0;
+        let mut st = NibblesState {
+            num_players: 0,
+            ..NibblesState::default()
+        };
         new_game(&mut st);
         assert!(st.p2.is_empty(), "one-player mode must not spawn player 2");
         for _ in 0..600 {

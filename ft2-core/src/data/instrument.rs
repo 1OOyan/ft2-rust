@@ -17,7 +17,7 @@ pub struct Envelope {
 
 impl Envelope {
     pub fn new_empty() -> Self {
-        Envelope {
+        Self {
             points: [(0, 0); 12],
             length: 0,
             sustain: 0,
@@ -72,7 +72,7 @@ pub struct Instrument {
 
 impl Instrument {
     pub fn new_empty() -> Self {
-        Instrument {
+        Self {
             name: [0; 22],
             midi_on: false,
             mute: false,
@@ -91,6 +91,6 @@ impl Instrument {
 
 impl Default for Instrument {
     fn default() -> Self {
-        Instrument::new_empty()
+        Self::new_empty()
     }
 }

@@ -115,7 +115,7 @@ impl Channel {
     /// A fresh channel in the state `resetChannels()` produces: zeroed, then
     /// pan centered, status = CS_UPDATE_VOL, instrument 0.
     pub fn new() -> Self {
-        Channel {
+        Self {
             dont_render_this_channel: false,
             key_off: false,
             channel_off: false,
@@ -192,13 +192,13 @@ impl Channel {
 
     /// Reset to the `resetChannels()` state (keeps `channel_off` as given).
     pub fn reset(&mut self, channel_off: bool) {
-        *self = Channel::new();
+        *self = Self::new();
         self.channel_off = channel_off;
     }
 }
 
 impl Default for Channel {
     fn default() -> Self {
-        Channel::new()
+        Self::new()
     }
 }

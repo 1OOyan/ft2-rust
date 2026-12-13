@@ -657,7 +657,7 @@ impl Engine {
         }
         // C: (song.speed - song.tick) % param == 0  (u16 difference)
         let diff = self.module.song.speed.wrapping_sub(self.module.song.tick);
-        if diff % (param as u16) == 0 {
+        if diff.is_multiple_of(param as u16) {
             self.trigger_note(ch_idx, 0, 0, 0);
             self.trigger_instrument(ch_idx);
         }
@@ -690,10 +690,10 @@ impl Engine {
 
             let vol_col = self.channels[ch_idx].vol_column_vol;
             let ch = &mut self.channels[ch_idx];
-            if vol_col >= 0x10 && vol_col <= 0x50 {
+            if (0x10..=0x50).contains(&vol_col) {
                 ch.out_vol = vol_col.wrapping_sub(16);
                 ch.real_vol = ch.out_vol;
-            } else if vol_col >= 0xC0 && vol_col <= 0xCF {
+            } else if (0xC0..=0xCF).contains(&vol_col) {
                 ch.out_pan = (vol_col & 0x0F) << 4;
             }
         }
@@ -735,11 +735,11 @@ impl Engine {
         }
 
         let vol_col = self.channels[ch_idx].vol_column_vol;
-        if vol_col >= 0x10 && vol_col <= 0x50 {
+        if (0x10..=0x50).contains(&vol_col) {
             let ch = &mut self.channels[ch_idx];
             ch.out_vol = vol_col.wrapping_sub(0x10);
             ch.real_vol = ch.out_vol;
-        } else if vol_col >= 0xC0 && vol_col <= 0xCF {
+        } else if (0xC0..=0xCF).contains(&vol_col) {
             let ch = &mut self.channels[ch_idx];
             ch.out_pan = (vol_col & 0x0F) << 4;
         }
@@ -811,14 +811,14 @@ impl Engine {
                         break;
                     }
                     let x0 = env.points[ptm].0;
-                    let x1 = env.points[pt + 1.min(11)].0;
+                    let x1 = env.points[pt + 1].0;
                     let x_diff = x1.wrapping_sub(x0);
                     if x_diff <= 0 {
                         env_update = true;
                         break;
                     }
                     let y0 = env.points[ptm].1;
-                    let y1 = env.points[pt + 1.min(11)].1;
+                    let y1 = env.points[pt + 1].1;
                     let y_diff = (y1 as i8).wrapping_sub(y0 as i8);
                     let delta = (y_diff as i16).wrapping_mul(256) / x_diff;
                     let value = ((y0 as i8) as i16).wrapping_mul(256) + delta.wrapping_mul((tick - 1) as i16);
@@ -897,7 +897,7 @@ impl Engine {
             9 => {
                 // fine volume slide up
                 let ch = &mut self.channels[ch_idx];
-                let mut v = (vol_col & 0x0F) as u8 + ch.real_vol;
+                let mut v = (vol_col & 0x0F) + ch.real_vol;
                 if v > 64 {
                     v = 64;
                 }
@@ -938,7 +938,7 @@ impl Engine {
             7 => {
                 // volume slide up
                 let ch = &mut self.channels[ch_idx];
-                let mut new_vol = (vol_col & 0x0F) as u8 + ch.real_vol;
+                let mut new_vol = (vol_col & 0x0F) + ch.real_vol;
                 if new_vol > 64 {
                     new_vol = 64;
                 }

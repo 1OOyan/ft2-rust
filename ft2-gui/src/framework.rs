@@ -217,6 +217,7 @@ pub fn draw_framework(v: &mut Video, x: u16, y: u16, w: u16, h: u16, type1: bool
 }
 
 /// C `drawScrollBar` dynamic horizontal thumb (ft2_scrollbars.c:198-257).
+#[allow(clippy::too_many_arguments)]
 pub fn draw_scrollbar_h(
     v: &mut Video,
     x: usize,
@@ -252,6 +253,7 @@ pub fn draw_scrollbar_h(
 }
 
 /// C `drawScrollBar` dynamic vertical thumb (src/ft2_scrollbars.c:258+).
+#[allow(clippy::too_many_arguments)]
 pub fn draw_scrollbar_v(v: &mut Video, x: usize, y: usize, w: usize, h: usize, page: u32, end: u32, pos: u32) {
     v.fill_rect(x, y, w, h, PAL_BCKGRND); // clearRect
     let thumb_x = x + 1;
@@ -655,7 +657,7 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
 }
 
 /// Every clickable pushbutton in the app, for pressed-state hit-testing.
-pub static ALL_BUTTONS: [&'static PushButton; 166] = [
+pub static ALL_BUTTONS: [&PushButton; 166] = [
     &PB_LOGO, &PB_BADGE, &POSED_POS_UP, &POSED_POS_DOWN, &POSED_INS, &POSED_PATT_UP, &POSED_PATT_DOWN, &POSED_DEL, &POSED_LEN_UP,
     &POSED_LEN_DOWN, &POSED_REP_UP, &POSED_REP_DOWN, &TRANSPS_MENU, &INST_ED_MENU, &ABOUT_MENU, &EXIT_ABOUT,
     &ADD_CHAN, &SUB_CHAN, &ADD_ROW_UP, &ADD_ROW_DOWN, &EDIT_PATT_UP, &EDIT_PATT_DOWN, &PTN_LEN_UP,

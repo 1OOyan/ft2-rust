@@ -34,7 +34,7 @@ pub struct AboutState {
 
 impl AboutState {
     pub fn new() -> Self {
-        AboutState {
+        Self {
             stars: vec![[0; 3]; NUM_STARS],
             last_star_pos: vec![-1; NUM_STARS],
             rot: [0.0; 3],
@@ -188,13 +188,13 @@ fn starfield(ov: &mut [u32], st: &mut AboutState, skip: &[StarSkipRect]) {
 
         put_pixel(ov, out_x, out_y, ((r as u32) << 16) | ((g as u32) << 8) | (b as u32));
 
-        if out_x - 1 >= ABOUT_SCREEN_X && !skipped(out_x - 1, out_y) {
+        if out_x > ABOUT_SCREEN_X && !skipped(out_x - 1, out_y) {
             blend_pixels(ov, out_x - 1, out_y, r, g, b, STAR_SHINE_ALPHA);
         }
         if out_x + 1 < ABOUT_SCREEN_X + ABOUT_SCREEN_W && !skipped(out_x + 1, out_y) {
             blend_pixels(ov, out_x + 1, out_y, r, g, b, STAR_SHINE_ALPHA);
         }
-        if out_y - 1 >= ABOUT_SCREEN_Y && !skipped(out_x, out_y - 1) {
+        if out_y > ABOUT_SCREEN_Y && !skipped(out_x, out_y - 1) {
             blend_pixels(ov, out_x, out_y - 1, r, g, b, STAR_SHINE_ALPHA);
         }
         if out_y + 1 < ABOUT_SCREEN_Y + ABOUT_SCREEN_H && !skipped(out_x, out_y + 1) {

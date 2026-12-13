@@ -207,7 +207,7 @@ fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool, line_colors: 
 
 /// C `drawChannelNumbering`.
 fn draw_channel_numbering(v: &mut Video, y: usize, chans: usize, x_start: usize, step: usize, offset: usize) {
-    if std::env::var_os("FT2_GUITRACE").is_some() && y >= 160 && y <= 170 {
+    if std::env::var_os("FT2_GUITRACE").is_some() && (160..=170).contains(&y) {
         eprintln!("GUITRACE draw_channel_numbering y={y}");
     }
     let mut x = x_start;
@@ -252,6 +252,7 @@ fn font4_glyph(v: &mut Video, x: usize, y: usize, cell: usize, w: usize, color: 
 /// One pattern cell: note name / key-off / empty, instrument, volume column
 /// and effect, with C's per-tier offsets, alt-layout markers and the
 /// no-volume-column font/layout variants (ft2_pattern_draw.c)
+#[allow(clippy::too_many_arguments)]
 fn draw_cell(
     v: &mut Video,
     x: usize,
@@ -507,6 +508,7 @@ pub fn pattern_step(num_channels: usize) -> usize {
 /// XOR-ing each pixel's palette index with 2. rowHeight 8, markCoordTable
 /// [stretch 0][chanScroll][ext 0]; x uses the channel step (C
 /// patternChannelWidth), clamps per C.
+#[allow(clippy::too_many_arguments)]
 fn write_pattern_block_mark(
     v: &mut Video,
     mark: &[i32; 4],
@@ -803,7 +805,7 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
                 for r in 0..chh {
                     for c in 0..cw {
                         let px = cx + c as i32;
-                        if px < 0 || px >= 632 {
+                        if !(0..632).contains(&px) {
                             continue; // C blitFastClipX clips at screen edges
                         }
                         let idx = crate::gfxdata::SCOPE_MUTE_PIXELS[off + r * crate::gfxdata::SCOPE_MUTE_W + c];
@@ -986,16 +988,16 @@ let band_y = frm_lower_y - 9;
             chan_scroll,
             s.chan_offset,
             step,
-            num_upper as i32,
-            num_lower as i32,
+            num_upper,
+            num_lower,
         );
     }
     if s.chan_nums {
         draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
     }
-    let mut row = curr - num_upper as i32;
+    let mut row = curr - num_upper;
     let row_height = if s.stretch { 11 } else { 8 };
-    let mut text_y = rows_text_upper as i32;
+    let mut text_y = rows_text_upper;
     for _ in 0..(num_upper + 1 + num_lower) {
         if row >= 0 && (row as usize) < s.num_rows {
             let color = if row == curr { PAL_FORGRND } else { PAL_PATTEXT };
@@ -1013,9 +1015,9 @@ let band_y = frm_lower_y - 9;
             break;
         }
         if row == curr {
-            text_y = mid_text_y as i32;
+            text_y = mid_text_y;
         } else if row == curr + 1 {
-            text_y = lower_text_y as i32;
+            text_y = lower_text_y;
         } else {
             text_y += row_height;
         }
@@ -1038,10 +1040,10 @@ let band_y = frm_lower_y - 9;
             for y in 0..9usize {
                 for x in 0..ww as usize {
                     let px = cx + x as i32;
-                    if px < 0 || px >= 632 {
+                    if !(0..632).contains(&px) {
                         continue;
                     }
-                    let i = (band_y as usize + y) * SCREEN_W + px as usize;
+                    let i = (band_y + y) * SCREEN_W + px as usize;
                     v.fb[i] ^= 4;
                 }
             }

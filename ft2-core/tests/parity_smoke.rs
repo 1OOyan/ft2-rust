@@ -145,7 +145,7 @@ fn peaks_row_env(
         }
         for (i, (s, _)) in l.iter().zip(r.iter()).enumerate() {
             let t = (done + i) as f32 / RATE as f32;
-            let m = s.abs().max(*s as f32);
+            let m = s.abs().max(*s);
             if t >= w[0].0 && t < w[0].1 {
                 out[0] = out[0].max(m);
             }

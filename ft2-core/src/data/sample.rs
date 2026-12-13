@@ -26,14 +26,14 @@ impl SamplePcm {
     /// C's SCOPE_GET_SMP macros); out of range reads 0.
     pub fn at(&self, idx: i64) -> Option<i32> {
         match self {
-            SamplePcm::I8(b) => {
+            Self::I8(b) => {
                 if idx < 0 || idx as usize >= b.len() {
                     None
                 } else {
                     Some(b[idx as usize] as i32)
                 }
             }
-            SamplePcm::I16(b) => {
+            Self::I16(b) => {
                 if idx < 0 || idx as usize >= b.len() {
                     None
                 } else {
@@ -46,9 +46,9 @@ impl SamplePcm {
     /// Allocate an empty (zero-length) padded buffer.
     pub fn empty(is_16bit: bool) -> Self {
         if is_16bit {
-            SamplePcm::I16(vec![0; SMP_LEFT_PAD + SMP_RIGHT_PAD])
+            Self::I16(vec![0; SMP_LEFT_PAD + SMP_RIGHT_PAD])
         } else {
-            SamplePcm::I8(vec![0; SMP_LEFT_PAD + SMP_RIGHT_PAD])
+            Self::I8(vec![0; SMP_LEFT_PAD + SMP_RIGHT_PAD])
         }
     }
 
@@ -56,56 +56,56 @@ impl SamplePcm {
     pub fn from_i8(data: &[i8]) -> Self {
         let mut buf = vec![0i8; SMP_LEFT_PAD + data.len() + SMP_RIGHT_PAD];
         buf[SMP_LEFT_PAD..SMP_LEFT_PAD + data.len()].copy_from_slice(data);
-        SamplePcm::I8(buf)
+        Self::I8(buf)
     }
 
     /// Build a padded 16-bit buffer from logical samples.
     pub fn from_i16(data: &[i16]) -> Self {
         let mut buf = vec![0i16; SMP_LEFT_PAD + data.len() + SMP_RIGHT_PAD];
         buf[SMP_LEFT_PAD..SMP_LEFT_PAD + data.len()].copy_from_slice(data);
-        SamplePcm::I16(buf)
+        Self::I16(buf)
     }
 
     pub fn is_16bit(&self) -> bool {
-        matches!(self, SamplePcm::I16(_))
+        matches!(self, Self::I16(_))
     }
 
     /// Logical sample count (excluding padding).
     pub fn logical_len(&self) -> usize {
         match self {
-            SamplePcm::I8(b) => b.len() - SMP_LEFT_PAD - SMP_RIGHT_PAD,
-            SamplePcm::I16(b) => b.len() - SMP_LEFT_PAD - SMP_RIGHT_PAD,
+            Self::I8(b) => b.len() - SMP_LEFT_PAD - SMP_RIGHT_PAD,
+            Self::I16(b) => b.len() - SMP_LEFT_PAD - SMP_RIGHT_PAD,
         }
     }
 
     /// Full padded 8-bit buffer (panics if 16-bit).
     pub fn as_i8(&self) -> &[i8] {
         match self {
-            SamplePcm::I8(b) => b,
-            SamplePcm::I16(_) => panic!("SamplePcm::as_i8 on 16-bit data"),
+            Self::I8(b) => b,
+            Self::I16(_) => panic!("SamplePcm::as_i8 on 16-bit data"),
         }
     }
 
     /// Full padded 16-bit buffer (panics if 8-bit).
     pub fn as_i16(&self) -> &[i16] {
         match self {
-            SamplePcm::I16(b) => b,
-            SamplePcm::I8(_) => panic!("SamplePcm::as_i16 on 8-bit data"),
+            Self::I16(b) => b,
+            Self::I8(_) => panic!("SamplePcm::as_i16 on 8-bit data"),
         }
     }
 
     /// Mutable access (used by sample-editor features later).
     pub fn as_i8_mut(&mut self) -> Option<&mut [i8]> {
         match self {
-            SamplePcm::I8(b) => Some(b),
-            SamplePcm::I16(_) => None,
+            Self::I8(b) => Some(b),
+            Self::I16(_) => None,
         }
     }
 
     pub fn as_i16_mut(&mut self) -> Option<&mut [i16]> {
         match self {
-            SamplePcm::I16(b) => Some(b),
-            SamplePcm::I8(_) => None,
+            Self::I16(b) => Some(b),
+            Self::I8(_) => None,
         }
     }
 }
@@ -140,7 +140,7 @@ pub struct Sample {
 impl Sample {
     /// An empty sample (matches FT2 defaults: pan center, vol 64, no loop).
     pub fn new_empty() -> Self {
-        Sample {
+        Self {
             name: [0; 22],
             finetune: 0,
             relative_note: 0,
@@ -168,7 +168,7 @@ impl Sample {
 
 impl Default for Sample {
     fn default() -> Self {
-        Sample::new_empty()
+        Self::new_empty()
     }
 }
 

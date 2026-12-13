@@ -91,11 +91,11 @@ pub fn draw_resample_box(v: &mut crate::video::Video, st: &ToolState, len: i32) 
     let val = st.rel.unsigned_abs();
     if val > 9 {
         v.char_out(Font::Font1, 291, 236, PAL_FORGRND, sign as u8);
-        v.char_out(Font::Font1, 298, 236, PAL_FORGRND, b'0' + ((val / 10) % 10) as u8);
-        v.char_out(Font::Font1, 305, 236, PAL_FORGRND, b'0' + (val % 10) as u8);
+        v.char_out(Font::Font1, 298, 236, PAL_FORGRND, b'0' + ((val / 10) % 10));
+        v.char_out(Font::Font1, 305, 236, PAL_FORGRND, b'0' + (val % 10));
     } else {
         v.char_out(Font::Font1, 298, 236, PAL_FORGRND, sign as u8);
-        v.char_out(Font::Font1, 305, 236, PAL_FORGRND, b'0' + val as u8);
+        v.char_out(Font::Font1, 305, 236, PAL_FORGRND, b'0' + val);
     }
     for r in [RES_LL, RES_LR, RES_APPLY, RES_EXIT] {
         crate::framework::draw_push_button(
@@ -228,7 +228,7 @@ pub fn echo_apply(s: &mut Sample, n_echo: i32, distance: i32, vol_change: i32, a
     let mut write_len = len;
     if add_memory {
         let tmp = (distance16 as i64) * (n_echoes - 1) as i64 + write_len as i64;
-        write_len = tmp.min(0x3FFF_FFFF as i64) as usize;
+        write_len = tmp.min(0x3FFF_FFFF_i64) as usize;
     }
     let mut out16: Vec<i16> = Vec::with_capacity(write_len);
     let mut out8: Vec<i8> = Vec::with_capacity(write_len);
@@ -319,13 +319,13 @@ pub fn mix_apply(dst: &mut Sample, src: Option<&Sample>, balance: i8) {
         return;
     }
     let dst16 = dst.pcm.as_ref().map(|p| p.is_16bit()).unwrap_or(false);
-    let dst_data16 = if dst16 && dst.pcm.is_some() {
-        dst.pcm.as_ref().unwrap().as_i16().to_vec()
+    let dst_data16 = if dst16 {
+        dst.pcm.as_ref().map(|p| p.as_i16().to_vec()).unwrap_or_default()
     } else {
         Vec::new()
     };
-    let dst_data8 = if !dst16 && dst.pcm.is_some() {
-        dst.pcm.as_ref().unwrap().as_i8().to_vec()
+    let dst_data8 = if !dst16 {
+        dst.pcm.as_ref().map(|p| p.as_i8().to_vec()).unwrap_or_default()
     } else {
         Vec::new()
     };

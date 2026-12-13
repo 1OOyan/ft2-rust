@@ -228,7 +228,7 @@ fn load_instr_header(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
         r.skip((instr_size - INSTR_HEADER_SIZE as i32) as usize);
     }
 
-    if num_samples < 0 || num_samples > 32 {
+    if !(0..=32).contains(&num_samples) {
         return Err(LoadError::Corrupt);
     }
 
@@ -570,25 +570,17 @@ fn unpack_pattern(src: &[u8], rows: usize, num_channels: usize) -> Result<Patter
             let byte = src[src_pos];
             src_pos += 1;
 
-            let note;
-            let instr;
-            let vol;
-            let efx;
-            let efx_data;
+            
+            
+            
+            
+            
 
-            if byte & 128 != 0 {
-                note = take_if(src, &mut src_pos, byte & 1 != 0);
-                instr = take_if(src, &mut src_pos, byte & 2 != 0);
-                vol = take_if(src, &mut src_pos, byte & 4 != 0);
-                efx = take_if(src, &mut src_pos, byte & 8 != 0);
-                efx_data = take_if(src, &mut src_pos, byte & 16 != 0);
+            let (note, instr, vol, efx, efx_data) = if byte & 128 != 0 {
+                (take_if(src, &mut src_pos, byte & 1 != 0), take_if(src, &mut src_pos, byte & 2 != 0), take_if(src, &mut src_pos, byte & 4 != 0), take_if(src, &mut src_pos, byte & 8 != 0), take_if(src, &mut src_pos, byte & 16 != 0))
             } else {
-                note = byte;
-                instr = take(src, &mut src_pos);
-                vol = take(src, &mut src_pos);
-                efx = take(src, &mut src_pos);
-                efx_data = take(src, &mut src_pos);
-            }
+                (byte, take(src, &mut src_pos), take(src, &mut src_pos), take(src, &mut src_pos), take(src, &mut src_pos))
+            };
 
             patt.notes[row * MAX_CHANNELS + j] = PatternNote { note, instr, vol, efx, efx_data };
             bytes_written += 5;

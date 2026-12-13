@@ -160,7 +160,7 @@ pub fn enumerate_devices() -> (Vec<String>, Vec<String>, Vec<String>) {
 
 impl Default for ConfigState {
     fn default() -> Self {
-        ConfigState {
+        Self {
             screen: SCREEN_AUDIO,
             amp: 10,
             master_vol: 256,
@@ -307,7 +307,7 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
     }
 
     // bit depth radios
-    blit_radio(v, 390, 59, st.bit_depth32 == false);
+    blit_radio(v, 390, 59, !st.bit_depth32);
     v.text_out_shadow(Font::Font1, 405, 60, PAL_FORGRND, PAL_DESKTOP, "16-bit");
     blit_radio(v, 453, 59, st.bit_depth32);
     v.text_out_shadow(Font::Font1, 468, 60, PAL_FORGRND, PAL_DESKTOP, "32-bit");
@@ -322,8 +322,8 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
         "Sinc (16 point)",
     ];
     for (i, l) in itp.iter().enumerate() {
-        blit_radio(v, 390, 75 + i as usize * 14, st.interp as usize == i);
-        v.text_out_shadow(Font::Font1, 406, 76 + i as usize * 14, PAL_FORGRND, PAL_DESKTOP, l);
+        blit_radio(v, 390, 75 + i * 14, st.interp as usize == i);
+        v.text_out_shadow(Font::Font1, 406, 76 + i * 14, PAL_FORGRND, PAL_DESKTOP, l);
     }
     blit_checkbox(v, 389, 158, st.precise_bpm);
     v.text_out_shadow(Font::Font1, 389 + 16, 160, PAL_FORGRND, PAL_DESKTOP, "More precise BPM");
@@ -331,8 +331,8 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
     // output rate radios
     let rates = ["44100Hz", "48000Hz", "96000Hz"];
     for (i, l) in rates.iter().enumerate() {
-        blit_radio(v, 523, 16 + i as usize * 14, st.out_rate as usize == i);
-        v.text_out_shadow(Font::Font1, 538, 17 + i as usize * 14, PAL_FORGRND, PAL_DESKTOP, l);
+        blit_radio(v, 523, 16 + i * 14, st.out_rate as usize == i);
+        v.text_out_shadow(Font::Font1, 538, 17 + i * 14, PAL_FORGRND, PAL_DESKTOP, l);
     }
 
     // frequency slides radios
@@ -373,7 +373,7 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
         draw_push_button(
             v,
             &PushButton { x, y, w: 18, h: 13, cap1: cap, cap2: None },
-            hb([x as u16, y as u16, 18, 13]),
+            hb([x, y, 18, 13]),
         );
     }
     // device lists (C drawAudioOutputList/drawAudioInputList): 6 + 4 rows of
@@ -431,15 +431,16 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
         draw_push_button(
             v,
             &PushButton { x, y, w: 21, h: 13, cap1: cap, cap2: None },
-            hb([x as u16, y as u16, 21, 13]),
+            hb([x, y, 21, 13]),
         );
     }
 }
 
 /// C horizontal dynamic/fixed scrollbar thumb for the amp/master-vol dials.
+#[allow(clippy::too_many_arguments)]
 fn draw_hscroll(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, end: i32, max: i32) {
     v.fill_rect(x, y, w, h, 0);
-    let thumb_w = if h == 13 { w / 3 } else { w / 3 };
+    let thumb_w = w / 3;
     let span = (w - thumb_w) as i32;
     let tx = if span > 0 && max > 0 {
         x as i32 + (pos * span / max).clamp(0, span)
@@ -662,6 +663,7 @@ impl ConfigState {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_hscroll_fixed(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, min: i32, max: i32) {
     v.fill_rect(x, y, w, h, 0);
     let thumb_w = w / 4;
@@ -810,7 +812,7 @@ fn draw_midi_page(v: &mut Video, st: &ConfigState) {
     }
     for (x, y, cap) in [(483, 2, "\x01"), (483, 158, "\x02")] {
         let held = match st.held {
-            Some([hx, hy, hw, hh]) => hx == x as u16 && hy == y as u16 && hw == 18 && hh == 13,
+            Some([hx, hy, hw, hh]) => hx == x && hy == y && hw == 18 && hh == 13,
             None => false,
         };
         draw_push_button(v, &PushButton { x, y, w: 18, h: 13, cap1: cap, cap2: None }, held);

@@ -474,11 +474,10 @@ fn remove_channels(m: &mut Module) {
             for row in 0..rows {
                 for k in 0..m.song.num_channels {
                     let c = &p.notes[row * MAX_CHANNELS + k];
-                    if c.note > 0 || c.vol > 0 || c.instr > 0 || c.efx > 0 || c.efx_data > 0 {
-                        if k as i16 > highest {
+                    if (c.note > 0 || c.vol > 0 || c.instr > 0 || c.efx > 0 || c.efx_data > 0)
+                        && k as i16 > highest {
                             highest = k as i16;
                         }
-                    }
                 }
             }
         }
@@ -576,11 +575,10 @@ pub fn calculate_trim_size(m: &Module, f: &TrimFlags) -> i64 {
                 for row in 0..rows {
                     for k in 0..num_channels {
                         let c = &p.notes[row * MAX_CHANNELS + k];
-                        if c.note > 0 || c.instr > 0 || c.vol > 0 || c.efx > 0 || c.efx_data > 0 {
-                            if k as i16 > highest {
+                        if (c.note > 0 || c.instr > 0 || c.vol > 0 || c.efx > 0 || c.efx_data > 0)
+                            && k as i16 > highest {
                                 highest = k as i16;
                             }
-                        }
                     }
                 }
             }

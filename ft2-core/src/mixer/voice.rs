@@ -51,7 +51,7 @@ pub struct Voice {
 
 impl Voice {
     pub fn new() -> Self {
-        Voice {
+        Self {
             active: false,
             sampling_backwards: false,
             is_fade_out_voice: false,
@@ -80,6 +80,6 @@ impl Voice {
 
 impl Default for Voice {
     fn default() -> Self {
-        Voice::new()
+        Self::new()
     }
 }

@@ -272,9 +272,9 @@ pub fn sample_line(v: &mut Video, x1: i32, x2: i32, y1: i32, y2: i32) {
     let sy = dy.signum();
     let mut x = x1;
     let mut y = y1;
-    let pal1 = PAL_DESKTOP as u8;
-    let pal2 = PAL_FORGRND as u8;
-    let pix_val = PAL_PATTEXT as u8;
+    let pal1 = PAL_DESKTOP;
+    let pal2 = PAL_FORGRND;
+    let pix_val = PAL_PATTEXT;
     let mut d;
     if ax > ay {
         d = ay - (ax >> 1);
@@ -317,7 +317,7 @@ pub fn sample_line(v: &mut Video, x1: i32, x2: i32, y1: i32, y2: i32) {
 pub fn write_waveform(v: &mut Video, st: &SampEdState, s: Option<&Sample>) {
     // clear sample data area (C memsets the palette-index buffer to 0)
     v.fill_rect(0, 174, SAMPLE_AREA_WIDTH, SAMPLE_AREA_HEIGHT, 0);
-    v.h_line(0, SAMPLE_AREA_Y_CENTER as usize, SAMPLE_AREA_WIDTH, PAL_DESKTOP as u8);
+    v.h_line(0, SAMPLE_AREA_Y_CENTER as usize, SAMPLE_AREA_WIDTH, PAL_DESKTOP);
     let Some(s) = s else { return };
     if s.pcm.is_none() || s.length <= 0 || st.view_size == 0 {
         return;
@@ -401,12 +401,12 @@ pub fn write_range(v: &mut Video, st: &SampEdState, len: i32) {
 /// C fixLoopGadgets: loop pins + repeat/replen readouts.
 fn fix_loop_gadgets(v: &mut Video, st: &SampEdState, s: Option<&Sample>) {
     if let Some(s) = s {
-        v.hex_out_bg(536, 375, PAL_FORGRND as u8, PAL_DESKTOP as u8, s.loop_start.max(0) as u32, 8);
+        v.hex_out_bg(536, 375, PAL_FORGRND, PAL_DESKTOP, s.loop_start.max(0) as u32, 8);
         v.hex_out_bg(
             536,
             387,
-            PAL_FORGRND as u8,
-            PAL_DESKTOP as u8,
+            PAL_FORGRND,
+            PAL_DESKTOP,
             s.loop_length.max(0) as u32,
             8,
         );
@@ -472,16 +472,16 @@ pub fn draw_sample_editor(
     crate::framework::draw_framework(v, 427, 346, 205, 54, true);
     crate::framework::draw_framework(v, 2, 366, 34, 15, false);
 
-    v.text_out_shadow(Font::Font1, 5, 352, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Play:");
-    v.text_out_shadow(Font::Font1, 371, 352, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "No loop");
-    v.text_out_shadow(Font::Font1, 371, 369, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Forward");
-    v.text_out_shadow(Font::Font1, 371, 386, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Pingpong");
-    v.text_out_shadow(Font::Font1, 446, 369, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "8-bit");
-    v.text_out_shadow(Font::Font1, 445, 384, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "16-bit");
-    v.text_out_shadow(Font::Font1, 488, 350, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Display");
-    v.text_out_shadow(Font::Font1, 488, 362, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Length");
-    v.text_out_shadow(Font::Font1, 488, 375, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Repeat");
-    v.text_out_shadow(Font::Font1, 488, 387, PAL_FORGRND as u8, PAL_DSKTOP2 as u8, "Replen.");
+    v.text_out_shadow(Font::Font1, 5, 352, PAL_FORGRND, PAL_DSKTOP2, "Play:");
+    v.text_out_shadow(Font::Font1, 371, 352, PAL_FORGRND, PAL_DSKTOP2, "No loop");
+    v.text_out_shadow(Font::Font1, 371, 369, PAL_FORGRND, PAL_DSKTOP2, "Forward");
+    v.text_out_shadow(Font::Font1, 371, 386, PAL_FORGRND, PAL_DSKTOP2, "Pingpong");
+    v.text_out_shadow(Font::Font1, 446, 369, PAL_FORGRND, PAL_DSKTOP2, "8-bit");
+    v.text_out_shadow(Font::Font1, 445, 384, PAL_FORGRND, PAL_DSKTOP2, "16-bit");
+    v.text_out_shadow(Font::Font1, 488, 350, PAL_FORGRND, PAL_DSKTOP2, "Display");
+    v.text_out_shadow(Font::Font1, 488, 362, PAL_FORGRND, PAL_DSKTOP2, "Length");
+    v.text_out_shadow(Font::Font1, 488, 375, PAL_FORGRND, PAL_DSKTOP2, "Repeat");
+    v.text_out_shadow(Font::Font1, 488, 387, PAL_FORGRND, PAL_DSKTOP2, "Replen.");
 
     for b in SAMP_BUTTONS.iter() {
         crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(held, b));
@@ -490,14 +490,14 @@ pub fn draw_sample_editor(
     // radio groups: loop type + bit depth
     let loop_type = s.map(|s| get_loop_type(s.flags)).unwrap_or(0);
     let is16 = s.map(|s| s.is_16bit()).unwrap_or(false);
-    crate::inst_ed::draw_radio(v, RADIOS[0].0 as usize, RADIOS[0].1 as usize, loop_type == LOOP_DISABLED as u8);
+    crate::inst_ed::draw_radio(v, RADIOS[0].0 as usize, RADIOS[0].1 as usize, loop_type == LOOP_DISABLED);
     crate::inst_ed::draw_radio(
         v,
         RADIOS[1].0 as usize,
         RADIOS[1].1 as usize,
-        loop_type == ft2_core::consts::LOOP_FORWARD as u8,
+        loop_type == ft2_core::consts::LOOP_FORWARD,
     );
-    crate::inst_ed::draw_radio(v, RADIOS[2].0 as usize, RADIOS[2].1 as usize, loop_type != LOOP_DISABLED as u8 && loop_type != ft2_core::consts::LOOP_FORWARD as u8);
+    crate::inst_ed::draw_radio(v, RADIOS[2].0 as usize, RADIOS[2].1 as usize, loop_type != LOOP_DISABLED && loop_type != ft2_core::consts::LOOP_FORWARD);
     crate::inst_ed::draw_radio(v, RADIOS[3].0 as usize, RADIOS[3].1 as usize, !is16);
     crate::inst_ed::draw_radio(v, RADIOS[4].0 as usize, RADIOS[4].1 as usize, is16);
 
@@ -547,63 +547,13 @@ pub fn draw_sample_editor(
     let note_nr = st.note_nr as i32 - 1;
     let note = note_nr % 12;
     let octave = note_nr / 12;
-    v.char_out_bg(Font::Font1, 7, 369, PAL_FORGRND as u8, PAL_BCKGRND as u8, SHARP_NOTE1[note as usize] as u8);
-    v.char_out_bg(Font::Font1, 15, 369, PAL_FORGRND as u8, PAL_BCKGRND as u8, SHARP_NOTE2[note as usize] as u8);
-    v.char_out_bg(Font::Font1, 23, 369, PAL_FORGRND as u8, PAL_BCKGRND as u8, b'0' + octave as u8);
+    v.char_out_bg(Font::Font1, 7, 369, PAL_FORGRND, PAL_BCKGRND, SHARP_NOTE1[note as usize] as u8);
+    v.char_out_bg(Font::Font1, 15, 369, PAL_FORGRND, PAL_BCKGRND, SHARP_NOTE2[note as usize] as u8);
+    v.char_out_bg(Font::Font1, 23, 369, PAL_FORGRND, PAL_BCKGRND, b'0' + octave as u8);
 
     // display / length readouts
-    v.hex_out_bg(536, 350, PAL_FORGRND as u8, PAL_DESKTOP as u8, st.view_size.max(0) as u32, 8);
-    v.hex_out_bg(536, 362, PAL_FORGRND as u8, PAL_DESKTOP as u8, len as u32, 8);
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// C fixLoopGadgets: looping samples show the pin sprites at the loop
-    /// positions; the pin line pixels must land in the framebuffer.
-    #[test]
-    fn loop_pins_blit_at_loop_positions() {
-        let mut m = Module {
-            song: ft2_core::data::Song::new_empty(),
-            linear_periods: false,
-            instruments: Vec::new(),
-            patterns: Vec::new(),
-            pattern_num_rows: [64; ft2_core::consts::MAX_PATTERNS],
-        };
-        m.song.num_channels = 1;
-        let mut ins = ft2_core::data::Instrument::default();
-        let mut s = ft2_core::data::Sample::new_empty();
-        s.length = 1000;
-        s.loop_start = 400;
-        s.loop_length = 200;
-        s.flags = ft2_core::consts::LOOP_FORWARD;
-        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(
-            &vec![0i8; 1000],
-        )));
-        ins.samples.push(s);
-        m.instruments.push(Some(ins));
-
-        let mut v = Video::new();
-        let mut st = SampEdState::default();
-        st.on_sample_change(m.instruments[0].as_ref().and_then(|i| i.samples.get(0)));
-        draw_sample_editor(&mut v, &mut st, &m, 1, 0, None, None);
-
-        // pins at smpPos2Scr(400)-8 and smpPos2Scr(600)-8, y 174..328
-        let scr_l = st.smp_pos2_scr_pub(400, 1000);
-        let scr_r = st.smp_pos2_scr_pub(600, 1000);
-        let mut hits = 0;
-        for py in 174..174 + SAMPLE_AREA_HEIGHT {
-            for (px, pin) in [(scr_l - 8, 0usize), (scr_r - 8, 2usize)] {
-                let idx = v.fb[py * crate::video::SCREEN_W + px as usize];
-                let want = LOOP_PINS_PIXELS[pin * 16 * SAMPLE_AREA_HEIGHT + (py - 174) * 16 + (0)];
-                let _ = want;
-                if idx != 0 && idx != 127 {
-                    hits += 1;
-                }
-            }
-        }
-        assert!(hits > 0, "no pin pixels blitted (scr_l={scr_l} scr_r={scr_r})");
-    }
+    v.hex_out_bg(536, 350, PAL_FORGRND, PAL_DESKTOP, st.view_size.max(0) as u32, 8);
+    v.hex_out_bg(536, 362, PAL_FORGRND, PAL_DESKTOP, len as u32, 8);
 }
 
 // ----------------------------------------------------------------------
@@ -664,8 +614,8 @@ pub fn draw_vol_box(v: &mut crate::video::Video, start: f64, end: f64, held: Opt
 
     v.text_out_shadow(Font::Font1, 172, 236, PAL_FORGRND, PAL_BUTTON2, "Start volume");
     v.text_out_shadow(Font::Font1, 172, 250, PAL_FORGRND, PAL_BUTTON2, "End volume");
-    v.char_out_shadow(Font::Font1, 282, 236, PAL_FORGRND, PAL_BUTTON2, b'%' as u8);
-    v.char_out_shadow(Font::Font1, 282, 250, PAL_FORGRND, PAL_BUTTON2, b'%' as u8);
+    v.char_out_shadow(Font::Font1, 282, 236, PAL_FORGRND, PAL_BUTTON2, b'%');
+    v.char_out_shadow(Font::Font1, 282, 250, PAL_FORGRND, PAL_BUTTON2, b'%');
 
     let readout = |v: &mut crate::video::Video, val: i32, y: usize| {
         if val > 200 {
@@ -777,5 +727,55 @@ pub fn max_scale(sample: &ft2_core::data::Sample) -> f64 {
         100.0
     } else {
         val
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C fixLoopGadgets: looping samples show the pin sprites at the loop
+    /// positions; the pin line pixels must land in the framebuffer.
+    #[test]
+    fn loop_pins_blit_at_loop_positions() {
+        let mut m = Module {
+            song: ft2_core::data::Song::new_empty(),
+            linear_periods: false,
+            instruments: Vec::new(),
+            patterns: Vec::new(),
+            pattern_num_rows: [64; ft2_core::consts::MAX_PATTERNS],
+        };
+        m.song.num_channels = 1;
+        let mut ins = ft2_core::data::Instrument::default();
+        let mut s = ft2_core::data::Sample::new_empty();
+        s.length = 1000;
+        s.loop_start = 400;
+        s.loop_length = 200;
+        s.flags = ft2_core::consts::LOOP_FORWARD;
+        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(
+            &vec![0i8; 1000],
+        )));
+        ins.samples.push(s);
+        m.instruments.push(Some(ins));
+
+        let mut v = Video::new();
+        let mut st = SampEdState::default();
+        st.on_sample_change(m.instruments[0].as_ref().and_then(|i| i.samples.first()));
+        draw_sample_editor(&mut v, &mut st, &m, 1, 0, None, None);
+
+        // pins at smpPos2Scr(400)-8 and smpPos2Scr(600)-8, y 174..328
+        let scr_l = st.smp_pos2_scr_pub(400, 1000);
+        let scr_r = st.smp_pos2_scr_pub(600, 1000);
+        let mut hits = 0;
+        for py in 174..174 + SAMPLE_AREA_HEIGHT {
+            for (px, pin) in [(scr_l - 8, 0usize), (scr_r - 8, 2usize)] {
+                let idx = v.fb[py * crate::video::SCREEN_W + px as usize];
+                let want = LOOP_PINS_PIXELS[pin * 16 * SAMPLE_AREA_HEIGHT + (py - 174) * 16];
+                let _ = want;
+                if idx != 0 && idx != 127 {
+                    hits += 1;
+                }
+            }
+        }
+        assert!(hits > 0, "no pin pixels blitted (scr_l={scr_l} scr_r={scr_r})");
     }
 }

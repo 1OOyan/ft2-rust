@@ -261,7 +261,7 @@ pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'
     }
     let mut length = (data.len() / nch) as i32;
     if nch == 2 {
-        let half = (data.len() / 2) as usize;
+        let half = data.len() / 2;
         match action {
             STEREO_LEFT => {
                 for i in 1..half {
@@ -311,7 +311,7 @@ pub fn detect_brr(bytes: &[u8], filename: &str) -> bool {
         return false;
     }
     let filesize = bytes.len();
-    if filesize < 11 || filesize > 65536 {
+    if !(11..=65536).contains(&filesize) {
         return false;
     }
     let m9 = filesize % 9;
@@ -512,7 +512,7 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
     }
     if sample_rate == 0
         || sample_length == 0
-        || (sample_length as usize) >= bytes.len()
+        || sample_length >= bytes.len()
     {
         return Err("Error loading sample: The sample is not supported or is invalid!");
     }
@@ -528,20 +528,20 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
     if bits != 8 && bits != 16 && bits != 24 && bits != 32 && bits != 64 {
         return Err("Error loading sample: Unsupported bitdepth!");
     }
-    if data + sample_length as usize > bytes.len() {
+    if data + sample_length > bytes.len() {
         return Err("Error loading sample: The sample is not supported or is invalid!");
     }
     let stereo = num_channels == 2;
 
     let mut s = Sample::new_empty();
     if bits == 8 {
-        let mut buf: Vec<i8> = bytes[data..data + sample_length as usize]
+        let mut buf: Vec<i8> = bytes[data..data + sample_length]
             .iter()
             .map(|&v| v as i8)
             .collect();
         let mut length = sample_length as i32;
         if stereo {
-            let half = (sample_length / 2) as usize;
+            let half = sample_length / 2;
             match stereo_action {
                 STEREO_LEFT => {
                     for i in 1..half {
@@ -580,7 +580,7 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
         }
         let mut length = (sample_length / 2) as i32;
         if stereo {
-            let half = (sample_length / 4) as usize;
+            let half = sample_length / 4;
             match stereo_action {
                 STEREO_LEFT => {
                     for i in 1..half {
@@ -617,7 +617,7 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
         let wide: Vec<f64> = match (audio_format, bits) {
             (1, 24) => (0..sample_length / 3)
                 .map(|i| {
-                    let o = data + i as usize * 3;
+                    let o = data + i * 3;
                     (((bytes[o + 2] as i32) << 24) | ((bytes[o + 1] as i32) << 16)
                         | ((bytes[o] as i32) << 8)) as f64
                 })
@@ -625,34 +625,34 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
             (1, 32) => (0..sample_length / 4)
                 .map(|i| {
                     i32::from_le_bytes([
-                        bytes[data + i as usize * 4],
-                        bytes[data + i as usize * 4 + 1],
-                        bytes[data + i as usize * 4 + 2],
-                        bytes[data + i as usize * 4 + 3],
+                        bytes[data + i * 4],
+                        bytes[data + i * 4 + 1],
+                        bytes[data + i * 4 + 2],
+                        bytes[data + i * 4 + 3],
                     ]) as f64
                 })
                 .collect(),
             (3, 32) => (0..sample_length / 4)
                 .map(|i| {
                     f32::from_le_bytes([
-                        bytes[data + i as usize * 4],
-                        bytes[data + i as usize * 4 + 1],
-                        bytes[data + i as usize * 4 + 2],
-                        bytes[data + i as usize * 4 + 3],
+                        bytes[data + i * 4],
+                        bytes[data + i * 4 + 1],
+                        bytes[data + i * 4 + 2],
+                        bytes[data + i * 4 + 3],
                     ]) as f64
                 })
                 .collect(),
             (3, 64) => (0..sample_length / 8)
                 .map(|i| {
                     f64::from_le_bytes([
-                        bytes[data + i as usize * 8],
-                        bytes[data + i as usize * 8 + 1],
-                        bytes[data + i as usize * 8 + 2],
-                        bytes[data + i as usize * 8 + 3],
-                        bytes[data + i as usize * 8 + 4],
-                        bytes[data + i as usize * 8 + 5],
-                        bytes[data + i as usize * 8 + 6],
-                        bytes[data + i as usize * 8 + 7],
+                        bytes[data + i * 8],
+                        bytes[data + i * 8 + 1],
+                        bytes[data + i * 8 + 2],
+                        bytes[data + i * 8 + 3],
+                        bytes[data + i * 8 + 4],
+                        bytes[data + i * 8 + 5],
+                        bytes[data + i * 8 + 6],
+                        bytes[data + i * 8 + 7],
                     ])
                 })
                 .collect(),
@@ -719,7 +719,7 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
             o += 2;
         }
         if o + 2 <= bytes.len() {
-            let vol = u16le(bytes, o).min(256) as u16;
+            let vol = u16le(bytes, o).min(256);
             s.volume = ((vol + 2) / 4) as u8;
         }
     }

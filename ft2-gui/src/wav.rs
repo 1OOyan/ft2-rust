@@ -200,7 +200,7 @@ fn render_offline_inner(module: &Module, st: &WavState, only: Option<usize>) -> 
             body.extend_from_slice(&r.to_le_bytes());
         }
     }
-    if body.len() % 2 != 0 {
+    if !body.len().is_multiple_of(2) {
         body.push(0); // C dump_Close pad byte
     }
     let mut out = wav_header(st.freq, st.bit_depth, body.len() as u32);

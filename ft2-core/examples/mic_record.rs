@@ -5,7 +5,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let dev = args.get(1).cloned();
     let host = cpal::default_host();
-    if let Some(name) = dev.as_deref() {
+    if let Some(_name) = dev.as_deref() {
         if let Ok(ds) = host.input_devices() {
             for d in ds {
                 if let Ok(desc) = d.description() {

@@ -30,7 +30,7 @@ pub struct SamplerData {
 fn callback(d: &Mutex<SamplerData>, src: &[i16], stereo: bool, open_ch: u16) {
     let Ok(mut g) = d.lock() else { return };
     // a mono recording on a stereo-only device keeps the left channel
-    let stride = if open_ch == 2 && !stereo { 2 } else if open_ch == 2 { 2 } else { 1 };
+    let stride = if open_ch == 2 { 2 } else { 1 };
     let samples = src.len() / stride;
     if samples == 0 {
         return;
@@ -133,10 +133,10 @@ pub fn start(rate: u32, stereo: bool, dev_name: Option<&str>) -> Result<Sampler,
             };
             let pick = cs
                 .iter()
-                .find(|c| in_range(*c) && c.channels() >= want_ch)
-                .or_else(|| cs.iter().find(|c| in_range(*c)))
+                .find(|c| in_range(c) && c.channels() >= want_ch)
+                .or_else(|| cs.iter().find(|c| in_range(c)))
                 .or_else(|| cs.iter().find(|c| c.channels() >= want_ch))
-                .or_else(|| cs.iter().next())?;
+                .or_else(|| cs.first())?;
             let r = if in_range(pick) {
                 rate
             } else {

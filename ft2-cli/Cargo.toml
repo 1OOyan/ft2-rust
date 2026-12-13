@@ -11,3 +11,5 @@ path = "src/main.rs"
 
 [dependencies]
 ft2-core = { path = "../ft2-core", features = ["playback"] }
+[lints]
+workspace = true

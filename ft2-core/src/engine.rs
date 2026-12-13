@@ -83,7 +83,7 @@ static CT_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(
 impl Engine {
     /// Create an engine at the given output sample rate (empty module).
     pub fn new(audio_freq: u32) -> Self {
-        let mut engine = Engine {
+        let mut engine = Self {
             module: Module::new_empty(),
             channels: (0..MAX_CHANNELS).map(|_| Channel::new()).collect(),
             voices: (0..(MAX_CHANNELS * 2)).map(|_| Voice::new()).collect(),
@@ -230,7 +230,7 @@ impl Engine {
         self.module.song.song_pos = 0;
         self.module.song.patt_num = self.module.song.orders[0] as i16;
         let patt = (self.module.song.patt_num as usize) & 0xFF;
-        self.module.song.curr_num_rows = self.module.pattern_num_rows[patt] as i16;
+        self.module.song.curr_num_rows = self.module.pattern_num_rows[patt];
         self.tick_sample_counter = 0;
         self.tick_sample_counter_frac = 0;
     }
@@ -309,14 +309,14 @@ impl Engine {
         self.f_quick_vol_ramp_samples_mul = 1.0 / self.quick_vol_ramp_samples as f32;
 
         for bpm in MIN_BPM..=MAX_BPM {
-            let d_ft2_bpm_hz;
-            if self.precise_bpm {
-                d_ft2_bpm_hz = bpm as f64 / 2.5;
+            
+            let d_ft2_bpm_hz = if self.precise_bpm {
+                bpm as f64 / 2.5
             } else {
                 let ref_f = reference_ft2_audio_freq as i64;
                 let ft2_samples_per_tick = ((ref_f << 1) + (ref_f >> 1)) / bpm as i64;
-                d_ft2_bpm_hz = reference_ft2_audio_freq as f64 / ft2_samples_per_tick as f64;
-            }
+                reference_ft2_audio_freq as f64 / ft2_samples_per_tick as f64
+            };
 
             // ft2-clone builds with -ffast-math, which re-associates the
             // division chain audioFreq / (refFreq / spt) into
@@ -435,7 +435,7 @@ impl Engine {
             self.module.song.patt_num =
                 self.module.song.orders[(self.module.song.song_pos as usize) & 0xFF] as i16;
             let patt = (self.module.song.patt_num as usize) & 0xFF;
-            self.module.song.curr_num_rows = self.module.pattern_num_rows[patt] as i16;
+            self.module.song.curr_num_rows = self.module.pattern_num_rows[patt];
         }
         if row > -1 {
             self.module.song.row = row;

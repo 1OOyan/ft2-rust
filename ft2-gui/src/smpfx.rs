@@ -118,7 +118,7 @@ pub struct SfxInput {
 /// C getSampleC4Hz (ft2_replayer.c:286)
 pub fn get_sample_c4_hz(s: &Sample, linear: bool) -> i32 {
     let note = 48 + s.relative_note as i32;
-    if note < 0 || note >= 10 * 12 - 1 {
+    if !(0..10 * 12 - 1).contains(&note) {
         return 0;
     }
     let c4p = (note << 4) + ((s.finetune >> 3) as i32 + 16);
@@ -154,7 +154,7 @@ pub fn set_sample_c4_hz(s: &mut Sample, c4hz: f64) {
     let note = (offset + (hz / 8363.0).log2() * (12.0 * 16.0)).round() as i32;
     let note = note.clamp(0, (10 * 12 * 16) - 1);
     s.finetune = (((note & 31) - 16) << 3) as i8;
-    s.relative_note = ((((note & !31) >> 4) as i32) - 48) as i8;
+    s.relative_note = (((note & !31) >> 4) - 48) as i8;
 }
 
 fn reso_r(resonance: u32) -> f64 {
@@ -545,7 +545,7 @@ fn xfade_val(is16: bool, b16: &[i16], b8: &[i8], pad: usize, len_all: usize, i: 
     }
 }
 
-fn xfade_put(is16: bool, b16: &mut Vec<i16>, b8: &mut Vec<i8>, pad: usize, len_all: usize, i: i32, v: f64) {
+fn xfade_put(is16: bool, b16: &mut [i16], b8: &mut [i8], pad: usize, len_all: usize, i: i32, v: f64) {
     if i < 0 || i >= len_all as i32 {
         return;
     }

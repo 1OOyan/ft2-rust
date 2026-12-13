@@ -82,15 +82,15 @@ pub enum LoadError {
 impl core::fmt::Display for LoadError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            LoadError::TooSmall => write!(f, "file is not a module, or is not supported"),
-            LoadError::UnsupportedVersion(v) => {
+            Self::TooSmall => write!(f, "file is not a module, or is not supported"),
+            Self::UnsupportedVersion(v) => {
                 write!(f, "unsupported XM version (v{}.{:02})", (v >> 8) & 15, v & 0xFF)
             }
-            LoadError::TooManyOrders => write!(f, "the song has more than 256 orders"),
-            LoadError::TooManyPatterns => write!(f, "the song has more than 256 patterns"),
-            LoadError::Corrupt => write!(f, "this file is corrupt (or not supported)"),
-            LoadError::Empty => write!(f, "the module is empty"),
-            LoadError::UnexpectedEof => write!(f, "unexpected end of file"),
+            Self::TooManyOrders => write!(f, "the song has more than 256 orders"),
+            Self::TooManyPatterns => write!(f, "the song has more than 256 patterns"),
+            Self::Corrupt => write!(f, "this file is corrupt (or not supported)"),
+            Self::Empty => write!(f, "the module is empty"),
+            Self::UnexpectedEof => write!(f, "unexpected end of file"),
         }
     }
 }
@@ -99,7 +99,7 @@ impl std::error::Error for LoadError {}
 
 impl From<reader::ReadError> for LoadError {
     fn from(_: reader::ReadError) -> Self {
-        LoadError::UnexpectedEof
+        Self::UnexpectedEof
     }
 }
 

@@ -68,7 +68,7 @@ impl Engine {
             let inv_period = ((12 * 192 * 4) - period) & 0xFFFF;
             let quotient = inv_period / (12 * 16 * 4);
             let remainder = inv_period % (12 * 16 * 4);
-            let shift_value = ((14 - quotient) & 31) as u32;
+            let shift_value = (14 - quotient) & 31;
 
             let mut ft2_delta =
                 ((self.log_tab[remainder as usize] as u64 * self.frequency_mul_factor as u64) >> 24) as u32;
@@ -283,7 +283,7 @@ impl Engine {
         }
 
         if note != 0 {
-            let finetune_offset = (((ch.finetune as i8 >> 3) as i32) + 16) as usize;
+            let finetune_offset = (((ch.finetune >> 3) as i32) + 16) as usize;
             let note_index = (note as usize - 1) * 16 + finetune_offset;
             if note_index < 1936 {
                 ch.out_period = lut[note_index];
@@ -595,7 +595,7 @@ impl Engine {
             let mut tmp_period = (self.channels[ch_idx].out_period as i32) + auto_vib_val as i32;
             // C: uint16_t tmpPeriod = outPeriod + autoVibVal; then an unsigned
             // >= 32000 check, so a negative sum wraps huge and also lands on 0.
-            if tmp_period < 0 || tmp_period >= 32000 {
+            if !(0..32000).contains(&tmp_period) {
                 tmp_period = 0;
             }
             // MIDI pitch bend omitted (no MIDI in phase 1)
@@ -624,25 +624,23 @@ impl Engine {
             let mut env_pos = pos + 1;
             if env.looping() {
                 env_pos -= 1;
-                if env_pos == env.loop_end as usize {
-                    if !env.sustain_on() || env_pos != env.sustain as usize || !ch.key_off {
+                if env_pos == env.loop_end as usize
+                    && (!env.sustain_on() || env_pos != env.sustain as usize || !ch.key_off) {
                         env_pos = env.loop_start as usize;
                         ch.vol_env_tick = env.points[env_pos].0 as u16;
                         ch.vol_env_value = (((env.points[env_pos].1 as i8) as i32) << 8) as i16;
                     }
-                }
                 env_pos += 1;
             }
 
             if env_pos < env.length as usize {
                 let mut env_interpolate_flag = true;
-                if env.sustain_on() && !ch.key_off {
-                    if env_pos - 1 == env.sustain as usize {
+                if env.sustain_on() && !ch.key_off
+                    && env_pos - 1 == env.sustain as usize {
                         env_pos -= 1;
                         ch.vol_env_delta = 0;
                         env_interpolate_flag = false;
                     }
-                }
 
                 if env_interpolate_flag {
                     ch.vol_env_pos = env_pos as u8;
@@ -701,25 +699,23 @@ impl Engine {
             let mut env_pos = pos + 1;
             if env.looping() {
                 env_pos -= 1;
-                if env_pos == env.loop_end as usize {
-                    if !env.sustain_on() || env_pos != env.sustain as usize || !ch.key_off {
+                if env_pos == env.loop_end as usize
+                    && (!env.sustain_on() || env_pos != env.sustain as usize || !ch.key_off) {
                         env_pos = env.loop_start as usize;
                         ch.pan_env_tick = env.points[env_pos].0 as u16;
                         ch.pan_env_value = (((env.points[env_pos].1 as i8) as i32) << 8) as i16;
                     }
-                }
                 env_pos += 1;
             }
 
             if env_pos < env.length as usize {
                 let mut env_interpolate_flag = true;
-                if env.sustain_on() && !ch.key_off {
-                    if env_pos - 1 == env.sustain as usize {
+                if env.sustain_on() && !ch.key_off
+                    && env_pos - 1 == env.sustain as usize {
                         env_pos -= 1;
                         ch.pan_env_delta = 0;
                         env_interpolate_flag = false;
                     }
-                }
 
                 if env_interpolate_flag {
                     ch.pan_env_pos = env_pos as u8;
@@ -770,7 +766,7 @@ impl Engine {
                 self.key_off(ch_idx);
             } else {
                 let relative_note = self.channels[ch_idx].relative_note as i32;
-                let finetune_offset = ((self.channels[ch_idx].finetune as i8 >> 3) as i32) + 16;
+                let finetune_offset = ((self.channels[ch_idx].finetune >> 3) as i32) + 16;
                 let note = ((p.note as i32 - 1) + relative_note) * 16 + finetune_offset;
                 if note >= 0 && (note as usize) < MAX_NOTES {
                     let target = self.period_lut()[note as usize];
@@ -798,7 +794,7 @@ impl Engine {
     /// Convert a period to the nearest note's period with a semitone offset
     /// (used by arpeggio and semitone portamento). Binary search, mirrors C.
     fn period2note_period(&self, period: u16, output_note_offset: u8, ch_idx: usize) -> u16 {
-        let finetune = ((self.channels[ch_idx].finetune as i8 >> 3) as i32) + 16;
+        let finetune = ((self.channels[ch_idx].finetune >> 3) as i32) + 16;
         let lut = self.period_lut();
 
         // FT2 bug: hi limit is 8*12*16 (notes above B-7 misbehave).
@@ -1052,7 +1048,7 @@ impl Engine {
                 let pos = (self.module.song.song_pos as usize) & 0xFF;
                 self.module.song.patt_num = self.module.song.orders[pos] as i16;
                 let patt = (self.module.song.patt_num as usize) & 0xFF;
-                self.module.song.curr_num_rows = self.module.pattern_num_rows[patt] as i16;
+                self.module.song.curr_num_rows = self.module.pattern_num_rows[patt];
             }
 
             // FT2 pattern-loop bug: clamp row to 0 if it overflowed the pattern

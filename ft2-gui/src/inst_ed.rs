@@ -441,10 +441,10 @@ fn envelope_line(v: &mut Video, env_num: i32, x1_in: i32, y1_in: i32, x2_in: i32
 
     let dx = x2 - x1;
     let ax = (dx.unsigned_abs()) << 1;
-    let sx = dx.signum() as i32;
+    let sx = dx.signum();
     let dy = y2 - y1;
     let ay = (dy.unsigned_abs()) << 1;
-    let sy = dy.signum() as i32;
+    let sy = dy.signum();
     let mut x = x1;
     let mut y = y1;
 
@@ -669,11 +669,11 @@ fn blit_wave(v: &mut Video, x: usize, y: usize, frame: usize) {
 
 fn sample_c4_hz(module: &Module, rel_note: i8, finetune: i8) -> i32 {
     let note = 48i32 + rel_note as i32;
-    if note < 0 || note >= (10 * 12) - 1 {
+    if !(0..(10 * 12) - 1).contains(&note) {
         return 0;
     }
-    let c4_period = (note << 4) + (((finetune as i8 >> 3) as i32) + 16);
-    if c4_period < 0 || c4_period >= 1936 {
+    let c4_period = (note << 4) + (((finetune >> 3) as i32) + 16);
+    if !(0..1936).contains(&c4_period) {
         return 0;
     }
     let period = if module.linear_periods {
@@ -699,6 +699,7 @@ fn sample_c4_hz(module: &Module, rel_note: i8, finetune: i8) -> i32 {
 
 /// Draw the instrument editor surface for instrument `cur_instr` (C
 /// editor.curInstr; sample 0 always in v1).
+#[allow(clippy::too_many_arguments)]
 pub fn draw_inst_editor(
     v: &mut Video,
     module: &Module,
@@ -777,11 +778,11 @@ pub fn draw_inst_editor(
     if let Some((vt, pt)) = env_live {
         if vt <= 324 {
             let x = (8 + vt as i32).clamp(7, 331) as usize;
-            v.v_line(x, 190, 66, crate::video::PAL_PATTEXT as u8);
+            v.v_line(x, 190, 66, crate::video::PAL_PATTEXT);
         }
         if pt <= 324 {
             let x = (8 + pt as i32).clamp(7, 331) as usize;
-            v.v_line(x, 278, 66, crate::video::PAL_PATTEXT as u8);
+            v.v_line(x, 278, 66, crate::video::PAL_PATTEXT);
         }
     }
 
@@ -830,16 +831,16 @@ pub fn draw_inst_editor(
             let a = ftune.unsigned_abs();
             if a >= 100 {
                 v.char_out(Font::Font1, 491, 205, PAL_FORGRND, sign);
-                v.char_out(Font::Font1, 498, 205, PAL_FORGRND, b'0' + ((a / 100) % 10) as u8);
-                v.char_out(Font::Font1, 505, 205, PAL_FORGRND, b'0' + ((a / 10) % 10) as u8);
-                v.char_out(Font::Font1, 512, 205, PAL_FORGRND, b'0' + (a % 10) as u8);
+                v.char_out(Font::Font1, 498, 205, PAL_FORGRND, b'0' + ((a / 100) % 10));
+                v.char_out(Font::Font1, 505, 205, PAL_FORGRND, b'0' + ((a / 10) % 10));
+                v.char_out(Font::Font1, 512, 205, PAL_FORGRND, b'0' + (a % 10));
             } else if a >= 10 {
                 v.char_out(Font::Font1, 498, 205, PAL_FORGRND, sign);
-                v.char_out(Font::Font1, 505, 205, PAL_FORGRND, b'0' + ((a / 10) % 10) as u8);
-                v.char_out(Font::Font1, 512, 205, PAL_FORGRND, b'0' + (a % 10) as u8);
+                v.char_out(Font::Font1, 505, 205, PAL_FORGRND, b'0' + ((a / 10) % 10));
+                v.char_out(Font::Font1, 512, 205, PAL_FORGRND, b'0' + (a % 10));
             } else {
                 v.char_out(Font::Font1, 505, 205, PAL_FORGRND, sign);
-                v.char_out(Font::Font1, 512, 205, PAL_FORGRND, b'0' + (a % 10) as u8);
+                v.char_out(Font::Font1, 512, 205, PAL_FORGRND, b'0' + (a % 10));
             }
         }
     }
@@ -933,7 +934,7 @@ pub fn draw_piano(v: &mut Video, module: &Module, cur_instr: u16, active: &[bool
         }
 
         // note2sample number under/over the key (C writePianoNumber)
-        let number = lut.map_or(0u8, |l| l[i] as u8);
+        let number = lut.map_or(0u8, |l| l[i]);
         let dx = KEY_DIGIT_X_POS[key] as usize + octave * 77;
         if KEY_IS_BLACK[key] {
             v.char_out_bg(Font::Font8, dx, 361, PAL_FORGRND, PAL_BCKGRND, number);
@@ -1056,7 +1057,6 @@ fn thumb_x_for(idx: usize, pos: u32) -> usize {
     let (x, _y, w, _h, end) = INST_SCROLLBARS[idx];
     let x = x as usize;
     let w = w as usize;
-    let end = end as u32;
     if end == 0 {
         return x + 1;
     }
@@ -1138,7 +1138,7 @@ pub fn env_add(ins: &mut ft2_core::data::Instrument, env: u8, sel: u8) {
     if (e.loop_end as i32) > i {
         e.loop_end += 1;
     }
-    if (i as i32) < ant as i32 - 1 {
+    if i < ant as i32 - 1 {
         e.points[i as usize + 1].0 =
             (e.points[i as usize].0 + e.points[i as usize + 2].0) / 2;
         e.points[i as usize + 1].1 =
@@ -1240,7 +1240,7 @@ pub fn env_mouse_release(
     } else {
         (277i32, 343i32, 63i32)
     };
-    if my < y0 || my > y1 || mx < 7 || mx > 334 {
+    if my < y0 || my > y1 || !(7..=334).contains(&mx) {
         return false;
     }
     let (e, _) = env_of(ins, env);

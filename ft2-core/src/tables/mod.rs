@@ -41,7 +41,7 @@ pub fn note_to_name(note: u8) -> Option<(&'static str, u8)> {
     if note == 0 || note > 96 {
         return None;
     }
-    let octave = ((note - 1) / 12) as u8;
+    let octave = (note - 1) / 12;
     let name = &NAMES[((note - 1) % 12) as usize];
     Some((name, octave))
 }

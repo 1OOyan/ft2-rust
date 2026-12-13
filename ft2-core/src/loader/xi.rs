@@ -177,10 +177,10 @@ pub fn load_xi(bytes: &[u8]) -> Result<XiOut, &'static str> {
                 length = MAX_SAMPLE_LEN;
             }
             let bytes_in_file = if sample16 { length * 2 } else { length };
-            if pos as usize + bytes_in_file as usize > bytes.len() {
+            if pos + bytes_in_file as usize > bytes.len() {
                 return Err("General I/O error during loading! Is the file in use?");
             }
-            let data = &bytes[pos as usize..pos as usize + bytes_in_file as usize];
+            let data = &bytes[pos..pos + bytes_in_file as usize];
             pos += bytes_in_file as usize;
             if bytes_in_file < length_in_file {
                 pos += (length_in_file - bytes_in_file) as usize;

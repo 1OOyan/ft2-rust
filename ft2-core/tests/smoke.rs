@@ -67,12 +67,8 @@ fn build_test_xm() -> Vec<u8> {
     out.extend_from_slice(&[0u8; 96]); // note->sample LUT (all -> sample 0)
     out.extend_from_slice(&[0u8; 48]); // volume envelope points
     out.extend_from_slice(&[0u8; 48]); // panning envelope points
-    for _ in 0..10 {
-        out.push(0); // env lengths/sustain/loop/flags
-    }
-    for _ in 0..4 {
-        out.push(0); // vibrato type/sweep/depth/rate
-    }
+    out.extend(std::iter::repeat_n(0u8, 10)); // env lengths/sustain/loop/flags
+    out.extend(std::iter::repeat_n(0u8, 4)); // vibrato type/sweep/depth/rate
     out.extend_from_slice(&0u16.to_le_bytes()); // fadeout
     out.push(0); // midi on
     out.push(0); // midi channel

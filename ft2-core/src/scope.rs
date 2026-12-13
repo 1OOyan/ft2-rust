@@ -90,7 +90,7 @@ impl Scopes {
 
 impl Scopes {
     pub fn new(num_channels: usize) -> Self {
-        Scopes {
+        Self {
             ch: (0..32)
                 .map(|_| ScopeCh {
                     last_instr: 255,

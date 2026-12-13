@@ -109,7 +109,7 @@ impl Engine {
         position: i32,
     ) {
         let (pcm, flags, length, loop_start, loop_length) = scope_data;
-        if let Some(mut sc) = self.scopes.lock().ok() {
+        if let Ok(mut sc) = self.scopes.lock() {
             if ch_idx >= sc.ch.len() {
                 return;
             }
@@ -414,13 +414,14 @@ impl Engine {
 
             while samples_left > 0 && active {
                 // LIMIT_MIX_NUM: how many samples until we reach sample_end
-                let mut samples_to_mix: u32 = if delta != 0 {
+                let mut samples_to_mix: u32 = {
                     let i = (sample_end - 1 - pos) as i64;
                     let frac32 = frac & MIXER_FRAC_MASK;
                     let dividend = ((i as u64) << MIXER_FRAC_BITS) | (MIXER_FRAC_MASK - frac32);
-                    (dividend / delta) as u32 + 1
-                } else {
-                    u32::MAX
+                    match dividend.checked_div(delta) {
+                        Some(p) => (p as u32) + 1,
+                        None => u32::MAX,
+                    }
                 };
                 if (samples_to_mix as usize) > samples_left {
                     samples_to_mix = samples_left as u32;
@@ -454,7 +455,7 @@ impl Engine {
                     //    deltaLo = (uint32)(tmpDelta & MASK)
                     let tmp_delta = delta.wrapping_neg();
                     let rev_base_off = (loop_start + loop_end) as i64;
-                    let rpos = (!pos) as i32;
+                    let rpos = !pos;
                     let mut roff = rev_base_off + (rpos as i64);
                     let mut bfrac = frac ^ MIXER_FRAC_MASK;
                     let delta_hi = ((tmp_delta as i64) >> 32) as i32;

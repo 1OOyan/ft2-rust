@@ -114,7 +114,7 @@ pub struct Player {
 
 impl Player {
     /// Open the default output device and start a (paused-until-play) stream.
-    pub fn new() -> Result<Player, String> {
+    pub fn new() -> Result<Self, String> {
         let host = cpal::default_host();
         let device = host
             .default_output_device()
@@ -440,7 +440,7 @@ impl Player {
             .play()
             .map_err(|e| format!("start stream: {e}"))?;
 
-        Ok(Player {
+        Ok(Self {
             stream,
             cmd_tx,
             frames_rendered,

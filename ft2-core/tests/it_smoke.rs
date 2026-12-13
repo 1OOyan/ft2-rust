@@ -85,7 +85,7 @@ fn loads_test_it() {
     assert_eq!(m.song.bpm, 125);
     assert_eq!(m.song.speed, 6);
     assert_eq!(m.song.song_length, 1);
-    assert!(m.linear_periods == false);
+    assert!(!m.linear_periods);
     assert_eq!(m.song.num_channels, 2, "(max_ch 0 + 1 + 1) & ~1");
 
     let patt = m.patterns[0].as_ref().expect("pattern 0");

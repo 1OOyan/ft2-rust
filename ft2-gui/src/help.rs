@@ -51,7 +51,7 @@ pub struct HelpState {
 impl HelpState {
     /// C initFTHelp: readHelp + setHelpSubject(0).
     pub fn new(v: &Video) -> Self {
-        HelpState {
+        Self {
             subj: 0,
             line: 0,
             recs: parse_help(v, &crate::help_data::HELP_DATA),
@@ -114,7 +114,7 @@ pub fn parse_help(_v: &Video, data: &[u8]) -> Vec<Vec<HelpRec>> {
             continue;
         }
         // subject body starts here; gather lines until END
-        let mut s = line.clone();
+        let mut s = line;
         let mut subj_recs: Vec<HelpRec> = Vec::new();
         let mut s2 = String::new();
         let mut curr_column: i16 = 0;

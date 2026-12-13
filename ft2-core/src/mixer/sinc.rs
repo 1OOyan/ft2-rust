@@ -70,7 +70,7 @@ fn bessel_i0(z: f64) -> f64 {
         ds *= zz / (d * d);
         s += ds;
         d += 2.0;
-        if !(ds > s * 1e-11) {
+        if ds <= s * 1e-11 {
             break;
         }
     }
@@ -154,7 +154,7 @@ impl SincTables {
                 cfg.cutoff,
             ));
         }
-        SincTables { sinc8, sinc16 }
+        Self { sinc8, sinc16 }
     }
 
     /// Select the kernel by resampling delta (ft2-clone `setWindowedSincIntrpTable`).

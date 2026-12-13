@@ -221,7 +221,7 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
         num_orders = 127;
     }
 
-    if num_channels == 0 || num_orders < 1 || num_orders > 128 {
+    if num_channels == 0 || !(1..=128).contains(&num_orders) {
         return Err(LoadError::Corrupt);
     }
 
@@ -349,11 +349,10 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
         let mut loop_length = smp_loop_length[i];
 
         // fix for poorly converted STK (< v2.5) -> PT/NT modules
-        if loop_length > 2 && loop_start + loop_length > length {
-            if (loop_start >> 1) + loop_length <= length {
+        if loop_length > 2 && loop_start + loop_length > length
+            && (loop_start >> 1) + loop_length <= length {
                 loop_start >>= 1;
             }
-        }
         // fix overflown loop
         if loop_start + loop_length > length {
             if loop_start >= length {

@@ -87,7 +87,7 @@ fn decompress16_bit(dst: &mut [i16], src: &[u8]) {
                 if byte8 >= bit_depth {
                     byte8 += 1;
                 }
-                bit_depth = byte8 as u32;
+                bit_depth = byte8;
                 bit_depth_inv = 16;
                 if bit_depth_inv < bit_depth {
                     bit_depth_inv += 1;
@@ -165,7 +165,7 @@ fn decompress8_bit(dst: &mut [i8], src: &[u8]) {
             let bytes16 = bytes16 << (bit_depth_inv & 0x1F);
             byte8 = (bytes16 & 0xFF) as u8;
             if byte8 != 0x80 {
-                let sh = (bit_depth_inv & 0x1F) as u32;
+                let sh = bit_depth_inv & 0x1F;
                 let d = (byte8 as i8) >> sh;
                 last_val = last_val.wrapping_add(d as u8);
                 dst[di] = last_val as i8;
@@ -178,7 +178,7 @@ fn decompress8_bit(dst: &mut [i8], src: &[u8]) {
             so += (bits_read >> 3) as usize;
             bits_read &= 7;
         } else if bit_depth == 8 {
-            if byte8 < 0x7C || byte8 > 0x83 {
+            if !(0x7C..=0x83).contains(&byte8) {
                 last_val = last_val.wrapping_add(byte8);
                 dst[di] = last_val as i8;
                 di += 1;
@@ -188,8 +188,8 @@ fn decompress8_bit(dst: &mut [i8], src: &[u8]) {
             byte8 -= 0x7C;
         } else if bit_depth < 8 {
             byte8 = byte8.wrapping_shl(1);
-            if byte8 < 0x78 || byte8 > 0x86 {
-                let sh = (bit_depth_inv & 0x1F) as u32;
+            if !(0x78..=0x86).contains(&byte8) {
+                let sh = bit_depth_inv & 0x1F;
                 last_val = last_val.wrapping_add(((byte8 as i8) >> sh) as u8);
                 dst[di] = last_val as i8;
                 di += 1;
@@ -354,7 +354,7 @@ fn load_it_sample(data: &[u8], hdr: &[u8]) -> Sample {
     s.panning = 128;
     if hdr[47] & 128 != 0 {
         let pan = (hdr[47] & 127) * 4; // 0..64 -> 0..256
-        s.panning = pan.min(255) as u8;
+        s.panning = pan;
     }
 
     set_sample_c4_hz(&mut s, c5_speed);
@@ -435,7 +435,7 @@ fn load_it_sample(data: &[u8], hdr: &[u8]) -> Sample {
             let mut vals: Vec<i8> = raw.iter().map(|&b| b as i8).collect();
             if !signed_samples {
                 for v in vals.iter_mut() {
-                    *v = *v ^ (-128i8);
+                    *v ^= -128i8;
                 }
             }
             s.pcm = Some(Arc::new(SamplePcm::from_i8(&vals)));
@@ -569,7 +569,7 @@ fn convert_it_effect(
                 // arpeggio (FT2 = reversed order)
                 p.efx = 0;
                 if p.efx_data != 0 {
-                    let swapped = (p.efx_data >> 4) | (p.efx_data << 4);
+                    let swapped = p.efx_data.rotate_left(4);
                     mem.last_jxy[mem.chn] = swapped;
                     p.efx_data = swapped;
                 } else {
@@ -745,7 +745,7 @@ fn convert_it_effect(
             #[allow(clippy::eq_op)]
             b'V' => {
                 // set global volume (IT2 0..128 -> FT2 0..64)
-                p.efx = 16 + (b'G' - b'G');
+                p.efx = 16;
                 p.efx_data >>= 1;
                 if p.efx_data > 64 {
                     p.efx_data = 64;
@@ -795,7 +795,7 @@ pub(crate) struct ItMem {
 
 impl ItMem {
     fn new() -> Self {
-        ItMem {
+        Self {
             chn: 0,
             last_instr: [0; MAX_CHANNELS],
             last_g_instr: [0; MAX_CHANNELS],
@@ -940,11 +940,11 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
     }
 
     // ---- instruments / samples-as-instruments ----
-    let num_ins = (ins_num as usize).min(MAX_INST as usize);
+    let num_ins = (ins_num as usize).min(MAX_INST);
     let mut sample_lists: Vec<Vec<u8>> = Vec::new();
 
     if !song_uses_instruments {
-        let n = (smp_num as usize).min(MAX_INST as usize);
+        let n = (smp_num as usize).min(MAX_INST);
         for i in 0..n {
             let hdr = &smp_hdrs[i];
             let mut ins = Instrument::new_empty();
@@ -954,9 +954,8 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
                 set_auto_vibrato(&mut ins, hdr[76], hdr[77], hdr[78], hdr[79]);
                 let mut s = load_it_sample(data, hdr);
                 s.name[..22].copy_from_slice(&hdr[20..42]);
-                let taps = fix_sample_edges_for(&mut s);
+                fix_sample_edges_for(&mut s);
                 ins.samples[0] = s;
-                let _ = taps;
             } else {
                 ins.samples[0].length = 0;
             }
@@ -1083,7 +1082,7 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
                 let mut note = note_byte;
                 if note < 120 {
                     note += 1;
-                    if note < 12 || note >= 96 + 12 {
+                    if !(12..96 + 12).contains(&note) {
                         note = 0;
                     } else {
                         note -= 12;

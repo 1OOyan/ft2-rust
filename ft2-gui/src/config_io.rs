@@ -162,7 +162,7 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
         let nl = name.len().min(21);
         hs.push(nl as u8);
         hs.extend_from_slice(&name[..nl]);
-        hs.extend(std::iter::repeat(0u8).take(22 - nl));
+        hs.extend(std::iter::repeat_n(0u8, 22 - nl));
         hs.extend_from_slice(&h.score.to_le_bytes());
         hs.push(h.level);
     }
