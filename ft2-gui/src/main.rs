@@ -8277,26 +8277,29 @@ impl eframe::App for Ft2App {
                                 }
                             }
                         }
-                        if right_released && self.samp_ed_state.edit_draw.take().is_some() {
-                            if let Some(m) = self.module.as_mut() {
-                                if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
-                                    if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
-                                        if let Some(pcm) = s.pcm.as_mut() {
-                                            let pcm = std::sync::Arc::make_mut(pcm);
-                                            ft2_core::data::fix_sample_edges(pcm, s.length, s.loop_start, s.loop_length, s.flags);
-                                        }
+                    }
+                    // C mouseButtonUpHandler right branch: the release runs
+                    // wherever the mouse is - gating it on the waveform area
+                    // left playback paused forever when a drag ended outside
+                    if right_released && self.samp_ed_state.edit_draw.take().is_some() {
+                        if let Some(m) = self.module.as_mut() {
+                            if let Some(ins) = m.instrument_mut(self.cur_instr as usize) {
+                                if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
+                                    if let Some(pcm) = s.pcm.as_mut() {
+                                        let pcm = std::sync::Arc::make_mut(pcm);
+                                        ft2_core::data::fix_sample_edges(pcm, s.length, s.loop_start, s.loop_length, s.flags);
                                     }
                                 }
                             }
-                            self.song_modified = true;
-                            if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
-                                if let Some(ins) = m.instrument(self.cur_instr as usize) {
-                                    p.sync_instr(self.cur_instr, ins);
-                                }
+                        }
+                        self.song_modified = true;
+                        if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+                            if let Some(ins) = m.instrument(self.cur_instr as usize) {
+                                p.sync_instr(self.cur_instr, ins);
                             }
-                            if let Some(p) = self.player.as_ref() {
-                                p.pause(false);
-                            }
+                        }
+                        if let Some(p) = self.player.as_ref() {
+                            p.pause(false);
                         }
                     }
                 }
