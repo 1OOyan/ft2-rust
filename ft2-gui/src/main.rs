@@ -6125,9 +6125,9 @@ impl Ft2App {
         if self.cursor_slot != 0 {
             return;
         }
-        // left Alt enters NOTE_OFF (user-requested deviation; C uses Caps
-        // Lock / NonUsBackslash, ft2_keyboard.c:48)
-        let note_off_key = k == egui::Key::AltLeft || pk == Some(egui::Key::AltLeft);
+        // the left Windows-logo key enters NOTE_OFF (user-requested
+        // deviation; C uses Caps Lock / NonUsBackslash, ft2_keyboard.c:48)
+        let note_off_key = k == egui::Key::SuperLeft || pk == Some(egui::Key::SuperLeft);
         if note_off_key {
             let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG
                 || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
@@ -9177,13 +9177,14 @@ impl eframe::App for Ft2App {
                     self.toggle_transport();
                 } else if self.side_transport_key(k, pk, mods.ctrl) {
                     // C side-key transports consumed the event
-                } else if k == egui::Key::AltLeft || pk == Some(egui::Key::AltLeft) {
-                    // user-requested deviation from C: left Alt enters
-                    // NOTE_OFF (C uses Caps Lock / NonUsBackslash,
-                    // ft2_keyboard.c:48); the Alt keydown itself arrives
-                    // with mods.alt already set, so it is checked before
-                    // the modifier-combo branch
-                    self.note_entry_pk(egui::Key::AltLeft, None);
+                } else if k == egui::Key::SuperLeft || pk == Some(egui::Key::SuperLeft) {
+                    // user-requested deviation from C: the left Windows-logo
+                    // key enters NOTE_OFF (C uses Caps Lock / NonUsBackslash,
+                    // ft2_keyboard.c:48; left Alt was tried first and never
+                    // reached the app on this desktop); the modifier keydown
+                    // arrives with mods set, so it is checked before the
+                    // modifier-combo branch
+                    self.note_entry_pk(egui::Key::SuperLeft, None);
                 } else if mods.shift || mods.ctrl || mods.alt {
                     // C checkModifiedKeys (ft2_keyboard.c:703) consumes the
                     // combo before general handling whenever a modifier is
@@ -10941,9 +10942,10 @@ mod btn_tests {
         a.edit_mode = true;
         a.config_state.multi_edit = false;
         a.cursor_slot = 0;
-        // left Alt enters NOTE_OFF (user-requested deviation from C)
+        // the left Windows-logo key enters NOTE_OFF (user-requested
+        // deviation from C)
         let row0 = a.cursor_row;
-        a.note_entry_pk(egui::Key::AltLeft, None);
+        a.note_entry_pk(egui::Key::SuperLeft, None);
         let first = {
             let m = a.module.as_ref().unwrap();
             let p = m
@@ -10955,9 +10957,9 @@ mod btn_tests {
             p.notes[row0 as usize * 32 + a.cursor_ch].note
         };
         assert_eq!(first, ft2_core::consts::NOTE_OFF);
-        // the physical key path works the same for left Alt
+        // the physical key path works the same for the logo key
         let row1 = a.cursor_row;
-        a.note_entry_pk(egui::Key::A, Some(egui::Key::AltLeft));
+        a.note_entry_pk(egui::Key::A, Some(egui::Key::SuperLeft));
         let second = {
             let m = a.module.as_ref().unwrap();
             let p = m
