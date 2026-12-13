@@ -1,0 +1,502 @@
+//! C sample loaders (smploaders/ft2_load_wav.c, ft2_load_raw.c,
+//! ft2_load_iff.c): the uncompressed sample formats the disk-op sample item
+//! accepts. Compressed containers (FLAC/OGG/MP3/BRR) have no Rust decoder
+//! yet and are reported as unsupported by the GUI.
+
+use crate::data::{Sample, SamplePcm};
+use crate::loader::set_sample_c4_hz;
+
+const MAX_SAMPLE_LEN: i32 = 0x3FFFFFFF;
+
+pub const STEREO_LEFT: u8 = 1;
+pub const STEREO_RIGHT: u8 = 2;
+pub const STEREO_MIX: u8 = 3;
+
+pub struct SmpOut {
+    pub sample: Sample,
+    /// true when a file chunk set the name (blocks the filename fallback)
+    pub name_set: bool,
+    pub stereo: bool,
+}
+
+fn u16le(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([b[o], b[o + 1]])
+}
+fn u32le(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+fn u16be(b: &[u8], o: usize) -> u16 {
+    u16::from_be_bytes([b[o], b[o + 1]])
+}
+fn u32be(b: &[u8], o: usize) -> u32 {
+    u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+
+/// C detectSample: the uncompressed formats plus the compressed markers the
+/// GUI must refuse
+pub fn detect_sample(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"fLaC") {
+        return "flac";
+    }
+    if bytes.starts_with(b"OggS") {
+        return "ogg";
+    }
+    if bytes.starts_with(b"ID3")
+        || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
+    {
+        return "mp3";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"8SVX" || &bytes[8..12] == b"16SV")
+    {
+        return "iff";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        return "wav";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"FORM" && (&bytes[8..12] == b"AIFF" || &bytes[8..12] == b"AIFC")
+    {
+        return "aiff";
+    }
+    "raw"
+}
+
+/// C loadRAW: header-less 8-bit samples, volume 64, pan 128
+pub fn load_raw(bytes: &[u8]) -> Result<Sample, &'static str> {
+    let mut s = Sample::new_empty();
+    s.length = bytes.len() as i32;
+    s.volume = 64;
+    s.panning = 128;
+    s.pcm = Some(std::sync::Arc::new(SamplePcm::I8(
+        bytes.iter().map(|&v| v as i8).collect(),
+    )));
+    Ok(s)
+}
+
+/// C loadIFF (8SVX/16SV): VHDR loop fields, BODY data, optional NAME chunk
+pub fn load_iff(bytes: &[u8]) -> Result<SmpOut, &'static str> {
+    if bytes.len() < 12 {
+        return Err("Error loading sample: The sample is not supported or is invalid!");
+    }
+    let sample16 = &bytes[8..12] == b"16SV";
+    let mut vhdr: usize = 0;
+    let mut vhdr_len: usize = 0;
+    let mut body: usize = 0;
+    let mut body_len: usize = 0;
+    let mut name: usize = 0;
+    let mut name_len: usize = 0;
+    let mut pos = 12usize;
+    while pos + 8 <= bytes.len() && (pos as i32) < bytes.len() as i32 - 12 {
+        let block = u32be(bytes, pos);
+        let size = u32be(bytes, pos + 4) as usize;
+        pos += 8;
+        match block {
+            0x56484452 => {
+                vhdr = pos;
+                vhdr_len = size;
+            }
+            0x4E414D45 => {
+                name = pos;
+                name_len = size;
+            }
+            0x424F4459 => {
+                body = pos;
+                body_len = size;
+            }
+            _ => {}
+        }
+        pos += size + (size & 1);
+    }
+    if vhdr == 0 || vhdr_len < 20 || body == 0 {
+        return Err("Error loading sample: The sample is not supported or is invalid!");
+    }
+    if body_len == 0 {
+        body_len = bytes.len() - body;
+    }
+    if body + body_len > bytes.len() {
+        body_len = bytes.len() - body;
+    }
+    let loop_start = u32be(bytes, vhdr) as i32;
+    let loop_length = u32be(bytes, vhdr + 4) as i32;
+    let sample_rate = u16be(bytes, vhdr + 16) as i32;
+    if bytes.get(vhdr + 18).copied().unwrap_or(0) != 0 {
+        return Err("Error loading sample: The sample is not supported!");
+    }
+    let mut length = body_len as i32;
+    let mut ls = loop_start;
+    let mut ll = loop_length;
+    if sample16 {
+        length >>= 1;
+        ls >>= 1;
+        ll >>= 1;
+    }
+    if length > MAX_SAMPLE_LEN {
+        length = MAX_SAMPLE_LEN;
+    }
+    let mut s = Sample::new_empty();
+    s.length = length;
+    s.loop_start = ls;
+    s.loop_length = ll;
+    if ll > 0 {
+        s.flags |= crate::consts::LOOP_FORWARD;
+    }
+    if sample16 {
+        s.flags |= crate::consts::SAMPLE_16BIT;
+    }
+    s.volume = 64;
+    s.panning = 128;
+    let nbytes = (length << sample16 as i32).max(0) as usize;
+    if body + nbytes > bytes.len() {
+        return Err("General I/O error during loading! Is the file in use?");
+    }
+    s.pcm = Some(std::sync::Arc::new(if sample16 {
+        let mut v = Vec::with_capacity(length as usize);
+        for i in 0..length as usize {
+            v.push(u16le(bytes, body + i * 2) as i16);
+        }
+        SamplePcm::I16(v)
+    } else {
+        SamplePcm::I8(bytes[body..body + nbytes].iter().map(|&v| v as i8).collect())
+    }));
+    set_sample_c4_hz(&mut s, sample_rate);
+    let mut name_set = false;
+    if name != 0 && name_len > 0 {
+        let nl = name_len.min(22);
+        s.name[..nl].copy_from_slice(&bytes[name..name + nl]);
+        name_set = true;
+    }
+    Ok(SmpOut {
+        sample: s,
+        name_set,
+        stereo: false,
+    })
+}
+
+/// C wavIsStereo: the fmt chunk's channel count
+pub fn wav_is_stereo(bytes: &[u8]) -> bool {
+    let mut pos = 12usize;
+    while pos + 8 <= bytes.len() {
+        let id = u32le(bytes, pos);
+        let size = u32le(bytes, pos + 4) as usize;
+        pos += 8;
+        if id == 0x20746D66 && pos + 2 <= bytes.len() {
+            return u16le(bytes, pos + 2) == 2;
+        }
+        pos += size + (size & 1);
+    }
+    false
+}
+
+/// C loadWAV: chunk walk for fmt/data/smpl/xtra/INAM, then the bit-depth and
+/// stereo conversions; integer 24/32-bit and float widths peak-normalize to
+/// signed 16-bit, 8-bit stays 8-bit signed
+pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str> {
+    if bytes.len() < 12 {
+        return Err("Error loading sample: The sample is not supported or is invalid!");
+    }
+    let mut fmt: usize = 0;
+    let mut fmt_len: usize = 0;
+    let mut data: usize = 0;
+    let mut data_len: usize = 0;
+    let mut smpl: usize = 0;
+    let mut smpl_len: usize = 0;
+    let mut xtra: usize = 0;
+    let mut xtra_len: usize = 0;
+    let mut inam: usize = 0;
+    let mut inam_len: usize = 0;
+    let mut pos = 12usize;
+    while pos + 8 <= bytes.len() {
+        let id = u32le(bytes, pos);
+        let size = u32le(bytes, pos + 4) as usize;
+        pos += 8;
+        match id {
+            0x20746D66 => {
+                fmt = pos;
+                fmt_len = size;
+            }
+            0x61746164 => {
+                data = pos;
+                data_len = size;
+            }
+            0x6C706D73 => {
+                smpl = pos;
+                smpl_len = size;
+            }
+            0x61727478 => {
+                xtra = pos;
+                xtra_len = size;
+            }
+            0x4154534C => {
+                // LIST: look for INAM inside
+                let mut q = pos;
+                let end = (pos + size).min(bytes.len());
+                while q + 8 <= end {
+                    if u32le(bytes, q) == 0x4D414E49 {
+                        inam = q + 8;
+                        inam_len = u32le(bytes, q + 4) as usize;
+                        break;
+                    }
+                    let sz = u32le(bytes, q + 4) as usize;
+                    q += 8 + sz + (sz & 1);
+                }
+            }
+            _ => {}
+        }
+        pos += size + (size & 1);
+    }
+    if fmt == 0 || fmt_len < 16 || data == 0 || data_len == 0 {
+        return Err("Error loading sample: The sample is not supported or is invalid!");
+    }
+    let mut audio_format = u16le(bytes, fmt);
+    let num_channels = u16le(bytes, fmt + 2);
+    let sample_rate = u32le(bytes, fmt + 4);
+    let bits = u16le(bytes, fmt + 14);
+    let sample_length = data_len;
+    if audio_format == 0xFFFE {
+        // EXTENSIBLE: the real format sits in the sub-format GUID at +24
+        audio_format = u16le(bytes, fmt + 24);
+    }
+    if sample_rate == 0
+        || sample_length == 0
+        || (sample_length as usize) >= bytes.len()
+    {
+        return Err("Error loading sample: The sample is not supported or is invalid!");
+    }
+    if audio_format != 1 && audio_format != 3 {
+        return Err("Error loading sample: The sample is not supported!");
+    }
+    if num_channels == 0 || num_channels > 2 {
+        return Err("Error loading sample: Unsupported number of channels!");
+    }
+    if audio_format == 3 && bits != 32 && bits != 64 {
+        return Err("Error loading sample: Unsupported bitdepth!");
+    }
+    if bits != 8 && bits != 16 && bits != 24 && bits != 32 && bits != 64 {
+        return Err("Error loading sample: Unsupported bitdepth!");
+    }
+    if data + sample_length as usize > bytes.len() {
+        return Err("Error loading sample: The sample is not supported or is invalid!");
+    }
+    let stereo = num_channels == 2;
+
+    let mut s = Sample::new_empty();
+    if bits == 8 {
+        let mut buf: Vec<i8> = bytes[data..data + sample_length as usize]
+            .iter()
+            .map(|&v| v as i8)
+            .collect();
+        let mut length = sample_length as i32;
+        if stereo {
+            let half = (sample_length / 2) as usize;
+            match stereo_action {
+                STEREO_LEFT => {
+                    for i in 1..half {
+                        buf[i] = buf[i * 2];
+                    }
+                }
+                STEREO_RIGHT => {
+                    for i in 0..half {
+                        buf[i] = buf[i * 2 + 1];
+                    }
+                    if half < buf.len() {
+                        buf[half] = 128u8 as i8;
+                    }
+                }
+                _ => {
+                    for i in 0..half {
+                        buf[i] = ((buf[i * 2] as i32 + buf[i * 2 + 1] as i32) >> 1) as i8;
+                    }
+                    if half < buf.len() {
+                        buf[half] = 128u8 as i8;
+                    }
+                }
+            }
+            buf.truncate(half);
+            length = half as i32;
+        }
+        for v in buf.iter_mut() {
+            *v ^= 0x80u8 as i8;
+        }
+        s.pcm = Some(std::sync::Arc::new(SamplePcm::I8(buf)));
+        s.length = length;
+    } else if bits == 16 {
+        let mut buf: Vec<i16> = Vec::with_capacity(sample_length / 2);
+        for i in 0..sample_length / 2 {
+            buf.push(u16le(bytes, data + i * 2) as i16);
+        }
+        let mut length = (sample_length / 2) as i32;
+        if stereo {
+            let half = (sample_length / 4) as usize;
+            match stereo_action {
+                STEREO_LEFT => {
+                    for i in 1..half {
+                        buf[i] = buf[i * 2];
+                    }
+                }
+                STEREO_RIGHT => {
+                    for i in 0..half {
+                        buf[i] = buf[i * 2 + 1];
+                    }
+                    if half < buf.len() {
+                        buf[half] = 0;
+                    }
+                }
+                _ => {
+                    for i in 0..half {
+                        let smp = buf[i * 2] as i32 + buf[i * 2 + 1] as i32;
+                        buf[i] = (smp >> 1) as i16;
+                    }
+                    if half < buf.len() {
+                        buf[half] = 0;
+                    }
+                }
+            }
+            buf.truncate(half);
+            length = half as i32;
+        }
+        s.flags |= crate::consts::SAMPLE_16BIT;
+        s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(buf)));
+        s.length = length;
+    } else {
+        // integer 24/32 and float 32/64: decode wide, stereo-decimate,
+        // peak-normalize, truncate to signed 16-bit
+        let wide: Vec<f64> = match (audio_format, bits) {
+            (1, 24) => (0..sample_length / 3)
+                .map(|i| {
+                    let o = data + i as usize * 3;
+                    (((bytes[o + 2] as i32) << 24) | ((bytes[o + 1] as i32) << 16)
+                        | ((bytes[o] as i32) << 8)) as f64
+                })
+                .collect(),
+            (1, 32) => (0..sample_length / 4)
+                .map(|i| {
+                    i32::from_le_bytes([
+                        bytes[data + i as usize * 4],
+                        bytes[data + i as usize * 4 + 1],
+                        bytes[data + i as usize * 4 + 2],
+                        bytes[data + i as usize * 4 + 3],
+                    ]) as f64
+                })
+                .collect(),
+            (3, 32) => (0..sample_length / 4)
+                .map(|i| {
+                    f32::from_le_bytes([
+                        bytes[data + i as usize * 4],
+                        bytes[data + i as usize * 4 + 1],
+                        bytes[data + i as usize * 4 + 2],
+                        bytes[data + i as usize * 4 + 3],
+                    ]) as f64
+                })
+                .collect(),
+            (3, 64) => (0..sample_length / 8)
+                .map(|i| {
+                    f64::from_le_bytes([
+                        bytes[data + i as usize * 8],
+                        bytes[data + i as usize * 8 + 1],
+                        bytes[data + i as usize * 8 + 2],
+                        bytes[data + i as usize * 8 + 3],
+                        bytes[data + i as usize * 8 + 4],
+                        bytes[data + i as usize * 8 + 5],
+                        bytes[data + i as usize * 8 + 6],
+                        bytes[data + i as usize * 8 + 7],
+                    ])
+                })
+                .collect(),
+            _ => return Err("Error loading sample: The sample is not supported!"),
+        };
+        let mut wide = wide;
+        if stereo {
+            let half = wide.len() / 2;
+            match stereo_action {
+                STEREO_LEFT => {
+                    for i in 1..half {
+                        wide[i] = wide[i * 2];
+                    }
+                }
+                STEREO_RIGHT => {
+                    for i in 0..half {
+                        wide[i] = wide[i * 2 + 1];
+                    }
+                    wide[half] = 0.0;
+                }
+                _ => {
+                    for i in 0..half {
+                        wide[i] = (wide[i * 2] + wide[i * 2 + 1]) * 0.5;
+                    }
+                    wide[half] = 0.0;
+                }
+            }
+            wide.truncate(half);
+        }
+        // C normalizeSigned32Bit scales to INT32_MAX, the float normalizers
+        // scale to INT16_MAX before truncation
+        let peak = wide.iter().fold(0.0f64, |m, &v| m.max(v.abs()));
+        if peak > 0.0 {
+            let gain = if audio_format == 1 {
+                (i32::MAX as f64) / peak
+            } else {
+                (i16::MAX as f64) / peak
+            };
+            for v in wide.iter_mut() {
+                *v *= gain;
+            }
+        }
+        s.flags |= crate::consts::SAMPLE_16BIT;
+        s.pcm = Some(std::sync::Arc::new(
+            SamplePcm::I16(wide.iter().map(|&v| v as i16).collect()),
+        ));
+        s.length = wide.len() as i32;
+    }
+    if s.length > MAX_SAMPLE_LEN {
+        s.length = MAX_SAMPLE_LEN;
+    }
+    set_sample_c4_hz(&mut s, sample_rate as i32);
+    s.volume = 64;
+    s.panning = 128;
+    // xtra chunk: optional panning/volume overrides
+    if xtra != 0 && xtra_len >= 8 {
+        let flags = u32le(bytes, xtra);
+        let mut o = xtra + 4;
+        if flags & 0x20 != 0 {
+            let pan = u16le(bytes, o).min(255) as u8;
+            s.panning = pan;
+            o += 2;
+        } else {
+            o += 2;
+        }
+        if o + 2 <= bytes.len() {
+            let vol = u16le(bytes, o).min(256) as u16;
+            s.volume = ((vol + 2) / 4) as u8;
+        }
+    }
+    // smpl chunk: a single loop point pair
+    let mut name_set = false;
+    if smpl != 0 && smpl_len > 52 {
+        let base = smpl + 28;
+        if base + 24 <= bytes.len() && u32le(bytes, base) == 1 {
+            let ro = base + 8; // skip samplerData + identifier
+            let loop_type = u32le(bytes, ro);
+            let loop_start = u32le(bytes, ro + 4) as i32;
+            let mut loop_end = u32le(bytes, ro + 8) as i32;
+            loop_end += 1;
+            if loop_end <= s.length {
+                s.loop_start = loop_start;
+                s.loop_length = loop_end - loop_start;
+                s.flags |= if loop_type == 0 {
+                    crate::consts::LOOP_FORWARD
+                } else {
+                    crate::consts::LOOP_PINGPONG
+                };
+            }
+        }
+    }
+    if inam != 0 && inam_len > 0 {
+        let nl = inam_len.min(22);
+        s.name[..nl].copy_from_slice(&bytes[inam..inam + nl]);
+        name_set = true;
+    }
+    Ok(SmpOut {
+        sample: s,
+        name_set,
+        stereo,
+    })
+}

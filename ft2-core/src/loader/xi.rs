@@ -17,7 +17,7 @@ pub struct XiOut {
 }
 
 /// C fixString (ft2_replayer.c:54): trailing spaces and 0x1A become NUL
-fn fix_string(name: &mut [u8; 22], last_chr_pos: usize) {
+pub fn fix_string(name: &mut [u8; 22], last_chr_pos: usize) {
     for i in (0..=last_chr_pos).rev() {
         if name[i] == b' ' || name[i] == 0x1A {
             name[i] = 0;

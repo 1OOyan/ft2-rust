@@ -325,6 +325,8 @@ enum SysAction {
     DiskOpDelete(i32),
     /// C >=128MB load confirmation: yes loads the file
     DiskOpBigLoad(std::path::PathBuf),
+    /// C stereo sample request: 1 left, 2 right, 3 mix
+    SmpStereo(std::path::PathBuf),
     /// C overwrite confirmation before writing the saved item
     DiskOpSave(u8, std::path::PathBuf, String),
     /// C saveRange overwrite confirmation: yes writes the range
@@ -2618,6 +2620,22 @@ impl Ft2App {
                     }
                 }
             }
+            2 => {
+                // C loadSample: format detection then the per-format loader
+                let bytes = match std::fs::read(&path) {
+                    Ok(b) => b,
+                    Err(_) => {
+                        self.open_sysreq(
+                            vec!["OK"],
+                            SysAction::None,
+                            "System message",
+                            "General I/O error during loading! Is the file in use?",
+                        );
+                        return;
+                    }
+                };
+                self.diskop_load_sample_bytes(bytes, &path);
+            }
             _ => {
                 if let Some(st) = self.disk_op_state.as_mut() {
                     st.filename = name;
@@ -2625,6 +2643,129 @@ impl Ft2App {
                 self.disk_op_shown = false;
                 self.dp_held = None;
                 self.open_file(&path.to_string_lossy());
+            }
+        }
+    }
+
+    /// C loadSampleThread's per-format dispatch; the stereo request defers
+    /// the WAV load until the channel choice arrives
+    fn diskop_load_sample_bytes(&mut self, bytes: Vec<u8>, path: &std::path::Path) {
+        match ft2_core::loader::detect_sample(&bytes) {
+            "raw" => match ft2_core::loader::load_raw(&bytes) {
+                Ok(s) => {
+                    let mut out = ft2_core::loader::smp_load::SmpOut {
+                        sample: s,
+                        name_set: false,
+                        stereo: false,
+                    };
+                    self.diskop_install_sample(&mut out, path);
+                }
+                Err(msg) => self.smp_load_err(msg),
+            },
+            "iff" => match ft2_core::loader::load_iff(&bytes) {
+                Ok(mut out) => self.diskop_install_sample(&mut out, path),
+                Err(msg) => self.smp_load_err(msg),
+            },
+            "wav" => {
+                if ft2_core::loader::wav_is_stereo(&bytes) {
+                    self.open_sysreq(
+                        vec!["Left channel", "Right channel", "Mix to mono"],
+                        SysAction::SmpStereo(path.to_path_buf()),
+                        "System request",
+                        "This is a stereo sample. Which channel do you want to read?",
+                    );
+                    return;
+                }
+                match ft2_core::loader::load_wav(&bytes, ft2_core::loader::smp_load::STEREO_MIX)
+                {
+                    Ok(mut out) => self.diskop_install_sample(&mut out, path),
+                    Err(msg) => self.smp_load_err(msg),
+                }
+            }
+            // FLAC/OGG/MP3/BRR/AIFF decoders are not ported yet
+            _ => {
+                self.smp_load_err("Error loading sample: The sample is not supported!");
+            }
+        }
+    }
+
+    fn diskop_load_sample_action(&mut self, path: std::path::PathBuf, action: u8) {
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(_) => {
+                self.smp_load_err("General I/O error during loading! Is the file in use?");
+                return;
+            }
+        };
+        match ft2_core::loader::load_wav(&bytes, action) {
+            Ok(mut out) => self.diskop_install_sample(&mut out, &path),
+            Err(msg) => self.smp_load_err(msg),
+        }
+    }
+
+    fn smp_load_err(&mut self, msg: &'static str) {
+        self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
+    }
+
+    /// C loadSampleThread's tail: filename-derived name, sanitize, fix edges
+    /// and the engine sync
+    fn diskop_install_sample(
+        &mut self,
+        out: &mut ft2_core::loader::smp_load::SmpOut,
+        path: &std::path::Path,
+    ) {
+        let s = &mut out.sample;
+        if !out.name_set {
+            let base = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let mut nm = [0u8; 22];
+            for (i, c) in base.bytes().enumerate() {
+                if i >= 22 {
+                    break;
+                }
+                nm[i] = match c {
+                    b'\\' | b'/' | b':' | b'*' | b'?' | b'"' | b'<' | b'>' | b'|' => b' ',
+                    other => other,
+                };
+            }
+            s.name = nm;
+        }
+        ft2_core::loader::xi::fix_string(&mut s.name, 21);
+        ft2_core::loader::sanitize::sanitize_sample(s);
+        if let Some(pcm) = s.pcm.as_mut() {
+            let pcm = std::sync::Arc::make_mut(pcm);
+            ft2_core::data::fix_sample_edges(
+                pcm,
+                s.length,
+                s.loop_start,
+                s.loop_length,
+                s.flags,
+            );
+        }
+        let ins = out.sample.clone();
+        let idx = self.cur_instr as usize;
+        if let Some(m) = self.module.as_mut() {
+            while m.instruments.len() <= idx {
+                m.instruments.push(None);
+            }
+            if m.instruments.get(idx).is_none() || m.instruments[idx].is_none() {
+                m.instruments[idx] = Some(ft2_core::data::Instrument::new_empty());
+            }
+            if let Some(Some(i)) = m.instruments.get_mut(idx) {
+                let slot = self.cur_smp as usize;
+                while i.samples.len() <= slot {
+                    i.samples.push(ft2_core::data::Sample::new_empty());
+                }
+                i.samples[slot] = ins.clone();
+            }
+        }
+        if let Some(p) = self.player.as_ref() {
+            if let Some(m) = self.module.as_ref() {
+                if let Some(Some(i)) = m.instruments.get(idx) {
+                    p.sync_instr(self.cur_instr, i);
+                }
             }
         }
     }
@@ -8944,6 +9085,11 @@ impl Ft2App {
                     self.diskop_load_file(path.clone());
                 }
             }
+            SysAction::SmpStereo(path) => {
+                if (1..=3).contains(&choice) {
+                    self.diskop_load_sample_action(path.clone(), choice as u8);
+                }
+            }
             SysAction::DiskOpSave(item, path, name) => {
                 if choice == 1 {
                     let (item, path, name) = (*item, path.clone(), name.clone());
@@ -10631,6 +10777,70 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn wav_and_raw_sample_loaders_match_c() {
+        // mono 8-bit WAV: unsigned bytes become signed
+        let mut w: Vec<u8> = Vec::new();
+        w.extend_from_slice(b"RIFF");
+        let body_off = w.len();
+        w.extend_from_slice(&0u32.to_le_bytes());
+        w.extend_from_slice(b"WAVE");
+        w.extend_from_slice(b"fmt ");
+        w.extend_from_slice(&16u32.to_le_bytes());
+        w.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        w.extend_from_slice(&1u16.to_le_bytes()); // mono
+        w.extend_from_slice(&22050u32.to_le_bytes());
+        w.extend_from_slice(&22050u32.to_le_bytes());
+        w.extend_from_slice(&1u16.to_le_bytes());
+        w.extend_from_slice(&8u16.to_le_bytes());
+        w.extend_from_slice(b"data");
+        w.extend_from_slice(&4u32.to_le_bytes());
+        w.extend_from_slice(&[0u8, 128, 255, 64]);
+        let total = w.len();
+        w[4..8].copy_from_slice(&(total as u32 - 8).to_le_bytes());
+        let _ = body_off;
+        let out = ft2_core::loader::load_wav(&w, ft2_core::loader::smp_load::STEREO_MIX).unwrap();
+        assert!(!out.stereo);
+        assert_eq!(out.sample.length, 4);
+        assert_eq!(out.sample.volume, 64);
+        assert_eq!(out.sample.panning, 128);
+        let pcm = out.sample.pcm.as_ref().unwrap();
+        assert_eq!(pcm.at(0).unwrap(), -128); // 0 ^ 0x80
+        assert_eq!(pcm.at(1).unwrap(), 0);
+        assert_eq!(pcm.at(2).unwrap(), 127);
+        assert_eq!(pcm.at(3).unwrap(), -64);
+        // RAW: bytes straight in
+        let r = ft2_core::loader::load_raw(&[10i8 as u8, 200]).unwrap();
+        assert_eq!(r.length, 2);
+        // stereo 16-bit mix
+        let mut s: Vec<u8> = Vec::new();
+        s.extend_from_slice(b"RIFF");
+        s.extend_from_slice(&0u32.to_le_bytes());
+        s.extend_from_slice(b"WAVE");
+        s.extend_from_slice(b"fmt ");
+        s.extend_from_slice(&16u32.to_le_bytes());
+        s.extend_from_slice(&1u16.to_le_bytes());
+        s.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        s.extend_from_slice(&22050u32.to_le_bytes());
+        s.extend_from_slice(&44100u32.to_le_bytes());
+        s.extend_from_slice(&2u16.to_le_bytes());
+        s.extend_from_slice(&16u16.to_le_bytes());
+        s.extend_from_slice(b"data");
+        s.extend_from_slice(&8u32.to_le_bytes());
+        for v in [100i16, -100, 200, -200] {
+            s.extend_from_slice(&v.to_le_bytes());
+        }
+        let total = s.len();
+        s[4..8].copy_from_slice(&(total as u32 - 8).to_le_bytes());
+        let out = ft2_core::loader::load_wav(&s, ft2_core::loader::smp_load::STEREO_MIX).unwrap();
+        assert!(out.stereo);
+        assert_eq!(out.sample.length, 2);
+        let pcm = out.sample.pcm.as_ref().unwrap();
+        assert_eq!(pcm.at(0).unwrap(), 0); // (100 + -100) >> 1
+        assert_eq!(pcm.at(1).unwrap(), 0); // (200 + -200) >> 1
+        assert!(out.sample.flags & ft2_core::consts::SAMPLE_16BIT != 0);
     }
 
     #[test]
