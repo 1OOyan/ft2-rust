@@ -29,3 +29,5 @@ tar -xzf %{_sourcedir}/ft2-payload.tar.gz -C %{buildroot}
 /usr/share/doc/ft2/README.md
 
 %changelog
+* Fri Dec 12 2026 FT2 clone port <ft2-clone-rs@example.invalid> - 0.1.0
+- First packaged version: pattern editor, trackers, replayer, editors and the nibbles game.

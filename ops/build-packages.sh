@@ -82,9 +82,15 @@ if [ "$WANT_RPM" = 1 ]; then
     # The payload arrives as a tar of the staged tree so the container sees one immutable set
     tar -C "$STAGE" -czf "$SPECDIR/SOURCES/ft2-payload.tar.gz" usr
     sed -e "s/@VERSION@/$VERSION/g" "$PKG/ft2.spec" >"$SPECDIR/SPECS/ft2.spec"
-    docker run --rm -v "$SPECDIR":/work:ro "$IMAGE" \
-        sh -c 'rpmbuild --define "_topdir /work" --define "_binary_payload w9.xzdio" -bb /work/SPECS/ft2.spec' \
+    docker run --rm -v "$SPECDIR":/work "$IMAGE" /bin/sh -eu -c '
+        # the base image ships without rpmbuild; the container installs it because the host
+        # never gets the tool (the same trade the endpoint_compliance script makes)
+        dnf -q -y install rpm-build >/dev/null 2>&1 || dnf -y install rpm-build
+        rpmbuild --define "_topdir /work" -bb /work/SPECS/ft2.spec' \
         >/dev/null
+    # rpmbuild ran as the container root; hand the staging tree back so the next round can
+    # rm -rf it without sudo
+    docker run --rm -v "$SPECDIR":/work "$IMAGE" chown -R "$(id -u):$(id -g)" /work >/dev/null
     find "$SPECDIR/RPMS" -name '*.rpm' -exec cp {} "$OUT/" \;
     echo "wrote $OUT rpm(s)"
 fi

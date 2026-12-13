@@ -1,0 +1,11 @@
+Package: ft2
+Version: 0.1.0
+Section: sound
+Priority: optional
+Architecture: amd64
+Depends: libc6, libx11-6, libxcursor1, libxinerama1, libxrandr2, libxi6
+Maintainer: FT2 clone port <ft2-clone-rs@example.invalid>
+Description: FastTracker II clone (Rust port of ft2-clone)
+ Pattern editor, trackers and a full module replayer for XM, MOD, S3M and IT
+ songs, with instrument and sample editors, disk operations and the nibbles
+ game. Built from the Rust port tracked in ft2-clone-rs.
