@@ -5714,6 +5714,9 @@ impl Ft2App {
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
             eprintln!("[recdbg] gui play click t={t}");
         }
+        // C startPlaying sets playMode on every start trigger; this is the
+        // PLAYMODE_SONG entry, and the space handler keys off the same field
+        self.play_mode = ft2_core::consts::PLAYMODE_SONG as u8;
         if let Some(p) = self.player.as_ref() {
             p.play();
             self.playing = true;
@@ -5721,6 +5724,18 @@ impl Ft2App {
             // stopped-mode Ptn.-arrow override
             self.editor_pattern = None;
             self.status = "playing".to_string();
+        }
+    }
+
+    /// C ft2_keyboard.c:403 SDL_SPACE: from idle enter edit mode;
+    /// from any playing/rec mode stopPlaying back to idle.
+    fn space_key(&mut self) {
+        if self.play_mode as i8 == ft2_core::consts::PLAYMODE_IDLE {
+            self.play_mode = ft2_core::consts::PLAYMODE_EDIT as u8;
+            self.edit_mode = true;
+        } else {
+            self.stop();
+            self.edit_mode = false;
         }
     }
 
@@ -7749,17 +7764,7 @@ impl eframe::App for Ft2App {
             }
             // SPACE: edit mode when idle, stop otherwise (C ft2_keyboard.c)
             if ui.input(|i| i.key_pressed(egui::Key::Space)) {
-                // C ft2_keyboard.c:403 SDL_SPACE: from idle enter edit mode;
-                // from any playing/rec mode stop back to idle
-                if self.play_mode as i8 == ft2_core::consts::PLAYMODE_IDLE {
-                    self.play_mode = 1;
-                    self.edit_mode = true;
-                } else {
-                    // every stop trigger shares C's stopPlaying tail, which
-                    // syncs the editor row to the stopped song row
-                    self.stop();
-                    self.edit_mode = false;
-                }
+                self.space_key();
             }
             let nrows = match self.module.as_ref() {
                 Some(m) => {
@@ -12651,6 +12656,24 @@ mod btn_tests {
         assert_eq!(buf[pad + 1], -1250); // -2000 * 0.625
         assert_eq!(buf[pad + 2], 2250); // 3000 * 0.75
         assert_eq!(buf[pad + 3], -3500); // -4000 * 0.875
+    }
+
+    /// C ft2_keyboard.c:403: space while playing stops in place (stopPlaying
+    /// drops playMode to IDLE); space from idle enters edit mode. The play
+    /// entry sets playMode=SONG so the first space during playback is the
+    /// stop, not the edit-mode switch.
+    #[test]
+    fn space_stops_in_place_when_playing_per_c() {
+        let mut a = app();
+        a.play();
+        assert_eq!(a.play_mode as i8, ft2_core::consts::PLAYMODE_SONG);
+        a.playing = true;
+        a.position = Some((0, 0, 14));
+        a.space_key();
+        assert!(!a.playing);
+        assert_eq!(a.play_mode as i8, ft2_core::consts::PLAYMODE_IDLE);
+        a.space_key();
+        assert_eq!(a.play_mode as i8, ft2_core::consts::PLAYMODE_EDIT);
     }
 
     /// C ft2_keyboard.c:390: right Ctrl starts the song (PLAYMODE_SONG, row
