@@ -263,6 +263,8 @@ struct Ft2App {
     /// config-sourced fullscreen requests queue here until the pump is idle
     fs_pending: bool,
     win_buttons_set: bool,
+    /// the one-shot non-resizable hint that keeps the maximize button away
+    win_resizable_set: bool,
     /// GUI mirror of the engine channels' live MIDI vibrato/pitch state
     midi_vib: [u16; 32],
     midi_pitch_arr: [i16; 32],
@@ -648,6 +650,7 @@ impl Ft2App {
             fs_wait: 0,
             fs_pending: false,
             win_buttons_set: false,
+            win_resizable_set: false,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
@@ -7302,6 +7305,15 @@ impl eframe::App for Ft2App {
                 maximize: false,
             });
         }
+        // no maximize button: this WM presents a maximized GL surface at ~93.5%
+        // width with a black strip on the right, and the user ordered fullscreen
+        // as the only enlarged mode via Alt+Enter, so the window stays
+        // non-resizable from the first frame; the pump restores this on the way
+        // out of fullscreen
+        if !self.win_resizable_set {
+            self.win_resizable_set = true;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Resizable(false));
+        }
         // fullscreen stretches the framebuffer over the whole window, so the
         // design-pixel mapping becomes per-axis instead of the uniform factor;
         // fs_scale follows the measured panel, not the flag
@@ -7878,6 +7890,25 @@ impl eframe::App for Ft2App {
             .ctx()
             .load_texture("ft2_frame", egui::ColorImage::from_rgb([video::SCREEN_W, video::SCREEN_H], &rgb), tex_opts);
 
+        // resize audit trace: the panel interior egui believes in, next to
+        // the fixed design size, whenever either moves
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            let cr = ui.ctx().content_rect();
+            static mut LAST_AV: (f32, f32) = (0.0, 0.0);
+            unsafe {
+                if (cr.width() - LAST_AV.0).abs() > 1.0 || (cr.height() - LAST_AV.1).abs() > 1.0 {
+                    eprintln!(
+                        "[recdbg] content_rect {}x{} fs_step={} fs_wait={} fullscreen={}",
+                        cr.width(),
+                        cr.height(),
+                        self.fs_step,
+                        self.fs_wait,
+                        self.fullscreen
+                    );
+                    LAST_AV = (cr.width(), cr.height());
+                }
+            }
+        }
         let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
         let panel_resp = panel.show(ui, |ui| {
             // the panel's own available rect is the window interior in both
@@ -10990,6 +11021,7 @@ mod btn_tests {
             fs_wait: 0,
             fs_pending: false,
             win_buttons_set: false,
+            win_resizable_set: false,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
