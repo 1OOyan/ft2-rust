@@ -99,6 +99,9 @@ pub struct Player {
     /// GUI-visible song tick mirror (C song.tick), refreshed by the audio
     /// callback; used by the keyboard record path for EDx note-delay.
     tick: Arc<AtomicU32>,
+    /// live song.speed published by the audio callback (C song.speed is
+    /// mutated by the speed effects, so the GUI mirror must follow it)
+    speed: Arc<AtomicU32>,
     /// GUI-visible scope buffer (shared with the engine on the audio thread).
     scopes: crate::scope::SharedScopes,
     /// Shared playback-seconds mirror (C song.playbackSeconds) for the clock
@@ -137,7 +140,9 @@ impl Player {
         let fr = frames_rendered.clone();
         let pos_c = pos.clone();
         let tick = Arc::new(AtomicU32::new(0));
+        let speed = Arc::new(AtomicU32::new(0));
         let tick_c = tick.clone();
+        let speed_c = speed.clone();
         let run_err = running.clone();
         let run_data = running.clone();
         let error_callback = move |e: cpal::Error| {
@@ -384,6 +389,7 @@ impl Player {
                 let (sp, pn, row) = e.position();
                 pos_c.store(((sp as u32) << 16) | ((pn as u32) << 8) | (row as u32), Ordering::Relaxed);
                 tick_c.store(e.module.song.tick as u32, Ordering::Relaxed);
+                speed_c.store(e.module.song.speed as u32, Ordering::Relaxed);
             }
 
             // 3) map stereo scratch -> device channel layout
@@ -433,6 +439,7 @@ impl Player {
             running,
             pos,
             tick,
+            speed,
             scopes,
             secs,
             env,
@@ -553,6 +560,13 @@ impl Player {
     }
 
     /// Current position as (song_pos, pattern, row), or None when idle.
+    /// Live song.speed as the audio callback last published it (0 = nothing
+    /// published yet); the GUI mirrors it so song-edit pushes never stomp a
+    /// running speed effect with a stale module copy
+    pub fn live_speed(&self) -> u16 {
+        self.speed.load(Ordering::Relaxed) as u16
+    }
+
     pub fn position(&self) -> Option<(u16, u8, u8)> {
         let p = self.pos.load(Ordering::Relaxed);
         if p == 0 {

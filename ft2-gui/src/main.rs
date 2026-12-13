@@ -5680,6 +5680,32 @@ impl Ft2App {
         }
     }
 
+    /// C mouseWheelDecRow/IncRow: one row step with wrap, only when stopped
+    fn wheel_row_step(&mut self, down: bool) {
+        let Some(m) = self.module.as_ref() else { return };
+        let ep = self.patt_idx().unwrap_or(0);
+        let nrows = m.pattern_num_rows[ep].max(1) as i32;
+        let row = if down { (self.cursor_row as i32) + 1 } else { (self.cursor_row as i32) - 1 };
+        self.cursor_row = if row < 0 {
+            nrows - 1
+        } else if row >= nrows {
+            0
+        } else {
+            row
+        } as u16;
+    }
+
+    /// C pbDiskOpListUp/Down one notch: the 15-row window slides
+    fn diskop_list_wheel(&mut self, up: bool) {
+        let Some(st) = self.disk_op_state.as_mut() else { return };
+        let d = if up { -1 } else { 1 };
+        st.dir_pos = (st.dir_pos + d).max(0);
+        let rows = st.entries.len() as i32;
+        if st.dir_pos > rows.saturating_sub(15).max(0) {
+            st.dir_pos = rows.saturating_sub(15).max(0);
+        }
+    }
+
     fn song_nudge(&mut self, hit: Option<&str>) {
         let hit = match hit {
             Some(h) => h,
@@ -6804,6 +6830,17 @@ impl Ft2App {
                 self.status = "audio stream stopped".to_string();
             }
             self.position = p.position();
+            if self.playing {
+                // C song.speed is live state the speed effects mutate; the
+                // mirror follows so song-edit pushes carry the live value
+                // instead of stomping it with a stale module copy
+                let live = p.live_speed();
+                if live != 0 {
+                    if let Some(m) = self.module.as_mut() {
+                        m.song.speed = live;
+                    }
+                }
+            }
         }
     }
 
@@ -8161,36 +8198,86 @@ impl eframe::App for Ft2App {
                     }
                 }
             }
-            // wheel over the pattern editor steps the cursor row per notch
-            // (C rowOneUpWrap/rowOneDownWrap semantics, no egui inertia: raw
-            // delta only)
-            if !self.help_shown && !self.about_shown && !self.samp_ed_shown && !self.inst_ed_shown && !self.transpose_shown && (174..399).contains(&ly) {
-                // egui 0.38 delivers wheel as raw MouseWheel events; Lines
-                // count notches directly, Point needs pixel normalization
-                let wd = ui.input(|i| {
-                    i.raw.events.iter().fold(0.0f32, |acc, ev| match ev {
-                        egui::Event::MouseWheel { delta, unit, .. } => match unit {
-                            egui::MouseWheelUnit::Line => acc + delta.y,
-                            _ => acc + delta.y / 40.0,
-                        },
-                        _ => acc,
-                    })
-                });
-                let nrows_us = match self.module.as_ref() {
-                    Some(m) => {
-                        let sp = self.position.map_or(0, |(p, _, _)| p) as usize;
-                        let len = m.song.song_length as usize;
-                        let ep = m.song.orders[sp % len] as usize;
-                        m.pattern_num_rows[ep] as u16
-                    }
-                    None => 64,
-                };
-                if wd != 0.0 {
-                    let notches = ((wd.abs() / 40.0).round() as i32).clamp(1, 4);
-                    let dir = if wd > 0.0 { 1 } else { -1 };
-                    let step = dir * notches;
-                    if nrows_us > 0 {
-                        self.cursor_row = ((self.cursor_row as i32 + step).rem_euclid(nrows_us as i32)) as u16;
+            // C mouseWheelHandler (ft2_mouse.c:457): region dispatch -
+            // sysreq boxes and text edits swallow the wheel entirely, the
+            // extended editor splits top zones, the top screens scroll
+            // their lists and the bottom area steps the pattern rows
+            // (row stepping gated on !songPlaying like C's Dec/IncRow)
+            let wd = ui.input(|i| {
+                i.raw.events.iter().fold(0.0f32, |acc, ev| match ev {
+                    egui::Event::MouseWheel { delta, unit, .. } => match unit {
+                        egui::MouseWheelUnit::Line => acc + delta.y,
+                        _ => acc + delta.y / 40.0,
+                    },
+                    _ => acc,
+                })
+            });
+            if wd != 0.0 && self.sysreq.is_none() && self.text_edit.is_none() {
+                let notches = ((wd.abs() / 40.0).round() as i32).clamp(1, 4);
+                let up = wd > 0.0;
+                for _ in 0..notches {
+                    if self.extended {
+                        if ly <= 52 {
+                            if lx <= 111 {
+                                self.pos_ed_seek(up);
+                            } else if lx >= 386 {
+                                if up {
+                                    self.dec_cur_ins();
+                                } else {
+                                    self.inc_cur_ins();
+                                }
+                            } else {
+                                self.wheel_row_step(!up);
+                            }
+                        } else {
+                            self.wheel_row_step(!up);
+                        }
+                    } else if ly < 173 {
+                        if self.help_shown {
+                            if up {
+                                help::help_scroll_up(&mut self.help_state);
+                                help::help_scroll_up(&mut self.help_state);
+                            } else {
+                                help::help_scroll_down(&mut self.help_state);
+                                help::help_scroll_down(&mut self.help_state);
+                            }
+                        } else if self.disk_op_shown {
+                            // C disk-op list scrolls at 3x speed
+                            for _ in 0..3 {
+                                self.diskop_list_wheel(up);
+                            }
+                        } else if self.config_shown {
+                            if self.config_state.screen == config::SCREEN_AUDIO && (110..356).contains(&lx) && ly <= 173 {
+                                let st = &mut self.config_state;
+                                if ly < 87 {
+                                    st.dev_out_scroll = (st.dev_out_scroll + if up { -1 } else { 1 }).max(0);
+                                } else {
+                                    st.dev_in_scroll = (st.dev_in_scroll + if up { -1 } else { 1 }).max(0);
+                                }
+                            } else if self.config_state.screen == config::SCREEN_MIDI && (110..504).contains(&lx) && ly <= 173 {
+                                let st = &mut self.config_state;
+                                st.midi_scroll = (st.midi_scroll + if up { -1 } else { 1 }).max(0);
+                            }
+                        }
+                        if !self.about_shown && !self.help_shown && !self.config_shown && !self.nibbles_shown {
+                            if lx >= 421 && ly <= 173 {
+                                if ly <= 93 {
+                                    if up {
+                                        self.dec_cur_ins();
+                                    } else {
+                                        self.inc_cur_ins();
+                                    }
+                                } else if up {
+                                    self.dec_cur_smp();
+                                } else {
+                                    self.inc_cur_smp();
+                                }
+                            } else if !self.disk_op_shown && lx <= 111 && ly <= 76 {
+                                self.pos_ed_seek(up);
+                            }
+                        }
+                    } else if !self.playing {
+                        self.wheel_row_step(!up);
                     }
                 }
             }
