@@ -35,6 +35,10 @@ pub struct Engine {
     /// Stop de-click: samples left of the fade applied when the song stops
     /// (render_stereo consume loop scales the wire down, then kills voices).
     pub(crate) stop_fade: u32,
+    /// True from stop_playing until the next start: the post-fade wire is
+    /// clamped to silence so no stray write can resurrect audio after the
+    /// voices are dead (the stop-click burst)
+    pub(crate) stop_silent: bool,
     /// Total samples of the stop de-click fade (~100 ms at 48 kHz): long enough
     /// that whatever still rings at fade end is scaled down inside the ramp
     /// instead of being hard-killed mid-wave (the audible stop click).
@@ -89,6 +93,8 @@ static OUT_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new
 /// FT2_OUTDUMP standing probe: records the post-fade engine samples from the
 /// stop command onward so engine-vs-wire divergences can be told apart.
 static OUT_ARM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// samples still to dump after the fade ends (catches post-fade writes)
+static OUT_POST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static CT_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
 
 impl Engine {
@@ -106,6 +112,7 @@ impl Engine {
             wav_reached_end: false,
             bxx_overflow: false,
             stop_fade: 0,
+            stop_silent: false,
             stop_fade_total: 4800,
             audio_freq,
             interpolation: INTERPOLATION_SINC8, // ft2-clone default (sinc, 8 point)
@@ -355,6 +362,7 @@ impl Engine {
     pub fn start_playing(&mut self, mode: i8, row: i16) {
         // a play pressed during a stop fade cancels it and kills the ringing
         self.stop_fade = 0;
+        self.stop_silent = false;
         self.stop_voices();
         if mode == PLAYMODE_PATT || mode == PLAYMODE_RECPATT {
             self.set_song_pos(-1, row, true);
@@ -380,6 +388,7 @@ impl Engine {
         // the port rings the remaining sound through a short fade and kills
         // the voices in render_stereo when it ends
         self.stop_fade = self.stop_fade_total;
+        self.stop_silent = true;
         if std::env::var_os("FT2_OUTDUMP").is_some() {
             OUT_ARM.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -617,10 +626,12 @@ impl Engine {
                     self.stop_fade -= 1;
                     if self.stop_fade == 0 {
                         self.stop_voices();
-                        OUT_ARM.store(false, std::sync::atomic::Ordering::Relaxed);
+                        OUT_POST.store(4800, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
-                if OUT_ARM.load(std::sync::atomic::Ordering::Relaxed) {
+                if OUT_ARM.load(std::sync::atomic::Ordering::Relaxed) && self.stop_fade > 0
+                    || (OUT_ARM.load(std::sync::atomic::Ordering::Relaxed) && OUT_POST.load(std::sync::atomic::Ordering::Relaxed) > 0)
+                {
                     if let Ok(path) = std::env::var("FT2_OUTDUMP") {
                         use std::io::Write;
                         let mut g = crate::mtx_lock(&OUT_FILE);
@@ -630,8 +641,28 @@ impl Engine {
                         if let Some(f) = g.as_mut() {
                             let _ = f.write_all(&l.to_le_bytes());
                             let _ = f.write_all(&r.to_le_bytes());
+                            if self.stop_fade == 0 {
+                                if OUT_POST.load(std::sync::atomic::Ordering::Relaxed) == 4780 {
+                                    let act: Vec<usize> = self.voices.iter().enumerate().filter(|(_, v)| v.active).map(|(i, _)| i).collect();
+                                    let st: Vec<usize> = (0..self.channels.len()).filter(|&i| self.channels[i].status != 0).collect();
+                                    eprintln!(
+                                        "[recdbg] post-kill state voices={act:?} chstatus={st:?} playing={} tickcnt={}",
+                                        self.song_playing, self.tick_sample_counter
+                                    );
+                                }
+                                let n = OUT_POST.load(std::sync::atomic::Ordering::Relaxed);
+                                if n > 0 {
+                                    OUT_POST.store(n - 1, std::sync::atomic::Ordering::Relaxed);
+                                } else {
+                                    OUT_ARM.store(false, std::sync::atomic::Ordering::Relaxed);
+                                }
+                            }
                         }
                     }
+                }
+                if self.stop_fade == 0 && !self.song_playing && self.stop_silent {
+                    l = 0.0;
+                    r = 0.0;
                 }
                 out_l[out_pos + i] = l;
                 out_r[out_pos + i] = r;
