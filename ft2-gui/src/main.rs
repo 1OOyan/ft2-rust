@@ -2421,6 +2421,9 @@ impl Ft2App {
                     if let Some(m) = self.module.as_ref() {
                         if ft2_core::saver::save_xm_file(m, PROG_NAME, &path).is_err() {
                             self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Error saving module: general I/O error!");
+                        } else {
+                            // C ft2_module_saver.c:275 removeSongModifiedFlag
+                            self.song_modified = false;
                         }
                     }
                 } else if save_as == 0 {
@@ -2432,6 +2435,9 @@ impl Ft2App {
                             self.open_sysreq(vec!["OK"], SysAction::None, "System message", e);
                         } else if std::fs::write(&path, bytes).is_err() {
                             self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Error saving module: general I/O error!");
+                        } else {
+                            // C ft2_module_saver.c:636 removeSongModifiedFlag
+                            self.song_modified = false;
                         }
                         for w in warns {
                             self.warn_queue.push(("System message", w));
@@ -10229,6 +10235,31 @@ mod btn_tests {
         ins.note2sample_lut[47] = 0;
         m.instruments[1] = Some(ins);
         m
+    }
+
+    #[test]
+    fn unsaved_changes_gate_and_save_clear_match_c() {
+        let mut a = app();
+        let target = std::path::PathBuf::from("/tmp/xmtest/camelmag.xm");
+        // C ft2_diskop.c:742: modified song raises the Yes/No request first
+        a.song_modified = true;
+        a.diskop_load_file(target.clone());
+        let req = a.sysreq.as_ref().expect("unsaved-changes request");
+        assert_eq!(req.buttons, vec!["Yes", "No"]);
+        // No aborts the load
+        let before = a.module.as_ref().map(|m| String::from_utf8_lossy(&m.song.name).to_string());
+        a.run_sysreq_action(&SysAction::LoadSongConfirm(target.clone()), 2);
+        assert_eq!(a.module.as_ref().map(|m| String::from_utf8_lossy(&m.song.name).to_string()), before);
+        // Yes loads it and clears the flag
+        a.run_sysreq_action(&SysAction::LoadSongConfirm(target.clone()), 1);
+        assert!(a.module.as_ref().map(|m| String::from_utf8_lossy(&m.song.name).to_string()) != before);
+        assert!(!a.song_modified);
+        // C ft2_module_saver.c:275/636: a successful module save clears it too
+        a.song_modified = true;
+        let out = std::path::PathBuf::from("/tmp/ft2_unsaved_test.xm");
+        a.diskop_write(0, out.clone(), "unsaved".to_string());
+        assert!(!a.song_modified);
+        let _ = std::fs::remove_file(&out);
     }
 
     fn app() -> Ft2App {

@@ -725,6 +725,7 @@ pub fn draw_inst_editor(
     // envelope graphs
     write_envelope(v, module, 0, cur_instr, sel[0]);
     write_envelope(v, module, 1, cur_instr, sel[1]);
+    draw_env_coords(v, module, cur_instr, sel);
 
     // numeric readouts
     if let Some(s) = smp {
@@ -1192,6 +1193,50 @@ pub fn env_mouse_drag(st: &mut EdState, ins: &mut ft2_core::data::Instrument, en
     changed
 }
 
+/// C textOutTinyOutline (ft2_gui.c:334): four background-shifted copies
+/// under the foreground pass.
+fn text_out_tiny_outline(v: &mut Video, x: usize, y: usize, text: &str) {
+    v.text_out_tiny(x.saturating_sub(1), y, PAL_BCKGRND, text);
+    v.text_out_tiny(x, y.saturating_sub(1), PAL_BCKGRND, text);
+    v.text_out_tiny(x + 1, y, PAL_BCKGRND, text);
+    v.text_out_tiny(x, y + 1, PAL_BCKGRND, text);
+    v.text_out_tiny(x, y, PAL_FORGRND, text);
+}
+
+/// C drawVolEnvCoords / drawPanEnvCoords fed by handleInstEditorRedrawing:
+/// the selected point's tick and value read out at the graph's right edge.
+/// Pan prints the bipolar value (val - 32, clamp -32..31) with C's manual
+/// minus sign at (326,288).
+pub fn draw_env_coords(v: &mut Video, module: &Module, cur_instr: u16, sel: [u8; 2]) {
+    let Some(ins) = module.instrument(cur_instr as usize) else {
+        return;
+    };
+    if ins.vol_env.length > 0 {
+        let i = (sel[0] as i32).clamp(0, ins.vol_env.length as i32 - 1) as usize;
+        let tick = (ins.vol_env.points[i].0 as i32).clamp(0, 324);
+        let val = (ins.vol_env.points[i].1 as i32).clamp(0, 64);
+        text_out_tiny_outline(v, 326, 190, &format!("{tick:03}"));
+        text_out_tiny_outline(v, 330, 198, &format!("{val:02}"));
+    }
+    if ins.pan_env.length > 0 {
+        let i = (sel[1] as i32).clamp(0, ins.pan_env.length as i32 - 1) as usize;
+        let tick = (ins.pan_env.points[i].0 as i32).clamp(0, 324);
+        text_out_tiny_outline(v, 326, 277, &format!("{tick:03}"));
+        let mut val = ins.pan_env.points[i].1 as i32 - 32;
+        val = val.clamp(-32, 31);
+        if val < 0 {
+            // C minus sign: outline rows then the foreground bar
+            v.fill_rect(326, 287, 3, 1, PAL_BCKGRND);
+            v.fill_rect(326, 289, 3, 1, PAL_BCKGRND);
+            v.px(325, 288, PAL_BCKGRND);
+            v.px(329, 288, PAL_BCKGRND);
+            v.fill_rect(326, 288, 3, 1, PAL_FORGRND);
+            val = -val;
+        }
+        text_out_tiny_outline(v, 330, 285, &format!("{val:02}"));
+    }
+}
+
 /// C config.std* Predef. presets, dumped from loadConfigOrSetDefaults.
 #[derive(Clone, Copy)]
 pub struct StdPreset {
@@ -1629,6 +1674,34 @@ mod tests {
         // outside region: no selection
         let mut st2 = EdState::default();
         assert!(!env_mouse_release(&mut st2, ins, 0, 400, 100));
+    }
+
+    #[test]
+    fn env_coords_readout_matches_c() {
+        let mut m = test_module();
+        {
+            let ins = m.instruments[1].as_mut().unwrap();
+            ins.vol_env.length = 2;
+            ins.vol_env.points[0] = (100, 64);
+            ins.vol_env.points[1] = (200, 32);
+            ins.pan_env.length = 1;
+            ins.pan_env.points[0] = (10, 20);
+        }
+        let mut v = Video::new();
+        draw_env_coords(&mut v, &m, 1, [1, 0]);
+        // vol: tick "200" at (326,190), val "32" at (330,198): foreground pixels
+        let tick_px = v.px_get(326, 191);
+        assert_eq!(tick_px, PAL_FORGRND);
+        // pan: value 20-32 = -12 prints C's manual minus bar at y=288
+        assert_eq!(v.px_get(327, 288), PAL_FORGRND);
+        assert_eq!(v.px_get(327, 287), PAL_BCKGRND);
+        // zero length envelopes draw nothing
+        let mut m2 = test_module();
+        let mut v2 = Video::new();
+        m2.instruments[1].as_mut().unwrap().vol_env.length = 0;
+        m2.instruments[1].as_mut().unwrap().pan_env.length = 0;
+        draw_env_coords(&mut v2, &m2, 1, [0, 0]);
+        assert_eq!(v2.px_get(327, 288), Video::new().px_get(327, 288));
     }
 
     #[test]
