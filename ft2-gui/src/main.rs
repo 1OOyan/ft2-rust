@@ -265,6 +265,8 @@ struct Ft2App {
     win_buttons_set: bool,
     /// the one-shot non-resizable hint that keeps the maximize button away
     win_resizable_set: bool,
+    /// last content_rect the resize audit trace saw (FT2_RECDBG only)
+    last_content_rect: (f32, f32),
     /// GUI mirror of the engine channels' live MIDI vibrato/pitch state
     midi_vib: [u16; 32],
     midi_pitch_arr: [i16; 32],
@@ -651,6 +653,7 @@ impl Ft2App {
             fs_pending: false,
             win_buttons_set: false,
             win_resizable_set: false,
+            last_content_rect: (0.0, 0.0),
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
@@ -7894,19 +7897,16 @@ impl eframe::App for Ft2App {
         // the fixed design size, whenever either moves
         if std::env::var_os("FT2_RECDBG").is_some() {
             let cr = ui.ctx().content_rect();
-            static mut LAST_AV: (f32, f32) = (0.0, 0.0);
-            unsafe {
-                if (cr.width() - LAST_AV.0).abs() > 1.0 || (cr.height() - LAST_AV.1).abs() > 1.0 {
-                    eprintln!(
-                        "[recdbg] content_rect {}x{} fs_step={} fs_wait={} fullscreen={}",
-                        cr.width(),
-                        cr.height(),
-                        self.fs_step,
-                        self.fs_wait,
-                        self.fullscreen
-                    );
-                    LAST_AV = (cr.width(), cr.height());
-                }
+            if (cr.width() - self.last_content_rect.0).abs() > 1.0 || (cr.height() - self.last_content_rect.1).abs() > 1.0 {
+                eprintln!(
+                    "[recdbg] content_rect {}x{} fs_step={} fs_wait={} fullscreen={}",
+                    cr.width(),
+                    cr.height(),
+                    self.fs_step,
+                    self.fs_wait,
+                    self.fullscreen
+                );
+                self.last_content_rect = (cr.width(), cr.height());
             }
         }
         let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
@@ -11022,6 +11022,7 @@ mod btn_tests {
             fs_pending: false,
             win_buttons_set: false,
             win_resizable_set: false,
+            last_content_rect: (0.0, 0.0),
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
