@@ -621,59 +621,77 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
     }
     v.text_out_shadow(Font::Font1, 272, 160, PAL_FORGRND, PAL_DESKTOP, "Software mouse");
 
-    // C showPaletteEditor: R/G/B scrollers + arrows edit the user palette
-    if PRESET_PAL[st.pal_preset_idx()] == 11 {
-        v.char_out_shadow(Font::Font1, 503, 17, PAL_FORGRND, PAL_DESKTOP, b'R');
-        v.char_out_shadow(Font::Font1, 503, 31, PAL_FORGRND, PAL_DESKTOP, b'G');
-        v.char_out_shadow(Font::Font1, 503, 45, PAL_FORGRND, PAL_DESKTOP, b'B');
-        let sel = st.pal_edit_sel as usize;
-        let [r, g, b] = st.user_pal[sel];
-        draw_hscroll_fixed(v, 536, 15, 70, 13, r as i32, 0, 63);
-        draw_hscroll_fixed(v, 536, 29, 70, 13, g as i32, 0, 63);
-        draw_hscroll_fixed(v, 536, 43, 70, 13, b as i32, 0, 63);
-        for (y, cap) in [(15, "\x03"), (29, "\x03"), (43, "\x03")] {
-            draw_push_button(
-                v,
-                &PushButton {
-                    x: 513,
-                    y,
-                    w: 23,
-                    h: 13,
-                    cap1: cap,
-                    cap2: None,
-                },
-                false,
-            );
-            draw_push_button(
-                v,
-                &PushButton {
-                    x: 606,
-                    y,
-                    w: 23,
-                    h: 13,
-                    cap1: "\x04",
-                    cap2: None,
-                },
-                false,
-            );
-        }
-        // C showPaletteEditor: the contrast row
-        v.text_out_shadow(Font::Font1, 516, 59, PAL_FORGRND, PAL_DESKTOP, "Contrast:");
-        draw_hscroll_fixed(v, 536, 71, 70, 13, st.pal_contrast_cur() as i32, 0, 100);
-        for (x, cap) in [(513, "\x03"), (606, "\x04")] {
-            draw_push_button(
-                v,
-                &PushButton {
-                    x,
-                    y: 71,
-                    w: 23,
-                    h: 13,
-                    cap1: cap,
-                    cap2: None,
-                },
-                false,
-            );
-        }
+    // C showPaletteEditor runs unconditionally on the layout page (ft2_config.c:1283);
+    // the edits stay guarded by paletteDragMoved's okBox paths
+    draw_palette_editor(v, st);
+}
+
+/// C showPaletteEditor: R/G/B scrollers + arrows over the live palette
+/// entry; updatePaletteEditor reads palTable[cfg_StdPalNum], so the bars
+/// mirror the selected theme even when it is not the user palette
+fn draw_palette_editor(v: &mut Video, st: &ConfigState) {
+    let sel = st.pal_edit_sel as usize;
+    let cur = if st.active_pal == 11 {
+        st.user_pal[FTC_EDIT_ORDER[sel]]
+    } else {
+        crate::video::pal_table(st.active_pal)[FTC_EDIT_ORDER[sel]]
+    };
+    // C drawCurrentPaletteColor: label + hex readout + entry swatch
+    v.text_out_shadow(Font::Font1, 516, 3, PAL_FORGRND, PAL_DESKTOP, "Palette:");
+    let r8 = crate::video::color6_to_8(cur[0]);
+    let g8 = crate::video::color6_to_8(cur[1]);
+    let b8 = crate::video::color6_to_8(cur[2]);
+    v.hex_out_bg(573, 3, PAL_FORGRND, PAL_DESKTOP, ((r8 as u32) << 16) | ((g8 as u32) << 8) | b8 as u32, 6);
+    v.fill_rect(616, 2, 12, 10, 0);
+    v.fill_rect(617, 3, 10, 8, FTC_EDIT_ORDER[sel] as u8);
+    v.char_out_shadow(Font::Font1, 503, 17, PAL_FORGRND, PAL_DESKTOP, b'R');
+    v.char_out_shadow(Font::Font1, 503, 31, PAL_FORGRND, PAL_DESKTOP, b'G');
+    v.char_out_shadow(Font::Font1, 503, 45, PAL_FORGRND, PAL_DESKTOP, b'B');
+    draw_hscroll_fixed(v, 536, 15, 70, 13, cur[0] as i32, 0, 63);
+    draw_hscroll_fixed(v, 536, 29, 70, 13, cur[1] as i32, 0, 63);
+    draw_hscroll_fixed(v, 536, 43, 70, 13, cur[2] as i32, 0, 63);
+    for (y, cap) in [(15, "\x03"), (29, "\x03"), (43, "\x03")] {
+        draw_push_button(
+            v,
+            &PushButton {
+                x: 513,
+                y,
+                w: 23,
+                h: 13,
+                cap1: cap,
+                cap2: None,
+            },
+            false,
+        );
+        draw_push_button(
+            v,
+            &PushButton {
+                x: 606,
+                y,
+                w: 23,
+                h: 13,
+                cap1: "\x04",
+                cap2: None,
+            },
+            false,
+        );
+    }
+    // C showPaletteEditor: the contrast row
+    v.text_out_shadow(Font::Font1, 516, 59, PAL_FORGRND, PAL_DESKTOP, "Contrast:");
+    draw_hscroll_fixed(v, 536, 71, 70, 13, st.pal_contrast_cur() as i32, 0, 100);
+    for (x, cap) in [(513, "\x03"), (606, "\x04")] {
+        draw_push_button(
+            v,
+            &PushButton {
+                x,
+                y: 71,
+                w: 23,
+                h: 13,
+                cap1: cap,
+                cap2: None,
+            },
+            false,
+        );
     }
 }
 
@@ -695,6 +713,9 @@ pub const PAL_CONTRAST_DEFAULT: [[u8; 2]; 12] = [
 
 /// C scaleOrder (ft2_palette.c:16): the three shades a contrast value derives
 pub const PAL_SCALE_ORDER: [usize; 3] = [8, 4, 9];
+
+/// C FTC_EditOrder: the framebuffer palette index each entry radio edits
+pub const FTC_EDIT_ORDER: [usize; 6] = [1, 2, 3, 12, 4, 6];
 
 /// C showColorErrorMsg / showMouseColorErrorMsg guards
 pub fn pal_edit_guard(st: &ConfigState) -> Option<&'static str> {
@@ -719,7 +740,9 @@ pub fn pal_apply_shades(st: &mut ConfigState) {
     }
     let contrast = st.pal_contrast_table[st.active_pal][sel - 4];
     let y = (contrast as f32) * (1.0f32 / 40.0f32);
-    let [fr, fg, fb] = st.user_pal[sel];
+    // C paletteDragMoved shades from the entry color itself, i.e.
+    // palTable[layout][FTC_EditOrder[cfg_ColorNum]], not the radio slot
+    let [fr, fg, fb] = st.user_pal[FTC_EDIT_ORDER[sel]];
     for (i, &pal_ix) in PAL_SCALE_ORDER.iter().take(3).enumerate() {
         let x = ((i + 1) as f32) * 0.5f32;
         let mul = if y == 1.0 {
@@ -971,5 +994,67 @@ fn blit_checkbox(v: &mut Video, x: usize, y: usize, checked: bool) {
                 v.px(x + px, y + py, idx);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C showPaletteEditor runs on every layout page (ft2_config.c:1283):
+    /// the R/G/B bars, the contrast row and the Palette: indicator are
+    /// drawn even when the selected theme is not the user palette
+    #[test]
+    fn palette_editor_draws_over_default_theme() {
+        let st = ConfigState::default();
+        let mut v = Video::new();
+        draw_layout_page(&mut v, &st);
+        let w = crate::video::SCREEN_W;
+        // C drawCurrentPaletteColor swatch: fillRect(617,3,10,8, palIndex)
+        // with palIndex = FTC_EditOrder[0] = 1 for the default entry radio
+        assert_eq!(v.fb[3 * w + 620], FTC_EDIT_ORDER[0] as u8);
+        // the R glyph of the R/G/B column paints foreground pixels
+        let mut fg = 0;
+        for y in 17..27 {
+            for x in 503..511 {
+                if v.fb[y * w + x] == PAL_FORGRND {
+                    fg += 1;
+                }
+            }
+        }
+        assert!(fg > 4, "R glyph missing over the default theme: {fg}");
+        // the contrast row paints its label
+        let mut cb = 0;
+        for y in 59..69 {
+            for x in 516..570 {
+                if v.fb[y * w + x] == PAL_FORGRND {
+                    cb += 1;
+                }
+            }
+        }
+        assert!(cb > 10, "contrast label missing: {cb}");
+    }
+}
+
+#[cfg(test)]
+mod shades_tests {
+    use super::*;
+
+    /// C paletteDragMoved shades the Buttons entry from the entry color at
+    /// FTC_EditOrder[5] = 6 (not the radio slot) into scaleOrder[i] + 2
+    #[test]
+    fn pal_apply_shades_buttons_from_entry_color() {
+        let mut st = ConfigState::default();
+        st.active_pal = 11;
+        st.pal_edit_sel = 5;
+        st.user_pal[6] = [30, 30, 30];
+        st.pal_contrast_table[11][1] = 40;
+        pal_apply_shades(&mut st);
+        // contrast 40 -> fContrast 1.0 -> fPalPow returns x: mul 0.5/1/1.5
+        assert_eq!(st.user_pal[6], [30, 30, 30]);
+        assert_eq!(st.user_pal[10], [15, 15, 15]);
+        assert_eq!(st.user_pal[11], [45, 45, 45]);
+        // the desktop shade slots stay untouched while Buttons is edited
+        assert_eq!(st.user_pal[8], ConfigState::default().user_pal[8]);
     }
 }

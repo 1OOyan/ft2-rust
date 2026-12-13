@@ -255,6 +255,10 @@ struct Ft2App {
     midi_conn: Option<midir::MidiInputConnection<MidiQueue>>,
     /// selected MIDI input device index (C midi.inputDeviceNum)
     midi_sel: usize,
+    fullscreen: bool,
+    fs_step: u8,
+    fs_settle: u32,
+    fs_wait: u32,
     /// GUI mirror of the engine channels' live MIDI vibrato/pitch state
     midi_vib: [u16; 32],
     midi_pitch_arr: [i16; 32],
@@ -624,6 +628,10 @@ impl Ft2App {
             midi_queue: std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             midi_conn: None,
             midi_sel: 0,
+            fullscreen: false,
+            fs_step: 0,
+            fs_settle: 0,
+            fs_wait: 0,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
@@ -1944,7 +1952,7 @@ impl Ft2App {
                                 self.pal_err_msg = m.to_string();
                             }
                             None => {
-                                let e = &mut st.user_pal[st.pal_edit_sel as usize][i];
+                                let e = &mut st.user_pal[config::FTC_EDIT_ORDER[st.pal_edit_sel as usize]][i];
                                 *e = e.saturating_sub(1);
                                 config::pal_apply_shades(st);
                             }
@@ -1957,7 +1965,7 @@ impl Ft2App {
                                 self.pal_err_msg = m.to_string();
                             }
                             None => {
-                                let e = &mut st.user_pal[st.pal_edit_sel as usize][i];
+                                let e = &mut st.user_pal[config::FTC_EDIT_ORDER[st.pal_edit_sel as usize]][i];
                                 *e = (*e + 1).min(63);
                                 config::pal_apply_shades(st);
                             }
@@ -2173,7 +2181,8 @@ impl Ft2App {
                             let span = 70 - thumb;
                             if span > 0 {
                                 let v = (((lx as i32 - 536 - thumb / 2) * 63) / span).clamp(0, 63) as u8;
-                                st.user_pal[st.pal_edit_sel as usize][id as usize - 4] = v;
+                                let sel = st.pal_edit_sel as usize;
+                                st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] = v;
                                 config::pal_apply_shades(st);
                             }
                         }
@@ -2303,8 +2312,8 @@ impl Ft2App {
                 let page = diskop::ENTRY_NUM as u32;
                 let end = st.entries.len() as u32;
                 let cur = st.dir_pos.max(0) as u32;
-                let (bx, by, bw, bh) = (335i32, 15i32, 18i32, 143i32);
-                let (ty, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
+                let (by, bh) = (15i32, 143i32);
+                let (_, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
                 let my = ly as i32;
                 let (dbias, last_y) = self.dp_sb_drag.unwrap();
                 if my != last_y {
@@ -7061,6 +7070,44 @@ impl eframe::App for Ft2App {
         // stall probe: a GUI frame longer than 50 ms delays click dispatch and
         // would show up as input lag on the FT2_RECDBG timeline
         let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as u64;
+        // fullscreen request pumps over frames: this WM ignores winit's
+        // fullscreen state, so the port maximizes instead (step 1 lifts the
+        // parity pin the WM honors over the maximize request, step 2 asks)
+        match self.fs_step {
+            1 if self.fs_wait == 0 => {
+                // entering fullscreen lifts the parity pin, exiting returns it
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Resizable(self.fullscreen));
+                self.fs_step = 2;
+                self.fs_wait = 30;
+            }
+            2 if self.fs_wait == 0 => {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(self.fullscreen));
+                if !self.fullscreen {
+                    let f = self.win_scale_applied as f32;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(632.0 * f, 400.0 * f)));
+                }
+                self.fs_step = 0;
+            }
+            _ => {}
+        }
+        if self.fs_wait > 0 {
+            self.fs_wait -= 1;
+        }
+        // the parity pin is enforced by a snap-back watchdog instead of the
+        // WM hint: C's window cannot be resized, so any user resize is undone
+        // on the next frame while fullscreen is down, and the fullscreen /
+        // maximize requests need the resizable hint free
+        if !self.fullscreen && self.fs_settle == 0 {
+            let f = self.win_scale_applied as f32;
+            let (tw, th) = (632.0 * f, 400.0 * f);
+            let sz = ui.ctx().content_rect();
+            if (sz.width() - tw).abs() > 1.0 || (sz.height() - th).abs() > 1.0 {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(tw, th)));
+            }
+        }
+        if self.fs_settle > 0 {
+            self.fs_settle -= 1;
+        }
         let prev = self.last_frame_us.swap(now_us, std::sync::atomic::Ordering::Relaxed);
         if std::env::var_os("FT2_RECDBG").is_some() && now_us - prev > 50_000 {
             eprintln!("[recdbg] slow gui frame {}ms", (now_us - prev) / 1000);
@@ -9332,21 +9379,33 @@ impl eframe::App for Ft2App {
                         key,
                         pressed: true,
                         physical_key,
+                        modifiers,
                         repeat: false,
                         ..
-                    } => Some((*key, *physical_key)),
+                    } => Some((*key, *physical_key, *modifiers)),
                     _ => None,
                 })
             });
             let mods = ui.input(|i| i.modifiers);
-            if let Some((k, pk)) = pressed_key {
+            if let Some((k, pk, emods)) = pressed_key {
                 if std::env::var_os("FT2_KEYTRACE").is_some() {
                     eprintln!("[keydbg] key={k:?} phys={pk:?} shift={} ctrl={} alt={}", mods.shift, mods.ctrl, mods.alt);
                 }
                 // side info may arrive on the logical key or on the physical
                 // one depending on the platform keymap path
                 let right = |side: egui::Key, pk: Option<egui::Key>| k == side || pk == Some(side);
-                if self.nibbles_shown && (self.nibbles.help || self.nibbles.highs) {
+                // the event's own modifiers: the live i.modifiers can already
+                // show NONE when Alt releases in the same event batch
+                if k == egui::Key::Enter && emods.alt {
+                    // Alt+Enter toggles fullscreen; a port-side convenience
+                    // since C carries no fullscreen binding. The parity pin
+                    // keeps the window non-resizable, which the WM honors
+                    // over the fullscreen request, so the pin lifts a frame
+                    // before the request and returns after
+                    self.fullscreen = !self.fullscreen;
+                    self.fs_step = 1;
+                    self.fs_settle = 60;
+                } else if self.nibbles_shown && (self.nibbles.help || self.nibbles.highs) {
                     // any key closes an open help/highs panel
                     self.nibbles.help = false;
                     self.nibbles.highs = false;
@@ -10249,7 +10308,7 @@ fn main() -> eframe::Result<()> {
     let initial = args.iter().find(|a| !a.starts_with('-') && std::path::Path::new(a).is_file()).cloned();
 
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1264.0, 800.0]).with_resizable(false),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1264.0, 800.0]).with_resizable(true),
         ..Default::default()
     };
     eframe::run_native(
@@ -10677,6 +10736,10 @@ mod btn_tests {
             midi_queue: std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
             midi_conn: None,
             midi_sel: 0,
+            fullscreen: false,
+            fs_step: 0,
+            fs_settle: 0,
+            fs_wait: 0,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
