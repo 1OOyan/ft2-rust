@@ -1,0 +1,10 @@
+# The toolchain this workspace is formatted, linted and read with, following
+# ~/repo/endpoint_compliance's rust-toolchain.toml reasoning: a fmt/clippy
+# verdict from two toolchain versions is not the same verdict, so the pin is
+# what makes the gate mean the same thing on a laptop and in a rebuild.
+# 1.100.1 is the rustc this tree is developed and measured with; ft2-clone-rs
+# ships Linux desktop binaries only, so one target is named.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-unknown-linux-gnu"]

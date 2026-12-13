@@ -1,0 +1,7 @@
+# The formatting standard of this workspace, written down instead of assumed
+# (same reasoning as ~/repo/endpoint_compliance/rustfmt.toml): rustfmt's
+# defaults plus the audit sketch's max_width, and nothing else, so a fresh
+# clone and `cargo fmt --check` agree without flags. rustfmt does not wrap
+# comments, doc comments or long string literals.
+edition = "2021"
+max_width = 165

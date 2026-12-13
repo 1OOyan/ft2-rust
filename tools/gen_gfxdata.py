@@ -305,7 +305,7 @@ def main():
     lines.append("];")
     lines.append("pub const SCOPE_MUTE_OFFS: [usize; 16] = [")
     offs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 9, 9, 10, 10, 11, 11]
-    lines.append("    " + ", ".join(f"{k} * SCOPE_MUTE_W * 27" for k in offs) + ",")
+    lines.append("    " + ", ".join("0" if k == 0 else f"{k} * SCOPE_MUTE_W * 27" for k in offs) + ",")
     lines.append("];")
     lines.append("")
     # software mouse cursors (ft2_bmp_mouse.c): 13 idle blocks (3 mouse

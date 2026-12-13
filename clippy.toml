@@ -1,0 +1,9 @@
+# Thresholds adopted from ~/repo/endpoint_compliance/clippy.toml (the audit's
+# four numbers): a function stays small enough to hold in one read, and tests
+# may unwrap/expect because a test that unwraps fails loudly at the right line.
+# What each threshold costs in this tree is recorded in docs/DEBT.md next to
+# the counts they fire at.
+too-many-lines-threshold = 50
+cognitive-complexity-threshold = 10
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

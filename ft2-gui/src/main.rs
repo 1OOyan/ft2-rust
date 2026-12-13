@@ -10339,6 +10339,178 @@ fn egui_key_note_offset(k: egui::Key) -> Option<u8> {
     Some(off)
 }
 
+
+
+
+/// C's filename validation chain: empty, leading dot, illegal characters
+fn validate_filename(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        return Some("Filename can't be empty!");
+    }
+    if name.starts_with('.') {
+        return Some("The very first character in the filename can't be '.' (dot)!");
+    }
+    if name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
+        return Some("The filename can't contain the following characters: \\ / : * ? \" < > |");
+    }
+    None
+}
+
+/// C changeFilenameExt for the sample save modes: the extension is replaced
+/// by the save format's (WAV unless the config says otherwise)
+fn wav_path_for(name: &str) -> String {
+    let stem = match name.rfind('.') {
+        Some(dot) if !name[..dot].contains('/') => &name[..dot],
+        _ => name,
+    };
+    format!("{stem}.wav")
+}
+
+/// C saveSample's WAV container: 16-bit PCM or 8-bit PCM from the sample's
+/// logical data region; range limits the written span like SAVE_RANGE
+fn write_wav(path: &std::path::Path, s: &ft2_core::data::Sample) -> std::io::Result<()> {
+    write_wav_range(path, s, None)
+}
+
+fn write_wav_range(
+    path: &std::path::Path,
+    s: &ft2_core::data::Sample,
+    range: Option<(i32, i32)>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let full = s.length.max(0) as usize;
+    let (r1, r2) = range.unwrap_or((0, s.length.max(0)));
+    let len = (r2 - r1).max(0) as usize;
+    let is16 = s.pcm.as_ref().map(|p| p.is_16bit()).unwrap_or(false);
+    let mut bytes: Vec<u8> = Vec::new();
+    if let Some(pcm) = s.pcm.as_ref() {
+        if is16 {
+            let src = pcm.as_i16();
+            for v in &src[ft2_core::consts::SMP_LEFT_PAD + r1 as usize..ft2_core::consts::SMP_LEFT_PAD + r1 as usize + len] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        } else {
+            let src = pcm.as_i8();
+            for v in &src[ft2_core::consts::SMP_LEFT_PAD + r1 as usize..ft2_core::consts::SMP_LEFT_PAD + r1 as usize + len] {
+                bytes.push(*v as u8);
+            }
+        }
+    }
+    let _ = full;
+    let bits = if is16 { 16u16 } else { 8u16 };
+    let mut f = std::fs::File::create(path)?;
+    let data_len = bytes.len() as u32;
+    f.write_all(b"RIFF")?;
+    f.write_all(&(36 + data_len).to_le_bytes())?;
+    f.write_all(b"WAVEfmt ")?;
+    f.write_all(&16u32.to_le_bytes())?;
+    f.write_all(&1u16.to_le_bytes())?;
+    f.write_all(&1u16.to_le_bytes())?;
+    f.write_all(&48000u32.to_le_bytes())?;
+    f.write_all(&(48000 * (bits as u32 / 8)).to_le_bytes())?;
+    f.write_all(&2u16.to_le_bytes())?;
+    f.write_all(&bits.to_le_bytes())?;
+    f.write_all(b"data")?;
+    f.write_all(&data_len.to_le_bytes())?;
+    f.write_all(&bytes)?;
+    Ok(())
+}
+
+/// US-layout mapping for C's inputBox text entry (letters, digits, space and
+/// the punctuation egui exposes as distinct keys)
+fn key_to_char(k: egui::Key) -> Option<char> {
+    Some(match k {
+        egui::Key::A => 'a',
+        egui::Key::B => 'b',
+        egui::Key::C => 'c',
+        egui::Key::D => 'd',
+        egui::Key::E => 'e',
+        egui::Key::F => 'f',
+        egui::Key::G => 'g',
+        egui::Key::H => 'h',
+        egui::Key::I => 'i',
+        egui::Key::J => 'j',
+        egui::Key::K => 'k',
+        egui::Key::L => 'l',
+        egui::Key::M => 'm',
+        egui::Key::N => 'n',
+        egui::Key::O => 'o',
+        egui::Key::P => 'p',
+        egui::Key::Q => 'q',
+        egui::Key::R => 'r',
+        egui::Key::S => 's',
+        egui::Key::T => 't',
+        egui::Key::U => 'u',
+        egui::Key::V => 'v',
+        egui::Key::W => 'w',
+        egui::Key::X => 'x',
+        egui::Key::Y => 'y',
+        egui::Key::Z => 'z',
+        egui::Key::Num0 => '0',
+        egui::Key::Num1 => '1',
+        egui::Key::Num2 => '2',
+        egui::Key::Num3 => '3',
+        egui::Key::Num4 => '4',
+        egui::Key::Num5 => '5',
+        egui::Key::Num6 => '6',
+        egui::Key::Num7 => '7',
+        egui::Key::Num8 => '8',
+        egui::Key::Num9 => '9',
+        egui::Key::Space => ' ',
+        egui::Key::Minus => '-',
+        egui::Key::Period => '.',
+        egui::Key::Comma => ',',
+        egui::Key::Slash => '/',
+        egui::Key::Semicolon => ';',
+        egui::Key::Quote => '\'',
+        egui::Key::OpenBracket => '[',
+        egui::Key::CloseBracket => ']',
+        egui::Key::Backslash => '\\',
+        egui::Key::Backtick => '`',
+        egui::Key::Equals => '=',
+        egui::Key::Plus => '+',
+        _ => return None,
+    })
+}
+
+/// C strcpy into sample_t.name (22 bytes, NUL padded)
+fn set_name(name: &mut [u8; 22], text: &str) {
+    name.fill(0);
+    for (i, b) in text.bytes().enumerate().take(21) {
+        name[i] = b;
+    }
+}
+
+/// C: the recorded 16-bit chunk becomes the sample data; edge taps are
+/// fixed exactly like a loaded sample (fixSample via fix_sample_edges)
+fn write_recorded(s: &mut ft2_core::data::Sample, data: &[i16], len: i32) {
+    s.length = len;
+    s.flags |= ft2_core::consts::SAMPLE_16BIT;
+    let mut pcm = ft2_core::data::SamplePcm::from_i16(data);
+    s.left_edge_taps = ft2_core::data::fix_sample_edges(
+        &mut pcm,
+        s.length,
+        s.loop_start,
+        s.loop_length,
+        s.flags,
+    );
+    s.pcm = Some(std::sync::Arc::new(pcm));
+}
+
+/// C getMinMax16 over a preview window slice
+fn minmax16(p: &[i16]) -> (i16, i16) {
+    let mut min = 32767;
+    let mut max = -32768i16;
+    for v in p {
+        if *v < min {
+            min = *v;
+        }
+        if *v > max {
+            max = *v;
+        }
+    }
+    (min, max)
+}
 #[cfg(test)]
 mod btn_tests {
     use super::*;
@@ -13017,7 +13189,7 @@ mod btn_tests {
             let p = m.patterns.get(patt).unwrap().as_ref().unwrap();
             // cursor stepped up to row 0, column shifted back up
             assert_eq!(a.cursor_row, 0);
-            assert_eq!(p.notes[0 * 32 + 2].note, 0);
+            assert_eq!(p.notes[2].note, 0);
             assert_eq!(p.notes[1 * 32 + 2].note, 10);
             assert_eq!(p.notes[2 * 32 + 2].note, 20);
         }
@@ -13135,174 +13307,4 @@ mod btn_tests {
         a.song_nudge(Some("shrink"));
         assert_eq!(a.module.as_ref().unwrap().pattern_num_rows[patt] as usize, rows0 + 1);
     }
-}
-
-/// C's filename validation chain: empty, leading dot, illegal characters
-fn validate_filename(name: &str) -> Option<&'static str> {
-    if name.is_empty() {
-        return Some("Filename can't be empty!");
-    }
-    if name.starts_with('.') {
-        return Some("The very first character in the filename can't be '.' (dot)!");
-    }
-    if name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
-        return Some("The filename can't contain the following characters: \\ / : * ? \" < > |");
-    }
-    None
-}
-
-/// C changeFilenameExt for the sample save modes: the extension is replaced
-/// by the save format's (WAV unless the config says otherwise)
-fn wav_path_for(name: &str) -> String {
-    let stem = match name.rfind('.') {
-        Some(dot) if !name[..dot].contains('/') => &name[..dot],
-        _ => name,
-    };
-    format!("{stem}.wav")
-}
-
-/// C saveSample's WAV container: 16-bit PCM or 8-bit PCM from the sample's
-/// logical data region; range limits the written span like SAVE_RANGE
-fn write_wav(path: &std::path::Path, s: &ft2_core::data::Sample) -> std::io::Result<()> {
-    write_wav_range(path, s, None)
-}
-
-fn write_wav_range(
-    path: &std::path::Path,
-    s: &ft2_core::data::Sample,
-    range: Option<(i32, i32)>,
-) -> std::io::Result<()> {
-    use std::io::Write;
-    let full = s.length.max(0) as usize;
-    let (r1, r2) = range.unwrap_or((0, s.length.max(0)));
-    let len = (r2 - r1).max(0) as usize;
-    let is16 = s.pcm.as_ref().map(|p| p.is_16bit()).unwrap_or(false);
-    let mut bytes: Vec<u8> = Vec::new();
-    if let Some(pcm) = s.pcm.as_ref() {
-        if is16 {
-            let src = pcm.as_i16();
-            for v in &src[ft2_core::consts::SMP_LEFT_PAD + r1 as usize..ft2_core::consts::SMP_LEFT_PAD + r1 as usize + len] {
-                bytes.extend_from_slice(&v.to_le_bytes());
-            }
-        } else {
-            let src = pcm.as_i8();
-            for v in &src[ft2_core::consts::SMP_LEFT_PAD + r1 as usize..ft2_core::consts::SMP_LEFT_PAD + r1 as usize + len] {
-                bytes.push(*v as u8);
-            }
-        }
-    }
-    let _ = full;
-    let bits = if is16 { 16u16 } else { 8u16 };
-    let mut f = std::fs::File::create(path)?;
-    let data_len = bytes.len() as u32;
-    f.write_all(b"RIFF")?;
-    f.write_all(&(36 + data_len).to_le_bytes())?;
-    f.write_all(b"WAVEfmt ")?;
-    f.write_all(&16u32.to_le_bytes())?;
-    f.write_all(&1u16.to_le_bytes())?;
-    f.write_all(&1u16.to_le_bytes())?;
-    f.write_all(&48000u32.to_le_bytes())?;
-    f.write_all(&(48000 * (bits as u32 / 8)).to_le_bytes())?;
-    f.write_all(&2u16.to_le_bytes())?;
-    f.write_all(&bits.to_le_bytes())?;
-    f.write_all(b"data")?;
-    f.write_all(&data_len.to_le_bytes())?;
-    f.write_all(&bytes)?;
-    Ok(())
-}
-
-/// US-layout mapping for C's inputBox text entry (letters, digits, space and
-/// the punctuation egui exposes as distinct keys)
-fn key_to_char(k: egui::Key) -> Option<char> {
-    Some(match k {
-        egui::Key::A => 'a',
-        egui::Key::B => 'b',
-        egui::Key::C => 'c',
-        egui::Key::D => 'd',
-        egui::Key::E => 'e',
-        egui::Key::F => 'f',
-        egui::Key::G => 'g',
-        egui::Key::H => 'h',
-        egui::Key::I => 'i',
-        egui::Key::J => 'j',
-        egui::Key::K => 'k',
-        egui::Key::L => 'l',
-        egui::Key::M => 'm',
-        egui::Key::N => 'n',
-        egui::Key::O => 'o',
-        egui::Key::P => 'p',
-        egui::Key::Q => 'q',
-        egui::Key::R => 'r',
-        egui::Key::S => 's',
-        egui::Key::T => 't',
-        egui::Key::U => 'u',
-        egui::Key::V => 'v',
-        egui::Key::W => 'w',
-        egui::Key::X => 'x',
-        egui::Key::Y => 'y',
-        egui::Key::Z => 'z',
-        egui::Key::Num0 => '0',
-        egui::Key::Num1 => '1',
-        egui::Key::Num2 => '2',
-        egui::Key::Num3 => '3',
-        egui::Key::Num4 => '4',
-        egui::Key::Num5 => '5',
-        egui::Key::Num6 => '6',
-        egui::Key::Num7 => '7',
-        egui::Key::Num8 => '8',
-        egui::Key::Num9 => '9',
-        egui::Key::Space => ' ',
-        egui::Key::Minus => '-',
-        egui::Key::Period => '.',
-        egui::Key::Comma => ',',
-        egui::Key::Slash => '/',
-        egui::Key::Semicolon => ';',
-        egui::Key::Quote => '\'',
-        egui::Key::OpenBracket => '[',
-        egui::Key::CloseBracket => ']',
-        egui::Key::Backslash => '\\',
-        egui::Key::Backtick => '`',
-        egui::Key::Equals => '=',
-        egui::Key::Plus => '+',
-        _ => return None,
-    })
-}
-
-/// C strcpy into sample_t.name (22 bytes, NUL padded)
-fn set_name(name: &mut [u8; 22], text: &str) {
-    name.fill(0);
-    for (i, b) in text.bytes().enumerate().take(21) {
-        name[i] = b;
-    }
-}
-
-/// C: the recorded 16-bit chunk becomes the sample data; edge taps are
-/// fixed exactly like a loaded sample (fixSample via fix_sample_edges)
-fn write_recorded(s: &mut ft2_core::data::Sample, data: &[i16], len: i32) {
-    s.length = len;
-    s.flags |= ft2_core::consts::SAMPLE_16BIT;
-    let mut pcm = ft2_core::data::SamplePcm::from_i16(data);
-    s.left_edge_taps = ft2_core::data::fix_sample_edges(
-        &mut pcm,
-        s.length,
-        s.loop_start,
-        s.loop_length,
-        s.flags,
-    );
-    s.pcm = Some(std::sync::Arc::new(pcm));
-}
-
-/// C getMinMax16 over a preview window slice
-fn minmax16(p: &[i16]) -> (i16, i16) {
-    let mut min = 32767;
-    let mut max = -32768i16;
-    for v in p {
-        if *v < min {
-            min = *v;
-        }
-        if *v > max {
-            max = *v;
-        }
-    }
-    (min, max)
 }

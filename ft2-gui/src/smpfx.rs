@@ -710,7 +710,8 @@ pub fn draw_smpfx(
     v.text_out(Font::Font1, 54, 352, PAL_FORGRND, &format!("{:03}", st.cycles));
     v.text_out_shadow(Font::Font1, 121, 352, PAL_FORGRND, PAL_DSKTOP2, "Reson.:");
     v.fill_rect(172, 352, 18, 12, PAL_DESKTOP);
-    if st.resonance <= 0 {
+    // u8: C's <= 0 is == 0 here
+    if st.resonance == 0 {
         v.text_out(Font::Font1, 172, 352, PAL_FORGRND, "off");
     } else {
         v.text_out(Font::Font1, 175, 352, PAL_FORGRND, &format!("{:02}", st.resonance));

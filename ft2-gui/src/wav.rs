@@ -84,7 +84,8 @@ impl WavState {
     }
 
     pub fn end_up(&mut self, song_length: u16) {
-        if self.stop >= 255 {
+        // u8: C's >= 255 is == 255 here
+        if self.stop == 255 {
             return;
         }
         self.stop += 1;
