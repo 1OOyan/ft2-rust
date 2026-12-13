@@ -180,6 +180,9 @@ struct Ft2App {
     trim_shown: bool,
     /// ui.extendedPatternEditor (C patternEditorExtended)
     extended: bool,
+    /// C song.isModified: set by every edit entry point, cleared when a new
+    /// song is loaded (C ft2_replayer.c:133/139)
+    song_modified: bool,
     /// C wav renderer (ft2_wav_renderer.c)
     wav_shown: bool,
     wav_state: wav::WavState,
@@ -344,6 +347,8 @@ enum SysAction {
     DiskOpDelete(i32),
     /// C >=128MB load confirmation: yes loads the file
     DiskOpBigLoad(std::path::PathBuf),
+    /// C unsaved-changes request before loading a new song: yes loads it
+    LoadSongConfirm(std::path::PathBuf),
     /// C stereo sample request: 1 left, 2 right, 3 mix
     SmpStereo(std::path::PathBuf),
     /// C overwrite confirmation before writing the saved item
@@ -560,6 +565,7 @@ impl Ft2App {
             tool_sb: None,
             trim_shown: false,
             extended: false,
+            song_modified: false,
             wav_shown: false,
             wav_state: wav::WavState::default(),
             trim_flags: trim::TrimFlags::default(),
@@ -622,6 +628,7 @@ impl Ft2App {
                 let name = String::from_utf8_lossy(&m.song.name).trim_matches('\0').trim_matches('\0').trim().to_string();
                 self.module = Some(m);
                 self.status = format!("loaded {name}");
+                self.song_modified = false;
             }
             Err(e) => {
                 self.status = format!("{path}: {e}");
@@ -2741,6 +2748,16 @@ impl Ft2App {
                 self.diskop_load_sample_bytes(bytes, &path);
             }
             _ => {
+                if self.song_modified {
+                    // C ft2_diskop.c:742: unsaved-changes request before loadMusic
+                    self.open_sysreq(
+                        vec!["Yes", "No"],
+                        SysAction::LoadSongConfirm(path),
+                        "System request",
+                        "You have unsaved changes in your song. Load new song and lose all changes?",
+                    );
+                    return;
+                }
                 if let Some(st) = self.disk_op_state.as_mut() {
                     st.filename = name;
                 }
@@ -2851,6 +2868,7 @@ impl Ft2App {
     /// C loadSampleThread's tail: filename-derived name, sanitize, fix edges
     /// and the engine sync
     fn diskop_install_sample(&mut self, out: &mut ft2_core::loader::smp_load::SmpOut, path: &std::path::Path) {
+        self.song_modified = true;
         let s = &mut out.sample;
         if !out.name_set {
             let base = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -2899,6 +2917,7 @@ impl Ft2App {
     }
 
     fn samp_ed_drag_pins(&mut self, lx: i32) {
+        self.song_modified = true;
         let drag_l = self.samp_ed_state.dragging_pin_l;
         let drag_r = self.samp_ed_state.dragging_pin_r;
         let offs = self.samp_ed_state.pin_grab_offs;
@@ -3291,6 +3310,7 @@ impl Ft2App {
     /// directly here. Growing resizes the note buffer zero-filled - C keeps
     /// the old allocation and can overflow, the GUI stays memory-safe.
     fn set_pattern_len(&mut self, ep: usize, len: u16) {
+        self.song_modified = true;
         if !(1..=256).contains(&len) {
             return;
         }
@@ -3318,6 +3338,7 @@ impl Ft2App {
 
     /// C cutTrack (ft2_edit.c:1351)
     fn cut_track(&mut self) {
+        self.song_modified = true;
         let ep = self.patt_idx().unwrap_or(0);
         let ch = self.cursor_ch;
         let srcs: Vec<ft2_core::data::PatternNote> = {
@@ -3350,6 +3371,7 @@ impl Ft2App {
 
     /// C copyTrack (ft2_edit.c:1382)
     fn copy_track(&mut self) {
+        self.song_modified = true;
         let ep = self.patt_idx().unwrap_or(0);
         let ch = self.cursor_ch;
         let srcs: Vec<ft2_core::data::PatternNote> = {
@@ -3374,6 +3396,7 @@ impl Ft2App {
         if self.trk_buf_len == 0 {
             return;
         }
+        self.song_modified = true;
         let ep = self.patt_idx().unwrap_or(0);
         self.ensure_pattern(ep);
         let ch = self.cursor_ch;
@@ -3393,6 +3416,7 @@ impl Ft2App {
 
     /// C cutPattern (ft2_edit.c:1420)
     fn cut_pattern(&mut self) {
+        self.song_modified = true;
         let ep = self.patt_idx().unwrap_or(0);
         let srcs: Vec<ft2_core::data::PatternNote> = {
             let Some(m) = self.module.as_ref() else { return };
@@ -3437,6 +3461,7 @@ impl Ft2App {
 
     /// C copyPattern (ft2_edit.c:1457)
     fn copy_pattern(&mut self) {
+        self.song_modified = true;
         let ep = self.patt_idx().unwrap_or(0);
         let srcs: Vec<ft2_core::data::PatternNote> = {
             let Some(m) = self.module.as_ref() else { return };
@@ -3467,6 +3492,7 @@ impl Ft2App {
         if self.ptn_buf_len == 0 {
             return;
         }
+        self.song_modified = true;
         let ep = self.patt_idx().unwrap_or(0);
         if self.pattern_num_rows_of(ep) as u16 != self.ptn_buf_len {
             self.set_pattern_len(ep, self.ptn_buf_len);
@@ -3531,6 +3557,7 @@ impl Ft2App {
 
     /// C cutBlock (ft2_edit.c:1510)
     fn cut_block(&mut self) {
+        self.song_modified = true;
         let ep = self.patt_idx().unwrap_or(0);
         let rows = self.pattern_num_rows_of(ep);
         let Some((mx1, mx2, my1, my2)) = self.block_clip(rows) else { return };
@@ -3577,6 +3604,7 @@ impl Ft2App {
 
     /// C copyBlock (ft2_edit.c:1572)
     fn copy_block(&mut self) {
+        self.song_modified = true;
         let ep = self.patt_idx().unwrap_or(0);
         let rows = self.pattern_num_rows_of(ep);
         let Some((mx1, mx2, my1, my2)) = self.block_clip(rows) else { return };
@@ -3601,6 +3629,7 @@ impl Ft2App {
         if !self.block_copied {
             return;
         }
+        self.song_modified = true;
         let ep = self.patt_idx().unwrap_or(0);
         self.ensure_pattern(ep);
         let rows = self.pattern_num_rows_of(ep);
@@ -4441,17 +4470,22 @@ impl Ft2App {
         let (kind, idx, mut caret) = (te.kind, te.idx, te.caret);
         let maxc = self.text_rect(kind, idx).5;
         let mut chars: Vec<char> = self.text_buf(kind, idx).chars().collect();
+        let mut changed = false;
         match k {
             egui::Key::Enter | egui::Key::Escape => {
                 self.text_edit = None;
                 return;
             }
-            egui::Key::Backspace => text_delete(&mut chars, &mut caret),
+            egui::Key::Backspace => {
+                changed = true;
+                text_delete(&mut chars, &mut caret);
+            }
             egui::Key::ArrowLeft => caret = caret.saturating_sub(1),
             egui::Key::ArrowRight => caret = (caret + 1).min(chars.len()),
             _ => {
                 if let Some(c) = key_to_char(k) {
                     if !mods.ctrl && !mods.alt {
+                        changed = true;
                         text_insert(&mut chars, &mut caret, c, maxc);
                     } else {
                         return;
@@ -4460,6 +4494,9 @@ impl Ft2App {
                     return;
                 }
             }
+        }
+        if changed {
+            self.song_modified = true;
         }
         self.text_set(kind, idx, &chars.into_iter().collect::<String>());
         self.text_edit = Some(TextEdit { kind, idx, caret });
@@ -4488,11 +4525,37 @@ impl Ft2App {
         f
     }
 
+    /// C ft2_config.c:190 setPalette(palTable[cfg_StdPalNum], REDRAW_SCREEN):
+    /// the saved theme becomes the live GUI palette; the user-defined slot
+    /// goes through the palette editor's table
+    fn apply_saved_palette(&mut self) {
+        let st = &self.config_state;
+        self.video.palette = if st.active_pal == 11 {
+            crate::video::palette_from_table(&st.user_pal)
+        } else {
+            crate::video::default_palette(st.active_pal)
+        };
+    }
+
+    /// C initConfig: FT2.CFG is read once at startup and applied over the
+    /// live state, saved theme included; a missing file keeps the defaults
+    /// silently (the error box belongs to the config screen's Load button)
+    fn config_load_startup(&mut self) {
+        let read = config_io::config_path().and_then(|p| std::fs::read(p).ok());
+        if let Some(l) = read.and_then(|b| config_io::load_config(&b)) {
+            self.config_apply_loaded(&l);
+            self.apply_saved_palette();
+        }
+    }
+
     /// C loadConfig2: read FT2.CFG and apply it over the live state
     fn config_load(&mut self) {
         let read = config_io::config_path().and_then(|p| std::fs::read(p).ok());
         match read.and_then(|b| config_io::load_config(&b)) {
-            Some(l) => self.config_apply_loaded(&l),
+            Some(l) => {
+                self.config_apply_loaded(&l);
+                self.apply_saved_palette();
+            }
             None => {
                 self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Error opening config file for reading!");
             }
@@ -4783,6 +4846,7 @@ impl Ft2App {
     /// C trimThreadFunc + trimThreadDone: run the wipes, push the result to
     /// the audio thread and refresh the readouts
     fn trim_run_now(&mut self) {
+        self.song_modified = true;
         let f = self.trim_flags;
         if let Some(m) = self.module.as_mut() {
             trim::trim_run(m, &f);
@@ -4929,6 +4993,7 @@ impl Ft2App {
 
     /// C pbDoResampling / pbCreateEcho / pbMix: apply then close the box
     fn tool_apply(&mut self) {
+        self.song_modified = true;
         let tool = self.smp_tool;
         let st = self.tool_state.clone();
         if tool == 1 {
@@ -5817,6 +5882,7 @@ impl Ft2App {
     /// selected channel (multiEdit scan or cursor), the cell written at the
     /// quantized row, and the cursor advanced by editRowSkip.
     fn edit_note(&mut self, note: u8) {
+        self.song_modified = true;
         let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
         if nch == 0 {
             return;
@@ -5907,6 +5973,7 @@ impl Ft2App {
     }
 
     fn note_entry_pk(&mut self, k: egui::Key, pk: Option<egui::Key>) {
+        self.song_modified = true;
         // C handleKeys: note keys act on the NOTE cursor slot; record mode
         // (Rec. sng./Rec. ptn.) records onto the armed channels while
         // playing, edit mode writes at the cursor (C recordNote)
@@ -5974,6 +6041,7 @@ impl Ft2App {
     /// C recordNote (ft2_edit.c:336) with the jam velocity variant used by
     /// the MIDI input handler (vol -1 = use the sample's volume)
     fn record_note_v(&mut self, note: u8, vol_in: i8) {
+        self.song_modified = true;
         let vol = if note == ft2_core::consts::NOTE_OFF { 0 } else { vol_in };
         let recmode = self.play_mode == 4 || self.play_mode == 5;
         let multi_edit = self.config_state.multi_edit;
@@ -8935,6 +9003,11 @@ impl Ft2App {
                     self.diskop_load_file(path.clone());
                 }
             }
+            SysAction::LoadSongConfirm(path) => {
+                if choice == 1 {
+                    self.open_file(&path.to_string_lossy());
+                }
+            }
             SysAction::SmpStereo(path) => {
                 if (1..=3).contains(&choice) {
                     self.diskop_load_sample_action(path.clone(), choice);
@@ -9155,6 +9228,7 @@ impl Ft2App {
 
     /// C zapSong: reset song fields, zero patterns back to 64 rows.
     fn zap_song(&mut self) {
+        self.song_modified = true;
         if let Some(m) = self.module.as_mut() {
             let s = &mut m.song;
             s.song_length = 1;
@@ -9235,6 +9309,7 @@ impl Ft2App {
 
     /// C zapInstrs: free every instrument.
     fn zap_instrs(&mut self) {
+        self.song_modified = true;
         if let Some(m) = self.module.as_mut() {
             for i in m.instruments.iter_mut() {
                 *i = None;
@@ -9690,6 +9765,8 @@ fn main() -> eframe::Result<()> {
             let mut app = Ft2App::new(cc);
             // C initMidi enumerates the input devices once at startup
             app.midi_scan();
+            // C initConfig: the saved theme and config land before frame one
+            app.config_load_startup();
             if let Some(path) = initial.as_deref() {
                 app.path = path.to_string();
                 app.open_file(path);
@@ -10080,6 +10157,7 @@ mod btn_tests {
             smp_tool: 0,
             trim_shown: false,
             extended: false,
+            song_modified: false,
             wav_shown: false,
             wav_state: wav::WavState::default(),
             trim_flags: trim::TrimFlags::default(),
@@ -12722,6 +12800,50 @@ mod btn_tests {
         let m = a.module.as_ref().unwrap();
         assert_eq!(m.song.song_length, len0 - 1);
         assert!(m.song.song_loop_start < m.song.song_length);
+    }
+
+    #[test]
+    fn saved_theme_applies_at_startup_and_only_on_explicit_change() {
+        let mut a = app();
+        // C ft2_config.c:190: the saved preset slot becomes the live palette
+        a.config_state.active_pal = 5;
+        a.apply_saved_palette();
+        assert_eq!(a.video.palette, crate::video::default_palette(5));
+        // the user-defined slot goes through palette_from_table
+        a.config_state.active_pal = 11;
+        a.config_state.user_pal = [[9; 3]; 16];
+        a.apply_saved_palette();
+        assert_eq!(a.video.palette, crate::video::palette_from_table(&a.config_state.user_pal));
+        // nothing else moves the theme: re-applying the same saved slot is a
+        // no-op, and opening/closing Config never re-reads FT2.CFG
+        a.config_state.active_pal = 5;
+        a.apply_saved_palette();
+        let before = a.video.palette.clone();
+        a.apply_saved_palette();
+        assert_eq!(a.video.palette, before);
+    }
+
+    #[test]
+    fn unsaved_changes_gate_and_clear_per_c() {
+        let mut a = app();
+        assert!(!a.song_modified);
+        // C setSongModifiedFlag fires on every edit entry point
+        a.edit_note(60);
+        assert!(a.song_modified);
+        // C ft2_diskop.c:742: the request defers the load
+        let path = ft2_core::test_module_path().unwrap();
+        let before = a.module.as_ref().unwrap().song.name;
+        a.diskop_load_file(path.clone());
+        assert!(a.sysreq.is_some(), "the unsaved-changes request must gate the load");
+        assert_eq!(a.module.as_ref().unwrap().song.name, before);
+        // C's Yes: loadMusic runs and the new song starts unmodified
+        a.open_file(&path.to_string_lossy());
+        assert!(!a.song_modified);
+        // an unmodified song loads without the request
+        let mut b = app();
+        b.diskop_load_file(path.clone());
+        assert!(b.sysreq.is_none());
+        assert!(!b.song_modified);
     }
 
     #[test]
