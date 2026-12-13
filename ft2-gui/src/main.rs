@@ -147,6 +147,7 @@ struct Ft2App {
     diskop_mode: u8,
     /// last frame's central-panel rect min for pointer-to-design mapping
     panel_min: Option<egui::Pos2>,
+    panel_size: egui::Vec2,
     /// current pointer in design coords, None when outside the panel
     cur_mouse: Option<(usize, usize)>,
     /// C editor.framesPassed-driven mouse busy animation clocks
@@ -259,6 +260,7 @@ struct Ft2App {
     fs_step: u8,
     fs_settle: u32,
     fs_wait: u32,
+    win_buttons_set: bool,
     /// GUI mirror of the engine channels' live MIDI vibrato/pitch state
     midi_vib: [u16; 32],
     midi_pitch_arr: [i16; 32],
@@ -559,6 +561,7 @@ impl Ft2App {
             sample_bank_offset: 0,
             diskop_mode: 0,
             panel_min: None,
+            panel_size: egui::Vec2::ZERO,
             cur_mouse: None,
             mouse_anim_tick: 0,
             mouse_busy_frame: 0,
@@ -632,6 +635,7 @@ impl Ft2App {
             fs_step: 0,
             fs_settle: 0,
             fs_wait: 0,
+            win_buttons_set: false,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
@@ -7075,13 +7079,15 @@ impl eframe::App for Ft2App {
         // parity pin the WM honors over the maximize request, step 2 asks)
         match self.fs_step {
             1 if self.fs_wait == 0 => {
-                // entering fullscreen lifts the parity pin, exiting returns it
+                // entering fullscreen lifts the parity pin and drops the WM
+                // decorations, whose frame is what left the black side gap
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Resizable(self.fullscreen));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Decorations(!self.fullscreen));
                 self.fs_step = 2;
                 self.fs_wait = 30;
             }
             2 if self.fs_wait == 0 => {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(self.fullscreen));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
                 if !self.fullscreen {
                     let f = self.win_scale_applied as f32;
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(632.0 * f, 400.0 * f)));
@@ -7135,11 +7141,21 @@ impl eframe::App for Ft2App {
         // Fixed window: design pixels are window pixels / f; f follows the
         // config's window-size radio like C's windowModeUpscaleFactor
         let f = win_scale(self.config_state.window_size) as f32;
+        // C's SDL window carries no minimize/maximize buttons; the WM default
+        // decorations would add them, so the first frame disables them
+        if !self.win_buttons_set {
+            self.win_buttons_set = true;
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::EnableButtons {
+                close: true,
+                minimized: false,
+                maximize: false,
+            });
+        }
         // fullscreen stretches the framebuffer over the whole window, so the
-        // design-pixel mapping becomes per-axis instead of the uniform factor
-        let (sx, sy) = if self.fullscreen {
-            let r = ui.ctx().content_rect();
-            (r.width() / 632.0, r.height() / 400.0)
+        // design-pixel mapping becomes per-axis instead of the uniform factor;
+        // the scale comes from the panel interior measured last frame
+        let (sx, sy) = if self.fullscreen && self.panel_size.x > 1.0 {
+            (self.panel_size.x / 632.0, self.panel_size.y / 400.0)
         } else {
             (f, f)
         };
@@ -7698,10 +7714,14 @@ impl eframe::App for Ft2App {
 
         let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
         let panel_resp = panel.show(ui, |ui| {
-            let img = egui::Image::from_texture(&tex).fit_to_exact_size(egui::vec2(video::SCREEN_W as f32 * sx, video::SCREEN_H as f32 * sy));
+            // the panel's own available rect is the window interior in both
+            // windowed and fullscreen modes, which content_rect is not
+            let avail = ui.available_size();
+            let img = egui::Image::from_texture(&tex).fit_to_exact_size(avail);
             ui.add(img)
         });
         self.panel_min = Some(panel_resp.inner.rect.min);
+        self.panel_size = panel_resp.inner.rect.size();
 
         // pattern-editor clicks and cursor keys (C cursorLeft/Right etc.)
         {
@@ -7996,7 +8016,7 @@ impl eframe::App for Ft2App {
         if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
             let pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
             let released_primary = ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
-            let local = (pos - panel_resp.inner.rect.min) / f;
+            let local = (pos - panel_resp.inner.rect.min) / egui::vec2(sx, sy);
             let (mut lx, mut ly) = (local.x as usize, local.y as usize);
             let pressed_r = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
             if (pressed || pressed_r) && !self.sysreq.is_some() {
@@ -10748,6 +10768,7 @@ mod btn_tests {
             fs_step: 0,
             fs_settle: 0,
             fs_wait: 0,
+            win_buttons_set: false,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
@@ -10803,6 +10824,7 @@ mod btn_tests {
             sample_bank_offset: 0,
             diskop_mode: 0,
             panel_min: None,
+            panel_size: egui::Vec2::ZERO,
             cur_mouse: None,
             mouse_anim_tick: 0,
             mouse_busy_frame: 0,
