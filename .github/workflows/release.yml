@@ -52,9 +52,11 @@ jobs:
       - name: build dependencies
         # alsa-sys builds against the system ALSA headers; the runner image ships
         # without them (measured: the release build died in alsa-sys 0.4.0 on 2026-12-13)
+        # the runner service drops to the runner user for jobs, and that user carries
+        # passwordless sudo - the fleet convention (endpoint_compliance Dockerfile line 156)
         run: |
-          apt-get update -qq
-          apt-get install -y -qq libasound2-dev pkg-config
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev pkg-config
       - name: release build
         run: cargo build --release --workspace
       - name: the version without its v
