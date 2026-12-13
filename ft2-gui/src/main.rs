@@ -10938,6 +10938,10 @@ mod btn_tests {
         assert_eq!(m.song.row, 14);
     }
 
+    pub(crate) fn app_pub() -> Ft2App {
+        app()
+    }
+
     fn app() -> Ft2App {
         let m = fixture_module();
         Ft2App {
@@ -14140,5 +14144,49 @@ mod framework_gate_tests {
         let off = draw(false);
         let diff = (0..on.len()).filter(|&i| on[i] != off[i]).count();
         assert!(diff > 1000, "framework border pixels missing: {diff}");
+    }
+}
+
+#[cfg(test)]
+mod zap_probe_tests {
+    #[test]
+    fn zap_then_note_renders_audio() {
+        let mut a = super::btn_tests::app_pub();
+        {
+            let m = a.module.as_mut().unwrap();
+            let p = m.patterns[0].as_mut().unwrap();
+            p.notes[0] = ft2_core::data::PatternNote {
+                note: 40,
+                instr: 1,
+                ..Default::default()
+            };
+        }
+        let st0 = super::wav::WavState::default();
+        let _ = st0;
+        let mut st = super::wav::WavState::default();
+        st.reset(10);
+        st.stop = 0;
+        let full = super::wav::render_offline(a.module.as_ref().unwrap(), &st).unwrap();
+        let peak0 = full.iter().skip(44).map(|&b| b as i32).map(|b| b.abs()).max().unwrap_or(0);
+        eprintln!("baseline peak {peak0} len {}", full.len());
+        a.zap_song();
+        a.ensure_pattern(0);
+        {
+            let m = a.module.as_mut().unwrap();
+            let p = m.patterns[0].as_mut().unwrap();
+            p.notes[0] = ft2_core::data::PatternNote {
+                note: 40,
+                instr: 1,
+                ..Default::default()
+            };
+        }
+        let mut st = super::wav::WavState::default();
+        st.reset(10);
+        st.stop = 0;
+        let full = super::wav::render_offline(a.module.as_ref().unwrap(), &st).unwrap();
+        let peak1 = full.iter().skip(44).map(|&b| b as i32).map(|b| b.abs()).max().unwrap_or(0);
+        eprintln!("post-zap peak {peak1} len {}", full.len());
+        assert!(peak0 > 0, "baseline silent");
+        assert!(peak1 > 0, "post-zap silent");
     }
 }

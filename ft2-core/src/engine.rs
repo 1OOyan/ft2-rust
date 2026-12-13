@@ -764,3 +764,55 @@ mod entered_cell_playback_tests {
         assert!(delay_at.unwrap() < speed);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C zapSong keeps the replayer playable: a note entered after a zap must
+    /// render audio, not silence with a live-looking scope
+    #[test]
+    fn audio_survives_zap() {
+        let Some(bytes) = crate::test_module_bytes() else {
+            panic!("no test module");
+        };
+        let module = crate::loader::load_module_auto(&bytes).unwrap();
+        let mut e = Engine::new(44100);
+        e.load_module(module);
+        e.set_reference_freq(44100, 44100);
+        e.start_playing(0, 0);
+        let mut l = vec![0.0f32; 44100 * 2];
+        let mut r = vec![0.0f32; 44100 * 2];
+        e.render_stereo(&mut l, &mut r);
+        let peak0 = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
+        e.zap_song();
+        // the GUI's post-zap note entry lands here through its pattern sync
+        let mut notes = vec![
+            crate::data::PatternNote {
+                note: 40,
+                instr: 1,
+                vol: 64,
+                efx: 0,
+                efx_data: 0,
+            };
+            64 * crate::consts::MAX_CHANNELS
+        ];
+        notes[0] = crate::data::PatternNote {
+            note: 40,
+            instr: 1,
+            vol: 64,
+            efx: 0,
+            efx_data: 0,
+        };
+        e.module.patterns[0] = Some(crate::data::Pattern { num_rows: 64, notes });
+        e.module.pattern_num_rows[0] = 64;
+        e.start_playing(0, 0);
+        let mut l = vec![0.0f32; 44100 * 2];
+        let mut r = vec![0.0f32; 44100 * 2];
+        e.render_stereo(&mut l, &mut r);
+        let peak1 = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
+        eprintln!("peak0 {peak0} peak1 {peak1}");
+        assert!(peak0 > 0.0, "baseline silent");
+        assert!(peak1 > 0.0, "post-zap silent");
+    }
+}
