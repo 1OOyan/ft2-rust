@@ -1,0 +1,69 @@
+# The per-commit gate: the same builds and the same packages the release workflow ships,
+# run on every push to main and every pull request, on this repository's own self-hosted
+# runners (the labels come from the repository variables RUNNER_LABELS / WIN_RUNNER_LABELS,
+# the same convention endpoint_compliance carries so a fleet change is one variable edit).
+#
+# ─────────────────────────────────────────────────────────────────────────────────────
+# The Linux job runs the standing gate set: fmt --check, clippy --workspace --all-targets,
+# cargo test --release --workspace, the release build, and both Linux packages (the .rpm leg
+# drives rpmbuild inside a fedora container through the mounted Docker socket, because
+# rpmbuild is not installed on the build host). The Windows job compiles the exes natively so
+# a broken Windows build is red here and not at release time.
+#
+# Nothing is uploaded here: this repository's account carries a stuck Actions artifact meter
+# (endpoint_compliance measured it at 0.5/0.5 GB with zero artifacts listed, 2026-12-10), so
+# bytes travel between jobs on actions/cache, whose allowance the meter does not govern. The
+# package round's value in this workflow is that it runs green, not that its files are kept.
+# ─────────────────────────────────────────────────────────────────────────────────────
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","linux","ft2-lab"]') }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: format
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: tests
+        run: cargo test --release --workspace
+      - name: release build
+        run: cargo build --release --workspace
+      - name: linux packages
+        run: sh ops/build-packages.sh
+
+  windows:
+    runs-on: ${{ fromJSON(vars.WIN_RUNNER_LABELS || '["self-hosted","Windows","ft2-win"]') }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: rust toolchain
+        # The guest ships without cargo; rustup is the only installer the job trusts, and the
+        # toolchain pin lives in rust-toolchain.toml which rustup honours on first build.
+        shell: powershell
+        run: |
+          if (!(Test-Path "$env:USERPROFILE\.cargo\bin\rustc.exe")) {
+            Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile "$env:RUNNER_TEMP\rustup-init.exe" -UseBasicParsing
+            & "$env:RUNNER_TEMP\rustup-init.exe" -y --default-toolchain stable --profile minimal
+          }
+          & "$env:USERPROFILE\.cargo\bin\rustc.exe" --version
+      - name: release build
+        shell: bash
+        run: cargo build --release --workspace

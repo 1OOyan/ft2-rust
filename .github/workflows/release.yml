@@ -1,0 +1,154 @@
+# Publish what the tags carry: one immutable release per version tag with the Windows MSI and
+# the Linux .deb/.rpm built from the tag's own commit.
+#
+# ─────────────────────────────────────────────────────────────────────────────────────
+# Two build jobs on the two self-hosted runners and one publisher, because an MSI cannot be
+# built on Linux (WiX P/Invokes msi.dll, upstream wixtoolset/issues#7154) and a publisher that
+# built bytes as it published them would tie the release notes to whichever machine won.
+#
+# A tag push, or a hand-started run naming a tag: the second is how a tag published before
+# this workflow existed gets its release without cutting a new version. Both paths check the
+# named tag out below, so the bytes come from the tag being published and never from the tip
+# of main.
+#
+# Bytes travel between the jobs on actions/cache, not on the Actions artifact service: this
+# account's artifact meter has been stuck at 0.5/0.5 GB since 2026-12-10 (measured in
+# endpoint_compliance, community #201519 class) while cache is a separate allowance.
+#
+# One publishing path: a release is a build with a name, and it carries the bytes its own
+# jobs built. Nothing is fetched from a previous run and called current.
+# ─────────────────────────────────────────────────────────────────────────────────────
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: existing tag to (re)publish assets for, e.g. v0.1.0
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux-build:
+    if: github.ref_type == 'tag' ||
+      (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","linux","ft2-lab"]') }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+      - name: release build
+        run: cargo build --release --workspace
+      - name: the version without its v
+        run: echo "FT2_PKG_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+      - name: linux packages
+        run: sh ops/build-packages.sh
+      - name: keep the packages for the publisher
+        uses: actions/cache/save@v4
+        with:
+          path: build/packages
+          key: ft2-rel-pkg-${{ github.run_id }}
+
+  windows-build:
+    if: github.ref_type == 'tag' ||
+      (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ${{ fromJSON(vars.WIN_RUNNER_LABELS || '["self-hosted","Windows","ft2-win"]') }}
+    timeout-minutes: 120
+    env:
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+      # git on the SYSTEM shell refuses the NETWORK SERVICE-owned workspace as dubious - the
+      # wall this runner has met three times in endpoint_compliance; env config carries the
+      # exception for the process and writes nothing into any profile.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: '*'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          fetch-depth: 0
+      - name: rust toolchain
+        shell: powershell
+        run: |
+          if (!(Test-Path "$env:USERPROFILE\.cargo\bin\rustc.exe")) {
+            Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile "$env:RUNNER_TEMP\rustup-init.exe" -UseBasicParsing
+            & "$env:RUNNER_TEMP\rustup-init.exe" -y --default-toolchain stable --profile minimal
+          }
+          Add-Content $env:GITHUB_PATH "$env:USERPROFILE\.cargo\bin"
+          & "$env:USERPROFILE\.cargo\bin\rustc.exe" --version
+      - name: WiX 3.14, verified before it runs
+        shell: powershell
+        run: |
+          $url = 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip'
+          $want = '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31'
+          $zip = Join-Path $env:RUNNER_TEMP 'wix.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+          $got = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLower()
+          if ($got -ne $want) { Write-Error ("wix314-binaries.zip is $got, expected $want") }
+          New-Item -ItemType Directory -Force -Path C:\wix | Out-Null
+          Expand-Archive -Path $zip -DestinationPath C:\wix -Force
+          foreach ($n in 'candle.exe','light.exe','WixUIExtension.dll','WixUtilExtension.dll') {
+            if (-not (Test-Path (Join-Path 'C:\wix' $n))) { Write-Error "C:\wix\$n is missing" }
+          }
+      - name: release build
+        shell: bash
+        run: cargo build --release --workspace
+      - name: the version without its v
+        shell: bash
+        run: echo "FT2_MSI_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+      - name: the MSI
+        shell: bash
+        env:
+          FT2_WIN_BIN: ${{ github.workspace }}\target\release
+          WIX_DIR: C:\wix
+        run: sh ops/build-msi.sh
+      - name: keep the MSI for the publisher
+        uses: actions/cache/save@v4
+        with:
+          path: build/msi
+          key: ft2-rel-msi-${{ github.run_id }}
+
+  publish:
+    needs: [linux-build, windows-build]
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","linux","ft2-lab"]') }}
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          fetch-depth: 0
+      - name: the packages the build jobs produced
+        uses: actions/cache/restore@v4
+        with:
+          path: build/packages
+          fail-on-cache-miss: true
+      - name: the MSI the build job produced
+        uses: actions/cache/restore@v4
+        with:
+          path: build/msi
+          fail-on-cache-miss: true
+      - name: the release
+        run: |
+          notes=$(git tag -l --format='%(contents)' "$TAG" | head -40)
+          if [ -z "$notes" ]; then notes="FT2 clone $TAG"; fi
+          gh release create "$TAG" --title "$TAG" --notes "$notes"
+          gh release upload "$TAG" build/packages/* build/msi/* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

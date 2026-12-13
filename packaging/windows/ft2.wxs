@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WiX 3.14 source for the FT2 clone MSI. Packed on the Windows runner by ops/build-msi.sh
+     with candle + light (WiX v4+ P/Invokes msi.dll and cannot run on Linux, upstream
+     wixtoolset/issues#7154). VERSION and FT2_WIN_BIN arrive as preprocessor env so the same
+     file packs any tag. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="FT2 clone" Language="1033" Version="$(env.FT2_MSI_VERSION)"
+           Manufacturer="FT2 clone port (Rust)" UpgradeCode="7B4E1D62-9C3A-4E58-8F21-0A6C5D4B3E91">
+    <Package InstallerVersion="200" Compressed="yes" />
+    <Media Id="1" Cabinet="ft2.cab" EmbedCab="yes" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="FT2 clone">
+          <Directory Id="BINFOLDER" Name="bin" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="FT2 clone" />
+      </Directory>
+    </Directory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="FT2Gui" Guid="*">
+        <File Id="FT2GuiExe" Name="ft2-gui.exe"
+              Source="$(env.FT2_WIN_BIN)\ft2-gui.exe" KeyPath="yes" />
+        <Shortcut Id="StartMenuShortcut" Directory="ApplicationProgramsFolder"
+                  Name="FT2 clone" Target="[!FT2GuiExe]" WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+      </Component>
+      <Component Id="FT2Cli" Guid="*" Directory="BINFOLDER">
+        <File Id="FT2CliExe" Name="ft2-cli.exe"
+              Source="$(env.FT2_WIN_BIN)\ft2-cli.exe" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="ProductFeature" Title="FT2 clone" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+  </Product>
+</Wix>
