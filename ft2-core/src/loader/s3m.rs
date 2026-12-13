@@ -281,78 +281,10 @@ fn s3m_efx_block(tn: &mut PatternNote, chn: usize, index: usize, buf: &[u8], bit
     index
 }
 
-pub fn load_s3m(data: &[u8]) -> Result<Module> {
-    if data.len() < S3M_HEADER_SIZE {
-        return Err(LoadError::TooSmall);
-    }
-    let mut r = Reader::new(data);
-
-    let name = r.read_bytes(28)?.to_vec();
-    r.skip(1); // _magic_pinit
-    let smp_type = r.read_u8()?;
-    r.skip(2); // _reserved1
-    let num_orders = r.read_i16()? as i32;
-    let num_samples = r.read_i16()? as i32;
-    let num_patterns = r.read_i16()? as i32;
-    r.skip(2); // flags
-    r.skip(2); // junk3
-    let ffi = r.read_u16()?;
-    let id: Vec<u8> = r.read_bytes(4)?.to_vec();
-    let _global_vol = r.read_u8()?;
-    let speed = r.read_u8()?;
-    let bpm = r.read_u8()?;
-    r.set_pos(S3M_HEADER_SIZE); // skip mastermul/ultraclick/pan/reserved/chnSettings
-
-    if smp_type != 16 {
-        return Err(LoadError::Corrupt);
-    }
-    if !(1..=2).contains(&ffi) {
-        return Err(LoadError::Corrupt);
-    }
-    if num_samples > MAX_INST as i32 {
-        return Err(LoadError::Corrupt);
-    }
-    if num_orders > MAX_ORDERS as i32 {
-        return Err(LoadError::TooManyOrders);
-    }
-    if num_patterns > MAX_PATTERNS as i32 {
-        return Err(LoadError::TooManyPatterns);
-    }
-    let _ = &id;
-
-    // ---- order table ----
-    let (orders, song_length) = s3m_order_table(&mut r, num_orders as usize)?;
-    let mut module = Module::new_empty();
-    // S3M uses Amiga periods
-    module.linear_periods = false;
-    module.song.name[..20].copy_from_slice(&name[..20]);
-    module.song.song_length = song_length as u16;
-    module.song.bpm = bpm as u16;
-    module.song.speed = speed as u16;
-    module.song.initial_speed = speed as u16;
-    module.song.orders.copy_from_slice(&orders);
-    // ---- offset tables ----
-    let mut sample_offsets = vec![0u32; num_samples.max(0) as usize];
-    for so in sample_offsets.iter_mut().take(num_samples as usize) {
-        let u16v = r.read_u16()?;
-        *so = (u16v as u32) << 4;
-    }
-    let mut pattern_offsets = vec![0u32; num_patterns.max(0) as usize];
-    for po in pattern_offsets.iter_mut().take(num_patterns as usize) {
-        let u16v = r.read_u16()?;
-        *po = (u16v as u32) << 4;
-    }
-
-    // ---- patterns ----
-    let (pats, patt_rows, highest_channel) = s3m_patterns(data, &pattern_offsets, num_patterns as usize)?;
-    for (idx, p) in pats.into_iter().enumerate().take(MAX_PATTERNS) {
-        module.patterns[idx] = p;
-    }
-    module.pattern_num_rows = patt_rows;
-    module.song.num_channels = (highest_channel + 1).min(MAX_CHANNELS);
-
+/// S3M sample loop: headers become instruments 1..num_samples (C load_s3m).
+fn s3m_samples(data: &[u8], sample_offsets: &[u32], num_samples: usize, ffi: u16, module: &mut Module) -> Result<()> {
     // ---- samples ----
-    for (i, &soff) in sample_offsets.iter().enumerate().take(num_samples as usize) {
+    for (i, &soff) in sample_offsets.iter().enumerate().take(num_samples) {
         if soff == 0 {
             continue;
         }
@@ -480,6 +412,81 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
         module.instruments[ins_idx] = Some(ins);
     }
 
+    Ok(())
+}
+
+pub fn load_s3m(data: &[u8]) -> Result<Module> {
+    if data.len() < S3M_HEADER_SIZE {
+        return Err(LoadError::TooSmall);
+    }
+    let mut r = Reader::new(data);
+
+    let name = r.read_bytes(28)?.to_vec();
+    r.skip(1); // _magic_pinit
+    let smp_type = r.read_u8()?;
+    r.skip(2); // _reserved1
+    let num_orders = r.read_i16()? as i32;
+    let num_samples = r.read_i16()? as i32;
+    let num_patterns = r.read_i16()? as i32;
+    r.skip(2); // flags
+    r.skip(2); // junk3
+    let ffi = r.read_u16()?;
+    let id: Vec<u8> = r.read_bytes(4)?.to_vec();
+    let _global_vol = r.read_u8()?;
+    let speed = r.read_u8()?;
+    let bpm = r.read_u8()?;
+    r.set_pos(S3M_HEADER_SIZE); // skip mastermul/ultraclick/pan/reserved/chnSettings
+
+    if smp_type != 16 {
+        return Err(LoadError::Corrupt);
+    }
+    if !(1..=2).contains(&ffi) {
+        return Err(LoadError::Corrupt);
+    }
+    if num_samples > MAX_INST as i32 {
+        return Err(LoadError::Corrupt);
+    }
+    if num_orders > MAX_ORDERS as i32 {
+        return Err(LoadError::TooManyOrders);
+    }
+    if num_patterns > MAX_PATTERNS as i32 {
+        return Err(LoadError::TooManyPatterns);
+    }
+    let _ = &id;
+
+    // ---- order table ----
+    let (orders, song_length) = s3m_order_table(&mut r, num_orders as usize)?;
+    let mut module = Module::new_empty();
+    // S3M uses Amiga periods
+    module.linear_periods = false;
+    module.song.name[..20].copy_from_slice(&name[..20]);
+    module.song.song_length = song_length as u16;
+    module.song.bpm = bpm as u16;
+    module.song.speed = speed as u16;
+    module.song.initial_speed = speed as u16;
+    module.song.orders.copy_from_slice(&orders);
+    // ---- offset tables ----
+    let mut sample_offsets = vec![0u32; num_samples.max(0) as usize];
+    for so in sample_offsets.iter_mut().take(num_samples as usize) {
+        let u16v = r.read_u16()?;
+        *so = (u16v as u32) << 4;
+    }
+    let mut pattern_offsets = vec![0u32; num_patterns.max(0) as usize];
+    for po in pattern_offsets.iter_mut().take(num_patterns as usize) {
+        let u16v = r.read_u16()?;
+        *po = (u16v as u32) << 4;
+    }
+
+    // ---- patterns ----
+    let (pats, patt_rows, highest_channel) = s3m_patterns(data, &pattern_offsets, num_patterns as usize)?;
+    for (idx, p) in pats.into_iter().enumerate().take(MAX_PATTERNS) {
+        module.patterns[idx] = p;
+    }
+    module.pattern_num_rows = patt_rows;
+    module.song.num_channels = (highest_channel + 1).min(MAX_CHANNELS);
+
+    // ---- samples ----
+    s3m_samples(data, &sample_offsets, num_samples as usize, ffi, &mut module)?;
     Ok(module)
 }
 
