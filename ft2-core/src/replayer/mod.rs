@@ -992,6 +992,9 @@ impl Engine {
 
             if self.play_mode != PLAYMODE_PATT && self.play_mode != PLAYMODE_RECPATT {
                 if self.bxx_overflow {
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] bxx overflow advance: song_pos 0 (was {})", self.module.song.song_pos);
+                    }
                     self.module.song.song_pos = 0;
                     self.bxx_overflow = false;
                 } else {

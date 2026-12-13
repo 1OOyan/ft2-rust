@@ -549,6 +549,9 @@ impl Engine {
         if self.play_mode != PLAYMODE_PATT && self.play_mode != PLAYMODE_RECPATT {
             let pos = (param as i16) - 1;
             if pos < 0 || pos >= self.module.song.song_length as i16 {
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] position jump overflow param={param} pos={pos}");
+                }
                 self.bxx_overflow = true;
             } else {
                 self.module.song.song_pos = pos;
