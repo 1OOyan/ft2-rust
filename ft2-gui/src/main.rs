@@ -7213,6 +7213,12 @@ impl Ft2App {
     /// rather than the fullscreen flag - clicks stay aligned through the WM
     /// resize transition in both directions
     fn fs_scale(&self, f: f32) -> (f32, f32) {
+        // while the pump is mid-flight the frame draws at the fixed design
+        // size (see the panel draw site), so the pointer mapping must stay
+        // uniform too or clicks would disagree with the paint
+        if self.fs_step != 0 || self.fs_wait > 0 {
+            return (f, f);
+        }
         if self.panel_size.x > 1.0 && ((self.panel_size.x - 632.0 * f).abs() > 1.0 || (self.panel_size.y - 400.0 * f).abs() > 1.0) {
             (self.panel_size.x / 632.0, self.panel_size.y / 400.0)
         } else {
@@ -7861,7 +7867,18 @@ impl eframe::App for Ft2App {
             // the panel's own available rect is the window interior in both
             // windowed and fullscreen modes, which content_rect is not
             let avail = ui.available_size();
-            let img = egui::Image::from_texture(&tex).fit_to_exact_size(avail);
+            // during the pump's transition window the WM reshapes the window
+            // in stages (decorations off, then the maximize jump); filling the
+            // changing interior each frame would stretch the framebuffer to a
+            // different size on every stage and flicker, so the frame holds
+            // the fixed design size from the panel origin until the pump
+            // completes and the single resize lands
+            let size = if self.fs_step != 0 || self.fs_wait > 0 {
+                egui::vec2(632.0 * f, 400.0 * f)
+            } else {
+                avail
+            };
+            let img = egui::Image::from_texture(&tex).fit_to_exact_size(size);
             ui.add(img)
         });
         self.panel_min = Some(panel_resp.inner.rect.min);
@@ -14013,6 +14030,9 @@ mod btn_tests {
         let (c, _) = a.fs_tick(2.0);
         assert_eq!(c, vec![FsCmd::Resizable(true), FsCmd::Decorations(false)]);
         assert!(!a.fs_pending);
+        // the pump is idle again here: step 2 already fired on the tick above
+        a.fs_step = 0;
+        a.fs_wait = 0;
         // windowed: uniform scale; fullscreen or mid-transition: per-axis
         a.panel_size = egui::vec2(1264.0, 800.0);
         assert_eq!(a.fs_scale(2.0), (2.0, 2.0));
@@ -14020,6 +14040,12 @@ mod btn_tests {
         let s = a.fs_scale(2.0);
         assert_ne!(s, (2.0, 2.0));
         assert!((s.0 - 1920.0 / 632.0).abs() < 1e-6);
+        // mid-pump the paint holds the fixed size, so the mapping does too
+        a.fs_step = 1;
+        a.fs_wait = 10;
+        assert_eq!(a.fs_scale(2.0), (2.0, 2.0));
+        a.fs_step = 0;
+        a.fs_wait = 0;
         // the watchdog only bites while windowed and settled
         a.fullscreen = false;
         a.fs_settle = 0;
