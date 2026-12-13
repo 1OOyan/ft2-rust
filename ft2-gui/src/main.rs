@@ -8259,9 +8259,6 @@ impl eframe::App for Ft2App {
                             });
                             let len = len.unwrap_or(0);
                             samp_ed::edit_sample_press(&mut self.samp_ed_state, len, lx as i32, ly as i32);
-                            if let Some(p) = self.player.as_ref() {
-                                p.pause(true);
-                            }
                         }
                         if right_held && self.samp_ed_state.edit_draw.is_some() {
                             let shift = ui.input(|i| i.modifiers.shift);
@@ -8297,9 +8294,6 @@ impl eframe::App for Ft2App {
                             if let Some(ins) = m.instrument(self.cur_instr as usize) {
                                 p.sync_instr(self.cur_instr, ins);
                             }
-                        }
-                        if let Some(p) = self.player.as_ref() {
-                            p.pause(false);
                         }
                     }
                 }
