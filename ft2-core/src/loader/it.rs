@@ -54,170 +54,241 @@ fn le_u32(src: &[u8], off: usize) -> u32 {
 }
 
 /// IT 16-bit sample decompressor (C `decompress16BitData`).
+/// IT 16-bit sample decompressor state (C `decompress16BitData`).
+struct D16<'a> {
+    dst16: &'a mut [i16],
+    block_length: usize,
+    di: usize,
+    so: usize,
+    last_val: i16,
+    bit_depth: u32,
+    bit_depth_inv: u32,
+    bits_read: u32,
+}
+
+impl D16<'_> {
+    /// bitDepth <= 6 branch; always ends the iteration (C continues).
+    fn step_low(&mut self, bytes32: u32) {
+        let bytes32 = bytes32 << (self.bit_depth_inv & 0x1F);
+        let bytes16 = bytes32 as u16;
+        if bytes16 != 0x8000 {
+            self.last_val = self.last_val.wrapping_add((bytes16 as i16) >> (self.bit_depth_inv & 0x1F));
+            self.dst16[self.di] = self.last_val;
+            self.di += 1;
+            self.block_length -= 1;
+        } else {
+            let mut byte8 = ((bytes32 >> 16) & 0xF) + 1;
+            if byte8 >= self.bit_depth {
+                byte8 += 1;
+            }
+            self.bit_depth = byte8;
+            self.bit_depth_inv = 16;
+            if self.bit_depth_inv < self.bit_depth {
+                self.bit_depth_inv += 1;
+            }
+            self.bit_depth_inv -= self.bit_depth;
+            self.bits_read += 4;
+        }
+    }
+
+    /// bitDepth <= 16 branch; always ends the iteration (C continues).
+    fn step_mid(&mut self, bytes32: u32) {
+        let bytes16 = bytes32 as u16;
+        let mut tmp16 = 0xFFFFu16 >> (self.bit_depth_inv & 0x1F);
+        let mut bytes16 = bytes16 & tmp16;
+        tmp16 = (tmp16 >> 1) - 8;
+        if bytes16 > tmp16.wrapping_add(16) || bytes16 <= tmp16 {
+            bytes16 <<= self.bit_depth_inv & 0x1F;
+            self.last_val = self.last_val.wrapping_add((bytes16 as i16) >> (self.bit_depth_inv & 0x1F));
+            self.dst16[self.di] = self.last_val;
+            self.di += 1;
+            self.block_length -= 1;
+            return;
+        }
+        let mut byte8 = bytes16.wrapping_sub(tmp16) as u8;
+        if (byte8 as u32) >= self.bit_depth {
+            byte8 += 1;
+        }
+        self.bit_depth = byte8 as u32;
+        self.bit_depth_inv = 16;
+        if self.bit_depth_inv < self.bit_depth {
+            self.bit_depth_inv += 1;
+        }
+        self.bit_depth_inv -= self.bit_depth;
+    }
+
+    /// bitDepth > 16 branch.
+    fn step_high(&mut self, bytes32: u32) {
+        let bytes16 = bytes32 as u16;
+        if bytes32 & 0x10000 != 0 {
+            self.bit_depth = (bytes16 as u8 + 1) as u32;
+            self.bit_depth_inv = 16 - self.bit_depth;
+        } else {
+            self.last_val = self.last_val.wrapping_add(bytes16 as i16);
+            self.dst16[self.di] = self.last_val;
+            self.di += 1;
+            self.block_length -= 1;
+        }
+    }
+}
+
 fn decompress16_bit(dst: &mut [i16], src: &[u8]) {
     let src = {
         let mut s = src.to_vec();
         s.resize(s.len() + 16, 0);
         s
     };
-    let mut di = 0usize;
-    let mut so = 0usize; // byte offset
-    let mut last_val: i16 = 0;
-    let mut bit_depth: u32 = 17;
-    let mut bit_depth_inv: u32 = 0;
-    let mut bits_read: u32 = 0;
+    let dst_len = dst.len();
+    let mut st = D16 {
+        dst16: dst,
+        block_length: dst_len,
+        di: 0,
+        so: 0, // byte offset
+        last_val: 0,
+        bit_depth: 17,
+        bit_depth_inv: 0,
+        bits_read: 0,
+    };
+    while st.block_length != 0 && st.di < st.dst16.len() {
+        let bytes32 = le_u32(&src, st.so) >> st.bits_read;
+        st.bits_read += st.bit_depth;
+        st.so += (st.bits_read >> 3) as usize;
+        st.bits_read &= 7;
 
-    let mut block_length = dst.len();
-    while block_length != 0 && di < dst.len() {
-        let bytes32 = le_u32(&src, so) >> bits_read;
-        bits_read += bit_depth;
-        so += (bits_read >> 3) as usize;
-        bits_read &= 7;
-
-        if bit_depth <= 6 {
-            let bytes32 = bytes32 << (bit_depth_inv & 0x1F);
-            let bytes16 = bytes32 as u16;
-            if bytes16 != 0x8000 {
-                last_val = last_val.wrapping_add((bytes16 as i16) >> (bit_depth_inv & 0x1F));
-                dst[di] = last_val;
-                di += 1;
-                block_length -= 1;
-            } else {
-                let mut byte8 = ((bytes32 >> 16) & 0xF) + 1;
-                if byte8 >= bit_depth {
-                    byte8 += 1;
-                }
-                bit_depth = byte8;
-                bit_depth_inv = 16;
-                if bit_depth_inv < bit_depth {
-                    bit_depth_inv += 1;
-                }
-                bit_depth_inv -= bit_depth;
-                bits_read += 4;
-            }
+        if st.bit_depth <= 6 {
+            st.step_low(bytes32);
             continue;
         }
-
-        let bytes16 = bytes32 as u16;
-
-        if bit_depth <= 16 {
-            let mut tmp16 = 0xFFFFu16 >> (bit_depth_inv & 0x1F);
-            let mut bytes16 = bytes16 & tmp16;
-            tmp16 = (tmp16 >> 1) - 8;
-            if bytes16 > tmp16.wrapping_add(16) || bytes16 <= tmp16 {
-                bytes16 <<= bit_depth_inv & 0x1F;
-                last_val = last_val.wrapping_add((bytes16 as i16) >> (bit_depth_inv & 0x1F));
-                dst[di] = last_val;
-                di += 1;
-                block_length -= 1;
-                continue;
-            }
-            let mut byte8 = bytes16.wrapping_sub(tmp16) as u8;
-            if (byte8 as u32) >= bit_depth {
-                byte8 += 1;
-            }
-            bit_depth = byte8 as u32;
-            bit_depth_inv = 16;
-            if bit_depth_inv < bit_depth {
-                bit_depth_inv += 1;
-            }
-            bit_depth_inv -= bit_depth;
+        if st.bit_depth <= 16 {
+            st.step_mid(bytes32);
             continue;
         }
-
-        // bitDepth > 16
-        if bytes32 & 0x10000 != 0 {
-            bit_depth = (bytes16 as u8 + 1) as u32;
-            bit_depth_inv = 16 - bit_depth;
-        } else {
-            last_val = last_val.wrapping_add(bytes16 as i16);
-            dst[di] = last_val;
-            di += 1;
-            block_length -= 1;
-        }
+        st.step_high(bytes32);
     }
 }
 
 /// IT 8-bit sample decompressor (C `decompress8BitData`).
+/// IT 8-bit sample decompressor state (C `decompress8BitData`).
+struct D8<'a> {
+    dst8: &'a mut [i8],
+    block_length: usize,
+    di: usize,
+    so: usize,
+    last_val: u8,
+    bit_depth: u32,
+    bit_depth_inv: u32,
+    bits_read: u32,
+}
+
+impl D8<'_> {
+    /// bitDepth <= 6; None = sample written (C continues), Some = depth update.
+    fn step_low(&mut self, bytes16: u16, byte8: u8) -> Option<u8> {
+        let bytes16 = bytes16 << (self.bit_depth_inv & 0x1F);
+        let byte8 = (bytes16 & 0xFF) as u8;
+        if byte8 != 0x80 {
+            let sh = self.bit_depth_inv & 0x1F;
+            let d = (byte8 as i8) >> sh;
+            self.last_val = self.last_val.wrapping_add(d as u8);
+            self.dst8[self.di] = self.last_val as i8;
+            self.di += 1;
+            self.block_length -= 1;
+            return None;
+        }
+        let byte8 = ((bytes16 >> 8) & 7) as u8;
+        self.bits_read += 3;
+        self.so += (self.bits_read >> 3) as usize;
+        self.bits_read &= 7;
+        Some(byte8)
+    }
+
+    /// bitDepth == 8 branch.
+    fn step_eq8(&mut self, byte8: u8) -> Option<u8> {
+        if !(0x7C..=0x83).contains(&byte8) {
+            self.last_val = self.last_val.wrapping_add(byte8);
+            self.dst8[self.di] = self.last_val as i8;
+            self.di += 1;
+            self.block_length -= 1;
+            return None;
+        }
+        Some(byte8 - 0x7C)
+    }
+
+    /// bitDepth < 8 branch.
+    fn step_lt8(&mut self, byte8: u8) -> Option<u8> {
+        let byte8 = byte8.wrapping_shl(1);
+        if !(0x78..=0x86).contains(&byte8) {
+            let sh = self.bit_depth_inv & 0x1F;
+            self.last_val = self.last_val.wrapping_add(((byte8 as i8) >> sh) as u8);
+            self.dst8[self.di] = self.last_val as i8;
+            self.di += 1;
+            self.block_length -= 1;
+            return None;
+        }
+        Some((byte8 >> 1).wrapping_sub(0x3C))
+    }
+
+    /// bitDepth > 8 branch.
+    fn step_high(&mut self, bytes16: u16, byte8: u8) -> Option<u8> {
+        let bytes16 = bytes16 & 0x1FF;
+        if (bytes16 & 0x100) == 0 {
+            self.last_val = self.last_val.wrapping_add(byte8);
+            self.dst8[self.di] = self.last_val as i8;
+            self.di += 1;
+            self.block_length -= 1;
+            return None;
+        }
+        Some(byte8)
+    }
+}
+
 fn decompress8_bit(dst: &mut [i8], src: &[u8]) {
     let src = {
         let mut s = src.to_vec();
         s.resize(s.len() + 16, 0);
         s
     };
-    let mut di = 0usize;
-    let mut so = 0usize;
-    let mut last_val: u8 = 0;
-    let mut bit_depth: u32 = 9;
-    let mut bit_depth_inv: u32 = 0;
-    let mut bits_read: u32 = 0;
+    let dst_len = dst.len();
+    let mut st = D8 {
+        dst8: dst,
+        block_length: dst_len,
+        di: 0,
+        so: 0,
+        last_val: 0,
+        bit_depth: 9,
+        bit_depth_inv: 0,
+        bits_read: 0,
+    };
+    while st.block_length != 0 && st.di < dst_len {
+        let bytes16 = le_u16(&src, st.so) >> st.bits_read;
+        st.bits_read += st.bit_depth;
+        st.so += (st.bits_read >> 3) as usize;
+        st.bits_read &= 7;
 
-    let mut block_length = dst.len();
-    while block_length != 0 && di < dst.len() {
-        let bytes16 = le_u16(&src, so) >> bits_read;
-        bits_read += bit_depth;
-        so += (bits_read >> 3) as usize;
-        bits_read &= 7;
-
-        let mut byte8 = (bytes16 & 0xFF) as u8;
-
-        if bit_depth <= 6 {
-            let bytes16 = bytes16 << (bit_depth_inv & 0x1F);
-            byte8 = (bytes16 & 0xFF) as u8;
-            if byte8 != 0x80 {
-                let sh = bit_depth_inv & 0x1F;
-                let d = (byte8 as i8) >> sh;
-                last_val = last_val.wrapping_add(d as u8);
-                dst[di] = last_val as i8;
-                di += 1;
-                block_length -= 1;
-                continue;
-            }
-            byte8 = ((bytes16 >> 8) & 7) as u8;
-            bits_read += 3;
-            so += (bits_read >> 3) as usize;
-            bits_read &= 7;
-        } else if bit_depth == 8 {
-            if !(0x7C..=0x83).contains(&byte8) {
-                last_val = last_val.wrapping_add(byte8);
-                dst[di] = last_val as i8;
-                di += 1;
-                block_length -= 1;
-                continue;
-            }
-            byte8 -= 0x7C;
-        } else if bit_depth < 8 {
-            byte8 = byte8.wrapping_shl(1);
-            if !(0x78..=0x86).contains(&byte8) {
-                let sh = bit_depth_inv & 0x1F;
-                last_val = last_val.wrapping_add(((byte8 as i8) >> sh) as u8);
-                dst[di] = last_val as i8;
-                di += 1;
-                block_length -= 1;
-                continue;
-            }
-            byte8 = (byte8 >> 1).wrapping_sub(0x3C);
+        let byte8 = (bytes16 & 0xFF) as u8;
+        let next = if st.bit_depth <= 6 {
+            st.step_low(bytes16, byte8)
+        } else if st.bit_depth == 8 {
+            st.step_eq8(byte8)
+        } else if st.bit_depth < 8 {
+            st.step_lt8(byte8)
         } else {
-            let bytes16 = bytes16 & 0x1FF;
-            if (bytes16 & 0x100) == 0 {
-                last_val = last_val.wrapping_add(byte8);
-                dst[di] = last_val as i8;
-                di += 1;
-                block_length -= 1;
-                continue;
-            }
-        }
+            st.step_high(bytes16, byte8)
+        };
+        let mut byte8 = match next {
+            None => continue,
+            Some(b) => b,
+        };
 
         byte8 += 1;
-        if (byte8 as u32) >= bit_depth {
+        if (byte8 as u32) >= st.bit_depth {
             byte8 += 1;
         }
-        bit_depth = byte8 as u32;
-        bit_depth_inv = 8;
-        if bit_depth_inv < bit_depth {
-            bit_depth_inv += 1;
+        st.bit_depth = byte8 as u32;
+        st.bit_depth_inv = 8;
+        if st.bit_depth_inv < st.bit_depth {
+            st.bit_depth_inv += 1;
         }
-        bit_depth_inv -= bit_depth;
+        st.bit_depth_inv -= st.bit_depth;
     }
 }
 
