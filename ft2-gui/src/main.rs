@@ -14196,3 +14196,40 @@ mod zap_probe_tests {
         assert!(peak1 > 0, "post-zap silent");
     }
 }
+
+#[cfg(test)]
+mod scope_dc_probe {
+    #[test]
+    fn sine_scope_centered() {
+        let mut s = ft2_core::data::Sample::default();
+        crate::smpfx::setup_new_sample(&mut s, 512);
+        let data = crate::smpfx::wave_sample(2, 256, 2);
+        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&data)));
+        let mut sc = ft2_core::scope::ScopeCh {
+            active: true,
+            volume: 32768,
+            sample16: true,
+            loop_type: 1,
+            has_loop: false,
+            backwards: false,
+            position: 0,
+            position_frac: 0,
+            delta: 0,
+            draw_delta: 4 << ft2_core::scope::SCOPE_FRAC_BITS,
+            sample_end: 512,
+            loop_start: 0,
+            loop_length: 512,
+            loop_end: 512,
+            pcm: s.pcm.clone(),
+            last_instr: 255,
+            last_smp: 255,
+        };
+        let pts = ft2_core::scope::draw_points(&mut sc, 288);
+        let mean = pts.iter().sum::<i32>() as f64 / pts.len() as f64;
+        // a symmetric sine wave at full scope volume must stay centered on the
+        // line: the floor asymmetry of C's sample rounding contributes half a
+        // pixel, nothing more
+        assert!(mean.abs() < 1.0, "scope DC offset {mean}");
+        assert!(pts.iter().any(|p| *p >= 17) && pts.iter().any(|p| *p <= -17), "sine amplitude collapsed");
+    }
+}
