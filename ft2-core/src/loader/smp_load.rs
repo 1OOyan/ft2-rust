@@ -423,20 +423,48 @@ pub fn wav_is_stereo(bytes: &[u8]) -> bool {
 /// C loadWAV: chunk walk for fmt/data/smpl/xtra/INAM, then the bit-depth and
 /// stereo conversions; integer 24/32-bit and float widths peak-normalize to
 /// signed 16-bit, 8-bit stays 8-bit signed
-pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str> {
-    if bytes.len() < 12 {
-        return Err("Error loading sample: The sample is not supported or is invalid!");
+/// WAV chunk positions found by the RIFF scan (load_wav).
+struct WavPos {
+    fmt: usize,
+    fmt_len: usize,
+    data: usize,
+    data_len: usize,
+    smpl: usize,
+    smpl_len: usize,
+    xtra: usize,
+    xtra_len: usize,
+    inam: usize,
+    inam_len: usize,
+}
+
+/// INAM lookup inside a LIST chunk (C load_wav's LIST branch).
+fn wav_find_inam(bytes: &[u8], pos: usize, size: usize) -> Option<(usize, usize)> {
+    let mut q = pos;
+    let end = (pos + size).min(bytes.len());
+    while q + 8 <= end {
+        if u32le(bytes, q) == 0x4D414E49 {
+            return Some((q + 8, u32le(bytes, q + 4) as usize));
+        }
+        let sz = u32le(bytes, q + 4) as usize;
+        q += 8 + sz + (sz & 1);
     }
-    let mut fmt: usize = 0;
-    let mut fmt_len: usize = 0;
-    let mut data: usize = 0;
-    let mut data_len: usize = 0;
-    let mut smpl: usize = 0;
-    let mut smpl_len: usize = 0;
-    let mut xtra: usize = 0;
-    let mut xtra_len: usize = 0;
-    let mut inam: usize = 0;
-    let mut inam_len: usize = 0;
+    None
+}
+
+/// RIFF chunk walk: fmt/data/smpl/xtra plus INAM inside a LIST chunk.
+fn wav_scan(bytes: &[u8]) -> WavPos {
+    let mut wp = WavPos {
+        fmt: 0,
+        fmt_len: 0,
+        data: 0,
+        data_len: 0,
+        smpl: 0,
+        smpl_len: 0,
+        xtra: 0,
+        xtra_len: 0,
+        inam: 0,
+        inam_len: 0,
+    };
     let mut pos = 12usize;
     while pos + 8 <= bytes.len() {
         let id = u32le(bytes, pos);
@@ -444,52 +472,46 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
         pos += 8;
         match id {
             0x20746D66 => {
-                fmt = pos;
-                fmt_len = size;
+                wp.fmt = pos;
+                wp.fmt_len = size;
             }
             0x61746164 => {
-                data = pos;
-                data_len = size;
+                wp.data = pos;
+                wp.data_len = size;
             }
             0x6C706D73 => {
-                smpl = pos;
-                smpl_len = size;
+                wp.smpl = pos;
+                wp.smpl_len = size;
             }
             0x61727478 => {
-                xtra = pos;
-                xtra_len = size;
+                wp.xtra = pos;
+                wp.xtra_len = size;
             }
             0x4154534C => {
                 // LIST: look for INAM inside
-                let mut q = pos;
-                let end = (pos + size).min(bytes.len());
-                while q + 8 <= end {
-                    if u32le(bytes, q) == 0x4D414E49 {
-                        inam = q + 8;
-                        inam_len = u32le(bytes, q + 4) as usize;
-                        break;
-                    }
-                    let sz = u32le(bytes, q + 4) as usize;
-                    q += 8 + sz + (sz & 1);
+                if let Some((o, l)) = wav_find_inam(bytes, pos, size) {
+                    wp.inam = o;
+                    wp.inam_len = l;
                 }
             }
             _ => {}
         }
         pos += size + (size & 1);
     }
-    if fmt == 0 || fmt_len < 16 || data == 0 || data_len == 0 {
-        return Err("Error loading sample: The sample is not supported or is invalid!");
-    }
-    let mut audio_format = u16le(bytes, fmt);
-    let num_channels = u16le(bytes, fmt + 2);
-    let sample_rate = u32le(bytes, fmt + 4);
-    let bits = u16le(bytes, fmt + 14);
-    let sample_length = data_len;
+    wp
+}
+
+/// fmt-chunk validation and field extraction (load_wav's C check order).
+fn wav_fields(bytes: &[u8], wp: &WavPos) -> Result<(u16, u16, u32, bool), &'static str> {
+    let mut audio_format = u16le(bytes, wp.fmt);
+    let num_channels = u16le(bytes, wp.fmt + 2);
+    let sample_rate = u32le(bytes, wp.fmt + 4);
+    let bits = u16le(bytes, wp.fmt + 14);
     if audio_format == 0xFFFE {
         // EXTENSIBLE: the real format sits in the sub-format GUID at +24
-        audio_format = u16le(bytes, fmt + 24);
+        audio_format = u16le(bytes, wp.fmt + 24);
     }
-    if sample_rate == 0 || sample_length == 0 || sample_length >= bytes.len() {
+    if sample_rate == 0 || wp.data_len == 0 || wp.data_len >= bytes.len() {
         return Err("Error loading sample: The sample is not supported or is invalid!");
     }
     if audio_format != 1 && audio_format != 3 {
@@ -504,167 +526,175 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
     if bits != 8 && bits != 16 && bits != 24 && bits != 32 && bits != 64 {
         return Err("Error loading sample: Unsupported bitdepth!");
     }
-    if data + sample_length > bytes.len() {
-        return Err("Error loading sample: The sample is not supported or is invalid!");
-    }
-    let stereo = num_channels == 2;
+    Ok((audio_format, bits, sample_rate, num_channels == 2))
+}
 
-    let mut s = Sample::new_empty();
-    if bits == 8 {
-        let mut buf: Vec<i8> = bytes[data..data + sample_length].iter().map(|&v| v as i8).collect();
-        let length = if stereo {
-            let half = sample_length / 2;
-            match stereo_action {
-                STEREO_LEFT => {
-                    for i in 1..half {
-                        buf[i] = buf[i * 2];
-                    }
-                }
-                STEREO_RIGHT => {
-                    for i in 0..half {
-                        buf[i] = buf[i * 2 + 1];
-                    }
-                    if half < buf.len() {
-                        buf[half] = 128u8 as i8;
-                    }
-                }
-                _ => {
-                    for i in 0..half {
-                        buf[i] = ((buf[i * 2] as i32 + buf[i * 2 + 1] as i32) >> 1) as i8;
-                    }
-                    if half < buf.len() {
-                        buf[half] = 128u8 as i8;
-                    }
+/// 8-bit PCM arm: raw bytes, stereo decimation, unsigned-to-signed shift.
+fn wav_decode_i8(bytes: &[u8], data: usize, sample_length: usize, stereo: bool, stereo_action: u8) -> (SamplePcm, i32) {
+    let mut buf: Vec<i8> = bytes[data..data + sample_length].iter().map(|&v| v as i8).collect();
+    let length = if stereo {
+        let half = sample_length / 2;
+        match stereo_action {
+            STEREO_LEFT => {
+                for i in 1..half {
+                    buf[i] = buf[i * 2];
                 }
             }
-            buf.truncate(half);
-            half as i32
-        } else {
-            sample_length as i32
-        };
-        for v in buf.iter_mut() {
-            *v ^= 0x80u8 as i8;
-        }
-        s.pcm = Some(std::sync::Arc::new(SamplePcm::I8(buf)));
-        s.length = length;
-    } else if bits == 16 {
-        let mut buf: Vec<i16> = Vec::with_capacity(sample_length / 2);
-        for i in 0..sample_length / 2 {
-            buf.push(u16le(bytes, data + i * 2) as i16);
-        }
-        let length = if stereo {
-            let half = sample_length / 4;
-            match stereo_action {
-                STEREO_LEFT => {
-                    for i in 1..half {
-                        buf[i] = buf[i * 2];
-                    }
+            STEREO_RIGHT => {
+                for i in 0..half {
+                    buf[i] = buf[i * 2 + 1];
                 }
-                STEREO_RIGHT => {
-                    for i in 0..half {
-                        buf[i] = buf[i * 2 + 1];
-                    }
-                    if half < buf.len() {
-                        buf[half] = 0;
-                    }
-                }
-                _ => {
-                    for i in 0..half {
-                        let smp = buf[i * 2] as i32 + buf[i * 2 + 1] as i32;
-                        buf[i] = (smp >> 1) as i16;
-                    }
-                    if half < buf.len() {
-                        buf[half] = 0;
-                    }
+                if half < buf.len() {
+                    buf[half] = 128u8 as i8;
                 }
             }
-            buf.truncate(half);
-            half as i32
-        } else {
-            (sample_length / 2) as i32
-        };
-        s.flags |= crate::consts::SAMPLE_16BIT;
-        s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(buf)));
-        s.length = length;
+            _ => {
+                for i in 0..half {
+                    buf[i] = ((buf[i * 2] as i32 + buf[i * 2 + 1] as i32) >> 1) as i8;
+                }
+                if half < buf.len() {
+                    buf[half] = 128u8 as i8;
+                }
+            }
+        }
+        buf.truncate(half);
+        half as i32
     } else {
-        // integer 24/32 and float 32/64: decode wide, stereo-decimate,
-        // peak-normalize, truncate to signed 16-bit
-        let wide: Vec<f64> = match (audio_format, bits) {
-            (1, 24) => (0..sample_length / 3)
-                .map(|i| {
-                    let o = data + i * 3;
-                    (((bytes[o + 2] as i32) << 24) | ((bytes[o + 1] as i32) << 16) | ((bytes[o] as i32) << 8)) as f64
-                })
-                .collect(),
-            (1, 32) => (0..sample_length / 4)
-                .map(|i| i32::from_le_bytes([bytes[data + i * 4], bytes[data + i * 4 + 1], bytes[data + i * 4 + 2], bytes[data + i * 4 + 3]]) as f64)
-                .collect(),
-            (3, 32) => (0..sample_length / 4)
-                .map(|i| f32::from_le_bytes([bytes[data + i * 4], bytes[data + i * 4 + 1], bytes[data + i * 4 + 2], bytes[data + i * 4 + 3]]) as f64)
-                .collect(),
-            (3, 64) => (0..sample_length / 8)
-                .map(|i| {
-                    f64::from_le_bytes([
-                        bytes[data + i * 8],
-                        bytes[data + i * 8 + 1],
-                        bytes[data + i * 8 + 2],
-                        bytes[data + i * 8 + 3],
-                        bytes[data + i * 8 + 4],
-                        bytes[data + i * 8 + 5],
-                        bytes[data + i * 8 + 6],
-                        bytes[data + i * 8 + 7],
-                    ])
-                })
-                .collect(),
-            _ => return Err("Error loading sample: The sample is not supported!"),
-        };
-        let mut wide = wide;
-        if stereo {
-            let half = wide.len() / 2;
-            match stereo_action {
-                STEREO_LEFT => {
-                    for i in 1..half {
-                        wide[i] = wide[i * 2];
-                    }
-                }
-                STEREO_RIGHT => {
-                    for i in 0..half {
-                        wide[i] = wide[i * 2 + 1];
-                    }
-                    wide[half] = 0.0;
-                }
-                _ => {
-                    for i in 0..half {
-                        wide[i] = (wide[i * 2] + wide[i * 2 + 1]) * 0.5;
-                    }
-                    wide[half] = 0.0;
+        sample_length as i32
+    };
+    for v in buf.iter_mut() {
+        *v ^= 0x80u8 as i8;
+    }
+    (SamplePcm::I8(buf), length)
+}
+
+/// 16-bit PCM arm: little-endian u16, stereo decimation.
+fn wav_decode_i16(bytes: &[u8], data: usize, sample_length: usize, stereo: bool, stereo_action: u8) -> (SamplePcm, i32) {
+    let mut buf: Vec<i16> = Vec::with_capacity(sample_length / 2);
+    for i in 0..sample_length / 2 {
+        buf.push(u16le(bytes, data + i * 2) as i16);
+    }
+    let length = if stereo {
+        let half = sample_length / 4;
+        match stereo_action {
+            STEREO_LEFT => {
+                for i in 1..half {
+                    buf[i] = buf[i * 2];
                 }
             }
-            wide.truncate(half);
-        }
-        // C normalizeSigned32Bit scales to INT32_MAX, the float normalizers
-        // scale to INT16_MAX before truncation
-        let peak = wide.iter().fold(0.0f64, |m, &v| m.max(v.abs()));
-        if peak > 0.0 {
-            let gain = if audio_format == 1 { (i32::MAX as f64) / peak } else { (i16::MAX as f64) / peak };
-            for v in wide.iter_mut() {
-                *v *= gain;
+            STEREO_RIGHT => {
+                for i in 0..half {
+                    buf[i] = buf[i * 2 + 1];
+                }
+                if half < buf.len() {
+                    buf[half] = 0;
+                }
+            }
+            _ => {
+                for i in 0..half {
+                    let smp = buf[i * 2] as i32 + buf[i * 2 + 1] as i32;
+                    buf[i] = (smp >> 1) as i16;
+                }
+                if half < buf.len() {
+                    buf[half] = 0;
+                }
             }
         }
-        s.flags |= crate::consts::SAMPLE_16BIT;
-        s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(wide.iter().map(|&v| v as i16).collect())));
-        s.length = wide.len() as i32;
+        buf.truncate(half);
+        half as i32
+    } else {
+        (sample_length / 2) as i32
+    };
+    (SamplePcm::I16(buf), length)
+}
+
+/// Raw wide-format decode: 24/32-bit integer and 32/64-bit float to f64.
+fn wav_decode_wide_raw(bytes: &[u8], data: usize, sample_length: usize, audio_format: u16, bits: u16) -> Result<Vec<f64>, &'static str> {
+    let wide = match (audio_format, bits) {
+        (1, 24) => (0..sample_length / 3)
+            .map(|i| {
+                let o = data + i * 3;
+                (((bytes[o + 2] as i32) << 24) | ((bytes[o + 1] as i32) << 16) | ((bytes[o] as i32) << 8)) as f64
+            })
+            .collect(),
+        (1, 32) => (0..sample_length / 4)
+            .map(|i| i32::from_le_bytes([bytes[data + i * 4], bytes[data + i * 4 + 1], bytes[data + i * 4 + 2], bytes[data + i * 4 + 3]]) as f64)
+            .collect(),
+        (3, 32) => (0..sample_length / 4)
+            .map(|i| f32::from_le_bytes([bytes[data + i * 4], bytes[data + i * 4 + 1], bytes[data + i * 4 + 2], bytes[data + i * 4 + 3]]) as f64)
+            .collect(),
+        (3, 64) => (0..sample_length / 8)
+            .map(|i| {
+                f64::from_le_bytes([
+                    bytes[data + i * 8],
+                    bytes[data + i * 8 + 1],
+                    bytes[data + i * 8 + 2],
+                    bytes[data + i * 8 + 3],
+                    bytes[data + i * 8 + 4],
+                    bytes[data + i * 8 + 5],
+                    bytes[data + i * 8 + 6],
+                    bytes[data + i * 8 + 7],
+                ])
+            })
+            .collect(),
+        _ => return Err("Error loading sample: The sample is not supported!"),
+    };
+    Ok(wide)
+}
+
+/// 24/32-bit integer and 32/64-bit float arm: decode wide, stereo decimate,
+/// peak-normalize, truncate to signed 16-bit (C normalizeSigned32Bit and the
+/// float normalizers).
+fn wav_decode_wide(
+    bytes: &[u8],
+    data: usize,
+    sample_length: usize,
+    stereo: bool,
+    stereo_action: u8,
+    audio_format: u16,
+    bits: u16,
+) -> Result<(SamplePcm, i32), &'static str> {
+    let wide = wav_decode_wide_raw(bytes, data, sample_length, audio_format, bits)?;
+    let mut wide = wide;
+    if stereo {
+        let half = wide.len() / 2;
+        match stereo_action {
+            STEREO_LEFT => {
+                for i in 1..half {
+                    wide[i] = wide[i * 2];
+                }
+            }
+            STEREO_RIGHT => {
+                for i in 0..half {
+                    wide[i] = wide[i * 2 + 1];
+                }
+                wide[half] = 0.0;
+            }
+            _ => {
+                for i in 0..half {
+                    wide[i] = (wide[i * 2] + wide[i * 2 + 1]) * 0.5;
+                }
+                wide[half] = 0.0;
+            }
+        }
+        wide.truncate(half);
     }
-    if s.length > MAX_SAMPLE_LEN {
-        s.length = MAX_SAMPLE_LEN;
+    let peak = wide.iter().fold(0.0f64, |m, &v| m.max(v.abs()));
+    if peak > 0.0 {
+        let gain = if audio_format == 1 { (i32::MAX as f64) / peak } else { (i16::MAX as f64) / peak };
+        for v in wide.iter_mut() {
+            *v *= gain;
+        }
     }
-    set_sample_c4_hz(&mut s, sample_rate as i32);
-    s.volume = 64;
-    s.panning = 128;
+    Ok((SamplePcm::I16(wide.iter().map(|&v| v as i16).collect()), wide.len() as i32))
+}
+
+/// xtra (pan/volume overrides) and smpl (loop pair) chunks; returns name_set.
+fn wav_apply_chunks(s: &mut Sample, bytes: &[u8], wp: &WavPos) -> bool {
     // xtra chunk: optional panning/volume overrides
-    if xtra != 0 && xtra_len >= 8 {
-        let flags = u32le(bytes, xtra);
-        let mut o = xtra + 4;
+    if wp.xtra != 0 && wp.xtra_len >= 8 {
+        let flags = u32le(bytes, wp.xtra);
+        let mut o = wp.xtra + 4;
         if flags & 0x20 != 0 {
             let pan = u16le(bytes, o).min(255) as u8;
             s.panning = pan;
@@ -677,8 +707,8 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
     }
     // smpl chunk: a single loop point pair
     let mut name_set = false;
-    if smpl != 0 && smpl_len > 52 {
-        let base = smpl + 28;
+    if wp.smpl != 0 && wp.smpl_len > 52 {
+        let base = wp.smpl + 28;
         if base + 24 <= bytes.len() && u32le(bytes, base) == 1 {
             let ro = base + 8; // skip samplerData + identifier
             let loop_type = u32le(bytes, ro);
@@ -696,10 +726,50 @@ pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str>
             }
         }
     }
-    if inam != 0 && inam_len > 0 {
-        let nl = inam_len.min(22);
-        s.name[..nl].copy_from_slice(&bytes[inam..inam + nl]);
+    if wp.inam != 0 && wp.inam_len > 0 {
+        let nl = wp.inam_len.min(22);
+        s.name[..nl].copy_from_slice(&bytes[wp.inam..wp.inam + nl]);
         name_set = true;
     }
+    name_set
+}
+
+pub fn load_wav(bytes: &[u8], stereo_action: u8) -> Result<SmpOut, &'static str> {
+    if bytes.len() < 12 {
+        return Err("Error loading sample: The sample is not supported or is invalid!");
+    }
+    let wp = wav_scan(bytes);
+    if wp.fmt == 0 || wp.fmt_len < 16 || wp.data == 0 || wp.data_len == 0 {
+        return Err("Error loading sample: The sample is not supported or is invalid!");
+    }
+    let (audio_format, bits, sample_rate, stereo) = wav_fields(bytes, &wp)?;
+    let sample_length = wp.data_len;
+    if wp.data + sample_length > bytes.len() {
+        return Err("Error loading sample: The sample is not supported or is invalid!");
+    }
+
+    let mut s = Sample::new_empty();
+    if bits == 8 {
+        let (pcm, length) = wav_decode_i8(bytes, wp.data, sample_length, stereo, stereo_action);
+        s.pcm = Some(std::sync::Arc::new(pcm));
+        s.length = length;
+    } else if bits == 16 {
+        let (pcm, length) = wav_decode_i16(bytes, wp.data, sample_length, stereo, stereo_action);
+        s.flags |= crate::consts::SAMPLE_16BIT;
+        s.pcm = Some(std::sync::Arc::new(pcm));
+        s.length = length;
+    } else {
+        let (pcm, length) = wav_decode_wide(bytes, wp.data, sample_length, stereo, stereo_action, audio_format, bits)?;
+        s.flags |= crate::consts::SAMPLE_16BIT;
+        s.pcm = Some(std::sync::Arc::new(pcm));
+        s.length = length;
+    }
+    if s.length > MAX_SAMPLE_LEN {
+        s.length = MAX_SAMPLE_LEN;
+    }
+    set_sample_c4_hz(&mut s, sample_rate as i32);
+    s.volume = 64;
+    s.panning = 128;
+    let name_set = wav_apply_chunks(&mut s, bytes, &wp);
     Ok(SmpOut { sample: s, name_set, stereo })
 }
