@@ -2278,9 +2278,82 @@ impl Ft2App {
                     }
                 }
             }
-            _ => {
-                // MOD/instrument/pattern/track savers not ported
+            1 => {
+                // C saveInstr: .xi instrument file
+                let path = path.with_extension("xi");
+                let ins = self
+                    .module
+                    .as_ref()
+                    .and_then(|m| m.instruments.get(self.cur_instr as usize))
+                    .and_then(|o| o.as_ref());
+                match ins {
+                    Some(ins) => match ft2_core::saver::save_instr(ins) {
+                        Ok(bytes) => {
+                            if std::fs::write(&path, bytes).is_err() {
+                                self.open_sysreq(
+                                    vec!["OK"],
+                                    SysAction::None,
+                                    "System message",
+                                    "General I/O error during saving! Is the file in use?",
+                                );
+                            }
+                        }
+                        Err(msg) => {
+                            self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
+                        }
+                    },
+                    None => {
+                        self.open_sysreq(
+                            vec!["OK"],
+                            SysAction::None,
+                            "System message",
+                            "Instrument is empty!",
+                        );
+                    }
+                }
             }
+            3 | 4 => {
+                // C savePattern (.xp) / saveTrack (.xt)
+                let ext = if item == 3 { "xp" } else { "xt" };
+                let path = path.with_extension(ext);
+                let ep = self.patt_idx().unwrap_or(0);
+                let rows = self
+                    .module
+                    .as_ref()
+                    .map(|m| m.pattern_num_rows[ep].max(1) as usize)
+                    .unwrap_or(0);
+                let patt = self
+                    .module
+                    .as_ref()
+                    .and_then(|m| m.patterns.get(ep))
+                    .and_then(|o| o.as_ref());
+                match patt {
+                    Some(p) if rows > 0 => {
+                        let bytes = if item == 3 {
+                            ft2_core::saver::save_pattern(p, rows)
+                        } else {
+                            ft2_core::saver::save_track(p, rows, self.cursor_ch as usize)
+                        };
+                        if std::fs::write(&path, bytes).is_err() {
+                            self.open_sysreq(
+                                vec!["OK"],
+                                SysAction::None,
+                                "System message",
+                                "General I/O error during saving! Is the file in use?",
+                            );
+                        }
+                    }
+                    _ => {
+                        self.open_sysreq(
+                            vec!["OK"],
+                            SysAction::None,
+                            "System message",
+                            "The current pattern is empty!",
+                        );
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -10371,6 +10444,34 @@ mod btn_tests {
         a.run_sysreq_action(&action, 1);
         assert!(dir.join("exist.xm").exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pattern_track_instrument_savers_match_c_layouts() {
+        let a = app();
+        let m = a.module.as_ref().unwrap();
+        let ep = m.song.orders[0] as usize;
+        let rows = m.pattern_num_rows[ep].max(1) as usize;
+        let p = m.patterns.get(ep).unwrap().as_ref().unwrap();
+        let xp = ft2_core::saver::save_pattern(p, rows);
+        assert_eq!(&xp[0..2], &1u16.to_le_bytes());
+        assert_eq!(u16::from_le_bytes([xp[2], xp[3]]) as usize, rows);
+        assert_eq!(xp.len(), 4 + rows * 160);
+        let xt = ft2_core::saver::save_track(p, rows, 0);
+        assert_eq!(xt.len(), 4 + rows * 5);
+        // first track cell equals the pattern cell
+        assert_eq!(&xt[4..9], &xp[4..9]);
+        let ins = m.instruments.get(1).unwrap().as_ref().unwrap();
+        let xi = ft2_core::saver::save_instr(ins).unwrap();
+        assert_eq!(&xi[0..21], b"Extended Instrument: ");
+        // struct order: ID 21, name 23, progName 20, then version
+        assert_eq!(&xi[64..66], &0x0102u16.to_le_bytes());
+        // name is space-padded with the 0x1A terminator at [43]
+        assert_eq!(xi[43], 0x1A);
+        // header size 298 plus one 40-byte header per used sample
+        let ns = u16::from_le_bytes([xi[296], xi[297]]) as usize;
+        assert!(ns >= 1);
+        assert!(xi.len() >= 298 + ns * 40);
     }
 
     #[test]

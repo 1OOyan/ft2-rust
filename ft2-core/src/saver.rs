@@ -564,6 +564,158 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
 }
 
 /// Convenience for the GUI: save through a file, C's error path included
+/// C getUsedSamples (ft2_replayer.c:204): last non-empty sample index,
+/// raised by every LUT entry
+fn used_samples_c(ins: &crate::data::Instrument) -> usize {
+    let mut i: i32 = 15;
+    while i >= 0 {
+        let s = ins.samples.get(i as usize);
+        match s {
+            Some(s) if s.pcm.is_some() || s.name[0] != 0 => break,
+            _ => i -= 1,
+        }
+    }
+    for j in 0..96 {
+        if ins.note2sample_lut[j] as i32 > i {
+            i = ins.note2sample_lut[j] as i32;
+        }
+    }
+    (i + 1).clamp(0, 16) as usize
+}
+
+/// C saveInstr (ft2_inst_ed.c:2918): the .xi instrument file - 298-byte
+/// packed header, one 40-byte sample header per used sample, then each
+/// sample's delta-encoded data
+pub fn save_instr(ins: &crate::data::Instrument) -> Result<Vec<u8>, &'static str> {
+    let ns = used_samples_c(ins);
+    if ns == 0 {
+        return Err("Instrument is empty!");
+    }
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(b"Extended Instrument: ");
+    // song name: space-padded, 22 chars, 0x1A terminator
+    let mut nm = [b' '; 22];
+    let nl = ins.name.iter().position(|&c| c == 0).unwrap_or(22).min(22);
+    nm[..nl].copy_from_slice(&ins.name[..nl]);
+    out.extend_from_slice(&nm);
+    out.push(0x1A);
+    // program name: space-padded 20
+    let prog = b"Fasttracker II clone";
+    let pl = prog.len().min(20);
+    out.extend_from_slice(&prog[..pl]);
+    for _ in pl..20 {
+        out.push(b' ');
+    }
+    out.extend_from_slice(&0x0102u16.to_le_bytes());
+    out.extend_from_slice(&ins.note2sample_lut);
+    for env in [&ins.vol_env, &ins.pan_env] {
+        for (x, y) in env.points {
+            out.extend_from_slice(&x.to_le_bytes());
+            out.extend_from_slice(&y.to_le_bytes());
+        }
+    }
+    out.push(ins.vol_env.length);
+    out.push(ins.pan_env.length);
+    out.push(ins.vol_env.sustain);
+    out.push(ins.vol_env.loop_start);
+    out.push(ins.vol_env.loop_end);
+    out.push(ins.pan_env.sustain);
+    out.push(ins.pan_env.loop_start);
+    out.push(ins.pan_env.loop_end);
+    out.push(ins.vol_env.flags);
+    out.push(ins.pan_env.flags);
+    out.push(ins.auto_vib.typ);
+    out.push(ins.auto_vib.sweep);
+    out.push(ins.auto_vib.depth);
+    out.push(ins.auto_vib.rate);
+    out.extend_from_slice(&ins.fadeout.to_le_bytes());
+    out.push(ins.midi_on as u8);
+    out.push(ins.midi_channel);
+    out.extend_from_slice(&ins.midi_program.to_le_bytes());
+    out.extend_from_slice(&ins.midi_bend.to_le_bytes());
+    out.push(ins.mute as u8);
+    for _ in 0..15 {
+        out.push(0);
+    }
+    out.extend_from_slice(&(ns as i16).to_le_bytes());
+    // sample headers (40 bytes each, XM layout, 16-bit lengths doubled)
+    for i in 0..ns {
+        let s = &ins.samples[i.min(ins.samples.len() - 1)];
+        let has = s.pcm.is_some();
+        let scale = if s.flags & crate::consts::SAMPLE_16BIT != 0 {
+            2
+        } else {
+            1
+        };
+        let length = if has { s.length * scale } else { 0 };
+        let ls = if has { s.loop_start * scale } else { 0 };
+        let ll = if has { s.loop_length * scale } else { 0 };
+        out.extend_from_slice(&(length as u32).to_le_bytes());
+        out.extend_from_slice(&(ls as u32).to_le_bytes());
+        out.extend_from_slice(&(ll as u32).to_le_bytes());
+        out.push(s.volume);
+        out.push(s.finetune as u8);
+        out.push(s.flags);
+        out.push(s.panning);
+        out.push(s.relative_note as u8);
+        let snl = s.name.iter().position(|&c| c == 0).unwrap_or(22).min(22);
+        out.push(snl as u8);
+        out.extend_from_slice(&s.name[..snl]);
+        for _ in snl..22 {
+            out.push(0);
+        }
+    }
+    // sample data: delta-encoded like C's samp2Delta
+    for i in 0..ns {
+        if let Some(s) = ins.samples.get(i) {
+            if let Some(pcm) = &s.pcm {
+                if s.length > 0 {
+                    out.extend_from_slice(&delta_encode(pcm, s.length));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// C savePattern (ft2_pattern_ed.c:1391): xpHdr (version 1, numRows) then
+/// the raw 5-byte notes of every row
+pub fn save_pattern(pat: &crate::data::Pattern, num_rows: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&(num_rows as u16).to_le_bytes());
+    for r in 0..num_rows {
+        for c in 0..32 {
+            let idx = r * 32 + c;
+            let n = pat.notes.get(idx).copied().unwrap_or_default();
+            out.push(n.note);
+            out.push(n.instr);
+            out.push(n.vol);
+            out.push(n.efx);
+            out.push(n.efx_data);
+        }
+    }
+    out
+}
+
+/// C saveTrack (ft2_pattern_ed.c:1258): xtHdr (version 1, numRows) then the
+/// 5-byte notes of the cursor channel column
+pub fn save_track(pat: &crate::data::Pattern, num_rows: usize, ch: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&(num_rows as u16).to_le_bytes());
+    for r in 0..num_rows {
+        let idx = r * 32 + ch;
+        let n = pat.notes.get(idx).copied().unwrap_or_default();
+        out.push(n.note);
+        out.push(n.instr);
+        out.push(n.vol);
+        out.push(n.efx);
+        out.push(n.efx_data);
+    }
+    out
+}
+
 pub fn save_xm_file(m: &Module, prog_name: &str, path: &std::path::Path) -> std::io::Result<()> {
     std::fs::write(path, save_xm(m, prog_name))
 }
