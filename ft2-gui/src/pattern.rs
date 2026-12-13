@@ -951,8 +951,15 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
                         // scopeLine segments instead of one pixel per column
                         let segs = ft2_core::scope::draw_points_lined(chs, len, s.interp);
                         if !segs.is_empty() {
+                            // center the window on its own mean (deviation from C)
+                            let mut series = Vec::with_capacity(segs.len() + 1);
+                            series.push(segs[0].1);
+                            for seg in &segs {
+                                series.push(seg.2);
+                            }
+                            let mean = ft2_core::scope::window_mean(&series);
                             for (x, o1, o2) in segs {
-                                for (px, py) in ft2_core::scope::scope_line_pixels(x, o1, o2) {
+                                for (px, py) in ft2_core::scope::scope_line_pixels(x, o1 - mean, o2 - mean) {
                                     let y = liney as i32 + py;
                                     if px >= 0 && y >= yoff as i32 && y < (yoff + SCOPE_HEIGHT) as i32 {
                                         v.px((xoffs as i32 + px) as usize, y as usize, PAL_PATTEXT);
@@ -964,8 +971,10 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
                     } else {
                         let pts = ft2_core::scope::draw_points(chs, len);
                         if !pts.is_empty() {
+                            // center the window on its own mean (deviation from C)
+                            let mean = ft2_core::scope::window_mean(&pts);
                             for (x, dy) in pts.iter().enumerate() {
-                                let y = liney as i32 + *dy;
+                                let y = liney as i32 + (dy - mean);
                                 if y >= yoff as i32 && y < (yoff + SCOPE_HEIGHT) as i32 {
                                     v.px(xoffs + x, y as usize, PAL_PATTEXT);
                                 }

@@ -385,3 +385,16 @@ mod tests {
         }
     }
 }
+
+/// User-requested deviation from C (docs/parity_gaps.md): the scope window is
+/// centered on its own mean so a sub-cycle waveform arc - a long sine played
+/// at a pitch whose scope delta packs less than one period into the 288
+/// columns - sits on the line instead of riding above or below it. C draws the
+/// raw window, whose sub-cycle mean offsets the trace.
+pub fn window_mean(offsets: &[i32]) -> i32 {
+    if offsets.is_empty() {
+        return 0;
+    }
+    let sum: f64 = offsets.iter().map(|&v| v as f64).sum();
+    (sum / offsets.len() as f64).round() as i32
+}

@@ -14232,4 +14232,40 @@ mod scope_dc_probe {
         assert!(mean.abs() < 1.0, "scope DC offset {mean}");
         assert!(pts.iter().any(|p| *p >= 17) && pts.iter().any(|p| *p <= -17), "sine amplitude collapsed");
     }
+
+    /// The user-requested centering: a sine whose period exceeds the window
+    /// shows a sub-cycle arc whose raw mean rides off the line; subtracting the
+    /// window mean puts it back on the line
+    #[test]
+    fn subcycle_sine_centers_on_window_mean() {
+        let mut s = ft2_core::data::Sample::default();
+        crate::smpfx::setup_new_sample(&mut s, 512);
+        let data = crate::smpfx::wave_sample(2, 512, 1);
+        s.pcm = Some(std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&data)));
+        let mut sc = ft2_core::scope::ScopeCh {
+            active: true,
+            volume: 32768,
+            sample16: true,
+            loop_type: 1,
+            has_loop: false,
+            backwards: false,
+            position: 0,
+            position_frac: 0,
+            delta: 0,
+            draw_delta: 1 << ft2_core::scope::SCOPE_FRAC_BITS,
+            sample_end: 512,
+            loop_start: 0,
+            loop_length: 512,
+            loop_end: 512,
+            pcm: s.pcm.clone(),
+            last_instr: 255,
+            last_smp: 255,
+        };
+        let pts = ft2_core::scope::draw_points(&mut sc, 288);
+        let raw_mean = ft2_core::scope::window_mean(&pts);
+        assert!(raw_mean.abs() > 3, "sub-cycle window should ride off the line, got {raw_mean}");
+        let centered: Vec<i32> = pts.iter().map(|p| p - raw_mean).collect();
+        let mean = centered.iter().sum::<i32>() as f64 / centered.len() as f64;
+        assert!(mean.abs() < 1.0, "centered window still offset {mean}");
+    }
 }
