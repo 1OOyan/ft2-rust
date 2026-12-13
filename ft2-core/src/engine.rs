@@ -35,7 +35,7 @@ pub struct Engine {
     /// Stop de-click: samples left of the fade applied when the song stops
     /// (render_stereo consume loop scales the wire down, then kills voices).
     pub(crate) stop_fade: u32,
-    /// Total samples of the stop de-click fade (~15 ms at 48 kHz).
+    /// Total samples of the stop de-click fade (~50 ms at 48 kHz).
     pub(crate) stop_fade_total: u32,
 
     // --- audio config ---
@@ -100,7 +100,7 @@ impl Engine {
             wav_reached_end: false,
             bxx_overflow: false,
             stop_fade: 0,
-            stop_fade_total: 720,
+            stop_fade_total: 2400,
             audio_freq,
             interpolation: INTERPOLATION_SINC8, // ft2-clone default (sinc, 8 point)
             volume_ramping: true,
@@ -374,6 +374,9 @@ impl Engine {
         // the port rings the remaining sound through a short fade and kills
         // the voices in render_stereo when it ends
         self.stop_fade = self.stop_fade_total;
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!("[recdbg] stop_playing armed fade {}", self.stop_fade);
+        }
         // C stopPlaying keeps the song where playback stopped: songPos/row/
         // pattNum come from the editor's tracked position (the engine's own
         // song state IS that position), and only tick and the global volume
@@ -584,6 +587,9 @@ impl Engine {
                 let mut l = (self.mix_buffer_l[i] * mul).clamp(-1.0, 1.0);
                 let mut r = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
                 if self.stop_fade > 0 {
+                    if std::env::var_os("FT2_RECDBG").is_some() && self.stop_fade == self.stop_fade_total {
+                        eprintln!("[recdbg] fade consume start");
+                    }
                     let f = self.stop_fade as f32 / self.stop_fade_total as f32;
                     l *= f;
                     r *= f;
