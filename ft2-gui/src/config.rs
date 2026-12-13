@@ -822,6 +822,7 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState) {
         (212, 81, st.multi_jazz),
         (212, 94, st.multi_edit),
         (212, 107, st.rec_keyoff),
+        (212, 120, st.rec_quant),
         (212, 133, st.rec_true_insert),
         (212, 159, st.alt_pattern),
         (412, 93, st.midi_enable),

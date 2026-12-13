@@ -1978,6 +1978,7 @@ impl Ft2App {
                     (212, 81, 150, 12),
                     (212, 94, 150, 12),
                     (212, 107, 150, 12),
+                    (212, 120, 89, 12),
                     (212, 133, 180, 24),
                     (212, 159, 174, 12),
                     (412, 93, 100, 12),
@@ -1995,8 +1996,9 @@ impl Ft2App {
                             5 => st.multi_jazz = !st.multi_jazz,
                             6 => st.multi_edit = !st.multi_edit,
                             7 => st.rec_keyoff = !st.rec_keyoff,
-                            8 => st.rec_true_insert = !st.rec_true_insert,
-                            9 => st.alt_pattern = !st.alt_pattern,
+                            8 => st.rec_quant = !st.rec_quant,
+                            9 => st.rec_true_insert = !st.rec_true_insert,
+                            10 => st.alt_pattern = !st.alt_pattern,
                             _ => st.midi_enable = !st.midi_enable,
                         }
                         break;
@@ -4643,6 +4645,9 @@ impl Ft2App {
         st.midi_vel_on = l.midi_velocity != 0;
         st.midi_at_on = l.midi_after != 0;
         st.midi_sens = l.midi_vol_sens.clamp(0, 200) as u16;
+        st.rec_quant = l.rec_quant;
+        st.quantize = l.quantize;
+        st.rec_true_insert = l.rec_true_insert;
         st.out_rate = match l.audio_freq {
             48000 => 1,
             96000 => 2,
@@ -7774,6 +7779,9 @@ impl eframe::App for Ft2App {
                 self.nibbles_input(lx, ly, pressed, released_primary);
             }
             let swallowed = dp_swallowed || cfg_swallowed || nib_swallowed || sysreq_open || table_panels;
+            if pressed && std::env::var_os("FT2_RECDBG").is_some() {
+                eprintln!("[recdbg] press lx={lx} ly={ly} swallowed={swallowed}");
+            }
             if cfg_swallowed {
                 self.config_input(ui, lx, ly, pressed, released_primary);
             }
@@ -11569,6 +11577,9 @@ mod btn_tests {
         a.config_state.patt_stretch = true;
         a.config_state.hex_lines = false;
         a.config_state.max_chans = 12;
+        a.config_state.rec_quant = false;
+        a.config_state.quantize = 4;
+        a.config_state.rec_true_insert = true;
         a.config_state.active_pal = 3;
         a.high_scores = nibbles::default_scores();
         a.high_scores[0] = nibbles::HighScore {
@@ -11598,6 +11609,15 @@ mod btn_tests {
         assert_eq!(l.ptn_hex, 0);
         assert_eq!(l.max_chans, 12);
         assert_eq!(l.std_pal, 3);
+        assert!(!l.rec_quant);
+        assert_eq!(l.quantize, 4);
+        assert!(l.rec_true_insert);
+        // C sanitizes a garbage quantize resolution back to 16
+        let mut plain = bytes.clone();
+        config_io::xor_cfg(&mut plain);
+        plain[config_io::OFF_REC_QUANT_RES..config_io::OFF_REC_QUANT_RES + 2].copy_from_slice(&3i16.to_le_bytes());
+        let s = config_io::load_config_plain(&plain).unwrap();
+        assert_eq!(s.quantize, 16);
         assert_eq!(l.high[0].name, "AAA");
         assert_eq!(l.high[0].score, 1234);
         assert_eq!(l.high[0].level, 2);
@@ -11605,6 +11625,9 @@ mod btn_tests {
         let d = config_io::load_config_plain(&config_io::DEFAULT_CFG).unwrap();
         assert_eq!(d.master_vol, 256);
         assert_eq!(d.boost_level, 10);
+        assert!(d.rec_quant);
+        assert_eq!(d.quantize, 16);
+        assert!(!d.rec_true_insert);
     }
 
     #[test]

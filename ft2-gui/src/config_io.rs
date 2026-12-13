@@ -23,6 +23,10 @@ pub const OFF_PTN_SHOW_VOL_COL: usize = 72;
 pub const OFF_PTN_CHN_NUMBERS: usize = 73;
 pub const OFF_PTN_FONT: usize = 76;
 pub const OFF_USER_PAL: usize = 80;
+// record settings (ft2_config.h packed offsets, gcc-verified)
+pub const OFF_REC_QUANT: usize = 204;
+pub const OFF_REC_QUANT_RES: usize = 205;
+pub const OFF_REC_TRUE_INSERT: usize = 207;
 // MIDI record settings (ft2_config.h:123-127, pal16 = 3 bytes each)
 pub const OFF_REC_MIDI_CHN: usize = 208;
 pub const OFF_REC_MIDI_ALL_CHN: usize = 210;
@@ -133,6 +137,9 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     buf[OFF_PTN_SHOW_VOL_COL] = c.show_vol_col as u8;
     buf[OFF_PTN_CHN_NUMBERS] = c.chan_nums as u8;
     buf[OFF_PTN_FONT..OFF_PTN_FONT + 2].copy_from_slice(&(c.font as i16).to_le_bytes());
+    buf[OFF_REC_QUANT] = c.rec_quant as u8;
+    buf[OFF_REC_QUANT_RES..OFF_REC_QUANT_RES + 2].copy_from_slice(&(c.quantize as i16).to_le_bytes());
+    buf[OFF_REC_TRUE_INSERT] = c.rec_true_insert as u8;
     buf[OFF_REC_MIDI_CHN..OFF_REC_MIDI_CHN + 2].copy_from_slice(&(c.midi_chn as i16).to_le_bytes());
     buf[OFF_REC_MIDI_ALL_CHN] = c.midi_all_chn as u8;
     buf[OFF_REC_MIDI_TRANS] = c.midi_transp_on as u8;
@@ -223,6 +230,9 @@ pub struct LoadedCfg {
     pub midi_velocity: u8,
     pub midi_after: u8,
     pub midi_vol_sens: i16,
+    pub rec_quant: bool,
+    pub quantize: u8,
+    pub rec_true_insert: bool,
 }
 
 pub fn load_config(bytes: &[u8]) -> Option<LoadedCfg> {
@@ -299,6 +309,14 @@ fn parse_from(buf: &[u8]) -> Option<LoadedCfg> {
         midi_velocity: buf[OFF_REC_MIDI_VELOCITY],
         midi_after: buf[OFF_REC_MIDI_AFTER],
         midi_vol_sens: r16(OFF_REC_MIDI_VOL_SENS),
+        rec_quant: buf[OFF_REC_QUANT] != 0,
+        // C ft2_config.c:151-154: quantize resolution must be one of
+        // {1,2,4,8,16}, anything else falls back to 16
+        quantize: match r16(OFF_REC_QUANT_RES) {
+            1 | 2 | 4 | 8 | 16 => r16(OFF_REC_QUANT_RES) as u8,
+            _ => 16,
+        },
+        rec_true_insert: buf[OFF_REC_TRUE_INSERT] != 0,
     })
 }
 
