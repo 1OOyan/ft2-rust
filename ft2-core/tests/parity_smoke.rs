@@ -245,3 +245,19 @@ fn note_off_cell_cuts_looping_voice_per_c() {
     assert!(cut[0] > 0.01, "note-off module still sounds before row 4");
     assert_eq!(cut[1], 0.0, "note-off at row 4 must cut the voice, got {:?}", cut);
 }
+
+/// C stopPlaying (ft2_replayer.c:3012) keeps the song where playback
+/// stopped: songPos/row stay, only tick and the global volume reset.
+#[test]
+fn stop_playing_keeps_the_position_per_c() {
+    let mut eng = Engine::new(48000);
+    eng.module.song.song_length = 8;
+    eng.set_song_pos(2, 5, true);
+    eng.start_playing(PLAYMODE_SONG, 5);
+    eng.stop_playing();
+    assert_eq!(eng.module.song.song_pos, 2, "stop must not rewind the order");
+    assert_eq!(eng.module.song.row, 5, "stop must not rewind the row");
+    assert_eq!(eng.module.song.tick, 1);
+    assert_eq!(eng.module.song.global_volume, 64);
+    assert!(!eng.song_playing);
+}

@@ -279,6 +279,8 @@ struct Ft2App {
     disk_op_state: Option<diskop::DiskOpState>,
     dp_held: Option<[u16; 4]>,
     dp_last: Option<(std::time::Instant, i32)>,
+    /// disk op list scrollbar drag: (grab bias, last pointer y) while held
+    dp_sb_drag: Option<(i32, i32)>,
     /// Config screen state (C config struct)
     config_shown: bool,
     config_state: config::ConfigState,
@@ -503,6 +505,7 @@ impl Ft2App {
                 .then(|| diskop::DiskOpState::new(std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/tmp/xmtest")))),
             dp_held: None,
             dp_last: None,
+            dp_sb_drag: None,
             config_shown: std::env::var_os("FT2_CONFIG").is_some(),
             config_state: {
                 let mut st = config::ConfigState::default();
@@ -2248,6 +2251,36 @@ impl Ft2App {
                     st.refresh();
                 }
             }
+            // C SB_DISKOP_LIST + handleScrollBarsWhileMouseDown: the list
+            // scrollbar is a real drag control (sbDiskOpSetPos assigns
+            // FReq_DirPos); a thumb grab follows the pointer, an
+            // outside-thumb grab jumps with C's half-thumb bias
+            let held_primary = ui.input(|i| i.pointer.primary_down());
+            let (bx, by, bw, bh) = (335i32, 15i32, 18i32, 143i32);
+            if lx >= bx as usize && lx < (bx + bw) as usize && ly >= by as usize && ly < (by + bh) as usize {
+                if let Some(st) = self.disk_op_state.as_ref() {
+                    let page = diskop::ENTRY_NUM as u32;
+                    let end = st.entries.len() as u32;
+                    let cur = st.dir_pos.max(0) as u32;
+                    let (ty, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
+                    let my = ly as i32;
+                    let on_thumb = my >= ty as i32 && my < (ty + th) as i32;
+                    let bias = if on_thumb { my - ty as i32 } else { (th / 2) as i32 };
+                    if pressed {
+                        if !on_thumb {
+                            self.diskop_sb_move(my, bias, by, bh, orig, th, end);
+                        }
+                        self.dp_sb_drag = Some((bias, my));
+                    } else if held_primary {
+                        if let Some((dbias, last_y)) = self.dp_sb_drag {
+                            if my != last_y {
+                                self.dp_sb_drag = Some((dbias, my));
+                                self.diskop_sb_move(my, dbias, by, bh, orig, th, end);
+                            }
+                        }
+                    }
+                }
+            }
             // list select / double-click open (C FReq_EntrySelected rows)
             if (169..332).contains(&lx) && (4..=168).contains(&ly) {
                 let row = (ly - 4) / 11;
@@ -2261,9 +2294,27 @@ impl Ft2App {
         }
         if released {
             self.dp_held = None;
+            self.dp_sb_drag = None;
         }
         if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             self.diskop_activate();
+        }
+    }
+
+    /// C handleScrollBarsWhileMouseDown vertical branch + setScrollBarPos
+    /// clamp + sbDiskOpSetPos: turn a dragged pointer y into the list
+    /// scroll position (page DISKOP_ENTRY_NUM, end = file count).
+    fn diskop_sb_move(&mut self, my: i32, bias: i32, by: i32, bh: i32, orig: usize, th: usize, end: u32) {
+        let scroll_pos = (my - bias - by).clamp(0, bh as i32);
+        let length = (bh as i64 + orig as i64 - th as i64).max(1);
+        let dtmp = (scroll_pos as f64 * end as f64) / length as f64;
+        let mut pos = (dtmp + 0.5) as u32;
+        let end_pos = if end >= diskop::ENTRY_NUM as u32 { end - diskop::ENTRY_NUM as u32 } else { 0 };
+        if pos > end_pos {
+            pos = end_pos;
+        }
+        if let Some(st) = self.disk_op_state.as_mut() {
+            st.dir_pos = pos as i32;
         }
     }
 
@@ -5678,9 +5729,15 @@ impl Ft2App {
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
             eprintln!("[recdbg] gui stop click t={t}");
         }
+        // C stopPlaying (ft2_replayer.c:3012) runs the same tail for every
+        // stop trigger: playMode goes idle and the editor syncs to the song
+        // row the playback stopped on (editor.row = song.row), so the cursor
+        // lands in place instead of staying on a stale edit row
+        self.playing = false;
+        self.play_mode = 0;
+        self.cursor_row = self.position.map_or(0, |(_, _, r)| r) as u16;
         if let Some(p) = self.player.as_ref() {
             p.stop();
-            self.playing = false;
             self.status = "stopped".to_string();
         }
     }
@@ -7690,11 +7747,9 @@ impl eframe::App for Ft2App {
                     self.play_mode = 1;
                     self.edit_mode = true;
                 } else {
-                    if let Some(p) = self.player.as_ref() {
-                        p.stop();
-                    }
-                    self.playing = false;
-                    self.play_mode = 0;
+                    // every stop trigger shares C's stopPlaying tail, which
+                    // syncs the editor row to the stopped song row
+                    self.stop();
                     self.edit_mode = false;
                 }
             }
@@ -9208,13 +9263,7 @@ impl eframe::App for Ft2App {
                         }
                     }
                     Some("stop") => {
-                        if let Some(p) = self.player.as_ref() {
-                            p.stop();
-                        }
-                        self.playing = false;
-                        self.play_mode = 0;
-                        // C syncs editor.row to the song row on stop
-                        self.cursor_row = self.position.map_or(0, |(_, _, r)| r) as u16;
+                        self.stop();
                     }
                     Some("pos_up") | Some("pos_down") => {
                         self.pos_ed_seek(hit == Some("pos_up"));
@@ -9710,11 +9759,7 @@ impl Ft2App {
     /// Left Ctrl stays the shortcut modifier like C.
     fn toggle_transport(&mut self) {
         if self.playing {
-            if let Some(p) = self.player.as_ref() {
-                p.stop();
-            }
-            self.playing = false;
-            self.play_mode = 0;
+            self.stop();
             self.edit_mode = false;
         } else if self.player.is_some() {
             self.play_mode = ft2_core::consts::PLAYMODE_SONG as u8;
@@ -10516,6 +10561,50 @@ mod btn_tests {
         let _ = std::fs::remove_file(&out);
     }
 
+    /// C SB_DISKOP_LIST drag: pointer y maps to FReq_DirPos through C's
+    /// scrollPos/length/end math with setScrollBarPos's page clamp.
+    #[test]
+    fn diskop_list_scrollbar_drag_positions_per_c() {
+        let mut a = app();
+        let mut st = diskop::DiskOpState::new(std::path::PathBuf::from("/tmp"));
+        st.entries = (0..40)
+            .map(|i| diskop::Entry {
+                name: format!("f{i:02}"),
+                is_dir: false,
+                size: 0,
+            })
+            .collect();
+        st.dir_pos = 0;
+        a.disk_op_state = Some(st);
+        let (_, th, orig) = framework::scrollbar_v_thumb(15, 143, diskop::ENTRY_NUM as u32, 40, 0);
+        // bottom of the bar lands on the last scroll page (C setScrollBarPos clamp)
+        a.diskop_sb_move(15 + 143, 0, 15, 143, orig, th, 40);
+        assert_eq!(a.disk_op_state.as_ref().unwrap().dir_pos, 40 - diskop::ENTRY_NUM as i32);
+        // top of the bar returns to the first entry
+        a.diskop_sb_move(15, 0, 15, 143, orig, th, 40);
+        assert_eq!(a.disk_op_state.as_ref().unwrap().dir_pos, 0);
+        // mid-drag matches C's round(scrollPos * end / length)
+        let length = (143i64 + orig as i64 - th as i64).max(1);
+        let want = (((71f64 * 40.0) / length as f64) + 0.5) as i32;
+        a.diskop_sb_move(15 + 71, 0, 15, 143, orig, th, 40);
+        assert_eq!(a.disk_op_state.as_ref().unwrap().dir_pos, want.min(25));
+    }
+
+    /// C stopPlaying syncs editor.row to the stopped song row on every
+    /// stop trigger, so a space stop lands the cursor in place instead of
+    /// leaving it on a stale edit row.
+    #[test]
+    fn stop_syncs_cursor_to_the_playback_row_per_c() {
+        let mut a = app();
+        a.playing = true;
+        a.position = Some((0, 0, 14));
+        a.cursor_row = 3;
+        a.stop();
+        assert_eq!(a.cursor_row, 14);
+        assert!(!a.playing);
+        assert_eq!(a.play_mode, 0);
+    }
+
     fn app() -> Ft2App {
         let m = fixture_module();
         Ft2App {
@@ -10533,6 +10622,7 @@ mod btn_tests {
             disk_op_state: None,
             dp_held: None,
             dp_last: None,
+            dp_sb_drag: None,
             module: Some(m),
             path: String::new(),
             status: String::new(),

@@ -374,9 +374,10 @@ impl Engine {
         // the port rings the remaining sound through a short fade and kills
         // the voices in render_stereo when it ends
         self.stop_fade = self.stop_fade_total;
-        self.module.song.song_pos = 0;
-        self.module.song.row = 0;
-        self.module.song.patt_num = self.module.song.orders[0] as i16;
+        // C stopPlaying keeps the song where playback stopped: songPos/row/
+        // pattNum come from the editor's tracked position (the engine's own
+        // song state IS that position), and only tick and the global volume
+        // reset - never a rewind to the first order
         self.module.song.tick = 1;
         self.module.song.global_volume = 64;
     }
