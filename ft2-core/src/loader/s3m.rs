@@ -139,15 +139,15 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
     } else {
         song_length = 1;
     }
-    for i in 1..song_length {
-        if orders[i] == 255 {
+    for (i, &o) in orders.iter().enumerate().take(song_length).skip(1) {
+        if o == 255 {
             song_length = i;
             break;
         }
     }
     // clear unused song table entries
-    for i in song_length..MAX_ORDERS - 1 {
-        orders[i] = 0;
+    for o in orders.iter_mut().take(MAX_ORDERS - 1).skip(song_length) {
+        *o = 0;
     }
 
     let mut module = Module::new_empty();
@@ -162,23 +162,23 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
 
     // ---- offset tables ----
     let mut sample_offsets = vec![0u32; num_samples.max(0) as usize];
-    for i in 0..num_samples as usize {
+    for so in sample_offsets.iter_mut().take(num_samples as usize) {
         let u16v = r.read_u16()?;
-        sample_offsets[i] = (u16v as u32) << 4;
+        *so = (u16v as u32) << 4;
     }
     let mut pattern_offsets = vec![0u32; num_patterns.max(0) as usize];
-    for i in 0..num_patterns as usize {
+    for po in pattern_offsets.iter_mut().take(num_patterns as usize) {
         let u16v = r.read_u16()?;
-        pattern_offsets[i] = (u16v as u32) << 4;
+        *po = (u16v as u32) << 4;
     }
 
     // ---- patterns ----
     let mut highest_channel = 0usize;
-    for i in 0..num_patterns as usize {
-        if pattern_offsets[i] == 0 {
+    for (i, &poff) in pattern_offsets.iter().enumerate().take(num_patterns as usize) {
+        if poff == 0 {
             continue; // empty pattern
         }
-        let off = pattern_offsets[i] as usize;
+        let off = poff as usize;
         if off >= data.len() {
             continue;
         }
@@ -236,7 +236,7 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
                 } else if note_byte == 255 {
                     tn.note = 0;
                 } else {
-                    let n = 1 + (note_byte & 0x0F) + ((note_byte >> 4) as u8) * 12;
+                    let n = 1 + (note_byte & 0x0F) + (note_byte >> 4) * 12;
                     tn.note = if n > 96 { 0 } else { n };
                 }
             }
@@ -307,11 +307,11 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
     module.song.num_channels = (highest_channel + 1).min(MAX_CHANNELS);
 
     // ---- samples ----
-    for i in 0..num_samples as usize {
-        if sample_offsets[i] == 0 {
+    for (i, &soff) in sample_offsets.iter().enumerate().take(num_samples as usize) {
+        if soff == 0 {
             continue;
         }
-        let off = sample_offsets[i] as usize;
+        let off = soff as usize;
         if off + SMP_HDR_SIZE > data.len() {
             continue;
         }

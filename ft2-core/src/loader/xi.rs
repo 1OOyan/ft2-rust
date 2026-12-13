@@ -59,8 +59,8 @@ fn delta_decode(data: &[u8], length: usize, sample16: bool, stereo: bool) -> Vec
         }
     } else {
         let mut prev: i32 = 0;
-        for i in 0..length {
-            prev += data[i] as i8 as i32;
+        for &byte in data.iter().take(length) {
+            prev += byte as i8 as i32;
             out.push(prev);
         }
     }
@@ -95,8 +95,8 @@ pub fn load_xi(bytes: &[u8]) -> Result<XiOut, &'static str> {
         ins.name = name;
         ins.note2sample_lut.copy_from_slice(&bytes[66..162]);
         for (env, base) in [(&mut ins.vol_env, 162usize), (&mut ins.pan_env, 210)] {
-            for i in 0..12 {
-                env.points[i] = (r16(bytes, base + i * 4), r16(bytes, base + i * 4 + 2));
+            for (i, pt) in env.points.iter_mut().take(12).enumerate() {
+                *pt = (r16(bytes, base + i * 4), r16(bytes, base + i * 4 + 2));
             }
         }
         ins.vol_env.length = bytes[258];

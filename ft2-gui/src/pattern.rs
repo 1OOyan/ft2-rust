@@ -601,8 +601,8 @@ pub fn scope_rects(num_channels: usize) -> Vec<(usize, usize, usize, usize)> {
     for row in 0..2 {
         let mut xoffs = 3usize;
         let yoff = if row == 0 { 95 } else { 134 };
-        for i in row * per_row..(row + 1) * per_row {
-            let len = lens[i] as usize;
+        for &lv in &lens[row * per_row..(row + 1) * per_row] {
+            let len = lv as usize;
             out.push((xoffs, yoff, len, SCOPE_HEIGHT));
             xoffs += len + 3;
         }
@@ -904,8 +904,8 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
         // C resets the x offset at each row wrap
         let mut xoffs = 3usize;
         let (yoff, liney, fy) = if row == 0 { (95, 112, 94) } else { (134, 151, 133) };
-        for i in row * chans_per_row..(row + 1) * chans_per_row {
-            let len = lens[i] as usize;
+        for (i, &lv) in lens.iter().enumerate().take((row + 1) * chans_per_row).skip(row * chans_per_row) {
+            let len = lv as usize;
             // per-scope sunken framework (ft2_scopes.c:159)
             draw_framework(v, (xoffs - 1) as u16, fy as u16, (len + 2) as u16, 38, false);
             if s.muted.get(i).copied().unwrap_or(false) {
@@ -960,9 +960,9 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
             // config.multiRecChn; the captured config arms channels 1-4
             // (STATE probe: multiRec=1111...). Glyph transcribed at (4,126).
             if s.rec.get(i).copied().unwrap_or(false) {
-                for r in 0..4 {
-                    for c in 0..13 {
-                        if SCROLL_REC_BYTES[r].as_bytes()[c] == b'1' {
+                for (r, row_str) in SCROLL_REC_BYTES.iter().take(4).enumerate() {
+                    for (c, &bit) in row_str.as_bytes().iter().take(13).enumerate() {
+                        if bit == b'1' {
                             v.fill_rect(xoffs + 1 + c, yoff + 31 + r, 1, 1, PAL_MOUSEPT);
                         }
                     }

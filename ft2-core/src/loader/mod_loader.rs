@@ -149,8 +149,8 @@ fn convert_pattern_effect(p: &mut PatternNote, format: ModFormat) {
 fn parse_cell(bytes: &[u8], format: ModFormat) -> PatternNote {
     let mut p = PatternNote::default();
     let period = (((bytes[0] & 0x0F) as u16) << 8) | bytes[1] as u16;
-    for note in 0..8 * 12 {
-        if period >= MOD_PERIODS[note] {
+    for (note, &per) in MOD_PERIODS.iter().enumerate().take(8 * 12) {
+        if period >= per {
             p.note = (note as u8) + 1;
             break;
         }
@@ -245,9 +245,9 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
     module.song.orders[..128].copy_from_slice(&orders128);
 
     let mut num_patterns = 0u16;
-    for i in 0..128 {
-        if (orders128[i] as u16) > num_patterns {
-            num_patterns = orders128[i] as u16;
+    for &o in orders128.iter().take(128) {
+        if (o as u16) > num_patterns {
+            num_patterns = o as u16;
         }
     }
     num_patterns += 1;

@@ -101,18 +101,18 @@ fn calc_polyphase_sinc_lut(num_taps: usize, num_phases: usize, kaiser_beta: f64,
     for i in 0..num_phases {
         let phase = i as f64 * phase_mul;
         let mut tap_sum = 0.0;
-        for j in 0..num_taps {
+        for (j, t) in tap_buffer.iter_mut().take(num_taps).enumerate() {
             let x = (j as isize - center_point) as f64 - phase;
             let n = x * kaiser_x_mul;
             let window = bessel_i0(kaiser_beta * (1.0 - n * n).sqrt()) * bessel_i0_beta_mul;
             let wsinc = sinc_fn(x, sinc_cutoff) * window;
-            tap_buffer[j] = wsinc;
+            *t = wsinc;
             tap_sum += wsinc;
         }
         // normalize for unity gain before storing taps
         let tap_mul = 1.0 / tap_sum;
-        for j in 0..num_taps {
-            f_out.push((tap_buffer[j] * tap_mul) as f32);
+        for &t in tap_buffer.iter().take(num_taps) {
+            f_out.push((t * tap_mul) as f32);
         }
     }
 

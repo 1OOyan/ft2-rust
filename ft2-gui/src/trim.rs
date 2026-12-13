@@ -65,9 +65,9 @@ pub fn get_used_samples(ins: Option<&Instrument>) -> i16 {
         }
         i -= 1;
     }
-    for j in 0..96 {
-        if ins.note2sample_lut[j] as i16 > i {
-            i = ins.note2sample_lut[j] as i16;
+    for &l in ins.note2sample_lut.iter().take(96) {
+        if l as i16 > i {
+            i = l as i16;
         }
     }
     i + 1
@@ -120,8 +120,8 @@ fn get_packed_patt_size(m: &Module, i: usize, ant_chn: usize) -> u16 {
             let bytes = [c.note, c.instr, c.vol, c.efx, c.efx_data];
             let mut written = 1u32; // flag byte
             let mut pack = 0u8;
-            for k in 0..4 {
-                if bytes[k] > 0 {
+            for (k, &byte) in bytes.iter().take(4).enumerate() {
+                if byte > 0 {
                     pack |= 1 << k;
                     written += 1;
                 }
@@ -233,10 +233,10 @@ fn wipe_samples_unused(m: &mut Module, ai: i16) {
             continue;
         };
         let mut used = [false; 16];
-        for j in 0..l as usize {
-            for k in 0..96 {
-                if ins.note2sample_lut[k] as usize == j {
-                    used[j] = true;
+        for (j, u) in used.iter_mut().take(l as usize).enumerate() {
+            for &k in ins.note2sample_lut.iter().take(96) {
+                if k as usize == j {
+                    *u = true;
                     break;
                 }
             }
@@ -251,17 +251,17 @@ fn wipe_samples_unused(m: &mut Module, ai: i16) {
             }
         }
         let temp: Vec<Sample> = ins.samples[..l as usize].to_vec();
-        for j in 0..l as usize {
-            ins.samples[j] = Sample::new_empty();
+        for s in ins.samples.iter_mut().take(l as usize) {
+            *s = Sample::new_empty();
         }
-        for j in 0..l as usize {
-            if used[j] {
+        for (j, &u) in used.iter().take(l as usize).enumerate() {
+            if u {
                 ins.samples[order[j] as usize] = temp[j].clone();
             }
         }
-        for j in 0..96 {
-            let old = ins.note2sample_lut[j] as usize;
-            ins.note2sample_lut[j] = if old < 16 && used[old] { order[old] } else { 0 };
+        for v in ins.note2sample_lut.iter_mut().take(96) {
+            let old = *v as usize;
+            *v = if old < 16 && used[old] { order[old] } else { 0 };
         }
     }
 }
@@ -388,8 +388,7 @@ fn wipe_patts_unused(m: &mut Module, ap: &mut i16) {
     let used_patts = *ap as usize;
     let mut used = vec![false; used_patts];
     let mut new_used = 0i16;
-    for i in 0..m.song.song_length as usize {
-        let np = m.song.orders[i];
+    for &np in m.song.orders.iter().take(m.song.song_length as usize) {
         if (np as usize) < used_patts && !used[np as usize] {
             used[np as usize] = true;
             new_used += 1;
@@ -408,8 +407,8 @@ fn wipe_patts_unused(m: &mut Module, ap: &mut i16) {
     }
     let old: Vec<Option<ft2_core::data::Pattern>> = m.patterns[..used_patts].to_vec();
     let old_lens: Vec<i16> = m.pattern_num_rows[..used_patts].to_vec();
-    for i in 0..used_patts {
-        m.patterns[i] = None;
+    for p in m.patterns.iter_mut().take(used_patts) {
+        *p = None;
     }
     for i in 0..used_patts {
         if used[i] {

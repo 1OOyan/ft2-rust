@@ -61,8 +61,8 @@ fn build_test_mod() -> Vec<u8> {
 
     // sample data: 64-byte square wave, delta encoded
     let mut pcm = vec![0i8; 64];
-    for i in 0..64 {
-        pcm[i] = if (i / 8) % 2 == 0 { 60 } else { -60 };
+    for (i, v) in pcm.iter_mut().take(64).enumerate() {
+        *v = if (i / 8) % 2 == 0 { 60 } else { -60 };
     }
     let mut prev = 0i8;
     for &s in &pcm {

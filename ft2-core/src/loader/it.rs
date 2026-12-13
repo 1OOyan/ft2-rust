@@ -905,8 +905,8 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
 
     // ---- sample headers ----
     let mut smp_hdrs: Vec<Vec<u8>> = Vec::with_capacity(smp_num as usize);
-    for i in 0..smp_num as usize {
-        smp_hdrs.push(read_padded(data, smp_offs[i], SMP_HDR_SIZE));
+    for &o in smp_offs.iter().take(smp_num as usize) {
+        smp_hdrs.push(read_padded(data, o, SMP_HDR_SIZE));
     }
 
     // ---- instruments / samples-as-instruments ----
@@ -1168,7 +1168,7 @@ fn build_sample_list(hdr: &[u8]) -> Vec<u8> {
 /// New note-to-sample table mapped onto the sample list (C's LUT rebuild).
 fn build_note_lut(hdr: &[u8], list: &[u8]) -> [u8; 96] {
     let mut lut = [0u8; 96];
-    for j in 0..96 {
+    for (j, out_slot) in lut.iter_mut().enumerate().take(96) {
         let mut in_smp = (le_u16(hdr, 64 + (12 + j) * 2) >> 8) as u8;
         let mut out_smp = 0u8;
         if in_smp > 0 {
@@ -1181,7 +1181,7 @@ fn build_note_lut(hdr: &[u8], list: &[u8]) -> [u8; 96] {
                 out_smp = 0;
             }
         }
-        lut[j] = out_smp;
+        *out_slot = out_smp;
     }
     lut
 }

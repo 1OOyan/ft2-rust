@@ -14,9 +14,9 @@ pub use generated::{AMIGA_PERIOD_LUT, ARPEGGIO_TAB, AUTOVIB_SINE_TAB, LINEAR_PER
 /// Index 0..=256.
 pub fn calc_panning_table() -> Vec<f32> {
     let mut tab = vec![0.0f32; 257];
-    for i in 0..=256 {
+    for (i, t) in tab.iter_mut().enumerate() {
         let ft2_sqrt_pan = (65536.0 * ((i as f32) * (1.0 / 256.0)).sqrt()).round() as i32;
-        tab[i] = (ft2_sqrt_pan as f32) * (1.0 / 65536.0);
+        *t = (ft2_sqrt_pan as f32) * (1.0 / 65536.0);
     }
     tab
 }

@@ -286,9 +286,9 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
 
     // C: number of patterns referenced by the first 128 orders
     let mut num_patterns = 0usize;
-    for i in 0..song_length as usize {
-        if m.song.orders[i] as usize > num_patterns {
-            num_patterns = m.song.orders[i] as usize;
+    for &o in m.song.orders.iter().take(song_length as usize) {
+        if o as usize > num_patterns {
+            num_patterns = o as usize;
         }
     }
     num_patterns += 1;
@@ -542,9 +542,9 @@ fn used_samples_c(ins: &crate::data::Instrument) -> usize {
             _ => i -= 1,
         }
     }
-    for j in 0..96 {
-        if ins.note2sample_lut[j] as i32 > i {
-            i = ins.note2sample_lut[j] as i32;
+    for &l in ins.note2sample_lut.iter().take(96) {
+        if l as i32 > i {
+            i = l as i32;
         }
     }
     (i + 1).clamp(0, 16) as usize

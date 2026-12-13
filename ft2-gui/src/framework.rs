@@ -577,9 +577,9 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
             v.fill_rect(446, y, 139, 10, PAL_BUTTONS);
         }
     }
-    for i in 0..8 {
+    for (i, name) in s.instr_names.iter().take(8).enumerate() {
         v.hex_out_fg(424, 5 + i * 11, PAL_FORGRND, (1 + ioff + i as u16) as u32, 2);
-        v.text_out(Font::Font1, 447, 5 + i * 11, PAL_FORGRND, s.instr_names[i]);
+        v.text_out(Font::Font1, 447, 5 + i * 11, PAL_FORGRND, name);
     }
 
     // sample list
@@ -598,9 +598,9 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
             v.fill_rect(446, y, 115, 10, PAL_BUTTONS);
         }
     }
-    for i in 0..5 {
+    for (i, name) in s.sample_names.iter().take(5).enumerate() {
         v.hex_out_fg(424, 99 + i * 11, PAL_FORGRND, (soff + i as u16) as u32, 2);
-        v.text_out(Font::Font1, 447, 99 + i * 11, PAL_FORGRND, s.sample_names[i]);
+        v.text_out(Font::Font1, 447, 99 + i * 11, PAL_FORGRND, name);
     }
 
     // C updateInstrumentSwitcher (ft2_pattern_ed.c:2405) shows buttons 1-8
@@ -700,10 +700,10 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
             v.fill_rect(529, y, 99, 10, PAL_BUTTONS);
         }
     }
-    for i in 0..8 {
+    for (i, name) in s.instr_names.iter().take(8).enumerate() {
         let (x, y) = if i < 4 { (406, 5 + i * 11) } else { (529, 5 + (i - 4) * 11) };
         v.hex_out_fg(x, y, PAL_FORGRND, (1 + ioff + i as u16) as u32, 2);
-        v.text_out(Font::Font1, x + 14, y, PAL_FORGRND, s.instr_names[i]);
+        v.text_out(Font::Font1, x + 14, y, PAL_FORGRND, name);
     }
     let bstart = if s.instr_bank_swapped { 8 } else { 0 };
     for b in BANK_BUTTONS_EXT[bstart..bstart + 8].iter() {

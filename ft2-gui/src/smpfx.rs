@@ -462,7 +462,7 @@ pub fn wave_sample(kind: u8, len: usize, cycles: u32) -> Vec<i16> {
             // triangle: phase 0..4, dT mapped onto +-1
             let d_delta = 4.0 / len as f64;
             let mut d_phase = 0.0f64;
-            for i in 0..total {
+            for o in out.iter_mut().take(total) {
                 let mut dt = d_phase;
                 if dt > 3.0 {
                     dt -= 4.0;
@@ -470,23 +470,23 @@ pub fn wave_sample(kind: u8, len: usize, cycles: u32) -> Vec<i16> {
                     dt = 2.0 - dt;
                 }
                 d_phase = (d_phase + d_delta) % 4.0;
-                out[i] = ((i16::MAX as f64) * dt).round() as i16;
+                *o = ((i16::MAX as f64) * dt).round() as i16;
             }
         }
         1 => {
             // saw: linear ramp over the range, repeated
             let d_delta = (i16::MAX as f64 * 2.0) / len as f64;
             let mut d_point = 0.0f64;
-            for i in 0..total {
-                out[i] = d_point.round() as i16;
+            for o in out.iter_mut().take(total) {
+                *o = d_point.round() as i16;
                 d_point += d_delta;
             }
         }
         2 => {
             // sine
             let d_mul = (2.0 * std::f64::consts::PI) / len as f64;
-            for i in 0..total {
-                out[i] = ((i16::MAX as f64) * ((i as f64) * d_mul).sin()).round() as i16;
+            for (i, o) in out.iter_mut().take(total).enumerate() {
+                *o = ((i16::MAX as f64) * ((i as f64) * d_mul).sin()).round() as i16;
             }
         }
         _ => {
@@ -494,8 +494,8 @@ pub fn wave_sample(kind: u8, len: usize, cycles: u32) -> Vec<i16> {
             let half = len / 2;
             let mut value = i16::MAX;
             let mut counter = 0usize;
-            for i in 0..total {
-                out[i] = value;
+            for o in out.iter_mut().take(total) {
+                *o = value;
                 counter += 1;
                 if counter >= half {
                     counter = 0;

@@ -389,14 +389,10 @@ fn load_instr_sample(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
 
     let num_samples = ins.samples.len().min(MAX_SMP_PER_INST);
 
-    for i in 0..num_samples {
-        let (length, flags) = {
-            let s = &ins.samples[i];
-            (s.length, s.flags)
-        };
+    for s in ins.samples.iter_mut().take(num_samples) {
+        let (length, flags) = (s.length, s.flags);
 
         if length <= 0 {
-            let s = &mut ins.samples[i];
             s.length = 0;
             s.loop_start = 0;
             s.loop_length = 0;
@@ -412,8 +408,8 @@ fn load_instr_sample(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
 
         // work in sample units (not bytes)
         let mut smp_len = length;
-        let mut loop_start = ins.samples[i].loop_start;
-        let mut loop_length = ins.samples[i].loop_length;
+        let mut loop_start = s.loop_start;
+        let mut loop_length = s.loop_length;
         if sample_16bit {
             smp_len >>= 1;
             loop_start >>= 1;
@@ -476,7 +472,6 @@ fn load_instr_sample(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
         let mut pcm = pcm;
         let left_edge_taps = fix_sample_edges(&mut pcm, pcm_len as i32, loop_start, loop_length, flags);
 
-        let s = &mut ins.samples[i];
         s.length = pcm_len as i32;
         s.loop_start = loop_start;
         s.loop_length = loop_length;

@@ -265,8 +265,8 @@ impl Engine {
 
     pub fn calc_misc_replayer_vars(&mut self) {
         // logTab[i] = round(16777216 * exp2(i / 768))
-        for i in 0..(4 * 12 * 16) {
-            self.log_tab[i] = (16777216.0 * (2.0f64).powf(i as f64 * (1.0 / 768.0))).round() as u32;
+        for (i, t) in self.log_tab.iter_mut().enumerate() {
+            *t = (16777216.0 * (2.0f64).powf(i as f64 * (1.0 / 768.0))).round() as u32;
         }
     }
 
@@ -577,8 +577,7 @@ impl Engine {
 
     pub fn reset_ramp_volumes(&mut self) {
         let num_channels = self.module.song.num_channels;
-        for i in 0..num_channels {
-            let v = &mut self.voices[i];
+        for v in self.voices.iter_mut().take(num_channels) {
             v.f_curr_volume_l = v.f_target_volume_l;
             v.f_curr_volume_r = v.f_target_volume_r;
             v.volume_ramp_length = 0;

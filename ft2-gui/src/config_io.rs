@@ -140,11 +140,11 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     buf[OFF_REC_MIDI_VELOCITY] = c.midi_vel_on as u8;
     buf[OFF_REC_MIDI_AFTER] = c.midi_at_on as u8;
     buf[OFF_REC_MIDI_VOL_SENS..OFF_REC_MIDI_VOL_SENS + 2].copy_from_slice(&(c.midi_sens as i16).to_le_bytes());
-    for i in 0..16 {
+    for (i, pal) in c.user_pal.iter().take(16).enumerate() {
         let o = OFF_USER_PAL + i * 3;
-        buf[o] = c.user_pal[i][0];
-        buf[o + 1] = c.user_pal[i][1];
-        buf[o + 2] = c.user_pal[i][2];
+        buf[o] = pal[0];
+        buf[o + 1] = pal[1];
+        buf[o + 2] = pal[2];
     }
     buf[OFF_ID_FAST_LOGO] = s.logo;
     buf[OFF_ID_TRITON_PROD] = s.badge;

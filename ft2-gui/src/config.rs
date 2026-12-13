@@ -704,7 +704,7 @@ pub fn pal_apply_shades(st: &mut ConfigState) {
     let contrast = st.pal_contrast_table[st.active_pal][sel - 4];
     let y = (contrast as f32) * (1.0f32 / 40.0f32);
     let [fr, fg, fb] = st.user_pal[sel];
-    for i in 0..3 {
+    for (i, &pal_ix) in PAL_SCALE_ORDER.iter().take(3).enumerate() {
         let x = ((i + 1) as f32) * 0.5f32;
         let mul = if y == 1.0 {
             x
@@ -716,7 +716,7 @@ pub fn pal_apply_shades(st: &mut ConfigState) {
         let r6 = ((fr as f32 * mul) + 0.5f32) as i32;
         let g6 = ((fg as f32 * mul) + 0.5f32) as i32;
         let b6 = ((fb as f32 * mul) + 0.5f32) as i32;
-        let pal = PAL_SCALE_ORDER[i] + (sel - 4) * 2;
+        let pal = pal_ix + (sel - 4) * 2;
         st.user_pal[pal] = [r6.clamp(0, 63) as u8, g6.clamp(0, 63) as u8, b6.clamp(0, 63) as u8];
     }
 }

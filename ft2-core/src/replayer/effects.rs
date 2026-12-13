@@ -511,8 +511,8 @@ impl Engine {
         let param = param.min(64);
         self.module.song.global_volume = param as u16;
         let n = self.module.song.num_channels;
-        for i in 0..n {
-            self.channels[i].status |= CS_UPDATE_VOL;
+        for ch in self.channels.iter_mut().take(n) {
+            ch.status |= CS_UPDATE_VOL;
         }
         let _ = ch_idx;
     }
@@ -540,8 +540,8 @@ impl Engine {
         self.module.song.global_volume = new_vol as u16;
 
         let n = self.module.song.num_channels;
-        for i in 0..n {
-            self.channels[i].status |= CS_UPDATE_VOL;
+        for ch in self.channels.iter_mut().take(n) {
+            ch.status |= CS_UPDATE_VOL;
         }
     }
 

@@ -96,22 +96,22 @@ impl Engine {
         self.module.song.p_break_flag = false;
 
         let num_channels = self.module.song.num_channels;
-        for i in 0..num_channels {
-            self.channels[i].pattern_loop_start_row = 0;
-            self.channels[i].pattern_loop_counter = 0;
+        for ch in self.channels.iter_mut().take(num_channels) {
+            ch.pattern_loop_start_row = 0;
+            ch.pattern_loop_counter = 0;
         }
 
         if self.song_playing {
             self.module.song.global_volume = 64;
-            for i in 0..num_channels {
-                self.channels[i].status |= CS_UPDATE_VOL;
+            for ch in self.channels.iter_mut().take(num_channels) {
+                ch.status |= CS_UPDATE_VOL;
             }
         }
     }
 
     pub fn reset_channels(&mut self) {
-        for i in 0..MAX_CHANNELS {
-            self.channels[i].reset(false);
+        for ch in self.channels.iter_mut().take(MAX_CHANNELS) {
+            ch.reset(false);
         }
     }
 
@@ -944,8 +944,7 @@ impl Engine {
                 })
                 .collect();
 
-            for i in 0..num_channels {
-                let p = row_notes[i];
+            for (i, &p) in row_notes.iter().enumerate().take(num_channels) {
                 if std::env::var_os("FT2_RECDBG").is_some() && p.note != 0 {
                     eprintln!("[recdbg] row read patt={patt_num} row={row} ch={i} note={}", p.note);
                 }

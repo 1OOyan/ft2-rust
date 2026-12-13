@@ -22,9 +22,9 @@ pub fn sanitize_instrument(ins: &mut Instrument) {
         ins.auto_vib.typ = 0;
     }
 
-    for i in 0..96 {
-        if ins.note2sample_lut[i] >= 16 {
-            ins.note2sample_lut[i] = 15;
+    for v in ins.note2sample_lut.iter_mut().take(96) {
+        if *v >= 16 {
+            *v = 15;
         }
     }
 

@@ -2667,10 +2667,10 @@ impl Ft2App {
                             let rows = cur.min(frows);
                             if let Some(m) = self.module.as_mut() {
                                 if let Some(Some(p)) = m.patterns.get_mut(ep) {
-                                    for r in 0..rows {
+                                    for (r, &nv) in notes.iter().take(rows).enumerate() {
                                         let idx = r * 32 + self.cursor_ch;
                                         if idx < p.notes.len() {
-                                            p.notes[idx] = notes[r];
+                                            p.notes[idx] = nv;
                                         }
                                     }
                                 }
@@ -3335,8 +3335,8 @@ impl Ft2App {
                 Self::copy_note_c(src, &mut dst, self.copy_mask_enable, &self.copy_mask);
                 self.track_copy_buff[i] = dst;
             }
-            for i in srcs.len()..256 {
-                self.track_copy_buff[i] = ft2_core::data::PatternNote::default();
+            for trk in self.track_copy_buff.iter_mut().skip(srcs.len()) {
+                *trk = ft2_core::data::PatternNote::default();
             }
             self.trk_buf_len = srcs.len() as u16;
         }
@@ -3366,8 +3366,8 @@ impl Ft2App {
             Self::copy_note_c(src, &mut dst, self.copy_mask_enable, &self.copy_mask);
             self.track_copy_buff[i] = dst;
         }
-        for i in srcs.len()..256 {
-            self.track_copy_buff[i] = ft2_core::data::PatternNote::default();
+        for trk in self.track_copy_buff.iter_mut().skip(srcs.len()) {
+            *trk = ft2_core::data::PatternNote::default();
         }
         self.trk_buf_len = srcs.len() as u16;
     }
@@ -3568,8 +3568,8 @@ impl Ft2App {
                 Self::copy_note_c(src, &mut dst, self.copy_mask_enable, &self.copy_mask);
                 self.blk_copy_buff[bidx] = dst;
             }
-            for i in srcs.len()..256 * 32 {
-                self.blk_copy_buff[i] = ft2_core::data::PatternNote::default();
+            for blk in self.blk_copy_buff.iter_mut().skip(srcs.len()) {
+                *blk = ft2_core::data::PatternNote::default();
             }
             self.mark_x_size = (mx2 - mx1) as i32;
             self.mark_y_size = (my2 - my1) as i32;
@@ -3586,9 +3586,7 @@ impl Ft2App {
         let Some(m) = self.module.as_ref() else { return };
         let Some(Some(p)) = m.patterns.get(ep) else { return };
         // C stores at (y - markY1) * MAX_CHANNELS + (x - markX1)
-        for i in 0..256 * 32 {
-            self.blk_copy_buff[i] = ft2_core::data::PatternNote::default();
-        }
+        self.blk_copy_buff.fill(ft2_core::data::PatternNote::default());
         for x in mx1..=mx2 {
             for y in my1..my2.min(rows) {
                 let mut dst = ft2_core::data::PatternNote::default();
@@ -5719,9 +5717,7 @@ impl Ft2App {
                     if hit == "expand" {
                         // C copies rows[0..numRows] into rows[numRows..2*numRows]
                         let src: Vec<ft2_core::data::PatternNote> = p.notes.clone();
-                        for i in 0..rows {
-                            p.notes.push(src[i]);
-                        }
+                        p.notes.extend_from_slice(&src[..rows]);
                     } else {
                         p.notes.truncate(new_rows * ft2_core::consts::MAX_CHANNELS);
                     }
@@ -6327,8 +6323,8 @@ impl Ft2App {
         }
         let c = self.jam_channel(nch);
         let mut kch: i8 = -1;
-        for i in 0..nch {
-            if self.key_on[i] == note {
+        for (i, &k) in self.key_on.iter().take(nch).enumerate() {
+            if k == note {
                 kch = i as i8;
             }
         }
@@ -8105,8 +8101,8 @@ impl eframe::App for Ft2App {
                 if let Some(m) = self.module.as_ref() {
                     if let Some(ins) = m.instrument(self.cur_instr as usize) {
                         let smp_i = (self.cur_smp as usize).min(ins.samples.len().saturating_sub(1));
-                        for i in 0..7 {
-                            self.inst_ed_state.sb_pos[i] = inst_ed::field_pos(ins, i, smp_i);
+                        for (i, slot) in self.inst_ed_state.sb_pos.iter_mut().take(7).enumerate() {
+                            *slot = inst_ed::field_pos(ins, i, smp_i);
                         }
                     }
                 }
@@ -9506,17 +9502,15 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         let dump_pos: usize = std::env::var("FT2_DUMP_POS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let edit_pattern = song.orders[dump_pos % song.song_length as usize] as usize;
         let mut instr_names: [&str; 8] = [""; 8];
-        for i in 0..8 {
-            if let Some(ins) = module.instruments.get(1 + i).and_then(|o| o.as_ref()) {
+        for (i, slot) in module.instruments.iter().take(9).skip(1).enumerate() {
+            if let Some(ins) = slot {
                 instr_names[i] = Box::leak(cstr(&ins.name).into_boxed_str());
             }
         }
         let mut sample_names: [&str; 5] = [""; 5];
         if let Some(ins) = module.instruments.get(1).and_then(|o| o.as_ref()) {
-            for i in 0..5 {
-                if let Some(smp) = ins.samples.get(i) {
-                    sample_names[i] = Box::leak(cstr(&smp.name).into_boxed_str());
-                }
+            for (i, smp) in ins.samples.iter().take(5).enumerate() {
+                sample_names[i] = Box::leak(cstr(&smp.name).into_boxed_str());
             }
         }
         let song_name: &str = Box::leak(cstr(&song.name).into_boxed_str());
@@ -10342,15 +10336,15 @@ mod btn_tests {
         // both buttons solo: all others muted
         a.scope_click(1, true, true);
         assert!(!a.muted[1]);
-        for k in 0..nch.min(32) {
+        for (k, &m) in a.muted.iter().take(nch.min(32)).enumerate() {
             if k != 1 {
-                assert!(a.muted[k], "ch{k} should be muted by solo");
+                assert!(m, "ch{k} should be muted by solo");
             }
         }
         // solo again (others muted) unmutes everything
         a.scope_click(1, true, true);
-        for k in 0..nch.min(32) {
-            assert!(!a.muted[k], "ch{k} should be unmuted after second solo");
+        for (k, &m) in a.muted.iter().take(nch.min(32)).enumerate() {
+            assert!(!m, "ch{k} should be unmuted after second solo");
         }
     }
 
@@ -10879,12 +10873,8 @@ mod btn_tests {
     fn brr_loader_matches_c_decode_and_detect() {
         // 18-byte BRR: two 9-byte blocks, no loop word (18 % 9 == 0)
         let mut b: Vec<u8> = vec![0xC0; 18];
-        for i in 1..9 {
-            b[i] = 0;
-        }
-        for i in 10..18 {
-            b[i] = 0;
-        }
+        b[1..9].fill(0);
+        b[10..18].fill(0);
         assert!(ft2_core::loader::smp_load::detect_brr(&b, "x.brr"));
         assert!(!ft2_core::loader::smp_load::detect_brr(&b, "x.ogg"));
         let s = ft2_core::loader::smp_load::load_brr(&b).unwrap();
