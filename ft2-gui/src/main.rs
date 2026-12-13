@@ -166,6 +166,8 @@ struct Ft2App {
     help_state: help::HelpState,
     /// rect of the button held by the mouse (C pushbutton pressed state)
     held_btn: Option<[u16; 4]>,
+    /// a sysreq button press consumed this frame (C okBox modal loop)
+    sysreq_press_consumed: bool,
     /// sample editor shown (C ui.sampleEditorShown)
     samp_ed_shown: bool,
     /// C modal sample-volume box (ft2_sample_ed_features.c)
@@ -557,6 +559,7 @@ impl Ft2App {
                 help::HelpState::new(&v)
             },
             held_btn: None,
+            sysreq_press_consumed: false,
             sysreq: None,
             sys_held: None,
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
@@ -4008,6 +4011,14 @@ impl Ft2App {
 
     /// C pbSample (startSampling): the Mono/Stereo/Cancel system request
     fn start_sampling_request(&mut self) {
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!(
+                "[recdbg] sample request instr={} smp={} sampler={}",
+                self.cur_instr,
+                self.cur_smp,
+                self.sampler.is_some()
+            );
+        }
         if self.sampler.is_some() || self.cur_instr == 0 {
             return;
         }
@@ -4046,9 +4057,15 @@ impl Ft2App {
             _ => 48000,
         };
         let dev = self.config_state.dev_in.get(self.config_state.dev_in_sel as usize).cloned();
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!("[recdbg] start sampling rate={rate} stereo={stereo} dev={dev:?} sel={}", self.config_state.dev_in_sel);
+        }
         let sp = match ft2_core::sampling::start(rate, stereo, dev.as_deref()) {
             Ok(sp) => sp,
-            Err(_) => {
+            Err(e) => {
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] input device open failed: {e}");
+                }
                 self.open_sysreq(
                     vec!["OK"],
                     SysAction::None,
@@ -4058,6 +4075,9 @@ impl Ft2App {
                 return;
             }
         };
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!("[recdbg] sampler opened rate={}", sp.rate);
+        }
         // C freeSample on the target slots: zeroed, pan 128, vol 64
         if let Some(m) = self.module.as_mut() {
             if let Some(ins) = m.instruments.get_mut(self.cur_instr as usize).and_then(|o| o.as_mut()) {
@@ -4121,6 +4141,9 @@ impl Ft2App {
 
     /// C handleSamplingUpdates + drawSamplingPreview per GUI frame
     fn sampling_frame(&mut self) {
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!("[recdbg] sampling frame live");
+        }
         let (oom, nr, draw) = {
             let Some(sampler) = self.sampler.as_mut() else { return };
             sampler.poll_flags()
@@ -7236,6 +7259,9 @@ impl eframe::App for Ft2App {
                 }
             }
             if self.samp_ed_shown {
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] samp ed draw sampler={}", self.sampler.is_some());
+                }
                 // C: the scope band (0,92,291,81) stays visible while the
                 // sample editor is open; only the pattern grid is replaced
                 // (C handleRedrawing skips it entirely under the help panel)
@@ -7780,11 +7806,12 @@ impl eframe::App for Ft2App {
             // C ft2_events.c:405: while sampling, any mouse button press
             // stops the recording and the click is dropped
             let pressed_any = pressed || ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
-            if pressed_any && self.sampler.is_some() {
+            if pressed_any && !self.sysreq_press_consumed && self.sampler.is_some() {
                 self.stop_sampling();
                 lx = usize::MAX;
                 ly = usize::MAX;
             }
+            self.sysreq_press_consumed = false;
             // the Disk Op screen consumes input over its 632x173 region
             let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
             let cfg_swallowed = self.config_shown && ly < 173;
@@ -9255,6 +9282,12 @@ impl Ft2App {
     }
 
     fn sysreq_click(&mut self, lx: usize, ly: usize, pressed: bool, released: bool) {
+        if std::env::var_os("FT2_RECDBG").is_some() && pressed {
+            eprintln!(
+                "[recdbg] sysreq click lx={lx} ly={ly} buttons={}",
+                self.sysreq.as_ref().map(|r| r.buttons.len()).unwrap_or(0)
+            );
+        }
         if pressed {
             if let Some(sr) = self.sysreq.as_ref() {
                 let tx = sr.buttons.len() as i32 * 100 - 20;
@@ -9265,6 +9298,10 @@ impl Ft2App {
                         self.sys_held = Some([bx as u16, by as u16, 80, 16]);
                         let action = sr.action.clone();
                         self.sysreq = None;
+                        // C okBox runs its own modal input loop, so the click
+                        // that presses a dialog button never reaches the
+                        // global any-press-stops-sampling check
+                        self.sysreq_press_consumed = true;
                         self.run_sysreq_action(&action, i as u8 + 1);
                         break;
                     }
@@ -10481,6 +10518,7 @@ mod btn_tests {
                 help::HelpState::new(&v)
             },
             held_btn: None,
+            sysreq_press_consumed: false,
             sysreq: None,
             sys_held: None,
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
