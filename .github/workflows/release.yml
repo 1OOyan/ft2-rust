@@ -49,6 +49,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+      - name: build dependencies
+        # alsa-sys builds against the system ALSA headers; the runner image ships
+        # without them (measured: the release build died in alsa-sys 0.4.0 on 2026-12-13)
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq libasound2-dev pkg-config
       - name: release build
         run: cargo build --release --workspace
       - name: the version without its v
