@@ -35,7 +35,7 @@ pub struct Engine {
     /// Stop de-click: samples left of the fade applied when the song stops
     /// (render_stereo consume loop scales the wire down, then kills voices).
     pub(crate) stop_fade: u32,
-    /// Total samples of the stop de-click fade (~120 ms at 48 kHz): long enough
+    /// Total samples of the stop de-click fade (~250 ms at 48 kHz): long enough
     /// that whatever still rings at fade end is scaled down inside the ramp
     /// instead of being hard-killed mid-wave (the audible stop click).
     pub(crate) stop_fade_total: u32,
@@ -102,7 +102,7 @@ impl Engine {
             wav_reached_end: false,
             bxx_overflow: false,
             stop_fade: 0,
-            stop_fade_total: 5760,
+            stop_fade_total: 12000,
             audio_freq,
             interpolation: INTERPOLATION_SINC8, // ft2-clone default (sinc, 8 point)
             volume_ramping: true,
@@ -598,7 +598,11 @@ impl Engine {
                             self.mix_buffer_l[0], self.voices[0].active, self.voices[0].f_curr_volume_l, mul
                         );
                     }
-                    let f = self.stop_fade as f32 / self.stop_fade_total as f32;
+                    // exponential release like C's note-off tail: full at
+                    // the stop, ~-34 dB when the fade ends and the voices
+                    // die, so the wire never jumps loud -> digital zero
+                    let t = 1.0 - self.stop_fade as f32 / self.stop_fade_total as f32;
+                    let f = (-4.0 * t).exp();
                     l *= f;
                     r *= f;
                     self.stop_fade -= 1;
