@@ -102,10 +102,9 @@ mod tests {
         let mut ins = Instrument::new_empty();
         ins.auto_vib.depth = 20;
         ins.midi_channel = 20;
-        let mut smp = Sample::new_empty();
-        smp.volume = 200;
-        smp.relative_note = 100;
-        ins.samples.push(smp);
+        // new_empty pre-fills the 16 sample slots, so paint slot 0 directly
+        ins.samples[0].volume = 200;
+        ins.samples[0].relative_note = 100;
         m.instruments.resize(2, None);
         m.instruments[1] = Some(ins);
         sanitize_module(&mut m);
