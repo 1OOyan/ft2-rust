@@ -9023,6 +9023,9 @@ impl eframe::App for Ft2App {
                             self.play_mode = mode as u8;
                             self.edit_mode = false;
                             let row = self.position.map_or(0, |(_, _, r)| r);
+                            if std::env::var_os("FT2_RECDBG").is_some() {
+                                eprintln!("[recdbg] play arm mode={mode} row={row}");
+                            }
                             p.play_mode(mode, row as i16);
                             self.playing = true;
                             self.editor_pattern = None;
@@ -9041,6 +9044,9 @@ impl eframe::App for Ft2App {
                             // cursor-editing state so notes typed during
                             // playback still write cells (edit_note)
                             let row = self.position.map_or(0, |(_, _, r)| r);
+                            if std::env::var_os("FT2_RECDBG").is_some() {
+                                eprintln!("[recdbg] play arm mode={mode} row={row}");
+                            }
                             p.play_mode(mode, row as i16);
                             self.playing = true;
                             self.editor_pattern = None;
