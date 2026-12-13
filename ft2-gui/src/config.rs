@@ -151,11 +151,27 @@ pub fn enumerate_devices() -> (Vec<String>, Vec<String>, Vec<String>) {
     if let Ok(devs) = host.input_devices() {
         for d in devs {
             if let Ok(desc) = d.description() {
-                inp.push(desc.name().to_string());
+                let n = desc.name().to_string();
+                // C's SDL audio list never shows the PulseAudio monitor
+                // sources; they are loopback taps, not recording inputs
+                if n.starts_with("Monitor of ") {
+                    continue;
+                }
+                inp.push(n);
             }
         }
     }
-    (out, inp, Vec::new())
+    (out, inp, midi_input_ports())
+}
+
+/// C rtmidi enumerates the ALSA sequencer input ports; midir walks the same
+/// port list, so the Config MIDI page shows what aconnect shows (at least
+/// the kernel's Midi Through client).
+pub fn midi_input_ports() -> Vec<String> {
+    let Ok(mi) = midir::MidiInput::new("FT2 clone") else {
+        return Vec::new();
+    };
+    mi.ports().iter().filter_map(|p| mi.port_name(p).ok()).collect()
 }
 
 impl Default for ConfigState {

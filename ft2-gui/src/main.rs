@@ -6302,15 +6302,17 @@ impl Ft2App {
 
     /// C initMidi device enumeration: fill the config list and open the
     /// selected port (called once at startup)
+    /// C enumerates devices when the config screen appears; one place fills
+    /// all three lists so no path can wipe the MIDI scan back to empty
+    fn config_refresh_devices(&mut self) {
+        let (o, i, m) = config::enumerate_devices();
+        self.config_state.dev_out = o;
+        self.config_state.dev_in = i;
+        self.config_state.midi_devs = m;
+    }
+
     fn midi_scan(&mut self) {
-        let mut names: Vec<String> = Vec::new();
-        if let Ok(mi) = midir::MidiInput::new("FT2 clone") {
-            for port in mi.ports() {
-                if let Ok(n) = mi.port_name(&port) {
-                    names.push(n);
-                }
-            }
-        }
+        let names = config::midi_input_ports();
         self.config_state.midi_devs = names;
         if self.midi_sel >= self.config_state.midi_devs.len() {
             self.midi_sel = 0;
@@ -9159,10 +9161,7 @@ impl eframe::App for Ft2App {
                         self.config_shown = !self.config_shown;
                         self.cfg_held = None;
                         if self.config_shown {
-                            let (o, i2, m) = config::enumerate_devices();
-                            self.config_state.dev_out = o;
-                            self.config_state.dev_in = i2;
-                            self.config_state.midi_devs = m;
+                            self.config_refresh_devices();
                         }
                     }
                     // C pbToggleLogo / pbToggleBadge: the FT2 logo and the "by" badge
@@ -10174,6 +10173,17 @@ fn main() -> eframe::Result<()> {
                 app.open_file(path);
                 // C ft2-clone auto-plays on argv load; mirror that
                 app.play();
+            } else if app.module.is_none() {
+                // C boots with the resetSong default song (ft2_replayer.c:2943):
+                // one order, 8 channels, 125 BPM, speed 6, volume 64 - the
+                // chrome and pattern grid draw against it instead of blanking
+                app.module = Some(ft2_core::data::Module {
+                    song: ft2_core::data::Song::new_empty(),
+                    linear_periods: true,
+                    instruments: vec![None],
+                    patterns: Vec::new(),
+                    pattern_num_rows: [0; ft2_core::consts::MAX_PATTERNS],
+                });
             }
             Ok(Box::new(app))
         }),
@@ -11728,6 +11738,19 @@ mod btn_tests {
         let ns = u16::from_le_bytes([xi[296], xi[297]]) as usize;
         assert!(ns >= 1);
         assert!(xi.len() >= 298 + ns * 40);
+    }
+
+    #[test]
+    fn midi_device_list_survives_config_refresh() {
+        // ALSA seq always carries the kernel Midi Through client on a
+        // desktop; the Config MIDI page must show it, and opening the
+        // config screen must not wipe the scanned list back to empty
+        let ports = config::midi_input_ports();
+        assert!(ports.iter().any(|n| n.contains("Through")), "{ports:?}");
+        let mut a = app();
+        a.config_state.midi_devs = vec!["stale".to_string()];
+        a.config_refresh_devices();
+        assert_eq!(a.config_state.midi_devs, ports);
     }
 
     #[test]

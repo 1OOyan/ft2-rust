@@ -35,3 +35,6 @@ unsafe_op_in_unsafe_fn = "deny"
 opt-level = 3
 lto = true
 codegen-units = 1
+# ship without the symbol table: ~3M of the 22M binary is debug symbols,
+# and no runtime path reads them
+strip = true
