@@ -299,6 +299,9 @@ struct Ft2App {
     cfg_sb: Option<u8>,
     /// Nibbles game screen state
     nibbles_shown: bool,
+    /// C decLives death message carried into the GAME OVER chain
+    nib_died_msg: &'static str,
+    nib_died_pending: bool,
     nibbles: nibbles::NibblesState,
     nib_held: Option<[u16; 4]>,
     /// GUI-visible scope buffer shared with the audio thread
@@ -383,6 +386,10 @@ enum SysAction {
     WavRender(Box<wav::WavState>, std::path::PathBuf),
     /// C nibbles game-over: OK opens the highscore name prompt
     NibblesOver,
+    /// C decLives death message: OK chains into the GAME OVER box
+    NibblesDied,
+    /// C nibblesPlay restart confirmation: yes starts a fresh game
+    NibblesRestart,
     /// C nibblesExit confirmation: yes leaves the screen
     NibblesQuit,
     /// C resetConfig confirmation: yes resets to the default template
@@ -533,6 +540,8 @@ impl Ft2App {
             cfg_held: None,
             cfg_sb: None,
             nibbles_shown: false,
+            nib_died_msg: "",
+            nib_died_pending: false,
             nibbles: nibbles::NibblesState::default(),
             nib_held: None,
             scopes: None,
@@ -1615,7 +1624,14 @@ impl Ft2App {
                     self.nib_held = Some(r);
                     hit_btn = true;
                     match name {
-                        "play" => nibbles::new_game(&mut self.nibbles),
+                        "play" => {
+                            // C nibblesPlay: restart confirm while a game runs
+                            if self.nibbles.playing {
+                                self.open_sysreq(vec!["Yes", "No"], SysAction::NibblesRestart, "Nibbles request", "Restart current game of Nibbles?");
+                            } else {
+                                self.nibbles_start();
+                            }
+                        }
                         "exit" => {
                             // C nibblesExit: confirm while playing
                             if self.nibbles.playing {
@@ -1656,6 +1672,36 @@ impl Ft2App {
         if released {
             self.nib_held = None;
         }
+    }
+
+    /// C nibblesPlay guards: surround means nothing with one player and
+    /// near-black desktop/button colors make the walls hard to see
+    fn nibbles_start(&mut self) {
+        if self.nibbles.surround && self.nibbles.num_players == 0 {
+            self.open_sysreq(vec!["OK"], SysAction::None, "Nibbles message", "Surround mode is not appropriate in one-player mode.");
+            return;
+        }
+        if self.nibbles_walls_dark() {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "Nibbles warning",
+                "The Desktop/Button colors are set to values that make the walls hard to see!",
+            );
+            return;
+        }
+        nibbles::new_game(&mut self.nibbles);
+    }
+
+    /// C wallColorsAreCloseToBlack: luminosity (hi+lo)>>1 of the desktop and
+    /// button palette entries at or below 4
+    fn nibbles_walls_dark(&self) -> bool {
+        let lum = |c: u32| {
+            let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);
+            ((r.max(g).max(b) + r.min(g).min(b)) >> 1) as u8
+        };
+        let p = &self.video.palette;
+        lum(p[crate::video::PAL_DESKTOP as usize]) <= 4 || lum(p[crate::video::PAL_BUTTONS as usize]) <= 4
     }
 
     /// Config screen input (C testConfigScreen widget tables).
@@ -7250,6 +7296,10 @@ impl eframe::App for Ft2App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(632.0 * f, 400.0 * f)));
         }
         // C game-over box raised here, outside the module borrow
+        if self.nib_died_pending {
+            self.nib_died_pending = false;
+            self.open_sysreq(vec!["OK"], SysAction::NibblesDied, "Nibbles message", self.nib_died_msg);
+        }
         if self.nib_over_pending {
             self.nib_over_pending = false;
             self.open_sysreq(vec!["OK"], SysAction::NibblesOver, "Nibbles message", "GAME OVER");
@@ -7347,10 +7397,15 @@ impl eframe::App for Ft2App {
         }
         if self.nibbles_shown && self.nibbles.playing {
             nibbles::game_update(&mut self.nibbles, dt);
-            // C game-over: the okBox is raised next frame, outside the
-            // module borrow
+            // C decLives raises its message box before the GAME OVER box
+            let died = self.nibbles.msg.take();
             self.nib_over_pending = self.nib_was_playing && !self.nibbles.playing;
             self.nib_was_playing = self.nibbles.playing;
+            if let Some(m) = died {
+                self.nib_died_msg = m;
+                self.nib_died_pending = true;
+                self.nib_over_pending = false;
+            }
         }
         let mut scope_snap = self.scopes.as_ref().map(|s| ft2_core::mtx_lock(s).clone());
 
@@ -7733,6 +7788,34 @@ impl eframe::App for Ft2App {
                     i.key_pressed(egui::Key::ArrowDown),
                 )
             });
+            // Nibbles cheat codes feed while SHIFT+CTRL+ALT is held (C
+            // ft2_nibbles.c:995: SKIP skips a level in game, TRITON toggles
+            // eternal lives outside of one)
+            if self.nibbles_shown {
+                let cheat_mods = ui.input(|i| i.modifiers);
+                if cheat_mods.shift && cheat_mods.ctrl && cheat_mods.alt {
+                    let ck = ui.input(|i| {
+                        i.events.iter().find_map(|e| match e {
+                            egui::Event::Key {
+                                key,
+                                pressed: true,
+                                repeat: false,
+                                ..
+                            } => Some(*key),
+                            _ => None,
+                        })
+                    });
+                    if let Some(ch) = ck.and_then(key_to_char) {
+                        let msg = {
+                            let st = &mut self.nibbles;
+                            nibbles::cheat_feed(st, ch.to_ascii_uppercase() as u8)
+                        };
+                        if let Some(m) = msg {
+                            self.open_sysreq(vec!["OK"], SysAction::None, "Triton productions declares:", m);
+                        }
+                    }
+                }
+            }
             // Nibbles in-game keys (C ft2_nibbles.c:978: P1 arrows, P2 WASD)
             if self.nibbles_shown && self.nibbles.playing {
                 let dir = ui.input(|i| {
@@ -9654,6 +9737,13 @@ impl Ft2App {
                     });
                 }
             }
+            SysAction::NibblesDied => {
+                // C shows the death message first, then the GAME OVER box
+                self.open_sysreq(vec!["OK"], SysAction::NibblesOver, "Nibbles message", self.nib_died_msg);
+            }
+            SysAction::NibblesRestart => {
+                self.nibbles_start();
+            }
             SysAction::NibblesQuit => {
                 if choice == 1 {
                     self.nibbles_shown = false;
@@ -10731,6 +10821,8 @@ mod btn_tests {
         let m = fixture_module();
         Ft2App {
             nibbles_shown: false,
+            nib_died_msg: "",
+            nib_died_pending: false,
             nibbles: nibbles::NibblesState::default(),
             nib_held: None,
             logo_type: 0,

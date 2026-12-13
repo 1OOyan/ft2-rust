@@ -88,7 +88,7 @@ pub enum Command {
 /// FT2_RECDBG wall-clock helper (epoch ms) for the play/stop latency probe.
 fn recdbg(msg: &str) {
     if std::env::var_os("FT2_RECDBG").is_some() {
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
         eprintln!("[recdbg] {msg} t={t}");
     }
 }

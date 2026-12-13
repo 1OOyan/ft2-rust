@@ -118,6 +118,14 @@ pub struct NibblesState {
     /// 60 Hz tick accumulator for the move cadence
     pub acc: f64,
     pub ticks: i32,
+    /// C NI_CurTick60Hz: the 60 Hz countdown to the next move step
+    pub tick_cd: i32,
+    /// C NI_EternalLives (the TRITON cheat outside of a game)
+    pub eternal: bool,
+    /// C NI_CheatIndex: progress through the SKIP / TRITON code
+    pub cheat_index: u8,
+    /// C nibblesDecLives message text, drained by the GUI
+    pub msg: Option<&'static str>,
     /// rect of the held button (C pushbutton pressed state)
     pub held: Option<[u16; 4]>,
 }
@@ -139,8 +147,8 @@ impl Default for NibblesState {
             p2_dir: 0,
             p1_queue: Vec::new(),
             p2_queue: Vec::new(),
-            p1_lives: 3,
-            p2_lives: 3,
+            p1_lives: 5,
+            p2_lives: 5,
             p1_score: 0,
             p2_score: 0,
             number: 0,
@@ -155,6 +163,10 @@ impl Default for NibblesState {
             p2_start: (45, 11),
             acc: 0.0,
             ticks: 0,
+            tick_cd: 0,
+            eternal: false,
+            cheat_index: 0,
+            msg: None,
             held: None,
         }
     }
@@ -198,8 +210,13 @@ const B_EXIT: PushButton = PushButton {
 pub fn new_game(st: &mut NibblesState) {
     st.playing = true;
     create_level(st, st.level);
-    st.p1_lives = 3;
-    st.p2_lives = 3;
+    // C nibblesPlay: five lives per player
+    st.p1_lives = 5;
+    st.p2_lives = 5;
+    // C seeds the first countdown from NI_Speeds[2] regardless of the
+    // configured difficulty, then every move reloads NI_CurSpeed60Hz
+    st.tick_cd = scale60(6);
+    st.eternal = false;
     st.p1_score = 0;
     st.p2_score = 0;
     st.level = 0;
@@ -258,15 +275,14 @@ fn create_level(st: &mut NibblesState, level: i32) {
 
 /// C nibblesGenNewNumber: sequential counter, random free cell with the
 /// suitability check (cell + the cell below free, or the last row alone).
+/// The check reads the screen layer only: C does not exclude the snake
+/// bodies, so a number may land under one and be eaten on the next step
 fn gen_number(st: &mut NibblesState) {
     for _ in 0..10000 {
         let x = rand_i32() % GRID_W;
         let y = rand_i32() % GRID_H;
-        let suitable = if y < GRID_H - 1 {
-            !occupied(st, x, y) && !occupied(st, x, y + 1)
-        } else {
-            !occupied(st, x, y)
-        };
+        let wall = |st: &NibblesState, x: i32, y: i32| x >= 0 && y >= 0 && x < GRID_W && y < GRID_H && st.walls[(y * GRID_W + x) as usize] != 0;
+        let suitable = if y < GRID_H - 1 { !wall(st, x, y) && !wall(st, x, y + 1) } else { !wall(st, x, y) };
         if suitable {
             st.number += 1;
             st.number_x = x;
@@ -285,15 +301,6 @@ fn rand_i32() -> i32 {
     n ^ (n >> 7)
 }
 
-fn occupied(st: &NibblesState, x: i32, y: i32) -> bool {
-    if x >= 0 && y >= 0 && x < GRID_W && y < GRID_H && st.walls[(y * GRID_W + x) as usize] != 0 {
-        return true;
-    }
-    st.p1.iter().any(|&(a, b)| a == x && b == y)
-        || (st.num_players == 1 && st.p2.iter().any(|&(a, b)| a == x && b == y))
-        || (st.number_live && st.number_x == x && st.number_y == y)
-}
-
 /// C nibblesAddBuffer: direction queue, capped at 8 entries.
 pub fn queue_dir(st: &mut NibblesState, p: usize, dir: i32) {
     let q = if p == 0 { &mut st.p1_queue } else { &mut st.p2_queue };
@@ -302,19 +309,25 @@ pub fn queue_dir(st: &mut NibblesState, p: usize, dir: i32) {
     }
 }
 
+/// C SCALE_VBLANK_DELTA_REV: 70 Hz frame deltas rescaled to 60 Hz ticks
+pub fn scale60(x: i32) -> i32 {
+    ((x as f64) * (60.0 / 70.086302895323) + 0.5) as i32
+}
+
 /// C moveNibblesPlayers cadence: one step per NI_Speeds[difficulty] 60 Hz ticks.
 pub fn game_update(st: &mut NibblesState, dt: f64) {
     if !st.playing {
         return;
     }
     st.acc += dt;
+    let period = scale60(SPEEDS[st.speed as usize]);
     while st.acc >= 1.0 / 60.0 {
         st.acc -= 1.0 / 60.0;
-        st.ticks += 1;
-        if st.ticks % SPEEDS[st.speed as usize] != 0 {
-            continue;
+        st.tick_cd -= 1;
+        if st.tick_cd == 0 {
+            move_tick(st);
+            st.tick_cd = period;
         }
-        move_tick(st);
     }
 }
 
@@ -326,6 +339,25 @@ fn move_tick(st: &mut NibblesState) {
     apply_buf(st, 0);
     if st.num_players == 1 {
         apply_buf(st, 1);
+    }
+    // C steps unconditionally and leaves the fatal tick's head on the
+    // clamped cell, but that clamped cell reads as a warp with wrap off;
+    // the port treats an off-board step as fatal without committing it
+    if !st.wrap {
+        let (hx, hy) = st.p1[0];
+        let (nx, ny) = step_head(hx, hy, st.p1_dir);
+        if nx < 0 || nx >= GRID_W || ny < 0 || ny >= GRID_H {
+            dec_lives(st, 1, 0);
+            return;
+        }
+        if st.num_players == 1 {
+            let (h2x, h2y) = st.p2[0];
+            let (n2x, n2y) = step_head(h2x, h2y, st.p2_dir);
+            if n2x < 0 || n2x >= GRID_W || n2y < 0 || n2y >= GRID_H {
+                dec_lives(st, 0, 1);
+                return;
+            }
+        }
     }
     shift_move(st, 0);
     if st.num_players == 1 {
@@ -402,30 +434,28 @@ fn apply_buf(st: &mut NibblesState, p: usize) {
 
 /// C: memmove the body, step the head, then the unconditional uint8
 /// overflow clamps (255 -> 50 / 22); wrap mode mods all four edges.
+fn step_head(x: i32, y: i32, d: i32) -> (i32, i32) {
+    match d {
+        0 => (x + 1, y),
+        1 => (x, y - 1),
+        2 => (x - 1, y),
+        _ => (x, y + 1),
+    }
+}
+
 fn shift_move(st: &mut NibblesState, p: usize) {
     let dir = if p == 0 { st.p1_dir } else { st.p2_dir };
     let body = if p == 0 { &mut st.p1 } else { &mut st.p2 };
     let (hx, hy) = body[0];
-    let mut nx = hx;
-    let mut ny = hy;
-    match dir {
-        0 => nx += 1,
-        1 => ny -= 1,
-        2 => nx -= 1,
-        _ => ny += 1,
-    }
+    let (nx, ny) = step_head(hx, hy, dir);
     if st.wrap {
-        nx = nx.rem_euclid(GRID_W);
-        ny = ny.rem_euclid(GRID_H);
+        body.insert(0, (nx.rem_euclid(GRID_W), ny.rem_euclid(GRID_H)));
     } else {
-        if nx < 0 {
-            nx = 50;
-        }
-        if ny < 0 {
-            ny = 22;
-        }
+        // move_tick pre-checks the board bounds with wrap off, so an
+        // off-board step never commits here: no clamped jump across the
+        // screen, the snake just dies at the wall it hit
+        body.insert(0, (nx, ny));
     }
-    body.insert(0, (nx, ny));
 }
 
 /// C growth: NoClear countdown keeps the tail, else the tail cell clears.
@@ -457,7 +487,9 @@ fn invalid(st: &NibblesState, x: i32, y: i32, d: i32) -> bool {
 
 /// C nibblesNewLevel: level bonus, lives +1 (max 99), number reset.
 fn new_level(st: &mut NibblesState) {
-    st.p1_score += 0x10000 + (12 - st.speed as i32) * 0x2000;
+    // C casts (12 - NI_CurSpeed) * 0x2000 to int16: NI_CurSpeed is the
+    // difficulty value, not the config index
+    st.p1_score += 0x10000 + (12 - SPEEDS[st.speed as usize]) * 0x2000;
     if st.num_players == 1 {
         st.p2_score += 0x10000;
     }
@@ -474,13 +506,45 @@ fn new_level(st: &mut NibblesState) {
     gen_number(st);
 }
 
-/// C nibblesDecLives: lives drop with no reposition; at zero the game ends.
+/// C nibblesDecLives: lives drop with no reposition; at zero the game ends
+/// and the GUI raises the death / GAME OVER message chain
 fn dec_lives(st: &mut NibblesState, l1: i32, l2: i32) {
-    st.p1_lives -= l1;
-    st.p2_lives -= l2;
+    if !st.eternal {
+        st.p1_lives -= l1;
+        st.p2_lives -= l2;
+    }
+    st.msg = Some(if l1 + l2 == 2 {
+        "Both players died!"
+    } else if l2 == 0 {
+        "Player 1 died!"
+    } else {
+        "Player 2 died!"
+    });
     if st.p1_lives <= 0 || st.p2_lives <= 0 {
         st.playing = false;
     }
+}
+
+/// C cheat buffer fed while SHIFT+CTRL+ALT is held: SKIP skips to the next
+/// level while a game runs, TRITON toggles eternal lives outside of one
+pub fn cheat_feed(st: &mut NibblesState, ch: u8) -> Option<&'static str> {
+    let code: &[u8] = if st.playing { b"SKIP" } else { b"TRITON" };
+    let i = st.cheat_index as usize;
+    if i >= code.len() || ch != code[i] {
+        st.cheat_index = u8::try_from(usize::from(ch == code[0])).unwrap_or(0);
+        return None;
+    }
+    st.cheat_index += 1;
+    if st.cheat_index as usize == code.len() {
+        st.cheat_index = 0;
+        if st.playing {
+            new_level(st);
+            return None;
+        }
+        st.eternal = !st.eternal;
+        return Some(if st.eternal { "Eternal lives activated!" } else { "Eternal lives deactivated!" });
+    }
+    None
 }
 
 /// C showNibblesScreen chrome + the play area while a game runs.
@@ -772,9 +836,10 @@ mod tests {
     fn death_bleeds_lives_without_reposition() {
         let mut st = NibblesState::default();
         new_game(&mut st);
-        // C moves first, then the edge check: at y==0 facing up the head
-        // clamps to 22 and is invalid, bleeding a life per move tick with
-        // no reposition; three lives run out at the top edge.
+        // C moves first, then the edge check: with wrap off an edge step is
+        // fatal; the port keeps the head on the wall it hit (C's clamped-cell
+        // jump read as a warp), so three lives run out at the top edge with
+        // the head never leaving y == 0
         for _ in 0..3000 {
             if !st.playing {
                 break;
@@ -785,7 +850,25 @@ mod tests {
         }
         assert!(!st.playing, "three lives must run out at the edge");
         assert_eq!(st.p1_lives, 0);
-        assert_eq!(st.p1[0].1, 22, "C leaves the head on the fatal clamped cell");
+        assert_eq!(st.p1[0].1, 0, "the head dies at the wall, no warp jump");
+    }
+
+    /// wrap off: an edge step bleeds a life and the head stays put; wrap on:
+    /// the same step wraps through the far edge
+    #[test]
+    fn edge_step_is_fatal_without_wrap_and_wraps_with_it() {
+        let mut st = NibblesState::default();
+        new_game(&mut st);
+        st.p1[0] = (0, 10);
+        st.p1_dir = 2;
+        let lives = st.p1_lives;
+        move_tick(&mut st);
+        assert_eq!(st.p1[0], (0, 10), "wrap off must not jump to x=50");
+        assert_eq!(st.p1_lives, lives - 1);
+        st.wrap = true;
+        st.p1_lives = lives;
+        move_tick(&mut st);
+        assert_eq!(st.p1[0], (50, 10), "wrap on steps through the left edge");
     }
 
     #[test]
@@ -801,5 +884,80 @@ mod tests {
         st.level = 1;
         create_level(&mut st, 1);
         assert!(st.walls.iter().filter(|&&v| v != 0).count() >= 20);
+    }
+}
+
+#[cfg(test)]
+mod crosscheck_tests {
+    use super::*;
+
+    /// C SCALE_VBLANK_DELTA_REV on the four difficulties
+    #[test]
+    fn speed_scale_matches_c_vblank_rescale() {
+        assert_eq!(scale60(12), 10);
+        assert_eq!(scale60(8), 7);
+        assert_eq!(scale60(6), 5);
+        assert_eq!(scale60(4), 3);
+    }
+
+    /// C nibblesPlay seeds the first countdown from NI_Speeds[2] and lives
+    /// at five; the first move lands five 60 Hz ticks in regardless of speed
+    #[test]
+    fn new_game_seeds_five_lives_and_the_c_first_tick() {
+        let mut st = NibblesState::default();
+        new_game(&mut st);
+        assert_eq!(st.p1_lives, 5);
+        assert_eq!(st.p2_lives, 5);
+        let head = st.p1[0];
+        game_update(&mut st, 4.0 / 60.0);
+        assert_eq!(st.p1[0], head, "four ticks in the head has not moved");
+        game_update(&mut st, 1.0 / 60.0);
+        assert_ne!(st.p1[0], head, "the fifth tick is the C first move");
+    }
+
+    /// C decLives message text and the eternal-lives cheat gate
+    #[test]
+    fn dec_lives_messages_and_eternal_gate() {
+        let mut st = NibblesState::default();
+        new_game(&mut st);
+        dec_lives(&mut st, 1, 0);
+        assert_eq!(st.msg, Some("Player 1 died!"));
+        assert_eq!(st.p1_lives, 4);
+        st.eternal = true;
+        dec_lives(&mut st, 1, 1);
+        assert_eq!(st.msg, Some("Both players died!"));
+        assert_eq!(st.p1_lives, 4, "eternal lives freeze the counter");
+    }
+
+    /// C cheat codes: TRITON outside a game toggles eternal lives with the
+    /// Triton declarations box, SKIP inside a game skips to the next level
+    #[test]
+    fn cheat_codes_match_c() {
+        let mut st = NibblesState::default();
+        new_game(&mut st);
+        // C picks the TRITON code only while no game runs (editor.NI_Play false)
+        st.playing = false;
+        let lvl = st.level;
+        for ch in b"TRIT".iter().copied() {
+            assert_eq!(cheat_feed(&mut st, ch), None);
+        }
+        assert_eq!(cheat_feed(&mut st, b'O'), None);
+        assert_eq!(
+            cheat_feed(&mut st, b'N'),
+            Some("Eternal lives activated!"),
+            "the last letter raises the declarations box"
+        );
+        assert!(st.eternal);
+        assert_eq!(cheat_feed(&mut st, b'X'), None);
+        for ch in b"TRITON".iter().copied().take(5) {
+            assert_eq!(cheat_feed(&mut st, ch), None);
+        }
+        assert_eq!(cheat_feed(&mut st, b'N'), Some("Eternal lives deactivated!"));
+        assert!(!st.eternal, "the code toggles back");
+        st.playing = true;
+        for ch in b"SKIP" {
+            assert_eq!(cheat_feed(&mut st, *ch), None);
+        }
+        assert_eq!(st.level, lvl + 1, "SKIP skips to the next level");
     }
 }
