@@ -109,6 +109,11 @@ pub struct Channel {
     pub smp_start_pos: i32,
     /// Final volume 0.0..1.0 computed by updateVolPanAutoVib.
     pub f_final_vol: f32,
+    /// Last note sent to the MIDI out for this channel (0 = none), so
+    /// retriggers and key-offs emit matching NoteOff/NoteOn pairs.
+    pub midi_last_note: u8,
+    /// Last instrument number announced to the MIDI out for this channel.
+    pub midi_last_ins: u8,
 }
 
 impl Channel {
@@ -125,6 +130,8 @@ impl Channel {
             tmp_status: 0,
             relative_note: 0,
             finetune: 0,
+            midi_last_note: 0,
+            midi_last_ins: 0,
             smp_num: 0,
             instr_num: 0,
             efx_data: 0,

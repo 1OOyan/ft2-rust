@@ -80,6 +80,7 @@ pub enum Command {
         bit_depth32: bool,
         vol_ramp: bool,
         precise_bpm: bool,
+        midi_clock_out: bool,
     },
     /// Ask the playback loop to wind down.
     Quit,
@@ -118,6 +119,8 @@ pub struct Player {
     env: crate::scope::SharedEnv,
     /// GUI-visible per-channel piano snapshot (instr, note).
     piano: crate::scope::SharedPiano,
+    /// MIDI out event ring drained by the GUI each frame
+    midi_queue: std::sync::Arc<crate::midi_out::MidiEventQueue>,
 }
 
 impl Player {
@@ -148,6 +151,8 @@ impl Player {
         let cb_piano = piano.clone();
         let env: crate::scope::SharedEnv = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let cb_env = env.clone();
+        let midi_queue = std::sync::Arc::new(crate::midi_out::MidiEventQueue::new());
+        let cb_midi = midi_queue.clone();
 
         let fr = frames_rendered.clone();
         let pos_c = pos.clone();
@@ -182,6 +187,7 @@ impl Player {
                             eng.attach_secs(p_secs.clone());
                             eng.attach_piano(cb_piano.clone());
                             eng.attach_env(cb_env.clone());
+                            eng.attach_midi_out(cb_midi.clone());
                             eng.load_module(module);
                         }
                         Err(err) => eprintln!("XM load error: {err}"),
@@ -327,6 +333,7 @@ impl Player {
                         bit_depth32,
                         vol_ramp,
                         precise_bpm,
+                        midi_clock_out,
                     }) => {
                         if let Some(e) = engine.as_mut() {
                             e.set_interpolation(interp);
@@ -335,6 +342,7 @@ impl Player {
                             e.set_audio_amp(amp, master_vol, true);
                             e.set_volume_ramping(vol_ramp);
                             e.precise_bpm = precise_bpm;
+                            e.midi_clock_out = midi_clock_out;
                         }
                     }
                     Ok(Command::Edit { patt, row, ch, cell }) => {
@@ -474,6 +482,7 @@ impl Player {
             secs,
             env,
             piano,
+            midi_queue,
         })
     }
 
@@ -483,6 +492,11 @@ impl Player {
 
     pub fn play(&self) {
         let _ = self.cmd_tx.send(Command::Play { mode: PLAYMODE_SONG, row: 0 });
+    }
+
+    /// The MIDI out ring the GUI drains each frame (design §3.2).
+    pub fn midi_events(&self) -> std::sync::Arc<crate::midi_out::MidiEventQueue> {
+        self.midi_queue.clone()
     }
 
     /// Start playback in an explicit play mode (song / pattern / ...).
@@ -574,7 +588,7 @@ impl Player {
 
     /// Replace one pattern on the audio thread (length nudges, expand/shrink).
     /// Push config-screen values to the engine on the audio thread.
-    pub fn config_apply(&self, interp: u8, amp: u8, master_vol: u16, bit_depth32: bool, vol_ramp: bool, precise_bpm: bool) {
+    pub fn config_apply(&self, interp: u8, amp: u8, master_vol: u16, bit_depth32: bool, vol_ramp: bool, precise_bpm: bool, midi_clock_out: bool) {
         let _ = self.cmd_tx.send(Command::Config {
             interp,
             amp,
@@ -582,6 +596,7 @@ impl Player {
             bit_depth32,
             vol_ramp,
             precise_bpm,
+            midi_clock_out,
         });
     }
 

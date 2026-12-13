@@ -109,6 +109,8 @@ pub struct ConfigState {
     pub midi_vel_on: bool,
     pub midi_at_on: bool,
     pub midi_sens: u16,
+    /// MIDI clock master enable (design §9)
+    pub midi_clock_out: bool,
     pub def_mods: String,
     pub def_instrs: String,
     pub def_samps: String,
@@ -235,6 +237,7 @@ impl Default for ConfigState {
             midi_vel_on: true,
             midi_at_on: false,
             midi_sens: 100,
+            midi_clock_out: false,
             def_mods: String::new(),
             def_instrs: String::new(),
             def_samps: String::new(),

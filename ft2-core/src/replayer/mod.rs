@@ -367,6 +367,36 @@ impl Engine {
             ch.midi_pitch = 0;
         }
         self.update_vol_pan_auto_vib(ch_idx);
+        // MIDI out (docs/midi_out_design.md §3.1): raw tracker-side events;
+        // the GUI drain applies the map. Velocity mirrors C's 0..64 channel
+        // volume scaled to 1..127; a retrigger sends the matching NoteOff
+        // first so legato never leaves a stuck note on the external synth.
+        if let Some(q) = self.midi_queue.clone() {
+            use crate::midi_out::MidiOutEvent;
+            if note != crate::consts::NOTE_OFF {
+                let prev = self.channels[ch_idx].midi_last_note;
+                if prev != 0 && prev != note {
+                    q.push(MidiOutEvent::NoteOff { ch: ch_num, note: prev });
+                }
+                let v = if vol != -1 { vol as u8 } else { self.channels[ch_idx].out_vol };
+                let vel = (((v as u32) * 127 + 32) / 64).clamp(1, 127) as u8;
+                if ins_num != 0 && ins_num != self.channels[ch_idx].midi_last_ins {
+                    self.channels[ch_idx].midi_last_ins = ins_num;
+                    q.push(MidiOutEvent::InstrSet { ch: ch_num, ins: ins_num });
+                }
+                self.channels[ch_idx].midi_last_note = note;
+                q.push(MidiOutEvent::NoteOn {
+                    ch: ch_num,
+                    ins: ins_num,
+                    note,
+                    vel,
+                });
+            } else if self.channels[ch_idx].midi_last_note != 0 {
+                let prev = self.channels[ch_idx].midi_last_note;
+                self.channels[ch_idx].midi_last_note = 0;
+                q.push(MidiOutEvent::NoteOff { ch: ch_num, note: prev });
+            }
+        }
     }
 
     /// C playSample / playRange (ft2_replayer.c:3115/3166), the sample

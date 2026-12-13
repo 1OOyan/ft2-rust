@@ -7298,7 +7298,7 @@ impl eframe::App for Ft2App {
             }
             if let Some(p) = self.player.as_ref() {
                 let st = &self.config_state;
-                p.config_apply(st.interp, st.amp, st.master_vol, st.bit_depth32, st.vol_ramp, st.precise_bpm);
+                p.config_apply(st.interp, st.amp, st.master_vol, st.bit_depth32, st.vol_ramp, st.precise_bpm, st.midi_clock_out);
             }
         }
 

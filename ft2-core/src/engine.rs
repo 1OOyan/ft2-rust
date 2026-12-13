@@ -53,6 +53,11 @@ pub struct Engine {
     pub(crate) master_vol: u16,
     pub(crate) bit_depth_32: bool,
     pub(crate) f_audio_normalize_mul: f32,
+    /// MIDI out event ring shared with the GUI drain (None until attach).
+    pub midi_queue: Option<std::sync::Arc<crate::midi_out::MidiEventQueue>>,
+    /// MIDI clock master enable (design §9): 24 ppqn pulses while playing.
+    pub midi_clock_out: bool,
+    pub(crate) clock_acc: f64,
 
     // --- replayer-derived vars (calc_replayer_vars) ---
     pub(crate) frequency_mul_factor: u32,
@@ -111,6 +116,9 @@ impl Engine {
             device_paused: false,
             wav_reached_end: false,
             bxx_overflow: false,
+            midi_queue: None,
+            midi_clock_out: false,
+            clock_acc: 0.0,
             stop_fade: 0,
             stop_silent: false,
             stop_fade_total: 4800,
@@ -359,6 +367,11 @@ impl Engine {
     // transport
     // ------------------------------------------------------------------
 
+    /// Share the MIDI out ring with the GUI drain thread (playback.rs).
+    pub fn attach_midi_out(&mut self, q: std::sync::Arc<crate::midi_out::MidiEventQueue>) {
+        self.midi_queue = Some(q);
+    }
+
     pub fn start_playing(&mut self, mode: i8, row: i16) {
         // a play pressed during a stop fade cancels it and kills the ringing
         self.stop_fade = 0;
@@ -378,6 +391,9 @@ impl Engine {
         }
         self.tick_sample_counter = 0;
         self.tick_sample_counter_frac = 0;
+        if let Some(q) = self.midi_queue.clone() {
+            q.push(crate::midi_out::MidiOutEvent::Start);
+        }
     }
 
     pub fn stop_playing(&mut self) {
@@ -403,6 +419,17 @@ impl Engine {
         // reset - never a rewind to the first order
         self.module.song.tick = 1;
         self.module.song.global_volume = 64;
+        // MIDI out: release every sounding channel and announce the stop
+        if let Some(q) = self.midi_queue.clone() {
+            for i in 0..MAX_CHANNELS {
+                let n = self.channels[i].midi_last_note;
+                if n != 0 {
+                    self.channels[i].midi_last_note = 0;
+                    q.push(crate::midi_out::MidiOutEvent::NoteOff { ch: i as u8, note: n });
+                }
+            }
+            q.push(crate::midi_out::MidiOutEvent::Stop);
+        }
     }
 
     /// C zapSong + resetMusic (ft2_pattern_ed.c:2598): reset the song to
@@ -673,6 +700,20 @@ impl Engine {
                 eprintln!("[recdbg] fade after chunk stop_fade={}", self.stop_fade);
             }
             out_pos += cb;
+            // MIDI clock master: 24 ppqn; quarter = speed ticks, so the pulse
+            // interval is samples_per_tick * speed / 24 (design §9)
+            if self.midi_clock_out && self.song_playing {
+                if let Some(q) = self.midi_queue.clone() {
+                    let pulse = self.samples_per_tick_int as f64 * self.module.song.speed as f64 / 24.0;
+                    if pulse > 0.0 {
+                        self.clock_acc += cb as f64;
+                        while self.clock_acc >= pulse {
+                            q.push(crate::midi_out::MidiOutEvent::Clock);
+                            self.clock_acc -= pulse;
+                        }
+                    }
+                }
+            }
         } // while out_pos < n
     }
 

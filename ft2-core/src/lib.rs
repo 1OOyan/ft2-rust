@@ -25,6 +25,7 @@ pub mod consts;
 pub mod data;
 pub mod engine;
 pub mod loader;
+pub mod midi_out;
 pub mod mixer;
 #[cfg(feature = "playback")]
 pub mod playback;
