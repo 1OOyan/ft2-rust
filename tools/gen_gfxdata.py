@@ -308,6 +308,29 @@ def main():
     lines.append("    " + ", ".join(f"{k} * SCOPE_MUTE_W * 27" for k in offs) + ",")
     lines.append("];")
     lines.append("")
+    # software mouse cursors (ft2_bmp_mouse.c): 13 idle blocks (3 mouse
+    # modes x 4 idle shapes + text-edit), busy clock (5 frames) and busy
+    # hourglass (22 frames), all 26x23 palette-indexed
+    mouse_src = open(f"{src_dir}/gfxdata/ft2_bmp_mouse.c").read()
+    mw, mh, mpx = decode_rle4_pal(parse_array(mouse_src, "mouseCursorsBMP"))
+    lines.append(f"pub const MOUSE_CURSOR_W: usize = {mw};")
+    lines.append(f"pub const MOUSE_CURSOR_H: usize = {mh // 13};")
+    lines.append(f"/// 26x299 sheet: thirteen 26x23 cursor blocks.")
+    lines.append(f"pub const MOUSE_CURSORS: [u8; {mw * mh}] = [")
+    for i in range(0, len(mpx), 32):
+        lines.append("    " + ",".join(str(v) for v in mpx[i:i + 32]) + ",")
+    lines.append("];")
+    kw, kh, kpx = decode_rle4_pal(parse_array(mouse_src, "mouseCursorBusyClockBMP"))
+    lines.append(f"pub const MOUSE_BUSY_CLOCK: [u8; {kw * kh}] = [")
+    for i in range(0, len(kpx), 32):
+        lines.append("    " + ",".join(str(v) for v in kpx[i:i + 32]) + ",")
+    lines.append("];")
+    gw, gh, gpx = decode_rle4_pal(parse_array(mouse_src, "mouseCursorBusyGlassBMP"))
+    lines.append(f"pub const MOUSE_BUSY_GLASS: [u8; {gw * gh}] = [")
+    for i in range(0, len(gpx), 32):
+        lines.append("    " + ",".join(str(v) for v in gpx[i:i + 32]) + ",")
+    lines.append("];")
+    lines.append("")
     pins_src = open(f"{src_dir}/gfxdata/ft2_bmp_looppins.c").read()
     pw, ph, ppx = decode_rle4_pal(parse_array(pins_src, "loopPinsBMP"))
     lines.append(f"pub const LOOP_PINS_W: usize = {pw};")

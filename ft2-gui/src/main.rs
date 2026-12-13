@@ -134,6 +134,16 @@ struct Ft2App {
     sample_bank_offset: u8,
     /// C mouse.mode in the disk-op list: 1 = delete, 2 = rename
     diskop_mode: u8,
+    /// last frame's central-panel rect min for pointer-to-design mapping
+    panel_min: Option<egui::Pos2>,
+    /// current pointer in design coords, None when outside the panel
+    cur_mouse: Option<(usize, usize)>,
+    /// C editor.framesPassed-driven mouse busy animation clocks
+    mouse_anim_tick: u32,
+    mouse_busy_frame: u32,
+    mouse_busy_back: bool,
+    /// remaining frames the busy cursor stays up (C mouseAnimOn/Off)
+    mouse_busy_frames: u32,
     diskop_rename_idx: i32,
     instr_bank_swapped: bool,
     dragging_smp_sb: bool,
@@ -504,6 +514,12 @@ impl Ft2App {
             instr_bank_offset: 0,
             sample_bank_offset: 0,
             diskop_mode: 0,
+            panel_min: None,
+            cur_mouse: None,
+            mouse_anim_tick: 0,
+            mouse_busy_frame: 0,
+            mouse_busy_back: false,
+            mouse_busy_frames: 12,
             diskop_rename_idx: -1,
             instr_bank_swapped: false,
             dragging_smp_sb: false,
@@ -2435,6 +2451,50 @@ impl Ft2App {
         }
     }
 
+    /// C setMouseShape sprite: blit the selected 26x23 cursor block at the
+    /// pointer position while the software mouse is on (ft2_mouse.c:286)
+    fn draw_mouse_cursor(&mut self) {
+        let (mx, my) = match self.cur_mouse {
+            Some(p) => p,
+            None => return,
+        };
+        let in_text = self.sfx_input.as_ref().map(|i| i.text).unwrap_or(false);
+        let mut px0 = mx as i32;
+        let mut py0 = my as i32;
+        let sheet: &[u8];
+        let offs: usize;
+        if self.mouse_busy_frames > 0 {
+            if self.config_state.mouse_busy == 0 {
+                sheet = &crate::gfxdata::MOUSE_BUSY_CLOCK;
+                offs = (self.mouse_busy_frame as usize % 5) * 26 * 23;
+            } else {
+                sheet = &crate::gfxdata::MOUSE_BUSY_GLASS;
+                offs = (self.mouse_busy_frame as usize % 22) * 26 * 23;
+            }
+        } else if in_text {
+            sheet = &crate::gfxdata::MOUSE_CURSORS;
+            offs = 12 * 26 * 23;
+            px0 -= 2;
+            py0 -= 6;
+        } else {
+            sheet = &crate::gfxdata::MOUSE_CURSORS;
+            let mode = (self.diskop_mode.min(2)) as usize;
+            offs = (mode * 4 + (self.config_state.mouse.min(3)) as usize) * 26 * 23;
+        }
+        for y in 0..23usize {
+            for x in 0..26usize {
+                let idx = sheet[offs + y * 26 + x];
+                if idx != 127 {
+                    let dx = px0 + x as i32;
+                    let dy = py0 + y as i32;
+                    if dx >= 0 && dy >= 0 {
+                        self.video.px(dx as usize, dy as usize, idx);
+                    }
+                }
+            }
+        }
+    }
+
     fn diskop_button(&mut self, name: &str) {
         match name {
             "exit" => {
@@ -2445,6 +2505,8 @@ impl Ft2App {
                 if let Some(st) = self.disk_op_state.as_mut() {
                     st.refresh();
                 }
+                // C ft2_diskop.c:1987 mouseAnimOn around the dir read
+                self.mouse_busy_frames = 6;
             }
             "delete" => self.diskop_mode = 1,
             "rename" => self.diskop_mode = 2,
@@ -3821,6 +3883,7 @@ impl Ft2App {
                     self.jump_to_channel(10);
                 } else if ctrl {
                     self.disk_op_shown = true;
+                    self.mouse_busy_frames = 6;
                 }
             }
             egui::Key::E => {
@@ -6860,6 +6923,49 @@ impl eframe::App for Ft2App {
         }
         self.poll_player();
         self.midi_poll();
+        // C software mouse: track the pointer in design coords and hide the
+        // OS cursor while the software mouse is on (cbSoftwareMouse)
+        self.cur_mouse = match ui.input(|i| i.pointer.latest_pos()) {
+            Some(pos) => {
+                let min = self.panel_min.unwrap_or_else(|| egui::pos2(0.0, 0.0));
+                let local = (pos - min) / 2.0;
+                if local.x >= 0.0 && local.y >= 0.0 {
+                    Some((local.x as usize, local.y as usize))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        // C shows the FT2 cursor shape in both mouse modes: the software
+        // mouse blits the sprite into the frame, the hardware mode installs
+        // the FT2-derived SDL cursor surfaces (ft2_mouse.c:203-213); winit
+        // cannot install a custom X cursor image, so both modes hide the OS
+        // cursor and draw the sprite here
+        ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+        // C mouse busy animation: clock ping-pongs every 7 frames, hourglass
+        // cycles every 5 (ft2_mouse.c:245-283)
+        self.mouse_anim_tick = self.mouse_anim_tick.wrapping_add(1);
+        if self.mouse_busy_frames > 0 {
+            self.mouse_busy_frames -= 1;
+            if self.config_state.mouse_busy == 0 {
+                if (self.mouse_anim_tick % 7) == 6 {
+                    if self.mouse_busy_back {
+                        self.mouse_busy_frame = self.mouse_busy_frame.saturating_sub(1);
+                        if self.mouse_busy_frame == 0 {
+                            self.mouse_busy_back = false;
+                        }
+                    } else if self.mouse_busy_frame >= 4 {
+                        self.mouse_busy_frame = 4;
+                        self.mouse_busy_back = true;
+                    } else {
+                        self.mouse_busy_frame += 1;
+                    }
+                }
+            } else if (self.mouse_anim_tick % 5) == 4 {
+                self.mouse_busy_frame = (self.mouse_busy_frame + 1) % 22;
+            }
+        }
         // repaint continuously: while stopped the UI still carries live state
         // (mark selection, envelope line, clocks) that must not go stale
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
@@ -7374,6 +7480,7 @@ impl eframe::App for Ft2App {
         if let Some(sr) = self.sysreq.clone() {
             sysreq_draw(&mut self.video, &sr, self.sys_held);
         }
+        self.draw_mouse_cursor();
         let rgb = self.video.to_rgb();
         let tex_opts = egui::TextureOptions {
             magnification: egui::TextureFilter::Nearest,
@@ -7395,6 +7502,7 @@ impl eframe::App for Ft2App {
                 ));
             ui.add(img)
         });
+        self.panel_min = Some(panel_resp.inner.rect.min);
 
         // pattern-editor clicks and cursor keys (C cursorLeft/Right etc.)
         {
@@ -8984,6 +9092,8 @@ impl eframe::App for Ft2App {
                                 });
                             self.disk_op_state = Some(diskop::DiskOpState::new(dir));
                             self.disk_op_shown = true;
+                            // C diskOp_StartDirReadThread mouseAnimOn
+                            self.mouse_busy_frames = 6;
                         }
                     }
                     Some("stop") => {
@@ -10191,6 +10301,12 @@ mod btn_tests {
             instr_bank_swapped: false,
             sample_bank_offset: 0,
             diskop_mode: 0,
+            panel_min: None,
+            cur_mouse: None,
+            mouse_anim_tick: 0,
+            mouse_busy_frame: 0,
+            mouse_busy_back: false,
+            mouse_busy_frames: 12,
             diskop_rename_idx: -1,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
@@ -10651,6 +10767,104 @@ mod btn_tests {
     }
 
     #[test]
+    fn software_mouse_cursor_blits_c_sprite_per_c() {
+        let mut a = app();
+        a.mouse_busy_frames = 0; // idle shape for this check
+        // idle shape 0, normal mode: block 0 of the sheet
+        let mut before: Vec<u8> = Vec::new();
+        for y in 100..123 {
+            for x in 100..126 {
+                before.push(a.video.px_get(x, y));
+            }
+        }
+        a.cur_mouse = Some((100, 100));
+        a.draw_mouse_cursor();
+        let mut white = 0;
+        let mut black = 0;
+        for y in 100..123 {
+            for x in 100..126 {
+                match a.video.px_get(x, y) {
+                    12 => white += 1,
+                    0 => black += 1,
+                    _ => {}
+                }
+            }
+        }
+        // the blit must reproduce sheet block 0 exactly (white pointer +
+        // black border; the framebuffer starts black so unchanged black
+        // pixels are indistinguishable)
+        let sheet_white = crate::gfxdata::MOUSE_CURSORS[..26 * 23]
+            .iter()
+            .filter(|v| **v == 12)
+            .count();
+        let sheet_black = crate::gfxdata::MOUSE_CURSORS[..26 * 23]
+            .iter()
+            .filter(|v| **v == 0)
+            .count();
+        assert_eq!(white, sheet_white);
+        assert!(black >= sheet_black / 2, "black border painted");
+        let _ = before;
+        // the sprite's white pointer pixels use palette index 12
+        let mut white = 0;
+        for y in 100..123 {
+            for x in 100..126 {
+                if a.video.px_get(x, y) == 12 {
+                    white += 1;
+                }
+            }
+        }
+        assert!(white > 10);
+        // text-edit shape uses block 12 with C's (-2, -6) bias
+        let mut a2 = app();
+        a2.mouse_busy_frames = 0;
+        a2.sfx_input = Some(smpfx::SfxInput {
+            prompt: "x:",
+            buf: String::new(),
+            action: 0,
+            min: 0,
+            max: 9,
+            even: false,
+            text: true,
+        });
+        a2.cur_mouse = Some((100, 100));
+        a2.draw_mouse_cursor();
+        let mut txt_white = 0;
+        for y in 94..117 {
+            for x in 98..124 {
+                if a2.video.px_get(x, y) == 12 {
+                    txt_white += 1;
+                }
+            }
+        }
+        assert!(txt_white > 10, "text-edit cursor at biased position");
+        // busy clock shape paints from the busy sheet
+        let mut a3 = app();
+        a3.mouse_busy_frames = 4;
+        let mut busy_before: Vec<u8> = Vec::new();
+        for y in 200..223 {
+            for x in 200..226 {
+                busy_before.push(a3.video.px_get(x, y));
+            }
+        }
+        a3.cur_mouse = Some((200, 200));
+        a3.draw_mouse_cursor();
+        let mut busy_white = 0;
+        for y in 200..223 {
+            for x in 200..226 {
+                if a3.video.px_get(x, y) == 12 {
+                    busy_white += 1;
+                }
+            }
+        }
+        let sheet_white = crate::gfxdata::MOUSE_BUSY_CLOCK[..26 * 23]
+            .iter()
+            .filter(|v| **v == 12)
+            .count();
+        assert_eq!(busy_white, sheet_white);
+        let _ = busy_before;
+    }
+
+    #[test]
     fn bank_buttons_follow_swapped_display_per_c() {
         let mut a = app();
         // unswapped: the first eight buttons are visible; the second one
@@ -10935,13 +11149,13 @@ mod btn_tests {
         // loop bit sets LOOP_FORWARD with the loop word's start
         let mut l: Vec<u8> = vec![4, 0]; // loopStartBlock 4 -> 4*16/9 = 7
         l.push(0xC0);
-        for i in 0..8 {
+        for _ in 0..8 {
             l.push(0);
         }
         // C overwrites loopFlag from every block header, so the last block
         // decides: put the loop bit there
         l.push(0xC2);
-        for i in 0..8 {
+        for _ in 0..8 {
             l.push(0);
         }
         assert_eq!(l.len() % 9, 2);
