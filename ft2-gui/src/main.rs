@@ -1899,16 +1899,7 @@ impl Ft2App {
                     let up = inrect(384, y, 18, 13);
                     let down = inrect(402, y, 18, 13);
                     if up || down {
-                        let cur = st.midi_map[r];
-                        st.midi_map[r] = if cur == 0xFF {
-                            1
-                        } else if up {
-                            ((cur - 1) & 15) + 1
-                        } else if cur == 1 {
-                            16
-                        } else {
-                            cur - 1
-                        };
+                        st.midi_map[r] = crate::config::midi_map_step(st.midi_map[r], up);
                         held_rect = Some([if down { 402 } else { 384 }, y as u16, 18, 13]);
                     }
                 }

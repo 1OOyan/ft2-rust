@@ -1030,6 +1030,20 @@ fn trunc_name(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
+/// map pane arrow step: an off row (0xFF) enters at 1 and 1..=16 wraps both
+/// ways, the same wrap C's configMIDIChn arrows use
+pub fn midi_map_step(cur: u8, up: bool) -> u8 {
+    if cur == 0xFF {
+        1
+    } else if up {
+        (cur % 16) + 1
+    } else if cur == 1 {
+        16
+    } else {
+        cur - 1
+    }
+}
+
 fn blit_radio(v: &mut Video, x: usize, y: usize, checked: bool) {
     let fh = RADIOBUTTON_GFX_H / 3;
     let frame = if checked { 1 } else { 0 };
@@ -1053,5 +1067,57 @@ fn blit_checkbox(v: &mut Video, x: usize, y: usize, checked: bool) {
                 v.px(x + px, y + py, idx);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// map pane arrows wrap 1..=16 both ways and an off row enters at 1
+    #[test]
+    fn midi_map_step_wraps_per_c() {
+        assert_eq!(midi_map_step(0xFF, true), 1);
+        assert_eq!(midi_map_step(1, true), 2);
+        assert_eq!(midi_map_step(16, true), 1);
+        assert_eq!(midi_map_step(1, false), 16);
+        assert_eq!(midi_map_step(5, false), 4);
+        assert_eq!(midi_map_step(0xFF, false), 1);
+    }
+
+    /// the MIDI page paints the out-pane checkbox in its checked frame and
+    /// the map row glyphs follow the map state
+    #[test]
+    fn midi_page_reflects_out_state() {
+        let mut off = ConfigState::default();
+        let mut on = ConfigState::default();
+        on.midi_out_enable = true;
+        on.midi_map[0] = 7;
+        let mut v1 = Video::new();
+        let mut v2 = Video::new();
+        draw_midi_page(&mut v1, &off);
+        draw_midi_page(&mut v2, &on);
+        let w = crate::video::SCREEN_W;
+        let at = |v: &Video, x: usize, y: usize| v.fb[y * w + x];
+        // checkbox sprite region (162,18,12,12) differs between states
+        let mut cb_diff = 0;
+        for y in 18..30 {
+            for x in 162..174 {
+                if at(&v1, x, y) != at(&v2, x, y) {
+                    cb_diff += 1;
+                }
+            }
+        }
+        assert!(cb_diff > 10, "checkbox frame did not change: {cb_diff}");
+        // map row 0 channel glyph region (366,18) shows 07 when mapped
+        let mut map_diff = 0;
+        for y in 17..29 {
+            for x in 360..382 {
+                if at(&v1, x, y) != at(&v2, x, y) {
+                    map_diff += 1;
+                }
+            }
+        }
+        assert!(map_diff > 4, "map glyph did not follow the map state: {map_diff}");
     }
 }

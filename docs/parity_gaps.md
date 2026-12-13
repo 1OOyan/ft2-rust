@@ -72,4 +72,4 @@ transpose, wheel scrolling, clock, playback position line.
 7. Extended pattern editor (large)
 8. Numpad bank switcher + remaining key-table verification (medium)
 9. Name textbox editing (medium)
-10. MIDI subsystem (large, engine-level)
+10. MIDI subsystem: the C-faithful input path (aggregation, record chn) is done; tracker->MIDI output, the 24 ppqn clock master/slave and the FT2MMAP1 persistence tail shipped as port extensions with docs/midi_out_design.md as their spec (C has no output side, so those rows verify against the design doc instead of a C capture)
