@@ -4713,6 +4713,9 @@ impl Ft2App {
         if c.fullscreen {
             f |= config_io::START_IN_FULLSCR;
         }
+        if c.pixel_filter {
+            f |= config_io::PIXEL_FILTER;
+        }
         f
     }
 
@@ -4844,6 +4847,7 @@ impl Ft2App {
         st.window_size = ws;
         st.vsync = l.window_flags & config_io::FORCE_VSYNC_OFF == 0;
         st.fullscreen = l.window_flags & config_io::START_IN_FULLSCR != 0;
+        st.pixel_filter = l.window_flags & config_io::PIXEL_FILTER != 0;
         if st.fullscreen {
             self.fullscreen = true;
             self.fs_pending = true;
@@ -7213,20 +7217,6 @@ impl Ft2App {
         (cmds, buttons)
     }
 
-    /// The parity pin: C's window cannot be resized, so any user resize is
-    /// undone on the next frame while windowed and settled
-    fn fs_watchdog(&self, f: f32, cw: f32, ch: f32) -> Option<FsCmd> {
-        if self.fullscreen || self.fs_settle > 0 {
-            return None;
-        }
-        let (tw, th) = (632.0 * f, 400.0 * f);
-        if (cw - tw).abs() > 1.0 || (ch - th).abs() > 1.0 {
-            Some(FsCmd::InnerSize(tw, th))
-        } else {
-            None
-        }
-    }
-
     /// Design-pixel scale: the framebuffer always fills the window, so the
     /// pointer mapping follows the measured panel leaving the fixed size
     /// rather than the fullscreen flag - clicks stay aligned through the WM
@@ -7270,10 +7260,6 @@ impl eframe::App for Ft2App {
             // the WM re-adds its own titlebar buttons when the decorations
             // return; resend the close-only request on the next frame
             self.win_buttons_set = false;
-        }
-        let wd = ui.ctx().content_rect();
-        if let Some(FsCmd::InnerSize(w, h)) = self.fs_watchdog(self.win_scale_applied as f32, wd.width(), wd.height()) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
         }
         let prev = self.last_frame_us.swap(now_us, std::sync::atomic::Ordering::Relaxed);
         if std::env::var_os("FT2_RECDBG").is_some() && now_us - prev > 50_000 {
@@ -7872,9 +7858,16 @@ impl eframe::App for Ft2App {
         }
         self.draw_mouse_cursor();
         let rgb = self.video.to_rgb();
+        // C ft2_video.c:886 SDL_RENDER_SCALE_QUALITY best/nearest from the
+        // PIXEL_FILTER window flag
+        let filter = if self.config_state.pixel_filter {
+            egui::TextureFilter::Linear
+        } else {
+            egui::TextureFilter::Nearest
+        };
         let tex_opts = egui::TextureOptions {
-            magnification: egui::TextureFilter::Nearest,
-            minification: egui::TextureFilter::Nearest,
+            magnification: filter,
+            minification: filter,
             ..Default::default()
         };
         let tex = ui
@@ -12349,6 +12342,7 @@ mod btn_tests {
         a.config_state.rec_quant = false;
         a.config_state.quantize = 4;
         a.config_state.rec_true_insert = true;
+        a.config_state.pixel_filter = true;
         a.config_state.active_pal = 3;
         a.high_scores = nibbles::default_scores();
         a.high_scores[0] = nibbles::HighScore {
@@ -12381,6 +12375,7 @@ mod btn_tests {
         assert!(!l.rec_quant);
         assert_eq!(l.quantize, 4);
         assert!(l.rec_true_insert);
+        assert!(l.window_flags & config_io::PIXEL_FILTER != 0, "the pixel filter bit round-trips");
         // C sanitizes a garbage quantize resolution back to 16
         let mut plain = bytes.clone();
         config_io::xor_cfg(&mut plain);
@@ -14074,13 +14069,14 @@ mod btn_tests {
         assert_eq!(a.fs_scale(2.0), (2.0, 2.0));
         a.fs_step = 0;
         a.fs_wait = 0;
-        // the watchdog only bites while windowed and settled
+        // a WM maximize or drag resize leaves the panel away from the fixed
+        // size and the per-axis scale follows it, so the fill never blanks
         a.fullscreen = false;
         a.fs_settle = 0;
-        assert_eq!(a.fs_watchdog(2.0, 1264.0, 800.0), None);
-        assert_eq!(a.fs_watchdog(2.0, 900.0, 600.0), Some(FsCmd::InnerSize(1264.0, 800.0)));
-        a.fs_settle = 10;
-        assert_eq!(a.fs_watchdog(2.0, 900.0, 600.0), None);
+        a.panel_size = egui::vec2(1920.0, 1152.0);
+        let s = a.fs_scale(2.0);
+        assert_ne!(s, (2.0, 2.0));
+        assert!((s.0 - 1920.0 / 632.0).abs() < 1e-6);
     }
 }
 

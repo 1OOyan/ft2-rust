@@ -62,6 +62,8 @@ pub const USE_OS_MOUSE_POINTER: u8 = 8;
 pub const PRECISE_BPM: u8 = 16;
 pub const FORCE_VSYNC_OFF: u8 = 64;
 pub const START_IN_FULLSCR: u8 = 128;
+/// C ft2_config.h:84 windowFlags bit: smooth upscale instead of nearest
+pub const PIXEL_FILTER: u8 = 32;
 
 /// C xorConfigBuffer: ptr[i] ^= i * 7
 pub fn xor_cfg(buf: &mut [u8]) {
