@@ -61,27 +61,20 @@ jobs:
         run: sh ops/build-packages.sh
 
   windows:
-    runs-on: ${{ fromJSON(vars.WIN_RUNNER_LABELS || '["self-hosted","Windows","ft2-win"]') }}
+    # The ci-win guest carries no Visual Studio (measured 2026-12-13: no VS directory, and
+    # the link.exe on its PATH is GNU coreutils'), so the MSVC linker is absent there and
+    # the fleet's convention (endpoint_compliance build.yml) is the GNU ABI: cross-compile
+    # the exes for x86_64-pc-windows-gnu on the Linux runner against mingw-w64, the same
+    # host that builds the Linux packages. The guest keeps its own leg in release.yml:
+    # MSI packing, which only Windows Installer's engine can do.
+    runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","linux","ft2-lab"]') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: rust toolchain
-        # The guest carries a system-wide rustup under C:\ProgramData\cargo\bin (measured
-        # 2026-12-13: rustc 1.100.0 there, USERPROFILE empty), and rustup-init refuses to
-        # install over an existing rust; probe both bins and install only when neither has
-        # rustc. The toolchain pin lives in rust-toolchain.toml which rustup honours on
-        # first build.
-        shell: powershell
+      - name: mingw-w64 and the gnu target
         run: |
-          $bins = @("$env:USERPROFILE\.cargo\bin", "$env:ProgramData\cargo\bin")
-          $rustbin = $bins | Where-Object { Test-Path (Join-Path $_ "rustc.exe") } | Select-Object -First 1
-          if (-not $rustbin) {
-            Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile "$env:RUNNER_TEMP\rustup-init.exe" -UseBasicParsing
-            & "$env:RUNNER_TEMP\rustup-init.exe" -y --default-toolchain stable --profile minimal
-            $rustbin = "$env:USERPROFILE\.cargo\bin"
-          }
-          Add-Content $env:GITHUB_PATH $rustbin
-          & (Join-Path $rustbin "rustc.exe") --version
-      - name: release build
-        shell: bash
-        run: cargo build --release --workspace
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64
+          rustup target add x86_64-pc-windows-gnu
+      - name: release build (cross, GNU ABI)
+        run: cargo build --release --target x86_64-pc-windows-gnu --workspace

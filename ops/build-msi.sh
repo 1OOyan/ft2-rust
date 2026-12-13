@@ -5,7 +5,8 @@
 # Installer's own engine; WiX v4+ is a .NET tool but still P/Invokes msi.dll, so on Linux it
 # gets as far as DllNotFoundException before producing nothing (upstream wixtoolset/issues#7154
 # is the same wall wearing a path-validation error as its costume). The binaries are handed in,
-# never rebuilt here: the workflow builds them with cargo on this same machine.
+# never rebuilt here: the guest carries no Visual Studio, so the workflow cross-compiles them
+# for the GNU ABI on the Linux runner and the cache carries them to this machine.
 #
 # Usage:
 #   ops/build-msi.sh                 pack build/msi/ft2-<version>.msi

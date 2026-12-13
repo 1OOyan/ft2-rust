@@ -71,9 +71,36 @@ jobs:
           path: build/packages
           key: ft2-rel-pkg-${{ github.run_id }}
 
+  windows-cross:
+    # The ci-win guest carries no Visual Studio, so the exes cross-compile for the GNU ABI
+    # on the Linux runner (the fleet's convention, endpoint_compliance build.yml) and ride
+    # to the guest on the cache; the guest keeps only what Windows alone can do: the MSI.
+    if: github.ref_type == 'tag' ||
+      (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","linux","ft2-lab"]') }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          fetch-depth: 0
+      - name: mingw-w64 and the gnu target
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64
+          rustup target add x86_64-pc-windows-gnu
+      - name: release build (cross, GNU ABI)
+        run: cargo build --release --target x86_64-pc-windows-gnu --workspace
+      - name: carry the exes to the MSI job
+        uses: actions/cache/save@v4
+        with:
+          path: target/x86_64-pc-windows-gnu/release
+          key: ft2-rel-winexe-${{ github.run_id }}
+
   windows-build:
     if: github.ref_type == 'tag' ||
       (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    needs: [windows-cross]
     runs-on: ${{ fromJSON(vars.WIN_RUNNER_LABELS || '["self-hosted","Windows","ft2-win"]') }}
     timeout-minutes: 120
     env:
@@ -89,21 +116,6 @@ jobs:
         with:
           ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           fetch-depth: 0
-      - name: rust toolchain
-        # same probe as ci.yml: the guest carries a system-wide rustup under
-        # C:\ProgramData\cargo\bin, rustup-init refuses to install over it, and the
-        # rust-toolchain.toml pin is honoured by whichever rustup is found
-        shell: powershell
-        run: |
-          $bins = @("$env:USERPROFILE\.cargo\bin", "$env:ProgramData\cargo\bin")
-          $rustbin = $bins | Where-Object { Test-Path (Join-Path $_ "rustc.exe") } | Select-Object -First 1
-          if (-not $rustbin) {
-            Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile "$env:RUNNER_TEMP\rustup-init.exe" -UseBasicParsing
-            & "$env:RUNNER_TEMP\rustup-init.exe" -y --default-toolchain stable --profile minimal
-            $rustbin = "$env:USERPROFILE\.cargo\bin"
-          }
-          Add-Content $env:GITHUB_PATH $rustbin
-          & (Join-Path $rustbin "rustc.exe") --version
       - name: WiX 3.14, verified before it runs
         shell: powershell
         run: |
@@ -118,16 +130,19 @@ jobs:
           foreach ($n in 'candle.exe','light.exe','WixUIExtension.dll','WixUtilExtension.dll') {
             if (-not (Test-Path (Join-Path 'C:\wix' $n))) { Write-Error "C:\wix\$n is missing" }
           }
-      - name: release build
-        shell: bash
-        run: cargo build --release --workspace
+      - name: the exes the cross job produced
+        uses: actions/cache/restore@v4
+        with:
+          path: target/x86_64-pc-windows-gnu/release
+          fail-on-cache-miss: true
+          key: ft2-rel-winexe-${{ github.run_id }}
       - name: the version without its v
         shell: bash
         run: echo "FT2_MSI_VERSION=${TAG#v}" >> "$GITHUB_ENV"
       - name: the MSI
         shell: bash
         env:
-          FT2_WIN_BIN: ${{ github.workspace }}\target\release
+          FT2_WIN_BIN: ${{ github.workspace }}\target\x86_64-pc-windows-gnu\release
           WIX_DIR: C:\wix
         run: sh ops/build-msi.sh
       - name: keep the MSI for the publisher
