@@ -93,8 +93,31 @@ fn peaks_row(
     secs: f32,
     w: [(f32, f32); 2],
 ) -> [f32; 2] {
+    peaks_row_env(loop_flags, vol_env, row, secs, w, false)
+}
+
+/// Same, with an optional looping sustain volume envelope instead of the
+/// fade-to-silence envelope make_module installs.
+fn peaks_row_env(
+    loop_flags: u8,
+    vol_env: bool,
+    row: Option<usize>,
+    secs: f32,
+    w: [(f32, f32); 2],
+    sustain_env: bool,
+) -> [f32; 2] {
     let mut eng = Engine::new(RATE);
     let mut m = make_module(loop_flags, vol_env);
+    if sustain_env {
+        let ins = m.instruments[1].as_mut().unwrap();
+        ins.vol_env.points[0] = (0, 64);
+        ins.vol_env.points[1] = (1, 64);
+        ins.vol_env.length = 2;
+        ins.vol_env.sustain = 0;
+        ins.vol_env.loop_start = 0;
+        ins.vol_env.loop_end = 1;
+        ins.vol_env.flags |= 1 | ft2_core::consts::ENV_SUSTAIN | ft2_core::consts::ENV_LOOP;
+    }
     if let Some(row) = row {
         m.patterns[0].as_mut().unwrap().notes[row * 32] = PatternNote {
             note: ft2_core::consts::NOTE_OFF,
@@ -175,6 +198,17 @@ fn volume_envelope_silences_voice_early() {
         "fade envelope must silence the voice, got {:?}",
         env
     );
+}
+
+#[test]
+fn note_off_cuts_envelope_instruments_too_per_c() {
+    // same cut with a looping sustain volume envelope enabled, where
+    // ft2-clone would hold sustain and never release
+    let w = [(0.0, 0.3), (2.95, 3.2)];
+    let ctl = peaks_row_env(1, true, None, 3.2, w, true);
+    assert!(ctl[1] > 0.01, "control: envelope voice still sounds at 2.95 s");
+    let cut = peaks_row_env(1, true, Some(4), 3.2, w, true);
+    assert_eq!(cut[1], 0.0, "note-off must cut an envelope voice, got {:?}", cut);
 }
 
 #[test]

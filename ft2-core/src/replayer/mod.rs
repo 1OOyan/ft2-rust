@@ -187,6 +187,14 @@ impl Engine {
         {
             let ch = &mut self.channels[ch_idx];
             ch.key_off = true;
+            // user-requested deviation from ft2-clone: cut the voice on
+            // key-off outright. C calls resetVolumes right after keyOff,
+            // which restores outVol from oldVol, so a C note-off only cuts
+            // through envelope sustain release or instrument fadeout and
+            // plain instruments keep sounding; forcing the fadeout speed
+            // makes C's own fadeout-on-key-off path reach zero on the next
+            // tick for every instrument shape.
+            ch.fadeout_speed = u16::MAX;
 
             if ins.vol_env.enabled() {
                 let pos = ch.vol_env_pos as usize;
@@ -461,17 +469,6 @@ impl Engine {
         // --- fadeout on key off ---
         {
             let ch = &mut self.channels[ch_idx];
-            if ch.key_off && !vol_env.enabled() {
-                // user-requested deviation from ft2-clone: C's preparePortamento
-                // calls keyOff and then resetVolumes, which restores outVol
-                // from oldVol on the same tick, so a note-off never cuts a
-                // voice whose instrument has no volume envelope (ft2 only
-                // cuts via envelope sustain release or fadeout). The original
-                // FT2 cuts outright, so with no envelope the key-off zeroes
-                // the volume every tick instead of being undone.
-                ch.out_vol = 0;
-                ch.status |= CS_UPDATE_VOL | CS_USE_QUICK_VOLRAMP;
-            }
             if ch.key_off {
                 if (ch.fadeout_speed as u32) > (ch.fadeout_vol as u32) {
                     ch.fadeout_vol = 0;
