@@ -5639,20 +5639,29 @@ impl Ft2App {
     /// ft2-clone's pbPosEd* / pbBPM* / pbSpeed* / pbEditPatt* / pbPattLen* /
     /// expandPattern / shrinkPattern. Mutates the GUI module copy and pushes
     /// the result to the audio thread.
-    /// Pos-editor song-position arrows. C ft2_pushbuttons.c:59-60 pairs the
-    /// up glyph with decSongPos and the down glyph with incSongPos; the user
-    /// asked for the spinner direction instead (up = next order, down =
-    /// previous order, floor 0 and clamp at the last order), a documented
-    /// deviation from C's glyph pairing.
+    /// Pos-editor song-position arrows: up steps to the previous order
+    /// (floor 0) and down to the next one (clamped at the last), matching
+    /// the user's expectation and C's decSongPos/incSongPos pair. Stopped,
+    /// the position lives in module.song.song_pos like C's songPos; playing,
+    /// it is the player's polled position.
     fn pos_ed_seek(&mut self, up: bool) {
-        let Some(m) = self.module.as_ref() else { return };
-        let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
+        let Some(m) = self.module.as_mut() else { return };
         let len = m.song.song_length;
-        let np = if up { (sp + 1).min(len.saturating_sub(1)) } else { sp.saturating_sub(1) };
-        self.seek(np.min(len.saturating_sub(1)) as i16, r as i16);
-        if self.player.is_none() {
-            // headless mirror: the live app reads position from the player
-            self.position = Some((np.min(len.saturating_sub(1)), 0, 0));
+        let (sp, r) = if self.playing {
+            let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
+            (sp as i32, r as i16)
+        } else {
+            (m.song.song_pos.max(0) as i32, 0i16)
+        };
+        let np = if up { sp - 1 } else { sp + 1 };
+        let np = np.clamp(0, len as i32 - 1) as u16;
+        if self.playing {
+            self.seek(np as i16, r as i16);
+        } else {
+            m.song.song_pos = np as i16;
+            if let Some(p) = self.player.as_ref() {
+                p.song_edits(m);
+            }
         }
     }
 
@@ -6920,7 +6929,12 @@ impl eframe::App for Ft2App {
             return;
         };
 
-        let (song_pos, patt, row) = self.position.unwrap_or((0, 0, 0));
+        let (song_pos, patt, row) = if self.playing {
+            self.position.unwrap_or((0, 0, 0))
+        } else {
+            let sp = self.module.as_ref().map(|m| m.song.song_pos.max(0) as u16).unwrap_or(0);
+            (sp, 0, self.cursor_row as u8)
+        };
         let _ = patt;
         let song = &module.song;
         let song_len = (song.song_length as usize).max(1);
@@ -12934,27 +12948,32 @@ mod btn_tests {
     }
 
     #[test]
-    fn pos_ed_arrows_move_the_spinner_direction() {
+    fn pos_ed_arrows_step_the_order_list_both_ways() {
         let mut a = app();
         {
             let m = a.module.as_mut().unwrap();
             m.song.song_length = 4;
             m.song.orders[2] = 0;
             m.song.orders[3] = 1;
+            m.song.song_pos = 2;
         }
-        let len = a.module.as_ref().unwrap().song.song_length;
-        a.position = Some((2, 0, 0));
-        a.pos_ed_seek(true); // spinner up = next order
-        assert_eq!(a.position.unwrap().0, 3);
-        a.pos_ed_seek(true); // clamp at the last order
-        assert_eq!(a.position.unwrap().0, len - 1);
-        a.pos_ed_seek(false);
-        assert_eq!(a.position.unwrap().0, 2);
+        a.pos_ed_seek(true); // up = previous order
+        assert_eq!(a.module.as_ref().unwrap().song.song_pos, 1);
+        a.pos_ed_seek(true);
+        assert_eq!(a.module.as_ref().unwrap().song.song_pos, 0);
+        a.pos_ed_seek(true); // floor at the first order
+        assert_eq!(a.module.as_ref().unwrap().song.song_pos, 0);
         a.pos_ed_seek(false);
         a.pos_ed_seek(false);
-        assert_eq!(a.position.unwrap().0, 0);
-        a.pos_ed_seek(false); // floor at 0
-        assert_eq!(a.position.unwrap().0, 0);
+        assert_eq!(a.module.as_ref().unwrap().song.song_pos, 2);
+        {
+            let m = a.module.as_mut().unwrap();
+            m.song.song_pos = 3;
+        }
+        a.pos_ed_seek(false); // clamp at the last order
+        assert_eq!(a.module.as_ref().unwrap().song.song_pos, 3);
+        a.pos_ed_seek(true);
+        assert_eq!(a.module.as_ref().unwrap().song.song_pos, 2);
     }
 
     #[test]
