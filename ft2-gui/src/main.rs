@@ -168,6 +168,8 @@ struct Ft2App {
     held_btn: Option<[u16; 4]>,
     /// a sysreq button press consumed this frame (C okBox modal loop)
     sysreq_press_consumed: bool,
+    /// position scrollbar drag bookkeeping: (grab bias, last mouse y)
+    pos_sb_drag: Option<(i32, i32)>,
     /// sample editor shown (C ui.sampleEditorShown)
     samp_ed_shown: bool,
     /// C modal sample-volume box (ft2_sample_ed_features.c)
@@ -547,6 +549,7 @@ impl Ft2App {
             mouse_busy_frames: 12,
             diskop_rename_idx: -1,
             instr_bank_swapped: false,
+            pos_sb_drag: None,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
             ptn_jump_pos: [0; 4],
@@ -5701,6 +5704,14 @@ impl Ft2App {
             }
         };
         let np = if up { sp.saturating_sub(1) } else { (sp + 1).min(len.saturating_sub(1)) };
+        self.seek_song_pos(np, r as u16);
+    }
+
+    /// C setNewSongPos tail: stopped the mirror carries the position and
+    /// SongEdits refreshes the chrome, the engine always gets the seek so
+    /// playback resumes at the selected order, and the headless mirror keeps
+    /// tests in sync
+    fn seek_song_pos(&mut self, np: u16, r: u16) {
         if !self.playing {
             if let Some(m) = self.module.as_mut() {
                 m.song.song_pos = np as i16;
@@ -5717,6 +5728,29 @@ impl Ft2App {
             // headless mirror: the live app reads position from the player
             self.position = Some((np, 0, 0));
         }
+    }
+
+    /// C sbPosEdPos: the position scrollbar's drag callback seeks the song
+    /// (setSongPos clamps to the last order and resets the tick)
+    fn pos_sb_seek(&mut self, pos: i32) {
+        let Some(len) = self.module.as_ref().map(|m| m.song.song_length) else {
+            return;
+        };
+        let np = pos.clamp(0, len as i32 - 1) as u16;
+        self.seek_song_pos(np, 0);
+    }
+
+    /// C handleScrollBarsWhileMouseDown vertical mapping: the grab offset
+    /// subtracted from the pointer, clamped to the bar, scaled by end over
+    /// the drag length (C uses the pre-MIN thumb size there)
+    fn pos_sb_move(&mut self, my: i32, bias: i32, by: i32, bh: i32, orig: usize, th: usize, end: u32) {
+        let scroll = (my - bias - by).clamp(0, bh as i32);
+        let mut length = bh as i32 + (orig as i32 - th as i32);
+        if length < 1 {
+            length = 1;
+        }
+        let pos = ((scroll as f64 * end as f64) / length as f64 + 0.5) as i32;
+        self.pos_sb_seek(pos);
     }
 
     /// C pbPosEdPattUp/Down tail: song.pattNum follows the new order, the
@@ -7846,6 +7880,45 @@ impl eframe::App for Ft2App {
             if released_primary {
                 self.held_btn = None;
                 self.sys_held = None;
+                self.pos_sb_drag = None;
+            }
+            // C sbPosEdPos + handleScrollBarsWhileMouseDown: the position
+            // scrollbar is a real drag control - a grab on the thumb follows
+            // the pointer, a grab outside the thumb jumps and follows, and
+            // every move seeks the song (setSongPos clamps to the last order)
+            if !self.help_shown && !self.about_shown && !self.samp_ed_shown && !self.inst_ed_shown && !self.transpose_shown {
+                let (bx, by, bw, bh) = if self.extended {
+                    (55i32, 15i32, 18i32, 23i32)
+                } else {
+                    (55i32, 15i32, 18i32, 21i32)
+                };
+                if lx >= bx as usize && lx < (bx + bw) as usize && ly >= by as usize && ly < (by + bh) as usize {
+                    let page = 5u32;
+                    let end = self.module.as_ref().map(|m| m.song.song_length as u32 + 4).unwrap_or(5);
+                    let cur = if self.playing {
+                        self.position.map_or(0u32, |(p, _, _)| p as u32)
+                    } else {
+                        self.module.as_ref().map(|m| m.song.song_pos.max(0) as u32).unwrap_or(0)
+                    };
+                    let (ty, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
+                    let my = ly as i32;
+                    let on_thumb = my >= ty as i32 && my < (ty + th) as i32;
+                    let bias = if on_thumb { my - ty as i32 } else { (th / 2) as i32 };
+                    if pressed {
+                        if !on_thumb {
+                            // C testScrollBarMouseDown: outside-thumb clicks jump immediately
+                            self.pos_sb_move(my, bias, by, bh, orig, th, end);
+                        }
+                        self.pos_sb_drag = Some((bias, my));
+                    } else if held_primary {
+                        if let Some((dbias, last_y)) = self.pos_sb_drag {
+                            if my != last_y {
+                                self.pos_sb_drag = Some((dbias, my));
+                                self.pos_sb_move(my, dbias, by, bh, orig, th, end);
+                            }
+                        }
+                    }
+                }
             }
             // C sample editor extension DSP basics on the current sample
             if self.smp_tool != 0 {
@@ -10508,6 +10581,7 @@ mod btn_tests {
             mouse_busy_back: false,
             mouse_busy_frames: 12,
             diskop_rename_idx: -1,
+            pos_sb_drag: None,
             dragging_smp_sb: false,
             patt_mark: [0; 4],
             ptn_jump_pos: [0; 4],
@@ -11092,6 +11166,28 @@ mod btn_tests {
         let cell = &m.patterns[ep].as_ref().unwrap().notes[3 * 32];
         assert_eq!(cell.note, 60);
         assert_eq!(a.cursor_row, 4); // advanced by edit_row_skip 1
+    }
+
+    #[test]
+    fn pos_scrollbar_drag_seeks_per_c() {
+        let mut a = app();
+        // widen the fixture song so the drag math exercises real spans
+        a.module.as_mut().unwrap().song.song_length = 9;
+        // end = 13, page 5, bar h 21
+        let (ty, th, orig) = framework::scrollbar_v_thumb(15, 21, 5, 13, 0);
+        assert_eq!((ty, th, orig), (15, 8, 8));
+        // grab on the thumb (bias 3) and drag down: C's drag length is
+        // h + (orig - thumb) = 21, pos = round(scroll * 13 / 21)
+        a.pos_sb_move(31, 3, 15, 21, orig, th, 13);
+        let pos = a.module.as_ref().unwrap().song.song_pos;
+        assert_eq!(i32::from(pos), (((31 - 3 - 15) as f64 * 13.0 / 21.0) + 0.5) as i32);
+        // outside-thumb grab jumps immediately (bias = thumb >> 1 = 4)
+        a.pos_sb_move(24, 4, 15, 21, orig, th, 13);
+        let pos = a.module.as_ref().unwrap().song.song_pos;
+        assert_eq!(i32::from(pos), (((24 - 4 - 15) as f64 * 13.0 / 21.0) + 0.5) as i32);
+        // the clamp to the last order holds
+        a.pos_sb_move(200, 0, 15, 21, orig, th, 13);
+        assert_eq!(a.module.as_ref().unwrap().song.song_pos, 8);
     }
 
     #[test]

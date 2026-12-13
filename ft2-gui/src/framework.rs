@@ -280,27 +280,40 @@ pub fn draw_scrollbar_h(v: &mut Video, x: usize, y: usize, w: usize, h: usize, p
     v.fill_rect(thumb_x, thumb_y, thumb_w, thumb_h, PAL_PATTEXT);
 }
 
-/// C `drawScrollBar` dynamic vertical thumb (src/ft2_scrollbars.c:258+).
+/// C drawScrollBar dynamic vertical thumb (src/ft2_scrollbars.c:258+).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_scrollbar_v(v: &mut Video, x: usize, y: usize, w: usize, h: usize, page: u32, end: u32, pos: u32) {
     v.fill_rect(x, y, w, h, PAL_BCKGRND); // clearRect
     let thumb_x = x + 1;
     let thumb_w = w - 2;
-    let size = (((h as f64 / end as f64) * page as f64) + 0.5) as i32;
-    let size = size.clamp(1, h as i32) as usize;
-    let mut thumb_h = size.max(5);
+    let (ty, th, _orig) = scrollbar_v_thumb(y, h, page, end, pos);
+    v.fill_rect(thumb_x, ty, thumb_w, th, PAL_PATTEXT);
+}
+
+/// C's dynamic vertical thumb geometry (ft2_scrollbars.c:266-292): the
+/// proportional thumb size (never below MIN_THUMB_SIZE 5), its y from the
+/// position span, and the clamps that keep it inside the bar. Returns
+/// (thumb_y, thumb_h, original_thumb_size); the drag handler needs all
+/// three because C's drag length uses the pre-MIN size.
+pub fn scrollbar_v_thumb(y: usize, h: usize, page: u32, end: u32, pos: u32) -> (usize, usize, usize) {
+    let orig = if end > 0 {
+        ((((h as f64 / end as f64) * page as f64) + 0.5) as i32).clamp(1, h as i32) as usize
+    } else {
+        1
+    };
+    let mut thumb_h = orig.max(5);
     let mut thumb_y = if end > page {
-        let length = h - thumb_h;
+        let length = h.saturating_sub(thumb_h);
         let span = end - page;
         y + ((length as f64 / span as f64) * pos as f64 + 0.5) as usize
     } else {
         y
     };
-    thumb_y = thumb_y.clamp(y, y + h - 1);
+    thumb_y = thumb_y.clamp(y, y + h.saturating_sub(1));
     if thumb_y + thumb_h > y + h {
         thumb_h = y + h - thumb_y;
     }
-    v.fill_rect(thumb_x, thumb_y, thumb_w, thumb_h, PAL_PATTEXT);
+    (thumb_y, thumb_h, orig)
 }
 
 /// C `drawPushButton` (src/ft2_pushbuttons.c:422), unpressed/pressed states.
