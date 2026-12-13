@@ -102,6 +102,10 @@ struct Ft2App {
     status: String,
     /// epoch-us of the previous GUI frame, for the FT2_RECDBG stall probe
     last_frame_us: std::sync::atomic::AtomicU64,
+    /// frame counter + 500 ms mark for the FT2_RECDBG fps probe
+    frame_count: std::sync::atomic::AtomicU64,
+    fps_mark_us: std::sync::atomic::AtomicU64,
+    fps_frames: std::sync::atomic::AtomicU64,
     playing: bool,
     position: Option<(u16, u8, u8)>,
     selected: Option<(usize, usize, usize)>,
@@ -474,6 +478,9 @@ impl Ft2App {
             path: String::new(),
             status: "Open an XM file to start.".to_string(),
             last_frame_us: std::sync::atomic::AtomicU64::new(0),
+            frame_count: std::sync::atomic::AtomicU64::new(0),
+            fps_mark_us: std::sync::atomic::AtomicU64::new(0),
+            fps_frames: std::sync::atomic::AtomicU64::new(0),
             playing: false,
             position: None,
             selected: None,
@@ -7048,6 +7055,19 @@ impl eframe::App for Ft2App {
         if std::env::var_os("FT2_RECDBG").is_some() && now_us - prev > 50_000 {
             eprintln!("[recdbg] slow gui frame {}ms", (now_us - prev) / 1000);
         }
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            let fc = self.frame_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let mark = self.fps_mark_us.load(std::sync::atomic::Ordering::Relaxed);
+            if mark == 0 || now_us - mark > 500_000 {
+                if mark != 0 {
+                    let df = (fc - self.fps_frames.load(std::sync::atomic::Ordering::Relaxed)) as f64;
+                    let dt = (now_us - mark) as f64;
+                    eprintln!("[recdbg] fps={:.1}", df * 1e6 / dt);
+                }
+                self.fps_mark_us.store(now_us, std::sync::atomic::Ordering::Relaxed);
+                self.fps_frames.store(fc, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         // C allocatePattern (ft2_pattern_ed.c:53): freed pattern slots (Zap)
         // are re-allocated zero-filled at their current row count on the next
         // editor update, so the grid never goes blank after a zap
@@ -10632,6 +10652,9 @@ mod btn_tests {
             path: String::new(),
             status: String::new(),
             last_frame_us: std::sync::atomic::AtomicU64::new(0),
+            frame_count: std::sync::atomic::AtomicU64::new(0),
+            fps_mark_us: std::sync::atomic::AtomicU64::new(0),
+            fps_frames: std::sync::atomic::AtomicU64::new(0),
             playing: false,
             position: Some((0, 0, 0)),
             selected: None,
