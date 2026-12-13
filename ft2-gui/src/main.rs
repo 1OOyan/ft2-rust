@@ -7168,18 +7168,31 @@ impl Ft2App {
         }
         match self.fs_step {
             1 if self.fs_wait == 0 => {
-                cmds.push(FsCmd::Resizable(self.fullscreen));
-                cmds.push(FsCmd::Decorations(!self.fullscreen));
-                if !self.fullscreen {
-                    buttons = true;
+                if self.fullscreen {
+                    cmds.push(FsCmd::Resizable(self.fullscreen));
+                    cmds.push(FsCmd::Decorations(!self.fullscreen));
+                } else {
+                    // leaving fullscreen releases the WM state first: the WM
+                    // restores the screen right away, and the size restore on
+                    // step 2 then lands on a settled window instead of being
+                    // deferred behind the fullscreen state (the lag the user
+                    // saw between the screen resizing and the window)
+                    cmds.push(FsCmd::Fullscreen(false));
+                    self.fs_step = 2;
+                    self.fs_wait = 10;
+                    return (cmds, buttons);
                 }
                 self.fs_step = 2;
                 self.fs_wait = 30;
             }
             2 if self.fs_wait == 0 => {
-                cmds.push(FsCmd::Fullscreen(self.fullscreen));
-                if !self.fullscreen {
+                if self.fullscreen {
+                    cmds.push(FsCmd::Fullscreen(true));
+                } else {
+                    cmds.push(FsCmd::Resizable(false));
+                    cmds.push(FsCmd::Decorations(true));
                     cmds.push(FsCmd::InnerSize(632.0 * f, 400.0 * f));
+                    buttons = true;
                 }
                 self.fs_step = 0;
             }
@@ -13994,23 +14007,28 @@ mod btn_tests {
         }
         assert!(fired, "the fullscreen request fires after the settle window");
         assert_eq!(a.fs_step, 0);
-        // toggling back: the decorations return and the titlebar button
-        // request is resent on the step-1 frame
+        // toggling back: the WM state releases first, then the settled
+        // window gets decorations, the pin and the button request in one frame
         a.fs_request();
         assert!(!a.fullscreen);
         let mut saw_buttons = false;
+        let mut first: Vec<FsCmd> = Vec::new();
         let mut last: Vec<FsCmd> = Vec::new();
-        for _ in 0..32 {
+        for _ in 0..20 {
             let (c, b) = a.fs_tick(2.0);
             if b {
                 saw_buttons = true;
             }
             if !c.is_empty() {
+                if first.is_empty() {
+                    first = c.clone();
+                }
                 last = c;
             }
         }
+        assert_eq!(first, vec![FsCmd::Fullscreen(false)], "the WM state releases first");
         assert!(saw_buttons, "the titlebar button request resends when decorations return");
-        assert_eq!(last, vec![FsCmd::Fullscreen(false), FsCmd::InnerSize(1264.0, 800.0)]);
+        assert_eq!(last, vec![FsCmd::Resizable(false), FsCmd::Decorations(true), FsCmd::InnerSize(1264.0, 800.0)]);
     }
 
     /// Config-sourced requests queue until the pump is idle, and the pointer
