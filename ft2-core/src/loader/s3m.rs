@@ -128,22 +128,12 @@ fn s3m_patterns(data: &[u8], pattern_offsets: &[u32], num_patterns: usize) -> Re
         if off >= data.len() {
             continue;
         }
-        let mut pr = Reader::new(&data[off..]);
-        let packed_len = pr.read_u16()? as usize;
-        if packed_len == 0 || packed_len > 12288 {
+        let Some((packed_len, buf)) = s3m_pattern_buf(data, off) else {
             continue;
-        }
-        let buf = {
-            let mut b = pr.read_bytes(packed_len)?.to_vec();
-            b.resize(12288, 0);
-            b
         };
 
         // per-channel ST3 effect memory
-        let mut alastnfo = [0u8; MAX_CHANNELS];
-        let mut alastefx = [0u8; MAX_CHANNELS];
-        let mut alastvibnfo = [0u8; MAX_CHANNELS];
-        let mut alast_gxx_instr = [0u8; MAX_CHANNELS];
+        let mut mem = S3mMem::default();
 
         let mut patt = Pattern::new(64, MAX_CHANNELS);
         let mut index = 0usize;
@@ -167,77 +157,10 @@ fn s3m_patterns(data: &[u8], pattern_offsets: &[u32], num_patterns: usize) -> Re
             }
             let mut tn = PatternNote::default();
 
-            // note and sample
-            if bits & 32 != 0 {
-                let note_byte = buf[index];
-                index += 1;
-                let instr_byte = buf[index];
-                index += 1;
-                tn.instr = instr_byte;
-                if tn.instr > MAX_INST as u8 {
-                    tn.instr = 0;
-                }
-                if note_byte == 254 {
-                    tn.note = NOTE_OFF;
-                } else if note_byte == 255 {
-                    tn.note = 0;
-                } else {
-                    let n = 1 + (note_byte & 0x0F) + (note_byte >> 4) * 12;
-                    tn.note = if n > 96 { 0 } else { n };
-                }
-            }
-
-            // volume column
-            if bits & 64 != 0 {
-                let vol = buf[index];
-                index += 1;
-                tn.vol = if vol <= 64 { vol + 0x10 } else { 0 };
-            }
-
-            // effect
-            if bits & 128 != 0 {
-                tn.efx = buf[index];
-                index += 1;
-                tn.efx_data = buf[index];
-                index += 1;
-
-                if tn.efx_data > 0 {
-                    alastnfo[chn] = tn.efx_data;
-                    if tn.efx == 8 || tn.efx == 21 {
-                        alastvibnfo[chn] = tn.efx_data; // H/U
-                    }
-                }
-
-                // in ST3, a lot of effects directly share the same memory!
-                if tn.efx_data == 0 && tn.efx != 7 {
-                    // G
-                    let efx = tn.efx;
-                    if efx == 8 || efx == 21 {
-                        tn.efx_data = alastvibnfo[chn];
-                    } else if (4..=12).contains(&efx) || (17..=19).contains(&efx) {
-                        tn.efx_data = alastnfo[chn];
-                    }
-                    // same effect as last one -> clear data unless J/S or fine slides
-                    if efx == alastefx[chn] && tn.efx != 10 && tn.efx != 19 {
-                        let nfo = tn.efx_data;
-                        let fine_pitch = (efx == 5 || efx == 6) && (nfo & 0xF0) == 0xF0;
-                        let extra_fine_pitch = (efx == 5 || efx == 6) && (nfo & 0xF0) == 0xE0;
-                        let fine_vol = (efx == 4 || efx == 11) && ((nfo > 0xF0) || ((nfo & 0xF) == 0xF && (nfo & 0xF0) > 0));
-                        if !fine_pitch && !extra_fine_pitch && !fine_vol {
-                            tn.efx_data = 0;
-                        }
-                    }
-                }
-
-                if tn.efx > 0 {
-                    alastefx[chn] = tn.efx;
-                }
-
-                convert_st3_effect(&mut tn, alast_gxx_instr[chn]);
-            }
-
+            index = s3m_cell_fields(&buf, index, bits, &mut tn);
+            index = s3m_efx_block(&mut tn, chn, index, &buf, bits, &mut mem);
             if tn.instr != 0 && tn.efx != 3 {
-                alast_gxx_instr[chn] = tn.instr;
+                mem.alast_gxx_instr[chn] = tn.instr;
             }
 
             patt.notes[row * MAX_CHANNELS + chn] = tn;
@@ -251,6 +174,111 @@ fn s3m_patterns(data: &[u8], pattern_offsets: &[u32], num_patterns: usize) -> Re
     }
 
     Ok((pats, patt_rows, highest_channel))
+}
+
+/// Per-channel ST3 effect memory (C load_s3m's alastnfo/alastefx/alastvibnfo/
+/// alast_gxx_instr arrays).
+#[derive(Default)]
+struct S3mMem {
+    alastnfo: [u8; MAX_CHANNELS],
+    alastefx: [u8; MAX_CHANNELS],
+    alastvibnfo: [u8; MAX_CHANNELS],
+    alast_gxx_instr: [u8; MAX_CHANNELS],
+}
+
+/// Read one pattern's packed length + buffer from its offset.
+fn s3m_pattern_buf(data: &[u8], off: usize) -> Option<(usize, Vec<u8>)> {
+    if off >= data.len() {
+        return None;
+    }
+    let mut pr = Reader::new(&data[off..]);
+    let packed_len = pr.read_u16().ok()? as usize;
+    if packed_len == 0 || packed_len > 12288 {
+        return None;
+    }
+    let mut b = pr.read_bytes(packed_len).ok()?.to_vec();
+    b.resize(12288, 0);
+    Some((packed_len, b))
+}
+
+/// Decode one packed cell's note and volume columns (C load_s3m cell decode).
+fn s3m_cell_fields(buf: &[u8], index: usize, bits: u8, tn: &mut PatternNote) -> usize {
+    let mut index = index;
+    // note and sample
+    if bits & 32 != 0 {
+        let note_byte = buf[index];
+        index += 1;
+        let instr_byte = buf[index];
+        index += 1;
+        tn.instr = instr_byte;
+        if tn.instr > MAX_INST as u8 {
+            tn.instr = 0;
+        }
+        if note_byte == 254 {
+            tn.note = NOTE_OFF;
+        } else if note_byte == 255 {
+            tn.note = 0;
+        } else {
+            let n = 1 + (note_byte & 0x0F) + (note_byte >> 4) * 12;
+            tn.note = if n > 96 { 0 } else { n };
+        }
+    }
+    // volume column
+    if bits & 64 != 0 {
+        let vol = buf[index];
+        index += 1;
+        tn.vol = if vol <= 64 { vol + 0x10 } else { 0 };
+    }
+
+    index
+}
+
+/// The effect byte, its data and the ST3 shared-memory rules (C load_s3m).
+fn s3m_efx_block(tn: &mut PatternNote, chn: usize, index: usize, buf: &[u8], bits: u8, mem: &mut S3mMem) -> usize {
+    let mut index = index;
+    // effect
+    if bits & 128 != 0 {
+        tn.efx = buf[index];
+        index += 1;
+        tn.efx_data = buf[index];
+        index += 1;
+
+        if tn.efx_data > 0 {
+            mem.alastnfo[chn] = tn.efx_data;
+            if tn.efx == 8 || tn.efx == 21 {
+                mem.alastvibnfo[chn] = tn.efx_data; // H/U
+            }
+        }
+
+        // in ST3, a lot of effects directly share the same memory!
+        if tn.efx_data == 0 && tn.efx != 7 {
+            // G
+            let efx = tn.efx;
+            if efx == 8 || efx == 21 {
+                tn.efx_data = mem.alastvibnfo[chn];
+            } else if (4..=12).contains(&efx) || (17..=19).contains(&efx) {
+                tn.efx_data = mem.alastnfo[chn];
+            }
+            // same effect as last one -> clear data unless J/S or fine slides
+            if efx == mem.alastefx[chn] && tn.efx != 10 && tn.efx != 19 {
+                let nfo = tn.efx_data;
+                let fine_pitch = (efx == 5 || efx == 6) && (nfo & 0xF0) == 0xF0;
+                let extra_fine_pitch = (efx == 5 || efx == 6) && (nfo & 0xF0) == 0xE0;
+                let fine_vol = (efx == 4 || efx == 11) && ((nfo > 0xF0) || ((nfo & 0xF) == 0xF && (nfo & 0xF0) > 0));
+                if !fine_pitch && !extra_fine_pitch && !fine_vol {
+                    tn.efx_data = 0;
+                }
+            }
+        }
+
+        if tn.efx > 0 {
+            mem.alastefx[chn] = tn.efx;
+        }
+
+        convert_st3_effect(tn, mem.alast_gxx_instr[chn]);
+    }
+
+    index
 }
 
 pub fn load_s3m(data: &[u8]) -> Result<Module> {
