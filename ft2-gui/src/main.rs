@@ -5639,18 +5639,35 @@ impl Ft2App {
     /// ft2-clone's pbPosEd* / pbBPM* / pbSpeed* / pbEditPatt* / pbPattLen* /
     /// expandPattern / shrinkPattern. Mutates the GUI module copy and pushes
     /// the result to the audio thread.
-    /// C pos-editor song-position arrows: ft2_pushbuttons.c:59-60 pairs the
-    /// up glyph with pbPosEdPosDown (decSongPos, floor 0) and the down glyph
-    /// with pbPosEdPosUp (incSongPos, clamped to the last order)
+    /// Pos-editor song-position arrows. C ft2_pushbuttons.c:59-60 pairs the
+    /// up glyph with decSongPos and the down glyph with incSongPos; the user
+    /// asked for the spinner direction instead (up = next order, down =
+    /// previous order, floor 0 and clamp at the last order), a documented
+    /// deviation from C's glyph pairing.
     fn pos_ed_seek(&mut self, up: bool) {
         let Some(m) = self.module.as_ref() else { return };
         let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
         let len = m.song.song_length;
-        let np = if up { sp.saturating_sub(1) } else { (sp + 1).min(len.saturating_sub(1)) };
+        let np = if up { (sp + 1).min(len.saturating_sub(1)) } else { sp.saturating_sub(1) };
         self.seek(np.min(len.saturating_sub(1)) as i16, r as i16);
         if self.player.is_none() {
             // headless mirror: the live app reads position from the player
             self.position = Some((np.min(len.saturating_sub(1)), 0, 0));
+        }
+    }
+
+    /// C pbPosEdPattUp/Down tail: song.pattNum follows the new order, the
+    /// row clamps to the new pattern and, when stopped, the editor follows
+    /// (editor.editPattern / editor.row) like C's !songPlaying branches
+    fn patt_follow(song: &mut ft2_core::data::Song, patt_num_rows: &[i16], patt_override: &mut Option<u8>, editor_row: &mut Option<u16>, playing: bool) {
+        song.patt_num = song.orders[song.song_pos.max(0) as usize] as i16;
+        let rows = patt_num_rows[(song.patt_num as usize) & 0xFF].max(1);
+        if song.row >= rows {
+            song.row = rows - 1;
+        }
+        if !playing {
+            *patt_override = Some(song.patt_num as u8);
+            *editor_row = Some(song.row as u16);
         }
     }
 
@@ -5669,6 +5686,7 @@ impl Ft2App {
         let sp = song.song_pos.max(0) as usize;
         let mut patt_override: Option<u8> = None;
         let mut seek_delta: Option<i32> = None;
+        let mut editor_row: Option<u16> = None;
         match hit {
             "ins" => {
                 if song.song_length < 255 {
@@ -5699,11 +5717,15 @@ impl Ft2App {
                 }
             }
             "patt_up" => {
-                song.orders[sp] = song.orders[sp].saturating_add(1);
+                if song.orders[sp] < 255 {
+                    song.orders[sp] += 1;
+                    Self::patt_follow(song, &m.pattern_num_rows, &mut patt_override, &mut editor_row, self.playing);
+                }
             }
             "patt_down" => {
                 if song.orders[sp] > 0 {
                     song.orders[sp] -= 1;
+                    Self::patt_follow(song, &m.pattern_num_rows, &mut patt_override, &mut editor_row, self.playing);
                 }
             }
             "len_up" => {
@@ -5833,6 +5855,9 @@ impl Ft2App {
         }
         if let Some(v) = patt_override {
             self.editor_pattern = Some(v);
+        }
+        if let Some(r) = editor_row {
+            self.cursor_row = r;
         }
         if let Some(d) = seek_delta {
             let len = self.module.as_ref().map_or(1, |m| (m.song.song_length as i32).max(1));
@@ -12909,7 +12934,7 @@ mod btn_tests {
     }
 
     #[test]
-    fn pos_ed_arrows_follow_c_glyph_pairs() {
+    fn pos_ed_arrows_move_the_spinner_direction() {
         let mut a = app();
         {
             let m = a.module.as_mut().unwrap();
@@ -12919,17 +12944,33 @@ mod btn_tests {
         }
         let len = a.module.as_ref().unwrap().song.song_length;
         a.position = Some((2, 0, 0));
-        a.pos_ed_seek(true); // up glyph = C's decSongPos
-        assert_eq!(a.position.unwrap().0, 1);
-        a.pos_ed_seek(true);
-        assert_eq!(a.position.unwrap().0, 0);
-        a.pos_ed_seek(true); // floor at 0 like C
-        assert_eq!(a.position.unwrap().0, 0);
-        a.pos_ed_seek(false); // down glyph = C's incSongPos
-        assert_eq!(a.position.unwrap().0, 1);
-        a.position = Some((len - 1, 0, 0));
-        a.pos_ed_seek(false); // clamp at the last order like C
+        a.pos_ed_seek(true); // spinner up = next order
+        assert_eq!(a.position.unwrap().0, 3);
+        a.pos_ed_seek(true); // clamp at the last order
         assert_eq!(a.position.unwrap().0, len - 1);
+        a.pos_ed_seek(false);
+        assert_eq!(a.position.unwrap().0, 2);
+        a.pos_ed_seek(false);
+        a.pos_ed_seek(false);
+        assert_eq!(a.position.unwrap().0, 0);
+        a.pos_ed_seek(false); // floor at 0
+        assert_eq!(a.position.unwrap().0, 0);
+    }
+
+    #[test]
+    fn patt_arrows_follow_editor_when_stopped_per_c() {
+        let mut a = app();
+        let sp = a.module.as_ref().unwrap().song.song_pos.max(0) as usize;
+        let old = a.module.as_ref().unwrap().song.orders[sp];
+        a.song_nudge(Some("patt_up"));
+        {
+            let m = a.module.as_ref().unwrap();
+            assert_eq!(m.song.orders[sp], old + 1);
+            assert_eq!(m.song.patt_num as u8, old + 1);
+        }
+        assert_eq!(a.editor_pattern, Some(old + 1));
+        a.song_nudge(Some("patt_down"));
+        assert_eq!(a.editor_pattern, Some(old));
     }
 
     #[test]
