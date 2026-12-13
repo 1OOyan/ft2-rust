@@ -32,6 +32,11 @@ pub struct Engine {
     pub wav_reached_end: bool,
     /// Bxx position-jump overflowed the order list.
     pub bxx_overflow: bool,
+    /// Stop de-click: samples left of the fade applied when the song stops
+    /// (render_stereo consume loop scales the wire down, then kills voices).
+    pub(crate) stop_fade: u32,
+    /// Total samples of the stop de-click fade (~15 ms at 48 kHz).
+    pub(crate) stop_fade_total: u32,
 
     // --- audio config ---
     pub audio_freq: u32,
@@ -94,6 +99,8 @@ impl Engine {
             device_paused: false,
             wav_reached_end: false,
             bxx_overflow: false,
+            stop_fade: 0,
+            stop_fade_total: 720,
             audio_freq,
             interpolation: INTERPOLATION_SINC8, // ft2-clone default (sinc, 8 point)
             volume_ramping: true,
@@ -340,6 +347,9 @@ impl Engine {
     // ------------------------------------------------------------------
 
     pub fn start_playing(&mut self, mode: i8, row: i16) {
+        // a play pressed during a stop fade cancels it and kills the ringing
+        self.stop_fade = 0;
+        self.stop_voices();
         if mode == PLAYMODE_PATT || mode == PLAYMODE_RECPATT {
             self.set_song_pos(-1, row, true);
         } else {
@@ -359,7 +369,11 @@ impl Engine {
     pub fn stop_playing(&mut self) {
         self.play_mode = PLAYMODE_IDLE;
         self.song_playing = false;
-        self.stop_voices();
+        // de-click: C's stopPlaying releases the voices (NOTE_OFF tails or the
+        // killNotesOnStopPlay lock) instead of cutting the wire mid-wave;
+        // the port rings the remaining sound through a short fade and kills
+        // the voices in render_stereo when it ends
+        self.stop_fade = self.stop_fade_total;
         self.module.song.song_pos = 0;
         self.module.song.row = 0;
         self.module.song.patt_num = self.module.song.orders[0] as i16;
@@ -566,8 +580,19 @@ impl Engine {
             // consume this callback's mix buffer (ft2-clone clears on read)
             let mul = self.f_audio_normalize_mul;
             for i in 0..cb {
-                out_l[out_pos + i] = (self.mix_buffer_l[i] * mul).clamp(-1.0, 1.0);
-                out_r[out_pos + i] = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
+                let mut l = (self.mix_buffer_l[i] * mul).clamp(-1.0, 1.0);
+                let mut r = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
+                if self.stop_fade > 0 {
+                    let f = self.stop_fade as f32 / self.stop_fade_total as f32;
+                    l *= f;
+                    r *= f;
+                    self.stop_fade -= 1;
+                    if self.stop_fade == 0 {
+                        self.stop_voices();
+                    }
+                }
+                out_l[out_pos + i] = l;
+                out_r[out_pos + i] = r;
                 self.mix_buffer_l[i] = 0.0;
                 self.mix_buffer_r[i] = 0.0;
             }

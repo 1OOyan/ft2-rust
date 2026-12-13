@@ -100,6 +100,8 @@ struct Ft2App {
     module: Option<Module>,
     path: String,
     status: String,
+    /// epoch-us of the previous GUI frame, for the FT2_RECDBG stall probe
+    last_frame_us: std::sync::atomic::AtomicU64,
     playing: bool,
     position: Option<(u16, u8, u8)>,
     selected: Option<(usize, usize, usize)>,
@@ -469,6 +471,7 @@ impl Ft2App {
             module: None,
             path: String::new(),
             status: "Open an XM file to start.".to_string(),
+            last_frame_us: std::sync::atomic::AtomicU64::new(0),
             playing: false,
             position: None,
             selected: None,
@@ -5656,6 +5659,10 @@ impl Ft2App {
     }
 
     fn play(&mut self) {
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+            eprintln!("[recdbg] gui play click t={t}");
+        }
         if let Some(p) = self.player.as_ref() {
             p.play();
             self.playing = true;
@@ -5667,6 +5674,10 @@ impl Ft2App {
     }
 
     fn stop(&mut self) {
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+            eprintln!("[recdbg] gui stop click t={t}");
+        }
         if let Some(p) = self.player.as_ref() {
             p.stop();
             self.playing = false;
@@ -6950,6 +6961,13 @@ impl eframe::App for Ft2App {
     /// pattern region) uploaded as a nearest-filtered texture, shown 1:1 at
     /// 2x upscale filling the 1264x800 window.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // stall probe: a GUI frame longer than 50 ms delays click dispatch and
+        // would show up as input lag on the FT2_RECDBG timeline
+        let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as u64;
+        let prev = self.last_frame_us.swap(now_us, std::sync::atomic::Ordering::Relaxed);
+        if std::env::var_os("FT2_RECDBG").is_some() && now_us - prev > 50_000 {
+            eprintln!("[recdbg] slow gui frame {}ms", (now_us - prev) / 1000);
+        }
         // C allocatePattern (ft2_pattern_ed.c:53): freed pattern slots (Zap)
         // are re-allocated zero-filled at their current row count on the next
         // editor update, so the grid never goes blank after a zap
@@ -10518,6 +10536,7 @@ mod btn_tests {
             module: Some(m),
             path: String::new(),
             status: String::new(),
+            last_frame_us: std::sync::atomic::AtomicU64::new(0),
             playing: false,
             position: Some((0, 0, 0)),
             selected: None,

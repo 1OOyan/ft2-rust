@@ -85,6 +85,14 @@ pub enum Command {
     Quit,
 }
 
+/// FT2_RECDBG wall-clock helper (epoch ms) for the play/stop latency probe.
+fn recdbg(msg: &str) {
+    if std::env::var_os("FT2_RECDBG").is_some() {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        eprintln!("[recdbg] {msg} t={t}");
+    }
+}
+
 /// Handles a real-time output stream driving the engine.
 pub struct Player {
     /// Held only to keep the stream alive (dropping it stops playback).
@@ -121,7 +129,11 @@ impl Player {
 
         let freq = supported.sample_rate(); // u32
         let channels = supported.channels() as usize; // u16 -> usize
-        let stream_config = supported.config();
+        let mut stream_config = supported.config();
+        // C setupAudio feeds SDL a fixed 1024-sample buffer (configAudioBufSize);
+        // PulseAudio's default config pre-buffers around two seconds, which
+        // delays every play/stop transition at the device, so pin C's size
+        stream_config.buffer_size = cpal::BufferSize::Fixed(1024);
 
         let (cmd_tx, cmd_rx) = channel::<Command>();
         let frames_rendered = Arc::new(AtomicU64::new(0));
@@ -152,10 +164,14 @@ impl Player {
 
         // State owned by the audio thread (moved into the callback).
         let mut engine: Option<Engine> = None;
+        let mut last_sp = false;
         let mut scratch_l: Vec<f32> = Vec::new();
         let mut scratch_r: Vec<f32> = Vec::new();
 
         let data_callback = move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| {
+            // stall probe: an audio callback longer than 50 ms starves the
+            // device buffer and shows up as start/stop lag on the wire
+            let t_cb = std::time::Instant::now();
             // 1) drain control commands
             loop {
                 match cmd_rx.try_recv() {
@@ -171,11 +187,13 @@ impl Player {
                         Err(err) => eprintln!("XM load error: {err}"),
                     },
                     Ok(Command::Play { mode, row }) => {
+                        recdbg("recv Play");
                         if let Some(e) = engine.as_mut() {
                             e.start_playing(mode, row);
                         }
                     }
                     Ok(Command::Stop) => {
+                        recdbg("recv Stop");
                         if let Some(e) = engine.as_mut() {
                             e.stop_playing();
                         }
@@ -394,6 +412,12 @@ impl Player {
                 tick_c.store(e.module.song.tick as u32, Ordering::Relaxed);
                 speed_c.store(e.module.song.speed as u32, Ordering::Relaxed);
             }
+            if let Some(e) = engine.as_ref() {
+                if e.song_playing != last_sp {
+                    recdbg(&format!("engine song_playing -> {}", e.song_playing));
+                    last_sp = e.song_playing;
+                }
+            }
 
             // 3) map stereo scratch -> device channel layout
             if played {
@@ -426,6 +450,9 @@ impl Player {
                 for s in data.iter_mut() {
                     *s = 0.0;
                 }
+            }
+            if std::env::var_os("FT2_RECDBG").is_some() && t_cb.elapsed().as_millis() > 50 {
+                eprintln!("[recdbg] slow audio callback {}ms", t_cb.elapsed().as_millis());
             }
         };
 
