@@ -15,7 +15,6 @@ fn pad(s: &[u8], n: usize) -> Vec<u8> {
 }
 
 fn xm_header() -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
     let mut out = Vec::new();
 
     out.extend_from_slice(b"Extended Module: "); // 0..17
@@ -85,7 +84,6 @@ fn xm_instrument(sample_len: i32) -> Vec<u8> {
     out.extend_from_slice(&[0u8; 15]); // junk
 
     // sample header (40 bytes)
-    let sample_len = 64i32;
     out.extend_from_slice(&sample_len.to_le_bytes()); // length
     out.extend_from_slice(&0u32.to_le_bytes()); // loop start
     out.extend_from_slice(&(sample_len as u32).to_le_bytes()); // loop length (full)

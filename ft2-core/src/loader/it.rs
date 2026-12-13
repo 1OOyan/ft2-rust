@@ -182,7 +182,7 @@ struct D8<'a> {
 
 impl D8<'_> {
     /// bitDepth <= 6; None = sample written (C continues), Some = depth update.
-    fn step_low(&mut self, bytes16: u16, byte8: u8) -> Option<u8> {
+    fn step_low(&mut self, bytes16: u16) -> Option<u8> {
         let bytes16 = bytes16 << (self.bit_depth_inv & 0x1F);
         let byte8 = (bytes16 & 0xFF) as u8;
         if byte8 != 0x80 {
@@ -266,7 +266,7 @@ fn decompress8_bit(dst: &mut [i8], src: &[u8]) {
 
         let byte8 = (bytes16 & 0xFF) as u8;
         let next = if st.bit_depth <= 6 {
-            st.step_low(bytes16, byte8)
+            st.step_low(bytes16)
         } else if st.bit_depth == 8 {
             st.step_eq8(byte8)
         } else if st.bit_depth < 8 {
@@ -395,45 +395,112 @@ fn set_auto_vibrato(ins: &mut Instrument, av_speed: u8, av_depth: u8, av_rate: u
 }
 
 /// Load one IT sample (C `loadSample`), including the compressed paths.
-fn load_it_sample(data: &[u8], hdr: &[u8]) -> Sample {
+/// C IT sample header fields: flags, geometry, volume, panning and C4 rate
+/// (ft2_load_it.c sample loop head)
+fn it_sample_header(hdr: &[u8]) -> Sample {
     let mut s = Sample::new_empty();
     let sample_is_16bit = hdr[18] & 2 != 0;
-    let compressed = hdr[18] & 8 != 0;
     let has_loop = hdr[18] & 16 != 0;
     let pingpong_loop = hdr[18] & 64 != 0;
-    let signed_samples = hdr[46] & 1 != 0;
-    let delta_encoded = hdr[46] & 4 != 0;
-
     if sample_is_16bit {
         s.flags |= SAMPLE_16BIT;
     }
     if has_loop {
         s.flags |= if pingpong_loop { LOOP_PINGPONG } else { LOOP_FORWARD };
     }
-
-    let length = le_u32(hdr, 48);
+    s.length = le_u32(hdr, 48) as i32;
     let loop_begin = le_u32(hdr, 52);
-    let loop_end = le_u32(hdr, 56);
-    let c5_speed = le_u32(hdr, 60) as i32;
-    let offset_in_file = le_u32(hdr, 72) as usize;
-
-    s.length = length as i32;
     s.loop_start = loop_begin as i32;
-    s.loop_length = loop_end.wrapping_sub(loop_begin) as i32;
+    s.loop_length = le_u32(hdr, 56).wrapping_sub(loop_begin) as i32;
     s.volume = hdr[19];
-
     s.panning = 128;
     if hdr[47] & 128 != 0 {
-        let pan = (hdr[47] & 127) * 4; // 0..64 -> 0..256
-        s.panning = pan;
+        s.panning = (hdr[47] & 127) * 4; // 0..64 -> 0..256
     }
+    set_sample_c4_hz(&mut s, le_u32(hdr, 60) as i32);
+    s
+}
 
-    set_sample_c4_hz(&mut s, c5_speed);
+/// C one compressed IT block: packed length + payload at *so, decoded into a
+/// byte-soup chunk of `block` samples (delta applied when the header asks)
+fn it_decomp_block(data: &[u8], so: &mut usize, is16: bool, delta: bool, block: usize) -> Vec<u8> {
+    let packed_len = le_u16(data, *so) as usize;
+    *so += 2;
+    let packed = read_padded(data, *so, packed_len);
+    *so += packed_len;
+    if is16 {
+        let mut dst16 = vec![0i16; block / 2];
+        decompress16_bit(&mut dst16, &packed);
+        if delta {
+            let mut last: i16 = 0;
+            for v in dst16.iter_mut() {
+                last = last.wrapping_add(*v);
+                *v = last;
+            }
+        }
+        let mut out = vec![0u8; block];
+        for (i, v) in dst16.into_iter().enumerate() {
+            let o = i * 2;
+            out[o] = (v & 0xFF) as u8;
+            out[o + 1] = ((v >> 8) & 0xFF) as u8;
+        }
+        out
+    } else {
+        let mut dst = vec![0i8; block];
+        decompress8_bit(&mut dst, &packed);
+        if delta {
+            let mut last: i8 = 0;
+            for v in dst.iter_mut() {
+                last = last.wrapping_add(*v);
+                *v = last;
+            }
+        }
+        dst.iter().map(|&v| v as u8).collect()
+    }
+}
 
+/// C byte soup back to typed PCM (the compressed path's tail)
+fn it_pcm_from_soup(soup: &[u8], is16: bool) -> Arc<SamplePcm> {
+    if is16 {
+        let vals: Vec<i16> = soup.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        Arc::new(SamplePcm::from_i16(&vals))
+    } else {
+        Arc::new(SamplePcm::from_i8(&soup.iter().map(|&b| b as i8).collect::<Vec<i8>>()[..]))
+    }
+}
+
+/// C uncompressed IT payload: raw bytes, unsigned samples flipped to signed
+fn it_raw_pcm(data: &[u8], offset: usize, is16: bool, signed: bool, out_len: usize) -> Arc<SamplePcm> {
+    let raw = read_padded(data, offset, if is16 { out_len * 2 } else { out_len });
+    if is16 {
+        let mut vals: Vec<i16> = raw.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        if !signed {
+            for v in vals.iter_mut() {
+                *v = (*v as u16 ^ 0x8000) as i16;
+            }
+        }
+        Arc::new(SamplePcm::from_i16(&vals))
+    } else {
+        let mut vals: Vec<i8> = raw.iter().map(|&b| b as i8).collect();
+        if !signed {
+            for v in vals.iter_mut() {
+                *v ^= -128i8;
+            }
+        }
+        Arc::new(SamplePcm::from_i8(&vals))
+    }
+}
+
+fn load_it_sample(data: &[u8], hdr: &[u8]) -> Sample {
+    let mut s = it_sample_header(hdr);
+    let sample_is_16bit = hdr[18] & 2 != 0;
+    let compressed = hdr[18] & 8 != 0;
+    let signed_samples = hdr[46] & 1 != 0;
+    let delta_encoded = hdr[46] & 4 != 0;
+    let offset_in_file = le_u32(hdr, 72) as usize;
     if s.length <= 0 || offset_in_file == 0 {
         return s; // empty sample
     }
-
     let out_len = s.length as usize;
     if compressed {
         let mut dst8: Vec<u8> = vec![0; out_len];
@@ -441,74 +508,17 @@ fn load_it_sample(data: &[u8], hdr: &[u8]) -> Sample {
         let mut done = 0usize;
         while done < out_len {
             let block = 32768usize.min(out_len - done);
-            let packed_len = le_u16(data, so) as usize;
-            so += 2;
-            let packed = read_padded(data, so, packed_len);
-            so += packed_len;
-            if sample_is_16bit {
-                let mut dst16 = vec![0i16; block / 2];
-                decompress16_bit(&mut dst16, &packed);
-                if delta_encoded {
-                    let mut last: i16 = 0;
-                    for v in dst16.iter_mut() {
-                        last = last.wrapping_add(*v);
-                        *v = last;
-                    }
-                }
-                for (i, v) in dst16.into_iter().enumerate() {
-                    let o = done + i * 2;
-                    if o + 1 < out_len {
-                        dst8[o] = (v & 0xFF) as u8;
-                        dst8[o + 1] = ((v >> 8) & 0xFF) as u8;
-                    }
-                }
-            } else {
-                let mut dst = vec![0i8; block];
-                decompress8_bit(&mut dst, &packed);
-                if delta_encoded {
-                    let mut last: i8 = 0;
-                    for v in dst.iter_mut() {
-                        last = last.wrapping_add(*v);
-                        *v = last;
-                    }
-                }
-                for (i, v) in dst.into_iter().enumerate() {
-                    dst8[done + i] = v as u8;
-                }
-            }
+            let chunk = it_decomp_block(data, &mut so, sample_is_16bit, delta_encoded, block);
+            dst8[done..done + chunk.len()].copy_from_slice(&chunk);
             done += block;
         }
-        // convert the byte soup back to typed PCM
-        if sample_is_16bit {
-            let vals: Vec<i16> = dst8.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
-            s.pcm = Some(Arc::new(SamplePcm::from_i16(&vals)));
-        } else {
-            let vals: Vec<i8> = dst8.iter().map(|&b| b as i8).collect();
-            s.pcm = Some(Arc::new(SamplePcm::from_i8(&vals)));
-        }
+        s.pcm = Some(it_pcm_from_soup(&dst8, sample_is_16bit));
     } else {
-        let raw = read_padded(data, offset_in_file, if sample_is_16bit { out_len * 2 } else { out_len });
-        if sample_is_16bit {
-            let mut vals: Vec<i16> = raw.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
-            if !signed_samples {
-                for v in vals.iter_mut() {
-                    *v = (*v as u16 ^ 0x8000) as i16;
-                }
-            }
-            s.pcm = Some(Arc::new(SamplePcm::from_i16(&vals)));
-        } else {
-            let mut vals: Vec<i8> = raw.iter().map(|&b| b as i8).collect();
-            if !signed_samples {
-                for v in vals.iter_mut() {
-                    *v ^= -128i8;
-                }
-            }
-            s.pcm = Some(Arc::new(SamplePcm::from_i8(&vals)));
-        }
+        s.pcm = Some(it_raw_pcm(data, offset_in_file, sample_is_16bit, signed_samples, out_len));
     }
-
     s
 }
+
 /// Convert one pattern cell's effect (C's IT -> FT2 switch on 'A'+(efx-1)).
 fn convert_it_effect(p: &mut PatternNote, old_effects: bool, compat_gxx: bool, mem: &mut ItMem, instruments: &[Option<Instrument>]) {
     if p.efx == 0 {
