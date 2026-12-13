@@ -387,5 +387,7 @@ pub fn load_mod(data: &[u8]) -> Result<Module> {
         module.instruments[ins_idx] = Some(ins);
     }
 
+    // C ft2_module_loader.c load tail: sanitize every instrument/sample
+    crate::loader::sanitize::sanitize_module(&mut module);
     Ok(module)
 }

@@ -1352,6 +1352,8 @@ pub fn load_it(data: &[u8]) -> Result<Module> {
 
     // ---- effect + volume column conversion pass ----
     it_convert_pass(&mut module, h.pat_num as usize, num_channels, old_effects, compat_gxx);
+    // C ft2_module_loader.c load tail: sanitize every instrument/sample
+    crate::loader::sanitize::sanitize_module(&mut module);
     Ok(module)
 }
 

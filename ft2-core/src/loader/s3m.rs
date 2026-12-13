@@ -512,6 +512,8 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
 
     // ---- samples ----
     s3m_samples(data, &sample_offsets, h.num_samples as usize, h.ffi, &mut module)?;
+    // C ft2_module_loader.c load tail: sanitize every instrument/sample
+    crate::loader::sanitize::sanitize_module(&mut module);
     Ok(module)
 }
 

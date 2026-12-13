@@ -3,7 +3,7 @@
 //! ft2_module_loader.c runs over every instrument and sample after loading.
 
 use crate::consts::MAX_SAMPLE_LEN;
-use crate::data::{Envelope, Instrument, Sample};
+use crate::data::{Envelope, Instrument, Module, Sample};
 
 pub fn sanitize_instrument(ins: &mut Instrument) {
     ins.midi_program = ins.midi_program.clamp(0, 127);
@@ -75,5 +75,45 @@ pub fn sanitize_sample(s: &mut Sample) {
         s.loop_start = 0;
         s.loop_length = 0;
         s.flags &= !(1 | 2);
+    }
+}
+
+/// C ft2_module_loader.c:409-425: every format's load tail runs
+/// sanitizeInstrument over each instrument and sanitizeSample over each
+/// sample (the fixSample half the loaders already do per-sample at decode).
+pub fn sanitize_module(m: &mut Module) {
+    for ins in m.instruments.iter_mut().flatten() {
+        sanitize_instrument(ins);
+        for s in ins.samples.iter_mut() {
+            sanitize_sample(s);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C ft2_module_loader.c:409-425 runs the sanitize pass over every
+    /// format's instruments and samples; the shared tail does the clamps.
+    #[test]
+    fn sanitize_module_clamps_out_of_range_values() {
+        let mut m = Module::new_empty();
+        let mut ins = Instrument::new_empty();
+        ins.auto_vib.depth = 20;
+        ins.midi_channel = 20;
+        let mut smp = Sample::new_empty();
+        smp.volume = 200;
+        smp.relative_note = 100;
+        ins.samples.push(smp);
+        m.instruments.resize(2, None);
+        m.instruments[1] = Some(ins);
+        sanitize_module(&mut m);
+        let ins = m.instruments[1].as_ref().unwrap();
+        assert_eq!(ins.auto_vib.depth, 15);
+        assert_eq!(ins.midi_channel, 15);
+        let smp = &ins.samples[0];
+        assert_eq!(smp.volume, 64);
+        assert_eq!(smp.relative_note, 71);
     }
 }

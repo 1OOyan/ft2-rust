@@ -173,12 +173,7 @@ pub fn load_xm(data: &[u8]) -> Result<Module> {
 
     // ft2_module_loader.c runs sanitizeInstrument + sanitizeSample over every
     // loaded instrument/sample; mirror it so editor-range clamps apply.
-    for ins in ctx.module.instruments.iter_mut().flatten() {
-        crate::loader::sanitize::sanitize_instrument(ins);
-        for s in ins.samples.iter_mut() {
-            crate::loader::sanitize::sanitize_sample(s);
-        }
-    }
+    crate::loader::sanitize::sanitize_module(&mut ctx.module);
 
     Ok(ctx.module)
 }
