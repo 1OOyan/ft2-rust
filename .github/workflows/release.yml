@@ -136,6 +136,10 @@ jobs:
           path: target/x86_64-pc-windows-gnu/release
           fail-on-cache-miss: true
           key: ft2-rel-winexe-${{ github.run_id }}
+          # saved on Linux, restored on Windows: the crossing this fleet has proven
+          # since zstd landed on the runner (endpoint_compliance release.yml carries
+          # the same flag on all three of its restores)
+          enableCrossOsArchive: true
       - name: the version without its v
         shell: bash
         run: echo "FT2_MSI_VERSION=${TAG#v}" >> "$GITHUB_ENV"
@@ -173,6 +177,8 @@ jobs:
         with:
           path: build/msi
           fail-on-cache-miss: true
+          # saved on the Windows guest, restored here on Linux: same crossing flag
+          enableCrossOsArchive: true
       - name: the release
         run: |
           notes=$(git tag -l --format='%(contents)' "$TAG" | head -40)
