@@ -5993,7 +5993,9 @@ impl Ft2App {
             out_tick = 15;
         }
         let mut out_row = base_row;
-        if self.config_state.rec_quant {
+        // C recordNote: quantization only runs while the song plays; stopped
+        // editing writes at editor.row with tick 0 (ft2_edit.c:345-357)
+        if self.playing && self.config_state.rec_quant {
             if self.config_state.quantize >= 16 {
                 // C: half-row rounding via tick overflow into the next row
                 out_tick += (speed >> 1) + 1;
@@ -6011,7 +6013,7 @@ impl Ft2App {
                 out_tick = 0;
             }
         }
-        if out_tick > speed {
+        if self.playing && out_tick > speed {
             out_tick -= speed;
             out_row += 1;
         }
@@ -7055,7 +7057,7 @@ impl eframe::App for Ft2App {
             orders: &song.orders[..song_len],
             bpm: song.bpm,
             speed: song.speed,
-            row_skip: 1,
+            row_skip: self.edit_row_skip as u16,
             edit_pattern: edit_pattern as u16,
             patt_len: module.pattern_num_rows[edit_pattern] as u16,
             global_vol: song.global_volume,
@@ -10865,6 +10867,42 @@ mod btn_tests {
     }
 
     #[test]
+    fn stopped_edit_writes_at_cursor_row_without_quantize_per_c() {
+        let mut a = app();
+        // C recordNote: stopped editing writes at editor.row; quantization
+        // only runs while the song plays (ft2_edit.c:345-357)
+        a.config_state.rec_quant = true;
+        a.config_state.quantize = 4;
+        a.edit_mode = true;
+        a.playing = false;
+        a.cursor_row = 3; // off the 4-row grid: quantize would move it to 4
+        a.cursor_ch = 0;
+        a.cur_instr = 1;
+        a.edit_note(60);
+        let m = a.module.as_ref().unwrap();
+        let ep = a.patt_idx().unwrap_or(0);
+        let cell = &m.patterns[ep].as_ref().unwrap().notes[3 * 32 + 0];
+        assert_eq!(cell.note, 60);
+        assert_eq!(a.cursor_row, 4); // advanced by edit_row_skip 1
+    }
+
+    #[test]
+    fn add_skip_offset_arrows_wrap_per_c() {
+        let mut a = app();
+        assert_eq!(a.edit_row_skip, 1);
+        a.bump_edit_skip(true);
+        assert_eq!(a.edit_row_skip, 2);
+        a.bump_edit_skip(false);
+        assert_eq!(a.edit_row_skip, 1);
+        // C pbIncAdd: 16 wraps to 0; pbDecAdd: 0 wraps to 16
+        a.edit_row_skip = 16;
+        a.bump_edit_skip(true);
+        assert_eq!(a.edit_row_skip, 0);
+        a.bump_edit_skip(false);
+        assert_eq!(a.edit_row_skip, 16);
+    }
+
+    #[test]
     fn bank_buttons_follow_swapped_display_per_c() {
         let mut a = app();
         // unswapped: the first eight buttons are visible; the second one
@@ -12513,6 +12551,9 @@ mod btn_tests {
     fn evaluate_stamp_quantizes_per_c_tick_arr() {
         let mut a = app();
         // C recQuantRes 4 -> tickArr[3] = 4: row rounds to the 4-row grid
+        // (quantization only runs while the song plays, ft2_edit.c:345)
+        a.playing = true;
+        a.position = Some((0, 0, 6));
         a.config_state.rec_quant = true;
         a.config_state.quantize = 4;
         a.cursor_row = 6;
@@ -12522,6 +12563,7 @@ mod btn_tests {
         assert_eq!(tick, 0);
         // C recQuantRes 16: half-row rounding via tick overflow
         a.config_state.quantize = 16;
+        a.position = Some((0, 0, 3));
         a.cursor_row = 3;
         let (_, _, row2, tick2) = a.evaluate_stamp();
         // speed 4: out_tick = clamp(4,0,3) = 3 + (4>>1)+1 = 6 > 4 -> row+1
@@ -12529,6 +12571,7 @@ mod btn_tests {
         assert_eq!(tick2, 2);
         // quantization off: row unchanged, tick delay kept for EDx
         a.config_state.rec_quant = false;
+        a.position = Some((0, 0, 5));
         a.cursor_row = 5;
         let (_, _, row3, tick3) = a.evaluate_stamp();
         assert_eq!(row3, 5);
