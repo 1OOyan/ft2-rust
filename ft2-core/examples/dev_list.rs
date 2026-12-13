@@ -1,3 +1,5 @@
+// device-list probe: a pipe for humans and scripts
+#![allow(clippy::print_stdout)]
 use cpal::traits::{DeviceTrait, HostTrait};
 fn main() {
     let host = cpal::default_host();

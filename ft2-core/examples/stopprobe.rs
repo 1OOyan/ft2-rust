@@ -1,3 +1,5 @@
+// standing stop-fade probe: a pipe for humans and scripts
+#![allow(clippy::unwrap_used)]
 use ft2_core::engine::Engine;
 use std::io::Write;
 

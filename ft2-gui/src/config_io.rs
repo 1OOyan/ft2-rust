@@ -382,13 +382,15 @@ mod tests {
     /// round trip behind C's 1736-byte region
     #[test]
     fn midi_map_extension_roundtrips() {
-        let mut cfg = crate::config::ConfigState::default();
-        cfg.midi_out_enable = true;
-        cfg.midi_out_dev = 2;
-        cfg.midi_map = std::array::from_fn(|i| if i == 0 { 0xFF } else { ((i % 16) + 1) as u8 });
-        cfg.midi_clock_out = true;
-        cfg.midi_clock_in = true;
-        cfg.midi_clock_smooth = 4;
+        let mut cfg = crate::config::ConfigState {
+            midi_out_enable: true,
+            midi_out_dev: 2,
+            midi_map: std::array::from_fn(|i| if i == 0 { 0xFF } else { ((i % 16) + 1) as u8 }),
+            midi_clock_out: true,
+            midi_clock_in: true,
+            midi_clock_smooth: 4,
+            ..Default::default()
+        };
         let high: Vec<crate::nibbles::HighScore> = Vec::new();
         let saved = save_config(SavedCfg {
             cfg: &cfg,

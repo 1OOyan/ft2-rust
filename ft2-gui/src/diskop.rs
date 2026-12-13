@@ -334,7 +334,7 @@ fn trim_entry_name(name: &str, is_dir: bool) -> String {
     } else if ext_offset != -1 && (b.len() - ext_offset as usize) as i32 <= 4 {
         let ext_buf = format!(".. {}", String::from_utf8_lossy(&b[ext_offset as usize..]));
         let eb = ext_buf.as_bytes();
-        while tw(&b) >= 125 && j >= eb.len() as i32 + 1 {
+        while tw(&b) >= 125 && j > eb.len() as i32 {
             let start = j as usize - eb.len();
             b[start..start + eb.len()].copy_from_slice(eb);
             b[j as usize] = 0; // C's memcpy includes the terminator
@@ -403,7 +403,7 @@ mod tests {
     /// ellipsis; a short extension survives behind a ".. " marker.
     #[test]
     fn diskop_entry_names_trim_to_panel_width_per_c() {
-        let long: String = std::iter::repeat('a').take(60).collect();
+        let long: String = "a".repeat(60);
         let t = trim_entry_name(&long, false);
         assert!(text_width(Font::Font1, &t) < 125, "{t}");
         assert!(t.ends_with(".."), "{t}");

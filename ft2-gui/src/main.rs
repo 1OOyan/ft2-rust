@@ -2209,16 +2209,17 @@ impl Ft2App {
         }
         // map pane scrollbar drag follows the pointer (fixed-thumb model,
         // same contract as the disk-op list bar)
-        if self.map_sb_drag.is_some() && !pressed && !released && ui.input(|i| i.pointer.primary_down()) {
-            let my = ly as i32;
-            let (bias, last_y) = self.map_sb_drag.unwrap();
-            if my != last_y {
-                self.map_sb_drag = Some((bias, my));
-                let (_, th, _) = framework::scrollbar_v_thumb(17, 143, 13, 32, self.config_state.map_scroll.max(0) as u32);
-                let span = (143 - th).max(1) as i32;
-                let raw = my - bias - (th as i32) / 2 - 17;
-                let pos = if raw <= 0 { 0u32 } else { (raw as u32 * 19 + span as u32 / 2) / span as u32 };
-                self.config_state.map_scroll = pos.min(19) as i32;
+        if let Some((bias, last_y)) = self.map_sb_drag {
+            if !pressed && !released && ui.input(|i| i.pointer.primary_down()) {
+                let my = ly as i32;
+                if my != last_y {
+                    self.map_sb_drag = Some((bias, my));
+                    let (_, th, _) = framework::scrollbar_v_thumb(17, 143, 13, 32, self.config_state.map_scroll.max(0) as u32);
+                    let span = (143 - th).max(1) as i32;
+                    let raw = my - bias - (th as i32) / 2 - 17;
+                    let pos = if raw <= 0 { 0u32 } else { (raw as u32 * 19 + span as u32 / 2) / span as u32 };
+                    self.config_state.map_scroll = pos.min(19) as i32;
+                }
             }
         }
         // drag the grabbed config scrollbar (C handleScrollBarsWhileMouseDown:
@@ -2409,10 +2410,11 @@ impl Ft2App {
                 let (by, bh) = (15i32, 143i32);
                 let (_, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
                 let my = ly as i32;
-                let (dbias, last_y) = self.dp_sb_drag.unwrap();
-                if my != last_y {
-                    self.dp_sb_drag = Some((dbias, my));
-                    self.diskop_sb_move(my, dbias, by, bh, orig, th, end);
+                if let Some((dbias, last_y)) = self.dp_sb_drag {
+                    if my != last_y {
+                        self.dp_sb_drag = Some((dbias, my));
+                        self.diskop_sb_move(my, dbias, by, bh, orig, th, end);
+                    }
                 }
             }
         }
@@ -2424,12 +2426,15 @@ impl Ft2App {
     /// C handleScrollBarsWhileMouseDown vertical branch + setScrollBarPos
     /// clamp + sbDiskOpSetPos: turn a dragged pointer y into the list
     /// scroll position (page DISKOP_ENTRY_NUM, end = file count).
+    // the bar geometry travels with the C call chain; regrouping it into a
+    // struct would churn every scrollbar call site
+    #[allow(clippy::too_many_arguments)]
     fn diskop_sb_move(&mut self, my: i32, bias: i32, by: i32, bh: i32, orig: usize, th: usize, end: u32) {
-        let scroll_pos = (my - bias - by).clamp(0, bh as i32);
+        let scroll_pos = (my - bias - by).clamp(0, bh);
         let length = (bh as i64 + orig as i64 - th as i64).max(1);
         let dtmp = (scroll_pos as f64 * end as f64) / length as f64;
         let mut pos = (dtmp + 0.5) as u32;
-        let end_pos = if end >= diskop::ENTRY_NUM as u32 { end - diskop::ENTRY_NUM as u32 } else { 0 };
+        let end_pos = end.saturating_sub(diskop::ENTRY_NUM as u32);
         if pos > end_pos {
             pos = end_pos;
         }
@@ -5837,7 +5842,7 @@ impl Ft2App {
 
     fn play(&mut self) {
         if std::env::var_os("FT2_RECDBG").is_some() {
-            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
             eprintln!("[recdbg] gui play click t={t}");
         }
         // C startPlaying sets playMode on every start trigger; this is the
@@ -5867,7 +5872,7 @@ impl Ft2App {
 
     fn stop(&mut self) {
         if std::env::var_os("FT2_RECDBG").is_some() {
-            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
             eprintln!("[recdbg] gui stop click t={t}");
         }
         // C stopPlaying (ft2_replayer.c:3012) runs the same tail for every
@@ -5933,8 +5938,7 @@ impl Ft2App {
             if let Some(m) = self.module.as_mut() {
                 m.song.song_pos = np as i16;
             }
-            if let Some(p) = self.player.as_ref() {
-                let m = self.module.as_ref().unwrap();
+            if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                 p.song_edits(m);
             }
         }
@@ -5960,9 +5964,11 @@ impl Ft2App {
     /// C handleScrollBarsWhileMouseDown vertical mapping: the grab offset
     /// subtracted from the pointer, clamped to the bar, scaled by end over
     /// the drag length (C uses the pre-MIN thumb size there)
+    // bar geometry travels with the C call chain (see diskop_sb_move)
+    #[allow(clippy::too_many_arguments)]
     fn pos_sb_move(&mut self, my: i32, bias: i32, by: i32, bh: i32, orig: usize, th: usize, end: u32) {
-        let scroll = (my - bias - by).clamp(0, bh as i32);
-        let mut length = bh as i32 + (orig as i32 - th as i32);
+        let scroll = (my - bias - by).clamp(0, bh);
+        let mut length = bh + (orig as i32 - th as i32);
         if length < 1 {
             length = 1;
         }
@@ -6599,7 +6605,7 @@ impl Ft2App {
                         if let Ok(mut qg) = q.lock() {
                             qg.push_back(e);
                         }
-                    } else if msg.len() >= 1 && msg[0] >= 0xF8 {
+                    } else if !msg.is_empty() && msg[0] >= 0xF8 {
                         // realtime bytes queue too so the clock slave (§9)
                         // can see F8/FA/FC; F8 carries its timestamp
                         let mut e = [0u8; 3];
@@ -6678,7 +6684,7 @@ impl Ft2App {
         }
         let Some(p) = self.player.as_ref() else { return };
         let q = p.midi_events();
-        if q.len() == 0 {
+        if q.is_empty() {
             return;
         }
         for _ in 0..512 {
@@ -7338,7 +7344,7 @@ impl eframe::App for Ft2App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // stall probe: a GUI frame longer than 50 ms delays click dispatch and
         // would show up as input lag on the FT2_RECDBG timeline
-        let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as u64;
+        let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
         let prev = self.last_frame_us.swap(now_us, std::sync::atomic::Ordering::Relaxed);
         if std::env::var_os("FT2_RECDBG").is_some() && now_us - prev > 50_000 {
             eprintln!("[recdbg] slow gui frame {}ms", (now_us - prev) / 1000);
