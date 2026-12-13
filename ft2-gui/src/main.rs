@@ -5805,6 +5805,7 @@ impl Ft2App {
         let song = &mut m.song;
         let sp = song.song_pos.max(0) as usize;
         let mut patt_override: Option<u8> = None;
+        let mut seek_delta: Option<i32> = None;
         match hit {
             "ins" => {
                 if song.song_length < 255 {
@@ -5891,8 +5892,13 @@ impl Ft2App {
                     if song.row >= rows {
                         song.row = rows - 1;
                     }
-                    // C pbEditPattUp: stopped editing follows song.pattNum
-                    if !self.playing {
+                    // C pbEditPattUp: stopped editing follows song.pattNum;
+                    // while playing the replayer overwrites pattNum on the
+                    // next row read, so the arrow seeks the song position to
+                    // the neighbouring order slot instead (user-visible)
+                    if self.playing {
+                        seek_delta = Some(1);
+                    } else {
                         patt_override = Some(song.patt_num as u8);
                     }
                 }
@@ -5904,7 +5910,9 @@ impl Ft2App {
                     if song.row >= rows {
                         song.row = rows - 1;
                     }
-                    if !self.playing {
+                    if self.playing {
+                        seek_delta = Some(-1);
+                    } else {
                         patt_override = Some(song.patt_num as u8);
                     }
                 }
@@ -5971,6 +5979,19 @@ impl Ft2App {
         }
         if let Some(v) = patt_override {
             self.editor_pattern = Some(v);
+        }
+        if let Some(d) = seek_delta {
+            let len = self
+                .module
+                .as_ref()
+                .map_or(1, |m| (m.song.song_length as i32).max(1));
+            let sp = self
+                .module
+                .as_ref()
+                .map_or(0, |m| m.song.song_pos.max(0) as i32);
+            let row = self.position.map_or(0, |(_, _, r)| r as i16);
+            let np = (sp + d).clamp(0, len - 1);
+            self.seek(np as i16, row);
         }
         let m2 = self.module.as_ref().unwrap();
         if let Some(p) = self.player.as_ref() {
