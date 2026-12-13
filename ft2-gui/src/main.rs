@@ -9297,6 +9297,7 @@ impl eframe::App for Ft2App {
                         key,
                         pressed: true,
                         physical_key,
+                        repeat: false,
                         ..
                     } => Some((*key, *physical_key)),
                     _ => None,
@@ -9326,8 +9327,11 @@ impl eframe::App for Ft2App {
                 } else if self.sfx_input.is_some() {
                     self.sfx_input_key(k);
                 } else if right(egui::Key::ControlRight, pk) {
-                    // C SDLK_RCTRL transport (extended to start/stop)
-                    self.toggle_transport();
+                    // C ft2_keyboard.c:390 SDL_RCTRL -> startPlaying(PLAYMODE_SONG,
+                    // 0): right Ctrl always starts the song from the current
+                    // position (startPlaying does setSongPos(editor.songPos, 0));
+                    // it never stops - stopping is space's and Stop's job
+                    self.play();
                 } else if self.side_transport_key(k, pk, mods.ctrl) {
                     // C side-key transports consumed the event
                 } else if mods.shift || mods.ctrl || mods.alt {
@@ -9759,23 +9763,6 @@ impl Ft2App {
             if mode == ft2_core::consts::PLAYMODE_RECSONG || mode == ft2_core::consts::PLAYMODE_RECPATT {
                 self.edit_mode = false;
             }
-        }
-    }
-
-    /// Right Ctrl transport toggle: C's SDLK_RCTRL starts the song
-    /// (ft2_keyboard.c:390); this GUI extends it to start/stop as requested.
-    /// Left Ctrl stays the shortcut modifier like C.
-    fn toggle_transport(&mut self) {
-        if self.playing {
-            self.stop();
-            self.edit_mode = false;
-        } else if self.player.is_some() {
-            self.play_mode = ft2_core::consts::PLAYMODE_SONG as u8;
-            self.edit_mode = false;
-            if let Some(p) = self.player.as_ref() {
-                p.play_mode(ft2_core::consts::PLAYMODE_SONG, 0);
-            }
-            self.playing = true;
         }
     }
 
@@ -12666,16 +12653,14 @@ mod btn_tests {
         assert_eq!(buf[pad + 3], -3500); // -4000 * 0.875
     }
 
+    /// C ft2_keyboard.c:390: right Ctrl starts the song (PLAYMODE_SONG, row
+    /// 0) from the current position; it never stops - that is space's job.
     #[test]
-    fn right_ctrl_toggles_transport() {
+    fn right_ctrl_starts_song_per_c() {
         let mut a = app();
-        // player None: start branch stays idle
-        a.toggle_transport();
+        // player None: the start command has no player to reach, idle stays idle
+        a.play();
         assert!(!a.playing);
-        a.playing = true;
-        a.toggle_transport();
-        assert!(!a.playing);
-        assert_eq!(a.play_mode, 0);
     }
 
     #[test]

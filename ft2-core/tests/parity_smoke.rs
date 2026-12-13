@@ -261,3 +261,17 @@ fn stop_playing_keeps_the_position_per_c() {
     assert_eq!(eng.module.song.global_volume, 64);
     assert!(!eng.song_playing);
 }
+
+/// C startPlaying(PLAYMODE_SONG, 0) (ft2_replayer.c:2983) does
+/// setSongPos(editor.songPos, 0): a right-Ctrl restart keeps the current
+/// order and takes row 0 of it.
+#[test]
+fn ctrl_restart_keeps_the_current_order_per_c() {
+    let mut eng = Engine::new(48000);
+    eng.module.song.song_length = 8;
+    eng.set_song_pos(2, 5, true);
+    eng.start_playing(PLAYMODE_SONG, 0);
+    assert_eq!(eng.module.song.song_pos, 2);
+    assert_eq!(eng.module.song.row, 0);
+    assert!(eng.song_playing);
+}

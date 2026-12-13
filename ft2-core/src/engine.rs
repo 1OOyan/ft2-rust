@@ -35,7 +35,9 @@ pub struct Engine {
     /// Stop de-click: samples left of the fade applied when the song stops
     /// (render_stereo consume loop scales the wire down, then kills voices).
     pub(crate) stop_fade: u32,
-    /// Total samples of the stop de-click fade (~50 ms at 48 kHz).
+    /// Total samples of the stop de-click fade (~120 ms at 48 kHz): long enough
+    /// that whatever still rings at fade end is scaled down inside the ramp
+    /// instead of being hard-killed mid-wave (the audible stop click).
     pub(crate) stop_fade_total: u32,
 
     // --- audio config ---
@@ -100,7 +102,7 @@ impl Engine {
             wav_reached_end: false,
             bxx_overflow: false,
             stop_fade: 0,
-            stop_fade_total: 2400,
+            stop_fade_total: 5760,
             audio_freq,
             interpolation: INTERPOLATION_SINC8, // ft2-clone default (sinc, 8 point)
             volume_ramping: true,
