@@ -45,6 +45,12 @@ const CHAN_WIDTHS: [u16; 6] = [141, 141, 93, 69, 45, 45];
 const VOL2CHAR_TAB1: [u8; 16] = [39, 0, 1, 2, 3, 4, 36, 52, 53, 54, 28, 31, 25, 58, 59, 22];
 // vol2charTab2 (tiny-font glyph indices for the volume column)
 const VOL2CHAR_TAB2: [u8; 16] = [42, 0, 1, 2, 3, 4, 36, 37, 38, 39, 28, 31, 25, 40, 41, 22];
+// C font4 sheet frame stride: 8 frames of 624x8 (ptnFont picks 0..3,
+// the font5 no-vol-column glyphs live in frames 4..7)
+const FONT4_FRAME: usize = 624 * 8;
+// flatNote1Char_med / flatNote2Char_med (font4 pixel offsets)
+const FLAT1_MED: [u16; 12] = [96, 104, 104, 112, 112, 120, 128, 128, 80, 80, 88, 88];
+const FLAT2_MED: [u16; 12] = [288, 304, 288, 304, 288, 288, 304, 288, 304, 288, 304, 288];
 // sharpNote1Char_med / sharpNote2Char_med (font4 pixel offsets)
 const SHARP1_MED: [u16; 12] = [96, 96, 104, 104, 112, 120, 120, 128, 128, 80, 80, 88];
 const SHARP2_MED: [u16; 12] = [288, 296, 288, 296, 288, 288, 296, 288, 296, 288, 296, 288];
@@ -243,6 +249,9 @@ fn font4_glyph(v: &mut Video, x: usize, y: usize, cell: usize, w: usize, color: 
 /// One pattern cell: note name / key-off / empty dots, instrument, volume,
 /// effect (C showNoteNum + showInstrNum + showVolEfx + showEfx, >6ch layout,
 /// ptnAlternativeLayout=1 zero markers).
+/// One pattern cell: note name / key-off / empty, instrument, volume column
+/// and effect, with C's per-tier offsets, alt-layout markers and the
+/// no-volume-column font/layout variants (ft2_pattern_draw.c)
 fn draw_cell(
     v: &mut Video,
     x: usize,
@@ -251,45 +260,74 @@ fn draw_cell(
     color: u8,
     chans: usize,
     zeroes: bool,
+    alt: bool,
+    acc: bool,
+    show_vol: bool,
+    font: u8,
 ) {
-    if std::env::var_os("FT2_GUITRACE").is_some() && y >= 160 && y <= 170 {
-        eprintln!("GUITRACE draw_cell x={x} y={y}");
-    }
-    // note column
+    let fb = (font as usize) * FONT4_FRAME;
+    let fb5 = (4 + font as usize) * FONT4_FRAME;
+    // note column (C showNoteNum)
     let nx = x + 3;
     if c.note == 0 || c.note > 97 {
-        // empty: alt-layout marker = 3 single pixels at +6/+14/+22, y+3
-        v.px(nx + 3, y + 3, color);
-        v.px(nx + 11, y + 3, color);
-        v.px(nx + 19, y + 3, color);
+        if alt {
+            // C drawEmptyNoteMedium: three pixels at +3/+11/+19, y+3
+            v.px(nx + 3, y + 3, color);
+            v.px(nx + 11, y + 3, color);
+            v.px(nx + 19, y + 3, color);
+        } else {
+            // C drawEmptyNoteMedium non-alt: font4 cell 43, 24 wide
+            font4_glyph(v, nx, y, fb + 43 * 8, 24, color);
+        }
     } else if c.note == 97 {
         // key off: font4 cell 40, 24x8
-        font4_glyph(v, nx, y, 40 * 8, 24, color);
+        font4_glyph(v, nx, y, fb + 40 * 8, 24, color);
     } else {
         let n = (c.note - 1) as usize;
-        let c1 = SHARP1_MED[NOTE_TAB1[n] as usize] as usize;
-        let c2 = SHARP2_MED[NOTE_TAB1[n] as usize] as usize;
+        let (t1, t2) = if acc {
+            (FLAT1_MED, FLAT2_MED)
+        } else {
+            (SHARP1_MED, SHARP2_MED)
+        };
+        let c1 = t1[NOTE_TAB1[n] as usize] as usize;
+        let c2 = t2[NOTE_TAB1[n] as usize] as usize;
         let c3 = (NOTE_TAB2[n] as usize) * 8;
-        font4_glyph(v, nx, y, c1, 8, color);
-        font4_glyph(v, nx + 8, y, c2, 8, color);
-        font4_glyph(v, nx + 16, y, c3, 8, color);
+        font4_glyph(v, nx, y, fb + c1, 8, color);
+        font4_glyph(v, nx + 8, y, fb + c2, 8, color);
+        font4_glyph(v, nx + 16, y, fb + c3, 8, color);
     }
-    // instrument (C showInstrNum): font4 at +67/+27 for <=4/<=6 channels,
-    // font3 at +31 above; zero marker dots, both nibbles, or zero-suppressed
-    let (ifont4, ioff, isx, isd, ipitch) = if chans <= 4 {
-        (true, x + 67, 4usize, 8usize, 8usize)
+    // instrument (C showInstrNum / showInstrNumNoVolColumn)
+    let (ifont4, ioff, isx, isd, ipitch) = if show_vol {
+        if chans <= 4 {
+            (true, x + 67, 4usize, 8usize, 8usize)
+        } else if chans <= 6 {
+            (true, x + 27, 4, 8, 8)
+        } else {
+            (false, x + 31, 1, 4, 4)
+        }
+    } else if chans <= 4 {
+        // FONT5 16-wide cells at +59
+        (true, x + 59, 7, 16, 16)
     } else if chans <= 6 {
+        (true, x + 51, 4, 8, 8)
+    } else if chans <= 8 {
         (true, x + 27, 4, 8, 8)
     } else {
-        (false, x + 31, 1, 5, 4)
+        (false, x + 23, 1, 4, 4)
     };
-    if c.instr == 0 {
+    let iwide = if !show_vol && chans <= 4 { 16 } else { 8 };
+    if alt && c.instr == 0 {
         v.px(ioff + isx, y + 3, color);
         v.px(ioff + isx + isd, y + 3, color);
-    } else if zeroes {
+    } else if alt || zeroes {
         if ifont4 {
-            font4_glyph(v, ioff, y, (c.instr >> 4) as usize * 8, 8, color);
-            font4_glyph(v, ioff + 8, y, (c.instr & 15) as usize * 8, 8, color);
+            if iwide == 16 {
+                font4_glyph(v, ioff, y, fb5 + (c.instr >> 4) as usize * 16, 16, color);
+                font4_glyph(v, ioff + 16, y, fb5 + (c.instr & 15) as usize * 16, 16, color);
+            } else {
+                font4_glyph(v, ioff, y, fb + (c.instr >> 4) as usize * 8, 8, color);
+                font4_glyph(v, ioff + 8, y, fb + (c.instr & 15) as usize * 8, 8, color);
+            }
         } else {
             patt_char_out3(v, ioff, y, c.instr >> 4, color);
             patt_char_out3(v, ioff + 4, y, c.instr & 15, color);
@@ -299,59 +337,78 @@ fn draw_cell(
         let chr2 = c.instr & 15;
         if chr1 > 0 {
             if ifont4 {
-                font4_glyph(v, ioff, y, chr1 as usize * 8, 8, color);
+                font4_glyph(v, ioff, y, fb + chr1 as usize * 8, 8, color);
             } else {
                 patt_char_out3(v, ioff, y, chr1, color);
             }
         }
         if chr1 > 0 || chr2 > 0 {
             if ifont4 {
-                font4_glyph(v, ioff + ipitch, y, chr2 as usize * 8, 8, color);
+                font4_glyph(v, ioff + ipitch, y, fb + chr2 as usize * 8, 8, color);
             } else {
                 patt_char_out3(v, ioff + ipitch, y, chr2, color);
             }
         }
     }
-    // volume column (C showVolEfx): font4 at +91/+51, font3 at +43
-    let (vfont4, voff, vzchar) = if chans <= 4 {
-        (true, x + 91, 39u8)
-    } else if chans <= 6 {
-        (true, x + 51, 39)
-    } else {
-        (false, x + 43, 42)
-    };
-    if c.vol == 0 {
-        v.px(voff + 1, y + 3, color);
-        v.px(voff + 5, y + 3, color);
-    } else {
-        let tab = if vfont4 { VOL2CHAR_TAB1 } else { VOL2CHAR_TAB2 };
-        let v1 = tab[(c.vol >> 4) as usize];
-        let v2 = if c.vol < 0x10 { vzchar } else { c.vol & 15 };
-        if vfont4 {
-            font4_glyph(v, voff, y, v1 as usize * 8, 8, color);
-            font4_glyph(v, voff + 8, y, v2 as usize * 8, 8, color);
+    if show_vol {
+        // volume column (C showVolEfx)
+        let (vfont4, voff, vzchar, vsx, vsd) = if chans <= 4 {
+            (true, x + 91, 39u8, 4u8, 8u8)
+        } else if chans <= 6 {
+            (true, x + 51, 39, 4, 8)
         } else {
-            patt_char_out3(v, voff, y, v1, color);
-            patt_char_out3(v, voff + 4, y, v2, color);
+            (false, x + 43, 42, 1, 4)
+        };
+        if alt && c.vol == 0 {
+            v.px(voff + vsx as usize, y + 3, color);
+            v.px(voff + vsx as usize + vsd as usize, y + 3, color);
+        } else {
+            let tab = if vfont4 { VOL2CHAR_TAB1 } else { VOL2CHAR_TAB2 };
+            let v1 = tab[(c.vol >> 4) as usize];
+            let v2 = if c.vol < 0x10 { vzchar } else { c.vol & 15 };
+            if vfont4 {
+                font4_glyph(v, voff, y, fb + v1 as usize * 8, 8, color);
+                font4_glyph(v, voff + 8, y, fb + v2 as usize * 8, 8, color);
+            } else {
+                patt_char_out3(v, voff, y, v1, color);
+                patt_char_out3(v, voff + 4, y, v2, color);
+            }
         }
     }
-    // effect + data (C showEfx): font4 at +115/+67, font3 at +55
-    let (efont4, eoff, epitch) = if chans <= 4 {
-        (true, x + 115, 8usize)
+    // effect + data (C showEfx / showEfxNoVolColumn)
+    let (efont4, eoff, epitch, esx, esd) = if show_vol {
+        if chans <= 4 {
+            (true, x + 115, 8usize, 4usize, 8usize)
+        } else if chans <= 6 {
+            (true, x + 67, 8, 4, 8)
+        } else {
+            (false, x + 55, 4, 1, 4)
+        }
+    } else if chans <= 4 {
+        (true, x + 91, 16, 7, 16)
     } else if chans <= 6 {
-        (true, x + 67, 8)
+        (true, x + 67, 8, 4, 8)
+    } else if chans <= 8 {
+        (true, x + 43, 8, 4, 8)
     } else {
-        (false, x + 55, 4)
+        (false, x + 31, 4, 1, 4)
     };
-    if c.efx == 0 && c.efx_data == 0 {
-        v.px(eoff + 1, y + 3, color);
-        v.px(eoff + 5, y + 3, color);
-        v.px(eoff + 9, y + 3, color);
+    let ewide = if !show_vol && chans <= 4 { 16 } else { 8 };
+    if alt && c.efx == 0 && c.efx_data == 0 {
+        v.px(eoff + esx, y + 3, color);
+        v.px(eoff + esx + esd, y + 3, color);
+        v.px(eoff + esx + esd * 2, y + 3, color);
     } else {
         if efont4 {
-            font4_glyph(v, eoff, y, c.efx as usize * 8, 8, color);
-            font4_glyph(v, eoff + epitch, y, (c.efx_data >> 4) as usize * 8, 8, color);
-            font4_glyph(v, eoff + epitch * 2, y, (c.efx_data & 15) as usize * 8, 8, color);
+            if ewide == 16 {
+                font4_glyph(v, eoff, y, fb5 + c.efx as usize * 16, 16, color);
+                font4_glyph(v, eoff + 16, y, fb5 + (c.efx_data >> 4) as usize * 16, 16, color);
+                font4_glyph(v, eoff + 32, y, fb5 + (c.efx_data & 15) as usize * 16, 16, color);
+            } else {
+                font4_glyph(v, eoff, y, fb + c.efx as usize * 8, 8, color);
+                font4_glyph(v, eoff + epitch, y, fb + (c.efx_data >> 4) as usize * 8, 8, color);
+                font4_glyph(v, eoff + epitch * 2, y, fb + (c.efx_data & 15) as usize * 8, 8, color);
+            }
         } else {
             patt_char_out3(v, eoff, y, c.efx, color);
             patt_char_out3(v, eoff + epitch, y, c.efx_data >> 4, color);
@@ -381,6 +438,10 @@ pub struct PatternState<'a> {
     pub extended: bool,
     /// config.ptnInstrZero: leading-zero instrument digits
     pub show_zeroes: bool,
+    pub alt_layout: bool,
+    pub acc: bool,
+    pub show_vol: bool,
+    pub font: u8,
     /// config.ptnLineLight: every 4th row number dimmer
     pub line_colors: bool,
     /// config.ptnChnNumbers: channel numbering row
@@ -944,7 +1005,7 @@ let band_y = frm_lower_y - 9;
                 if idx >= s.notes.len() {
                     break;
                 }
-                draw_cell(v, 29 + j * step, text_y as usize, &s.notes[idx], color, chans, s.show_zeroes);
+                draw_cell(v, 29 + j * step, text_y as usize, &s.notes[idx], color, chans, s.show_zeroes, s.alt_layout, s.acc, s.show_vol, s.font);
             }
         }
         row += 1;

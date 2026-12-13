@@ -56,6 +56,7 @@ pub struct ConfigState {
     pub line_colors: bool,
     pub chan_nums: bool,
     pub show_vol_col: bool,
+    pub alt_pattern: bool,
     /// C config.maxVisibleChannels: 4/6/8/12
     pub max_chans: u8,
     /// C config.ptnFont: 0 capitals, 1 lower, 2 future, 3 bold
@@ -179,6 +180,7 @@ impl Default for ConfigState {
             line_colors: true,
             chan_nums: true,
             show_vol_col: true,
+            alt_pattern: true,
             max_chans: 8,
             font: 0,
             scope: 0,
@@ -742,7 +744,8 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState) {
         (212, 81, st.multi_jazz),
         (212, 94, st.multi_edit),
         (212, 107, st.rec_keyoff),
-        (212, 159, st.rec_true_insert),
+        (212, 133, st.rec_true_insert),
+        (212, 159, st.alt_pattern),
         (412, 93, st.midi_enable),
         (530, 106, st.midi_all_chn),
         (412, 119, st.midi_transp_on),
