@@ -246,15 +246,9 @@ fn fix_edges_pingpong(pcm: &mut SamplePcm, ls: i32, le: i32, taps: &mut [i32]) {
     let mut pos = ls;
     let mut backwards = false;
     for i in 0..MAX_TAPS {
-        if backwards {
-            if pos < ls {
-                pos = ls;
-                backwards = false;
-            }
-        } else if pos >= le {
-            pos = le - 1;
-            backwards = true;
-        }
+        let (p, b) = bounce_clamp(pos, backwards, ls, le);
+        pos = p;
+        backwards = b;
         taps[MAX_LEFT_TAPS + i] = pcm_read(pcm, pos);
         if backwards {
             pos -= 1;
@@ -270,15 +264,9 @@ fn fix_edges_pingpong(pcm: &mut SamplePcm, ls: i32, le: i32, taps: &mut [i32]) {
     let mut pos = le - 1;
     let mut backwards = true;
     for i in 0..MAX_RIGHT_TAPS {
-        if backwards {
-            if pos < ls {
-                pos = ls;
-                backwards = false;
-            }
-        } else if pos >= le {
-            pos = le - 1;
-            backwards = true;
-        }
+        let (p, b) = bounce_clamp(pos, backwards, ls, le);
+        pos = p;
+        backwards = b;
         let v = pcm_read(pcm, pos);
         pcm_write(pcm, le + (i as i32), v);
         if backwards {
@@ -286,6 +274,22 @@ fn fix_edges_pingpong(pcm: &mut SamplePcm, ls: i32, le: i32, taps: &mut [i32]) {
         } else {
             pos += 1;
         }
+    }
+}
+
+/// The ping-pong bounce clamp: hitting loopStart ends the backward run, the
+/// loop end flips direction.
+fn bounce_clamp(pos: i32, backwards: bool, ls: i32, le: i32) -> (i32, bool) {
+    if backwards {
+        if pos < ls {
+            (ls, false)
+        } else {
+            (pos, backwards)
+        }
+    } else if pos >= le {
+        (le - 1, true)
+    } else {
+        (pos, backwards)
     }
 }
 
