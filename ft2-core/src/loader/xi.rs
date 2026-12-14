@@ -93,38 +93,7 @@ pub fn load_xi(bytes: &[u8]) -> Result<XiOut, &'static str> {
     let mut ins = Instrument::new_empty();
     if num_samples_file > 0 {
         ins.name = name;
-        ins.note2sample_lut.copy_from_slice(&bytes[66..162]);
-        for (env, base) in [(&mut ins.vol_env, 162usize), (&mut ins.pan_env, 210)] {
-            for (i, pt) in env.points.iter_mut().take(12).enumerate() {
-                *pt = (r16(bytes, base + i * 4), r16(bytes, base + i * 4 + 2));
-            }
-        }
-        ins.vol_env.length = bytes[258];
-        ins.pan_env.length = bytes[259];
-        ins.vol_env.sustain = bytes[260];
-        ins.vol_env.loop_start = bytes[261];
-        ins.vol_env.loop_end = bytes[262];
-        ins.pan_env.sustain = bytes[263];
-        ins.pan_env.loop_start = bytes[264];
-        ins.pan_env.loop_end = bytes[265];
-        ins.vol_env.flags = bytes[266];
-        ins.pan_env.flags = bytes[267];
-        ins.auto_vib.typ = bytes[268];
-        ins.auto_vib.sweep = bytes[269];
-        ins.auto_vib.depth = bytes[270];
-        ins.auto_vib.rate = bytes[271];
-        ins.fadeout = r16(bytes, 272) as u16;
-        ins.midi_on = bytes[274] == 1;
-        ins.midi_channel = bytes[275];
-        ins.midi_program = r16(bytes, 276);
-        ins.midi_bend = r16(bytes, 278);
-        // C: mute = (xi_h.mute == 1), "correct logic! Don't mess with this"
-        ins.mute = bytes[280] == 1;
-        if version == 0x0101 {
-            ins.midi_program = 0;
-            ins.midi_bend = 0;
-            ins.mute = false;
-        }
+        xi_instrument_fields(bytes, version, &mut ins);
 
         // sample headers
         let mut pos = smp_off;
@@ -132,81 +101,15 @@ pub fn load_xi(bytes: &[u8]) -> Result<XiOut, &'static str> {
         let mut samples: Vec<Sample> = Vec::new();
         let headers = num_samples_file.min(MAX_SMP_PER_INST);
         for _i in 0..headers {
-            if pos + 40 > bytes.len() {
-                return Err("General I/O error during loading! Is the file in use?");
-            }
-            let mut s = Sample::new_empty();
-            let mut length = r32(bytes, pos);
-            s.loop_start = r32(bytes, pos + 4);
-            s.loop_length = r32(bytes, pos + 8);
-            s.volume = bytes[pos + 12];
-            s.finetune = bytes[pos + 13] as i8;
-            s.flags = bytes[pos + 14];
-            s.panning = bytes[pos + 15];
-            s.relative_note = bytes[pos + 16] as i8;
-            let nl = bytes[pos + 17].min(22) as usize;
-            s.name[..nl].copy_from_slice(&bytes[pos + 18..pos + 18 + nl]);
-            fix_string(&mut s.name, 21);
-            pos += 40;
-
-            let sample16 = s.flags & crate::consts::SAMPLE_16BIT != 0;
-            let stereo = s.flags & crate::consts::SAMPLE_STEREO != 0;
-            if length <= 0 {
-                s.length = 0;
-                s.loop_start = 0;
-                s.loop_length = 0;
-                s.flags = 0;
-                samples.push(s);
-                continue;
-            }
-            let length_in_file = length;
-            if sample16 {
-                length >>= 1;
-                s.loop_start >>= 1;
-                s.loop_length >>= 1;
-            }
-            if length > MAX_SAMPLE_LEN {
-                length = MAX_SAMPLE_LEN;
-            }
-            let bytes_in_file = if sample16 { length * 2 } else { length };
-            if pos + bytes_in_file as usize > bytes.len() {
-                return Err("General I/O error during loading! Is the file in use?");
-            }
-            let data = &bytes[pos..pos + bytes_in_file as usize];
-            pos += bytes_in_file as usize;
-            if bytes_in_file < length_in_file {
-                pos += (length_in_file - bytes_in_file) as usize;
-            }
-            let decoded = delta_decode(data, length as usize, sample16, stereo);
-            let pcm = if sample16 {
-                SamplePcm::from_i16(&decoded.iter().map(|&v| v as i16).collect::<Vec<i16>>())
-            } else {
-                SamplePcm::from_i8(&decoded.iter().map(|&v| v as i8).collect::<Vec<i8>>())
-            };
-            s.pcm = Some(std::sync::Arc::new(pcm));
-            s.length = length;
-            if stereo {
-                // C: the mixed mono halves the stored loop coordinates again
-                s.flags &= !crate::consts::SAMPLE_STEREO;
-                s.length >>= 1;
-                s.loop_start >>= 1;
-                s.loop_length >>= 1;
-                stereo_warning = true;
-            }
+            let (s, next, warn) = xi_load_sample(bytes, pos)?;
+            pos = next;
+            stereo_warning = stereo_warning || warn;
             samples.push(s);
         }
         ins.samples = samples;
 
         // C loadDone tail: clamp, sanitize, fix edges
-        sanitize_instrument(&mut ins);
-        let ns = num_samples_file.clamp(1, MAX_SMP_PER_INST);
-        for s in ins.samples.iter_mut().take(ns) {
-            sanitize_sample(s);
-            if let Some(pcm) = s.pcm.as_mut() {
-                let pcm = std::sync::Arc::make_mut(pcm);
-                crate::data::fix_sample_edges(pcm, s.length, s.loop_start, s.loop_length, s.flags);
-            }
-        }
+        xi_sanitize_tail(&mut ins, num_samples_file);
         return Ok(XiOut {
             ins,
             num_samples_file,
@@ -218,4 +121,122 @@ pub fn load_xi(bytes: &[u8]) -> Result<XiOut, &'static str> {
         num_samples_file: 0,
         stereo_warning: false,
     })
+}
+
+/// LUT, envelopes, auto-vib, fadeout and MIDI fields (v1.01 zeroes the
+/// midi-program/bend/mute slots per C).
+fn xi_instrument_fields(bytes: &[u8], version: u16, ins: &mut Instrument) {
+    ins.note2sample_lut.copy_from_slice(&bytes[66..162]);
+    for (env, base) in [(&mut ins.vol_env, 162usize), (&mut ins.pan_env, 210)] {
+        for (i, pt) in env.points.iter_mut().take(12).enumerate() {
+            *pt = (r16(bytes, base + i * 4), r16(bytes, base + i * 4 + 2));
+        }
+    }
+    ins.vol_env.length = bytes[258];
+    ins.pan_env.length = bytes[259];
+    ins.vol_env.sustain = bytes[260];
+    ins.vol_env.loop_start = bytes[261];
+    ins.vol_env.loop_end = bytes[262];
+    ins.pan_env.sustain = bytes[263];
+    ins.pan_env.loop_start = bytes[264];
+    ins.pan_env.loop_end = bytes[265];
+    ins.vol_env.flags = bytes[266];
+    ins.pan_env.flags = bytes[267];
+    ins.auto_vib.typ = bytes[268];
+    ins.auto_vib.sweep = bytes[269];
+    ins.auto_vib.depth = bytes[270];
+    ins.auto_vib.rate = bytes[271];
+    ins.fadeout = r16(bytes, 272) as u16;
+    ins.midi_on = bytes[274] == 1;
+    ins.midi_channel = bytes[275];
+    ins.midi_program = r16(bytes, 276);
+    ins.midi_bend = r16(bytes, 278);
+    // C: mute = (xi_h.mute == 1), "correct logic! Don't mess with this"
+    ins.mute = bytes[280] == 1;
+    if version == 0x0101 {
+        ins.midi_program = 0;
+        ins.midi_bend = 0;
+        ins.mute = false;
+    }
+}
+
+/// One XI sample: header, delta-decoded body, stereo-mono fixup. Returns the
+/// sample, the next file offset and whether stereo was mixed down.
+fn xi_load_sample(bytes: &[u8], pos: usize) -> Result<(Sample, usize, bool), &'static str> {
+    let mut pos = pos;
+    if pos + 40 > bytes.len() {
+        return Err("General I/O error during loading! Is the file in use?");
+    }
+    let mut s = Sample::new_empty();
+    let mut length = r32(bytes, pos);
+    s.loop_start = r32(bytes, pos + 4);
+    s.loop_length = r32(bytes, pos + 8);
+    s.volume = bytes[pos + 12];
+    s.finetune = bytes[pos + 13] as i8;
+    s.flags = bytes[pos + 14];
+    s.panning = bytes[pos + 15];
+    s.relative_note = bytes[pos + 16] as i8;
+    let nl = bytes[pos + 17].min(22) as usize;
+    s.name[..nl].copy_from_slice(&bytes[pos + 18..pos + 18 + nl]);
+    fix_string(&mut s.name, 21);
+    pos += 40;
+
+    let sample16 = s.flags & crate::consts::SAMPLE_16BIT != 0;
+    let stereo = s.flags & crate::consts::SAMPLE_STEREO != 0;
+    if length <= 0 {
+        s.length = 0;
+        s.loop_start = 0;
+        s.loop_length = 0;
+        s.flags = 0;
+        return Ok((s, pos, false));
+    }
+    let length_in_file = length;
+    if sample16 {
+        length >>= 1;
+        s.loop_start >>= 1;
+        s.loop_length >>= 1;
+    }
+    if length > MAX_SAMPLE_LEN {
+        length = MAX_SAMPLE_LEN;
+    }
+    let bytes_in_file = if sample16 { length * 2 } else { length };
+    if pos + bytes_in_file as usize > bytes.len() {
+        return Err("General I/O error during loading! Is the file in use?");
+    }
+    let data = &bytes[pos..pos + bytes_in_file as usize];
+    pos += bytes_in_file as usize;
+    if bytes_in_file < length_in_file {
+        pos += (length_in_file - bytes_in_file) as usize;
+    }
+    let decoded = delta_decode(data, length as usize, sample16, stereo);
+    let pcm = if sample16 {
+        SamplePcm::from_i16(&decoded.iter().map(|&v| v as i16).collect::<Vec<i16>>())
+    } else {
+        SamplePcm::from_i8(&decoded.iter().map(|&v| v as i8).collect::<Vec<i8>>())
+    };
+    s.pcm = Some(std::sync::Arc::new(pcm));
+    s.length = length;
+    let mut warn = false;
+    if stereo {
+        // C: the mixed mono halves the stored loop coordinates again
+        s.flags &= !crate::consts::SAMPLE_STEREO;
+        s.length >>= 1;
+        s.loop_start >>= 1;
+        s.loop_length >>= 1;
+        warn = true;
+    }
+    Ok((s, pos, warn))
+}
+
+/// C loadDone tail: clamp, sanitize, fix edges.
+fn xi_sanitize_tail(ins: &mut Instrument, num_samples_file: usize) {
+    sanitize_instrument(ins);
+    let ns = num_samples_file.clamp(1, MAX_SMP_PER_INST);
+    for s in ins.samples.iter_mut().take(ns) {
+        sanitize_sample(s);
+        if let Some(pcm) = s.pcm.as_mut() {
+            let pcm = std::sync::Arc::make_mut(pcm);
+            crate::data::fix_sample_edges(pcm, s.length, s.loop_start, s.loop_length, s.flags);
+        }
+    }
 }

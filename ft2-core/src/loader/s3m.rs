@@ -349,16 +349,7 @@ fn s3m_samples(data: &[u8], sample_offsets: &[u32], num_samples: usize, ffi: u16
 }
 
 /// Assemble the one-sample instrument: names, fields, edge taps, install.
-fn s3m_attach_sample(
-    module: &mut Module,
-    ins_idx: usize,
-    info: &S3mSmpInfo,
-    pcm: SamplePcm,
-    loop_start_v: i32,
-    mut loop_length: i32,
-    smp_flags: u8,
-    mid_c_freq: i32,
-) {
+fn s3m_attach_sample(module: &mut Module, ins_idx: usize, info: &S3mSmpInfo, pcm: SamplePcm, loop_start_v: i32, loop_length: i32, smp_flags: u8, mid_c_freq: i32) {
     let mut ins = Instrument::new_empty();
     ins.name.copy_from_slice(&info.name);
     let s = &mut ins.samples[0];
