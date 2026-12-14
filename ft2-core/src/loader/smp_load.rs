@@ -231,6 +231,34 @@ pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'
         "ogg" => "Error loading sample: Only mono/stereo OGGs are supported!",
         _ => "Error loading sample: The sample is not supported!",
     };
+    let (mut data, nch, sample_rate) = smp_decode(bytes, ext, unsupported)?;
+    if !(1..=2).contains(&nch) {
+        return Err(unsupported);
+    }
+    if std::env::var_os("FT2_SMPDBG").is_some() {
+        eprintln!("[smp] ext={ext} nch={nch} rate={sample_rate}");
+    }
+
+    let length = smp_downmix(&mut data, action, nch);
+    let length = length.min(MAX_SAMPLE_LEN);
+
+    let mut s = Sample::new_empty();
+    s.flags |= crate::consts::SAMPLE_16BIT;
+    s.length = length;
+    s.volume = 64;
+    s.panning = 128;
+    s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(data)));
+    set_sample_c4_hz(&mut s, sample_rate as i32);
+    Ok(SmpOut {
+        sample: s,
+        name_set: false,
+        stereo: nch == 2,
+    })
+}
+
+/// Probe + decode the whole stream to interleaved i16; returns channel count
+/// and sample rate alongside.
+fn smp_decode(bytes: &[u8], ext: &str, unsupported: &'static str) -> Result<(Vec<i16>, usize, u32), &'static str> {
     let cursor = std::io::Cursor::new(bytes.to_vec());
     let mss = symphonia::core::io::MediaSourceStream::new(Box::new(cursor), Default::default());
     let mut hint = symphonia::core::formats::probe::Hint::new();
@@ -243,13 +271,7 @@ pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'
     let track_id = track.id;
     let audio = track.codec_params.as_ref().and_then(|c| c.audio()).ok_or(unsupported)?;
     let nch = audio.channels.as_ref().ok_or(unsupported)?.count();
-    if !(1..=2).contains(&nch) {
-        return Err(unsupported);
-    }
     let sample_rate = audio.sample_rate.ok_or(unsupported)?;
-    if std::env::var_os("FT2_SMPDBG").is_some() {
-        eprintln!("[smp] ext={ext} nch={nch} rate={sample_rate}");
-    }
     let dec_opts: symphonia::core::codecs::audio::AudioDecoderOptions = Default::default();
     let mut decoder = symphonia::default::get_codecs().make_audio_decoder(audio, &dec_opts).map_err(|_| unsupported)?;
     let mut data: Vec<i16> = Vec::new();
@@ -263,7 +285,13 @@ pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'
             data.extend_from_slice(&tmp);
         }
     }
-    let length = if nch == 2 {
+    Ok((data, nch, sample_rate))
+}
+
+/// C's stereo actions: LEFT/RIGHT/MIX collapse interleaved stereo to mono and
+/// return the new length; mono streams keep their sample count.
+fn smp_downmix(data: &mut Vec<i16>, action: u8, nch: usize) -> i32 {
+    if nch == 2 {
         let half = data.len() / 2;
         match action {
             STEREO_LEFT => {
@@ -292,20 +320,7 @@ pub fn load_compressed(bytes: &[u8], action: u8, ext: &str) -> Result<SmpOut, &'
         half as i32
     } else {
         (data.len() / nch) as i32
-    };
-    let length = length.min(MAX_SAMPLE_LEN);
-    let mut s = Sample::new_empty();
-    s.flags |= crate::consts::SAMPLE_16BIT;
-    s.length = length;
-    s.volume = 64;
-    s.panning = 128;
-    s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(data)));
-    set_sample_c4_hz(&mut s, sample_rate as i32);
-    Ok(SmpOut {
-        sample: s,
-        name_set: false,
-        stereo: nch == 2,
-    })
+    }
 }
 
 /// C detectBRR (ft2_load_brr.c:24): extension-gated block structure test
