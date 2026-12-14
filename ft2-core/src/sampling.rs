@@ -64,7 +64,11 @@ fn callback(d: &Mutex<SamplerData>, src: &[i16], stereo: bool, open_ch: u16) {
     }
     g.curr_len = len;
 
-    // C: every PREVIEW_SAMPLES gathered, refresh the display buffer
+    sampler_preview_update(&mut g, stereo, samples, len);
+}
+
+/// C: every PREVIEW_SAMPLES gathered, refresh the display buffer.
+fn sampler_preview_update(g: &mut SamplerData, stereo: bool, samples: usize, len: i32) {
     g.samples_sampled += samples as u32;
     if g.samples_sampled >= PREVIEW_SAMPLES as u32 {
         g.samples_sampled -= PREVIEW_SAMPLES as u32;
@@ -92,28 +96,23 @@ pub struct Sampler {
     stream: Option<Box<dyn cpal::traits::StreamTrait>>,
 }
 
-/// C startSampling's device open: returns Err when the input device or the
-/// requested format cannot be opened. dev_name is C's audio.currInputDevice:
-/// None or the default-device string forces the system default, otherwise
-/// the named input device is opened (ft2_sampling.c:365).
-pub fn start(rate: u32, stereo: bool, dev_name: Option<&str>) -> Result<Sampler, &'static str> {
-    let host = cpal::default_host();
+/// C's input-device selection: None or the default-device string forces the
+/// system default, otherwise the named input device.
+fn sampling_pick_device(host: &cpal::Host, dev_name: Option<&str>) -> Option<cpal::Device> {
     let default = host.default_input_device();
-    let device = match dev_name {
+    match dev_name {
         None => default,
         Some(name) if name.is_empty() || name == "(Default Audio Device)" => default,
         Some(name) => host
             .input_devices()
             .ok()
             .and_then(|ds| ds.into_iter().find(|d| d.description().map(|desc| desc.name() == name).unwrap_or(false))),
-    };
-    let device = device.ok_or("couldn't open the input device")?;
-    // C asks SDL for want.freq/want.channels and SDL resamples internally;
-    // cpal opens the exact supported configuration, so pick the closest one
-    // (requested rate when supported, else the device's native rate) and let
-    // the callback adapt the channel count. C then records at have.freq.
-    let want_ch: u16 = if stereo { 2 } else { 1 };
-    let (open_ch, open_rate) = device
+    }
+}
+
+/// Closest supported input config to (want_ch, rate), else the device native.
+fn sampling_pick_config(device: &cpal::Device, want_ch: u16, rate: u32) -> (u16, u32) {
+    device
         .supported_input_configs()
         .ok()
         .and_then(|cs| {
@@ -131,7 +130,24 @@ pub fn start(rate: u32, stereo: bool, dev_name: Option<&str>) -> Result<Sampler,
             let r = if in_range(pick) { rate } else { pick.min_sample_rate() };
             Some((pick.channels(), r))
         })
-        .unwrap_or((want_ch, rate));
+        .unwrap_or((want_ch, rate))
+}
+
+/// C startSampling's device open: returns Err when the input device or the
+/// requested format cannot be opened. dev_name is C's audio.currInputDevice:
+/// None or the default-device string forces the system default, otherwise
+/// the named input device is opened (ft2_sampling.c:365).
+pub fn start(rate: u32, stereo: bool, dev_name: Option<&str>) -> Result<Sampler, &'static str> {
+    let host = cpal::default_host();
+    let device = sampling_pick_device(&host, dev_name).ok_or("couldn't open the input device")?;
+
+    // C asks SDL for want.freq/want.channels and SDL resamples internally;
+    // cpal opens the exact supported configuration, so pick the closest one
+    // (requested rate when supported, else the device's native rate) and let
+    // the callback adapt the channel count. C then records at have.freq.
+    let want_ch: u16 = if stereo { 2 } else { 1 };
+    let (open_ch, open_rate) = sampling_pick_config(&device, want_ch, rate);
+
     let cfg = cpal::StreamConfig {
         channels: open_ch,
         sample_rate: open_rate,
