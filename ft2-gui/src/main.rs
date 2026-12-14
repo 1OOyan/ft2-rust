@@ -4842,6 +4842,14 @@ impl Ft2App {
                 changed = true;
                 text_delete(&mut chars, &mut caret);
             }
+            egui::Key::Delete => {
+                // C SDLK_DELETE (ft2_textboxes.c:1045): drop the char under
+                // the caret, the caret itself stays put
+                changed = true;
+                if caret < chars.len() {
+                    chars.remove(caret);
+                }
+            }
             egui::Key::ArrowLeft => caret = caret.saturating_sub(1),
             egui::Key::ArrowRight => caret = (caret + 1).min(chars.len()),
             egui::Key::Home => caret = 0,
@@ -4888,6 +4896,9 @@ impl Ft2App {
         } else if cx + cw > offs + w {
             offs = (cx + cw - w).min(total.saturating_sub(w));
         }
+        // a deletion shortens the buffer: the window can never sit past its
+        // new end (C clamps bufOffset the same way)
+        offs = offs.min(total.saturating_sub(w));
         self.text_set(kind, idx, &chars.into_iter().collect::<String>());
         self.text_edit = Some(TextEdit { kind, idx, caret, offs });
     }
@@ -12465,7 +12476,7 @@ mod btn_tests {
     }
 
     #[test]
-    fn backspace_erases_in_textbox() {
+    fn backspace_and_delete_erase_in_textbox() {
         let mut a = app();
         a.text_set(4, 0, "abc");
         a.text_edit = Some(TextEdit {
@@ -12481,6 +12492,17 @@ mod btn_tests {
         a.text_edit_keys(egui::Key::Backspace, egui::Modifiers::default());
         assert_eq!(a.text_buf(4, 0), "");
         assert_eq!(a.text_edit.unwrap().caret, 0);
+        // forward delete drops the char under the caret, caret stays
+        a.text_set(4, 0, "abc");
+        a.text_edit = Some(TextEdit {
+            kind: 4,
+            idx: 0,
+            caret: 1,
+            offs: 0,
+        });
+        a.text_edit_keys(egui::Key::Delete, egui::Modifiers::default());
+        assert_eq!(a.text_buf(4, 0), "ac");
+        assert_eq!(a.text_edit.unwrap().caret, 1);
     }
 
     #[test]
