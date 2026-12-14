@@ -4979,6 +4979,11 @@ impl Ft2App {
         st.vsync = l.window_flags & config_io::FORCE_VSYNC_OFF == 0;
         st.fullscreen = l.window_flags & config_io::START_IN_FULLSCR != 0;
         st.pixel_filter = l.window_flags & config_io::PIXEL_FILTER != 0;
+        st.def_mods = l.def_mods.clone();
+        st.def_instrs = l.def_instrs.clone();
+        st.def_samps = l.def_samps.clone();
+        st.def_patts = l.def_patts.clone();
+        st.def_tracks = l.def_tracks.clone();
         if st.fullscreen {
             self.fullscreen = true;
             self.fs_pending = true;
@@ -9877,11 +9882,17 @@ impl eframe::App for Ft2App {
                             self.disk_op_shown = false;
                             self.dp_held = None;
                         } else {
-                            let dir = std::path::Path::new(&self.path)
-                                .parent()
-                                .map(|d| d.to_path_buf())
-                                .filter(|d| d.is_dir())
-                                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")));
+                            // C setupInitialPaths seeds the module list from
+                            // config.modulesPath when it is set and a directory
+                            let dir = if !self.config_state.def_mods.is_empty() && std::path::Path::new(&self.config_state.def_mods).is_dir() {
+                                std::path::PathBuf::from(&self.config_state.def_mods)
+                            } else {
+                                std::path::Path::new(&self.path)
+                                    .parent()
+                                    .map(|d| d.to_path_buf())
+                                    .filter(|d| d.is_dir())
+                                    .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")))
+                            };
                             self.disk_op_state = Some(diskop::DiskOpState::new(dir));
                             self.disk_op_shown = true;
                             // C diskOp_StartDirReadThread mouseAnimOn
@@ -11750,6 +11761,35 @@ mod btn_tests {
         a.sample_bank_offset = 0;
         assert_eq!(a.sample_bank_offset.saturating_sub(1), 0);
         assert_eq!((end + 1).min(end), end);
+    }
+
+    #[test]
+    fn default_dirs_round_trip_through_the_cfg_image() {
+        let mut a = app();
+        a.config_state.def_mods = "/tmp/xmtest".to_string();
+        a.config_state.def_tracks = "/tmp/tracks".to_string();
+        let bytes = config_io::save_config(config_io::SavedCfg {
+            cfg: &a.config_state,
+            high: &a.high_scores,
+            logo: a.logo_type,
+            badge: a.badge_type,
+            ni_players: a.nibbles.num_players as i16,
+            ni_speed: a.nibbles.speed as i16,
+            ni_surround: a.nibbles.surround,
+            ni_grid: a.nibbles.grid,
+            ni_wrap: a.nibbles.wrap,
+            window_flags: a.window_flags(),
+        });
+        let l = config_io::load_config(&bytes).unwrap();
+        assert_eq!(l.def_mods, "/tmp/xmtest");
+        assert_eq!(l.def_tracks, "/tmp/tracks");
+        assert_eq!(l.def_instrs, "");
+        // C's 79-char ceiling: a stored over-long length clamps on read
+        let mut bad = bytes.clone();
+        bad[config_io::OFF_MODS_PATH_LEN] = 79;
+        bad[config_io::OFF_MODS_PATH_LEN + 1] = b'/';
+        let l = config_io::load_config(&bad).unwrap();
+        assert!(l.def_mods.len() <= 79);
     }
 
     #[test]

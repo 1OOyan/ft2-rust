@@ -35,6 +35,14 @@ pub const OFF_REC_MIDI_TRANS_VAL: usize = 212;
 pub const OFF_REC_MIDI_VELOCITY: usize = 214;
 pub const OFF_REC_MIDI_AFTER: usize = 215;
 pub const OFF_REC_MIDI_VOL_SENS: usize = 216;
+// default directories (ft2_config.h: modulesPathLen..tracksPath, each len
+// byte plus 80 path bytes, immediately after windowFlags)
+pub const OFF_MODS_PATH_LEN: usize = 224;
+pub const OFF_INSTR_PATH_LEN: usize = 305;
+pub const OFF_SAMP_PATH_LEN: usize = 386;
+pub const OFF_PAT_PATH_LEN: usize = 467;
+pub const OFF_TRK_PATH_LEN: usize = 548;
+
 pub const OFF_ID_FAST_LOGO: usize = 629;
 pub const OFF_ID_TRITON_PROD: usize = 630;
 pub const OFF_CFG_STD_PAL_NUM: usize = 631;
@@ -100,6 +108,15 @@ pub struct SavedCfg<'a> {
     pub ni_grid: bool,
     pub ni_wrap: bool,
     pub window_flags: u8,
+}
+
+/// C loadConfig reads the len byte then treats the 80 bytes as a C string:
+/// truncate at the first NUL and clamp to the 79-char ceiling
+fn read_path(buf: &[u8], off_len: usize) -> String {
+    let len = (buf[off_len] as usize).min(79);
+    let raw = &buf[off_len + 1..off_len + 1 + len];
+    let end = raw.iter().position(|b| *b == 0).unwrap_or(raw.len());
+    String::from_utf8_lossy(&raw[..end]).into_owned()
 }
 
 /// C saveConfig: start from the default template, patch the modeled fields
@@ -187,12 +204,31 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     buf[OFF_AUDIO_FREQ..OFF_AUDIO_FREQ + 4].copy_from_slice(&rates[(c.out_rate as usize).min(2)].to_le_bytes());
     buf[OFF_AUDIO_INPUT_FREQ] = c.input_rate;
     buf[OFF_WINDOW_FLAGS] = s.window_flags;
+    // C saveConfig copies config.modulesPath and its siblings verbatim into
+    // the packed image; sanitize to C's 79-char ceiling on the way out
+    for (off, val) in [
+        (OFF_MODS_PATH_LEN, &c.def_mods),
+        (OFF_INSTR_PATH_LEN, &c.def_instrs),
+        (OFF_SAMP_PATH_LEN, &c.def_samps),
+        (OFF_PAT_PATH_LEN, &c.def_patts),
+        (OFF_TRK_PATH_LEN, &c.def_tracks),
+    ] {
+        let bytes = &val.as_bytes()[..val.as_bytes().len().min(79)];
+        buf[off] = bytes.len() as u8;
+        buf[off + 1..off + 81].fill(0);
+        buf[off + 1..off + 1 + bytes.len()].copy_from_slice(bytes);
+    }
     xor_cfg(&mut buf);
     buf
 }
 
 /// C loadConfig: decrypt and parse the modeled fields
 pub struct LoadedCfg {
+    pub def_mods: String,
+    pub def_instrs: String,
+    pub def_samps: String,
+    pub def_patts: String,
+    pub def_tracks: String,
     pub master_vol: i16,
     pub interp: u8,
     pub special_flags: u8,
@@ -304,6 +340,11 @@ fn parse_from(buf: &[u8]) -> Option<LoadedCfg> {
         audio_freq: r32(OFF_AUDIO_FREQ),
         audio_input_freq: buf[OFF_AUDIO_INPUT_FREQ],
         window_flags: buf[OFF_WINDOW_FLAGS],
+        def_mods: read_path(buf, OFF_MODS_PATH_LEN),
+        def_instrs: read_path(buf, OFF_INSTR_PATH_LEN),
+        def_samps: read_path(buf, OFF_SAMP_PATH_LEN),
+        def_patts: read_path(buf, OFF_PAT_PATH_LEN),
+        def_tracks: read_path(buf, OFF_TRK_PATH_LEN),
         midi_chn: r16(OFF_REC_MIDI_CHN),
         midi_all_chn: buf[OFF_REC_MIDI_ALL_CHN],
         midi_transp: buf[OFF_REC_MIDI_TRANS],

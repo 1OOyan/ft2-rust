@@ -172,11 +172,12 @@ tables.
 
 ## Open items after this round
 
-1. Config default-directory paths: C round-trips config.modulesPath and its
-   four siblings through FT2.CFG (modulesPathLen et al) and seeds the diskop
-   screen from them; the port draws and edits them in-session but neither
-   persists nor consumes them. Needs config_io offsets for the five 80-byte
-   fields plus a diskop initial-path arm.
+1. ~~Config default-directory paths~~ CLOSED: the five len+80-byte fields
+   round-trip through FT2.CFG at C's packed offsets (224/305/386/467/548,
+   anchored by OFF_ID_FAST_LOGO = 629), the load clamps to C's 79-char
+   ceiling and truncates at the first NUL, and the diskop toggle seeds the
+   module list from config.def_mods the way C's setupInitialPaths does when
+   it names a directory.
 2. Extended-switcher bank rects (BANK_BUTTONS_EXT / SWAP_BANK_EXT) were
    pixel-verified against a C ext capture in an earlier round; C's own table
    keeps the banks in the 590 column in both layouts, so if a future C
