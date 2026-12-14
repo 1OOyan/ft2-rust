@@ -910,43 +910,41 @@ fn convert_it_vol_column(p: &mut PatternNote) {
         return;
     }
     let vol = p.vol.wrapping_sub(1);
-    if vol <= 64 {
-        p.vol = vol + 0x10;
-    } else if vol <= 74 {
-        p.vol = 0x90 + vol.wrapping_sub(65);
-    } else if vol <= 84 {
-        p.vol = 0x80 + vol.wrapping_sub(75);
-    } else if vol <= 94 {
-        p.vol = 0x70 + vol.wrapping_sub(85);
-    } else if vol <= 104 {
-        p.vol = 0x60 + vol.wrapping_sub(95);
-    } else if vol <= 114 {
-        let param = vol.wrapping_sub(105);
-        p.vol = 0;
-        if p.efx == 0 && p.efx_data == 0 {
-            p.efx = 2;
-            p.efx_data = param.wrapping_mul(4);
-        }
-    } else if vol <= 124 {
-        let param = vol.wrapping_sub(115);
-        p.vol = 0;
-        if p.efx == 0 && p.efx_data == 0 {
-            p.efx = 1;
-            p.efx_data = param.wrapping_mul(4);
-        }
-    } else if vol <= 192 {
-        p.vol = 0xC0 + (((vol.wrapping_sub(128)) * 15) / 64);
-    } else if (193..=202).contains(&vol) {
-        let param = vol.wrapping_sub(193);
-        if p.efx == 0 && p.efx_data == 0 {
+    match vol {
+        0..=64 => p.vol = vol + 0x10,
+        65..=74 => p.vol = 0x90 + vol.wrapping_sub(65),
+        75..=84 => p.vol = 0x80 + vol.wrapping_sub(75),
+        85..=94 => p.vol = 0x70 + vol.wrapping_sub(85),
+        95..=104 => p.vol = 0x60 + vol.wrapping_sub(95),
+        105..=114 => {
+            let param = vol.wrapping_sub(105);
             p.vol = 0;
-            p.efx = 3;
-            p.efx_data = if param == 0 { 0 } else { VOL_PORTA_CONV[(param - 1) as usize] };
-        } else {
-            p.vol = 0xF0 + param;
+            if p.efx == 0 && p.efx_data == 0 {
+                p.efx = 2;
+                p.efx_data = param.wrapping_mul(4);
+            }
         }
-    } else if vol <= 212 {
-        p.vol = 0xB0 + vol.wrapping_sub(203);
+        115..=124 => {
+            let param = vol.wrapping_sub(115);
+            p.vol = 0;
+            if p.efx == 0 && p.efx_data == 0 {
+                p.efx = 1;
+                p.efx_data = param.wrapping_mul(4);
+            }
+        }
+        125..=192 => p.vol = 0xC0 + (((vol.wrapping_sub(128)) * 15) / 64),
+        193..=202 => {
+            let param = vol.wrapping_sub(193);
+            if p.efx == 0 && p.efx_data == 0 {
+                p.vol = 0;
+                p.efx = 3;
+                p.efx_data = if param == 0 { 0 } else { VOL_PORTA_CONV[(param - 1) as usize] };
+            } else {
+                p.vol = 0xF0 + param;
+            }
+        }
+        203..=212 => p.vol = 0xB0 + vol.wrapping_sub(203),
+        _ => {}
     }
 }
 
