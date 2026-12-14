@@ -4078,6 +4078,26 @@ impl Ft2App {
                     self.se_ext_shown = true;
                 }
             }
+            egui::Key::Z => {
+                if ctrl {
+                    // C ft2_keyboard.c SDLK_z+ctrl: togglePatternEditorExtended
+                    if self.extended {
+                        self.extended = false;
+                    } else {
+                        self.extended = true;
+                        self.help_shown = false;
+                        self.about_shown = false;
+                        self.trim_shown = false;
+                        self.wav_shown = false;
+                        self.nibbles_shown = false;
+                        self.transpose_shown = false;
+                        self.inst_ed_shown = false;
+                        self.samp_ed_shown = false;
+                        self.adv_edit_shown = false;
+                        self.disk_op_shown = false;
+                    }
+                }
+            }
             egui::Key::F => {
                 if alt {
                     self.jump_to_channel(11);
@@ -13713,6 +13733,19 @@ mod btn_tests {
         a.patt_mark = [0, 0, 0, 0];
         a.check_modified_key(egui::Key::F3, false, false, true);
         assert_eq!(cell(&a, ep, 0, 1).note, 55);
+    }
+
+    #[test]
+    fn ctrl_z_toggles_the_extended_pattern_editor_like_c() {
+        let mut a = app();
+        assert!(!a.extended);
+        a.check_modified_key(egui::Key::Z, false, true, false);
+        assert!(a.extended, "ctrl+z did not enter the extended editor");
+        a.check_modified_key(egui::Key::Z, false, true, false);
+        assert!(!a.extended, "ctrl+z did not leave the extended editor");
+        // plain z stays a jam/edit note key
+        a.check_modified_key(egui::Key::Z, false, false, false);
+        assert!(!a.extended);
     }
 
     #[test]
