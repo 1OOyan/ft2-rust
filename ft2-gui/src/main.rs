@@ -7954,6 +7954,7 @@ impl eframe::App for Ft2App {
 
         let secs = self.player.as_ref().map(|p| p.playback_seconds()).unwrap_or(0);
         let state = framework::ChromeState {
+            name_edit: self.text_edit.map(|t| (t.kind, t.idx, t.offs, t.mark)),
             song_pos,
             song_length: song.song_length,
             loop_start: song.song_loop_start,
@@ -11121,6 +11122,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             .unwrap_or(0)
             .min(song.song_length.saturating_sub(1));
         ChromeState {
+            name_edit: None,
             instr_bank_swapped: false,
             song_pos,
             song_length: song.song_length,
@@ -11151,6 +11153,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         }
     } else {
         ChromeState {
+            name_edit: None,
             instr_bank_swapped: false,
             logo_type: 0,
             badge_type: 0,

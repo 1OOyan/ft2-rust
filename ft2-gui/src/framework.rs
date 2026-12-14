@@ -196,6 +196,9 @@ pub static BANK_BUTTONS: [PushButton; 16] = [
 ];
 
 /// State the chrome readouts display.
+/// which name textbox is being edited: (kind, idx, scroll window, mark)
+pub type NameEdit = (u8, usize, usize, Option<(usize, usize)>);
+
 pub struct ChromeState<'a> {
     pub song_pos: u16,
     pub song_length: u16,
@@ -213,6 +216,10 @@ pub struct ChromeState<'a> {
     pub song_name: &'a str,
     pub instr_names: [&'a str; 8],
     pub sample_names: [&'a str; 5],
+    /// which name textbox is being edited right now (kind, idx, scroll
+    /// window, mark): the name boxes scroll with the caret like C's
+    /// textbox family, so the drawer needs the same window the caret uses
+    pub name_edit: Option<NameEdit>,
     /// editor.srcInstr / curInstr / instrBankOffset (instrument list selection)
     pub src_instr: u16,
     pub cur_instr: u16,
@@ -604,7 +611,11 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     }
     for (i, name) in s.instr_names.iter().take(8).enumerate() {
         v.hex_out_fg(424, 5 + i * 11, PAL_FORGRND, (1 + ioff + i as u16) as u32, 2);
-        v.text_out(Font::Font1, 447, 5 + i * 11, PAL_FORGRND, name);
+        let (offs, mark) = match s.name_edit {
+            Some((0, k, o, m)) if k == i => (o, m),
+            _ => (0, None),
+        };
+        crate::box_text_scrolled(v, 447, 5 + i * 11, name, offs, 138, PAL_FORGRND, 10, mark);
     }
 
     // sample list
@@ -625,7 +636,11 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     }
     for (i, name) in s.sample_names.iter().take(5).enumerate() {
         v.hex_out_fg(424, 99 + i * 11, PAL_FORGRND, (soff + i as u16) as u32, 2);
-        v.text_out(Font::Font1, 447, 99 + i * 11, PAL_FORGRND, name);
+        let (offs, mark) = match s.name_edit {
+            Some((1, k, o, m)) if k == i => (o, m),
+            _ => (0, None),
+        };
+        crate::box_text_scrolled(v, 447, 99 + i * 11, name, offs, 114, PAL_FORGRND, 10, mark);
     }
 
     // C updateInstrumentSwitcher (ft2_pattern_ed.c:2405) shows buttons 1-8
@@ -639,7 +654,11 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     // song name
     draw_framework(v, 421, 155, 166, 18, true);
     draw_framework(v, 423, 157, 162, 14, false);
-    v.text_out(Font::Font1, 426, 159, PAL_FORGRND, s.song_name);
+    let (offs, mark) = match s.name_edit {
+        Some((2, 0, o, m)) => (o, m),
+        _ => (0, None),
+    };
+    crate::box_text_scrolled(v, 426, 159, s.song_name, offs, 156, PAL_FORGRND, 12, mark);
 }
 /// C patternEditorExtended chrome (ft2_pattern_ed.c:630-680): the extended
 /// editor's own top area replaces the normal chrome.
