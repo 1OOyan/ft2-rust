@@ -779,12 +779,14 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     for (i, name) in s.instr_names.iter().take(4).enumerate() {
         let y = 5 + i * 11;
         v.hex_out_fg(388, y, PAL_FORGRND, (1 + ioff + i as u16) as u32, 2);
-        v.text_out(Font::Font1, 407, y, PAL_FORGRND, name);
+        // C draws the names through the repositioned textboxes (w 99, tx 1),
+        // whose blitClipX keeps them inside the box: clip the same way
+        crate::box_text_scrolled(v, 407, y, name, 0, 97, PAL_FORGRND, 10, None);
     }
     for (i, name) in s.instr_names.iter().skip(4).take(4).enumerate() {
         let y = 5 + i * 11;
         v.hex_out_fg(511, y, PAL_FORGRND, (5 + ioff + i as u16) as u32, 2);
-        v.text_out(Font::Font1, 530, y, PAL_FORGRND, name);
+        crate::box_text_scrolled(v, 530, y, name, 0, 97, PAL_FORGRND, 10, None);
     }
     let bstart = if s.instr_bank_swapped { 8 } else { 0 };
     for b in BANK_BUTTONS_EXT[bstart..bstart + 8].iter() {
