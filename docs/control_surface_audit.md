@@ -128,7 +128,13 @@ read in the same shell block as the clicks; resolve the window by `_NET_WM_PID`
     showPushButton list limited to pos-ed/switcher/exit), so Zap/Stop and the
     menu column landed on the banks and the Ptn./Ln. fields; the two menu
     loops are gone from draw_main_chrome_ext and draw_pos_ed_nums now fills
-    the pos lists there too.
+    the pos lists there too. The live A/B against the running C clone then
+    showed two more ext-only drifts: draw_pos_ed_nums kept the normal 8px
+    rows where C's extended branch uses 9px rows at y 4/13/23/33/42 with the
+    DESKTOP middle band at 23, and the Ptn./Ln. hex values sat at the normal
+    x (237/320) where C's drawEditPattern/drawPatternLength extended branches
+    use 252/326, so the value boxes painted over the label tails ("Pt00").
+    All three now carry C's extended geometry.
 
 ## Round two: surfaces beyond the four tables
 
@@ -175,6 +181,38 @@ tables.
   sample-waveform and loop-pin regions were proven in earlier rounds; this
   round re-walked C's dispatch order (sysreq swallows first, then textboxes,
   pushbuttons, scrollbars, screen regions) and the port's order matches.
+
+## Round four: static button coverage across every screen
+
+ops/button_coverage.py closes the whack-a-mole class statically instead of
+waiting for reports: it parses every `pub const NAME: PushButton` in
+ft2-gui/src, censuses each reference as draw-side or click-side (multi-line
+click tuples and inline `inrect` arms included), and maps every C inventory
+PB row to a port rect found in constants, parenthesised literals, struct
+field blocks, or a whitelist of computed loops. Results at round four:
+
+- 80 button constants: zero dead arms (drawn, never clicked), zero invisible
+  (clicked, never drawn), zero unreferenced. The about-screen Exit class of
+  bug cannot survive this check again.
+- 285 C PB rows: 265 map to a port rect; 20 are computed loops or documented
+  deviations, each verified by source read and whitelisted with its reason:
+  the inst-ed MIDI arrows (main.rs loops by 130/144/158 over x 172/265 at
+  23x13, C's exact rects), the config palette RGB arrows (config.rs loops
+  y 15/29/43 over x 513/606 at 23x13) and the diskop drive column (134,
+  29..127), Windows-only in C and hidden on non-Windows.
+- 15 port rects with no C table row are C's code-computed widgets, not
+  deviations: the eight extended pos-ed arrows plus the four extended
+  Ptn./Ln. arrows (C places them in code, pixel-verified earlier) and the
+  volume-box Apply / Get maximum scale / Exit buttons, which C builds in
+  setupVolumeBoxWidgets at (171,262,73,16) / (245,262,143,16) /
+  (389,262,73,16) - identical to the port's.
+- Array-based groups carry their click arms: the sample editor's 27 buttons
+  go through the samp_ed_press loop at main.rs:8912, the instrument editor
+  through INST_EXIT_IDX plus the piano-region arm, so the round-two rect
+  diffs plus this check cover draw and click for both.
+
+The live TC-SWEEP passes over the PARTIAL groups remain an operator pass;
+static coverage now guarantees no control in those groups is dead.
 
 ## Open items after this round
 

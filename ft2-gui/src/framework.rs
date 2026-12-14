@@ -395,12 +395,19 @@ fn dec3(val: u16) -> String {
     format!("{:03}", val.min(999))
 }
 
-/// C `drawPosEdNums` (src/ft2_pattern_ed.c:1980), non-extended layout.
-fn draw_pos_ed_nums(v: &mut Video, s: &ChromeState) {
+/// C `drawPosEdNums` (src/ft2_pattern_ed.c:1980); ext switches to C's
+/// extended geometry: 9px rows at 4/13/23/33/42 and taller clears.
+fn draw_pos_ed_nums(v: &mut Video, s: &ChromeState, ext: bool) {
     // C clearRect = black for the two order boxes, DESKTOP for the middle row
-    v.fill_rect(8, 4, 39, 15, PAL_BCKGRND);
-    v.fill_rect(8, 22, 39, 7, PAL_DESKTOP);
-    v.fill_rect(8, 32, 39, 15, PAL_BCKGRND);
+    if ext {
+        v.fill_rect(8, 4, 39, 16, PAL_BCKGRND);
+        v.fill_rect(8, 23, 39, 7, PAL_DESKTOP);
+        v.fill_rect(8, 33, 39, 16, PAL_BCKGRND);
+    } else {
+        v.fill_rect(8, 4, 39, 15, PAL_BCKGRND);
+        v.fill_rect(8, 22, 39, 7, PAL_DESKTOP);
+        v.fill_rect(8, 32, 39, 15, PAL_BCKGRND);
+    }
     let song_pos = s.song_pos.min(s.song_length.saturating_sub(1));
 
     for y in 0..2u16 {
@@ -408,20 +415,23 @@ fn draw_pos_ed_nums(v: &mut Video, s: &ChromeState) {
         if entry >= s.song_length || entry as usize >= s.orders.len() {
             continue;
         }
-        v.patt_two_hex_out(8, (4 + y * 8) as usize, entry as u8, PAL_PATTEXT);
-        v.patt_two_hex_out(32, (4 + y * 8) as usize, s.orders[entry as usize], PAL_PATTEXT);
+        let py = if ext { 4 + y * 9 } else { 4 + y * 8 };
+        v.patt_two_hex_out(8, py as usize, entry as u8, PAL_PATTEXT);
+        v.patt_two_hex_out(32, py as usize, s.orders[entry as usize], PAL_PATTEXT);
     }
-    v.patt_two_hex_out(8, 22, song_pos as u8, PAL_FORGRND);
+    let my = if ext { 23 } else { 22 };
+    v.patt_two_hex_out(8, my, song_pos as u8, PAL_FORGRND);
     if (song_pos as usize) < s.orders.len() {
-        v.patt_two_hex_out(32, 22, s.orders[song_pos as usize], PAL_FORGRND);
+        v.patt_two_hex_out(32, my, s.orders[song_pos as usize], PAL_FORGRND);
     }
     for y in 0..2u16 {
         let entry = song_pos + 1 + y;
         if entry >= s.song_length || entry as usize >= s.orders.len() {
             break;
         }
-        v.patt_two_hex_out(8, (32 + y * 8) as usize, entry as u8, PAL_PATTEXT);
-        v.patt_two_hex_out(32, (32 + y * 8) as usize, s.orders[entry as usize], PAL_PATTEXT);
+        let py = if ext { 33 + y * 9 } else { 32 + y * 8 };
+        v.patt_two_hex_out(8, py as usize, entry as u8, PAL_PATTEXT);
+        v.patt_two_hex_out(32, py as usize, s.orders[entry as usize], PAL_PATTEXT);
     }
 }
 
@@ -467,7 +477,7 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
     draw_scrollbar_v(v, 55, 15, 18, 21, 5, (s.song_length as u32) + 4, s.song_pos as u32);
     v.text_out_shadow(Font::Font1, 4, 52, PAL_FORGRND, PAL_DSKTOP2, "Songlen.");
     v.text_out_shadow(Font::Font1, 4, 64, PAL_FORGRND, PAL_DSKTOP2, "Repstart");
-    draw_pos_ed_nums(v, s);
+    draw_pos_ed_nums(v, s, false);
     v.hex_out_bg(59, 52, PAL_FORGRND, PAL_DESKTOP, s.song_length as u32, 2);
     v.hex_out_bg(59, 64, PAL_FORGRND, PAL_DESKTOP, s.loop_start as u32, 2);
 
@@ -655,7 +665,7 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     // C: SB_POS_ED height 23 in the extended editor
     draw_scrollbar_v(v, 55, 15, 18, 23, 5, (s.song_length as u32) + 4, s.song_pos as u32);
     // C drawPosEdNums fills both pos lists in the extended editor too
-    draw_pos_ed_nums(v, s);
+    draw_pos_ed_nums(v, s, true);
     v.text_out_shadow(Font::Font1, 116, 5, PAL_FORGRND, PAL_DSKTOP2, "Sng.len.");
     v.text_out_shadow(Font::Font1, 116, 19, PAL_FORGRND, PAL_DSKTOP2, "Repst.");
     v.hex_out_fg(165, 5, PAL_FORGRND, s.song_length as u32, 2);
@@ -668,8 +678,8 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     draw_push_button(v, &EXIT_EXT_PATT, btn_is_held(s.held_btn, &EXIT_EXT_PATT));
     v.text_out_shadow(Font::Font1, 222, 39, PAL_FORGRND, PAL_DSKTOP2, "Ptn.");
     v.text_out_shadow(Font::Font1, 305, 39, PAL_FORGRND, PAL_DSKTOP2, "Ln.");
-    v.hex_out_bg(237, 39, PAL_FORGRND, PAL_DESKTOP, s.edit_pattern as u32, 2);
-    v.hex_out_bg(320, 39, PAL_FORGRND, PAL_DESKTOP, s.patt_len as u32, 3);
+    v.hex_out_bg(252, 39, PAL_FORGRND, PAL_DESKTOP, s.edit_pattern as u32, 2);
+    v.hex_out_bg(326, 39, PAL_FORGRND, PAL_DESKTOP, s.patt_len as u32, 3);
     // C patternEditorExtended shows only the pos-ed / switcher / exit
     // buttons: hideTopScreen plus its showPushButton list excludes the whole
     // menu stack, so drawing it here overwrote the banks and the Ptn./Ln.
