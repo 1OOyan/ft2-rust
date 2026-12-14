@@ -849,26 +849,7 @@ impl Engine {
     // ------------------------------------------------------------------
 
     pub fn get_new_note(&mut self, ch_idx: usize, p: &crate::data::PatternNote) {
-        {
-            let ch = &mut self.channels[ch_idx];
-            ch.vol_column_vol = p.vol;
-
-            if ch.efx == 0 {
-                if ch.efx_data > 0 {
-                    // arpeggio running: set period back
-                    ch.out_period = ch.real_period;
-                    ch.status |= CF_UPDATE_PERIOD;
-                }
-            } else if (ch.efx == 4 || ch.efx == 6) && (p.efx != 4 && p.efx != 6) {
-                // vibrato on previous row ends at this row: set period back
-                ch.out_period = ch.real_period;
-                ch.status |= CF_UPDATE_PERIOD;
-            }
-
-            ch.efx = p.efx;
-            ch.efx_data = p.efx_data;
-            ch.copy_of_instr_and_note = ((p.instr as u16) << 8) | p.note as u16;
-        }
+        self.get_new_note_row_head(ch_idx, p);
 
         if self.channels[ch_idx].channel_off {
             // muted: only handle certain effects
@@ -891,46 +872,8 @@ impl Engine {
         }
 
         // only handle effects here while no E90 (retrigger note w/ param zero)
-        if p.efx != 0x0E || p.efx_data != 0x90 {
-            if (self.channels[ch_idx].vol_column_vol & 0xF0) == 0xF0 {
-                // gxx (portamento + volume slide vol-column)
-                let param = self.channels[ch_idx].vol_column_vol & 0x0F;
-                if param > 0 {
-                    self.channels[ch_idx].portamento_speed = ((param as u16) << 4) * 4;
-                }
-                self.prepare_portamento(ch_idx, p, inst);
-                self.handle_effects_tick_zero(ch_idx);
-                return;
-            }
-
-            if p.efx == 3 || p.efx == 5 {
-                // 3xx or 5xx (portamento)
-                if p.efx != 5 && p.efx_data != 0 {
-                    self.channels[ch_idx].portamento_speed = (p.efx_data as u16) * 4;
-                }
-                self.prepare_portamento(ch_idx, p, inst);
-                self.handle_effects_tick_zero(ch_idx);
-                return;
-            }
-
-            if p.efx == 0x14 && p.efx_data == 0 {
-                // K00 (KeyOff)
-                self.key_off(ch_idx);
-                if inst > 0 {
-                    self.reset_volumes(ch_idx);
-                }
-                self.handle_effects_tick_zero(ch_idx);
-                return;
-            }
-
-            if p.note == 0 {
-                if inst > 0 {
-                    self.reset_volumes(ch_idx);
-                    self.trigger_instrument(ch_idx);
-                }
-                self.handle_effects_tick_zero(ch_idx);
-                return;
-            }
+        if (p.efx != 0x0E || p.efx_data != 0x90) && self.get_new_note_zero_efx(ch_idx, p, inst) {
+            return;
         }
 
         if p.note == NOTE_OFF {
@@ -947,6 +890,75 @@ impl Engine {
         }
 
         self.handle_effects_tick_zero(ch_idx);
+    }
+
+    /// Row head: vol-column latch, arpeggio/vibrato period restore and the
+    /// efx/instr/note latch for the next row.
+    fn get_new_note_row_head(&mut self, ch_idx: usize, p: &crate::data::PatternNote) {
+        let ch = &mut self.channels[ch_idx];
+        ch.vol_column_vol = p.vol;
+
+        if ch.efx == 0 {
+            if ch.efx_data > 0 {
+                // arpeggio running: set period back
+                ch.out_period = ch.real_period;
+                ch.status |= CF_UPDATE_PERIOD;
+            }
+        } else if (ch.efx == 4 || ch.efx == 6) && (p.efx != 4 && p.efx != 6) {
+            // vibrato on previous row ends at this row: set period back
+            ch.out_period = ch.real_period;
+            ch.status |= CF_UPDATE_PERIOD;
+        }
+
+        ch.efx = p.efx;
+        ch.efx_data = p.efx_data;
+        ch.copy_of_instr_and_note = ((p.instr as u16) << 8) | p.note as u16;
+    }
+
+    /// The E90-gated zero-effect chain (gxx vol-column portamento, 3xx/5xx,
+    /// K00 key-off, instrument-only row); true when the row was consumed.
+    fn get_new_note_zero_efx(&mut self, ch_idx: usize, p: &crate::data::PatternNote, inst: u8) -> bool {
+        if (self.channels[ch_idx].vol_column_vol & 0xF0) == 0xF0 {
+            // gxx (portamento + volume slide vol-column)
+            let param = self.channels[ch_idx].vol_column_vol & 0x0F;
+            if param > 0 {
+                self.channels[ch_idx].portamento_speed = ((param as u16) << 4) * 4;
+            }
+            self.prepare_portamento(ch_idx, p, inst);
+            self.handle_effects_tick_zero(ch_idx);
+            return true;
+        }
+
+        if p.efx == 3 || p.efx == 5 {
+            // 3xx or 5xx (portamento)
+            if p.efx != 5 && p.efx_data != 0 {
+                self.channels[ch_idx].portamento_speed = (p.efx_data as u16) * 4;
+            }
+            self.prepare_portamento(ch_idx, p, inst);
+            self.handle_effects_tick_zero(ch_idx);
+            return true;
+        }
+
+        if p.efx == 0x14 && p.efx_data == 0 {
+            // K00 (KeyOff)
+            self.key_off(ch_idx);
+            if inst > 0 {
+                self.reset_volumes(ch_idx);
+            }
+            self.handle_effects_tick_zero(ch_idx);
+            return true;
+        }
+
+        if p.note == 0 {
+            if inst > 0 {
+                self.reset_volumes(ch_idx);
+                self.trigger_instrument(ch_idx);
+            }
+            self.handle_effects_tick_zero(ch_idx);
+            return true;
+        }
+
+        false
     }
 
     // ------------------------------------------------------------------
