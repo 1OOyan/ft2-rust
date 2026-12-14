@@ -123,6 +123,12 @@ read in the same shell block as the clicks; resolve the window by `_NET_WM_PID`
 10. The about screen's Exit button was drawn but had no click arm.
 11. Config default-directory boxes lacked C's recessed frames, sat 1px off,
     and had no input path at all.
+12. The extended pattern editor drew the normal menu-button stack over its
+    own chrome (C's patternEditorExtended hides it via hideTopScreen plus a
+    showPushButton list limited to pos-ed/switcher/exit), so Zap/Stop and the
+    menu column landed on the banks and the Ptn./Ln. fields; the two menu
+    loops are gone from draw_main_chrome_ext and draw_pos_ed_nums now fills
+    the pos lists there too.
 
 ## Round two: surfaces beyond the four tables
 

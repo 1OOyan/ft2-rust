@@ -654,6 +654,8 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     }
     // C: SB_POS_ED height 23 in the extended editor
     draw_scrollbar_v(v, 55, 15, 18, 23, 5, (s.song_length as u32) + 4, s.song_pos as u32);
+    // C drawPosEdNums fills both pos lists in the extended editor too
+    draw_pos_ed_nums(v, s);
     v.text_out_shadow(Font::Font1, 116, 5, PAL_FORGRND, PAL_DSKTOP2, "Sng.len.");
     v.text_out_shadow(Font::Font1, 116, 19, PAL_FORGRND, PAL_DSKTOP2, "Repst.");
     v.hex_out_fg(165, 5, PAL_FORGRND, s.song_length as u32, 2);
@@ -668,25 +670,10 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     v.text_out_shadow(Font::Font1, 305, 39, PAL_FORGRND, PAL_DSKTOP2, "Ln.");
     v.hex_out_bg(237, 39, PAL_FORGRND, PAL_DESKTOP, s.edit_pattern as u32, 2);
     v.hex_out_bg(320, 39, PAL_FORGRND, PAL_DESKTOP, s.patt_len as u32, 3);
-    // menus keep their buttons, drawn over the extended frameworks
-    for b in [
-        &ABOUT,
-        &NIBBLES,
-        &ZAP,
-        &TRIM,
-        &EXTEND_VIEW,
-        &TRANSPOSE,
-        &INST_ED_EXT,
-        &SMP_ED_EXT,
-        &ADV_EDIT,
-        &ADD_CHANNELS,
-        &SUB_CHANNELS,
-    ] {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
-    }
-    for b in [&PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED, &SMP_ED, &CONFIG, &HELP] {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
-    }
+    // C patternEditorExtended shows only the pos-ed / switcher / exit
+    // buttons: hideTopScreen plus its showPushButton list excludes the whole
+    // menu stack, so drawing it here overwrote the banks and the Ptn./Ln.
+    // fields with the normal column's faces
     // status row
     draw_framework(v, 0, 53, 632, 15, true);
     v.text_out_shadow(Font::Font1, 4, 56, PAL_FORGRND, PAL_DSKTOP2, "Global volume");
