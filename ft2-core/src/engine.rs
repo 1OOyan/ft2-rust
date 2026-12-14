@@ -830,6 +830,33 @@ mod tests {
     /// inline fixture, not the /tmp/xmtest corpus: CI runners carry no corpus.
     #[test]
     fn audio_survives_zap() {
+        let mut e = Engine::new(44100);
+        e.load_module(zap_fixture_module());
+        e.set_reference_freq(44100, 44100);
+        e.start_playing(0, 0);
+        let peak0 = render_peak(&mut e);
+        e.zap_song();
+        // the GUI's post-zap note entry lands here through its pattern sync
+        e.module.patterns[0] = Some(crate::data::Pattern {
+            num_rows: 64,
+            notes: vec![zap_note(); 64 * crate::consts::MAX_CHANNELS],
+        });
+        e.module.pattern_num_rows[0] = 64;
+        e.start_playing(0, 0);
+        let peak1 = render_peak(&mut e);
+        // the jam path: play_tone triggers a voice directly without a pattern
+        e.start_playing(0, 0);
+        e.play_tone(0, 1, 40, -1);
+        let peak2 = render_peak(&mut e);
+        eprintln!("peak0 {peak0} peak1 {peak1} peak2 {peak2}");
+        assert!(peak0 > 0.0, "baseline silent");
+        assert!(peak1 > 0.0, "post-zap silent");
+        assert!(peak2 > 0.0, "post-zap jam silent");
+    }
+
+    /// The inline zap fixture: one 320-sample square-ish sample on instr 1,
+    /// note 40 resolving to slot 0.
+    fn zap_fixture_module() -> crate::data::Module {
         use crate::data::{Instrument, Module, Pattern, Sample, SamplePcm};
         use std::sync::Arc;
         let mut module = Module::new_empty();
@@ -837,13 +864,7 @@ mod tests {
         module.song.orders[0] = 0;
         module.pattern_num_rows[0] = 64;
         let mut pat = Pattern::new(64, 32);
-        pat.notes[0] = crate::data::PatternNote {
-            note: 40,
-            instr: 1,
-            vol: 64,
-            efx: 0,
-            efx_data: 0,
-        };
+        pat.notes[0] = zap_note();
         module.patterns[0] = Some(pat);
         let mut smp = Sample::new_empty();
         smp.length = 320;
@@ -856,51 +877,25 @@ mod tests {
         ins.samples[0] = smp;
         ins.note2sample_lut[39] = 0; // note 40 resolves to slot 0
         module.instruments[1] = Some(ins);
-        let mut e = Engine::new(44100);
-        e.load_module(module);
-        e.set_reference_freq(44100, 44100);
-        e.start_playing(0, 0);
-        let mut l = vec![0.0f32; 44100 * 2];
-        let mut r = vec![0.0f32; 44100 * 2];
-        e.render_stereo(&mut l, &mut r);
-        let peak0 = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
-        e.zap_song();
-        // the GUI's post-zap note entry lands here through its pattern sync
-        let mut notes = vec![
-            crate::data::PatternNote {
-                note: 40,
-                instr: 1,
-                vol: 64,
-                efx: 0,
-                efx_data: 0,
-            };
-            64 * crate::consts::MAX_CHANNELS
-        ];
-        notes[0] = crate::data::PatternNote {
+        module
+    }
+
+    fn zap_note() -> crate::data::PatternNote {
+        crate::data::PatternNote {
             note: 40,
             instr: 1,
             vol: 64,
             efx: 0,
             efx_data: 0,
-        };
-        e.module.patterns[0] = Some(crate::data::Pattern { num_rows: 64, notes });
-        e.module.pattern_num_rows[0] = 64;
-        e.start_playing(0, 0);
+        }
+    }
+
+    /// Render two seconds and return the peak absolute sample.
+    fn render_peak(e: &mut Engine) -> f32 {
         let mut l = vec![0.0f32; 44100 * 2];
         let mut r = vec![0.0f32; 44100 * 2];
         e.render_stereo(&mut l, &mut r);
-        let peak1 = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
-        // the jam path: play_tone triggers a voice directly without a pattern
-        e.start_playing(0, 0);
-        e.play_tone(0, 1, 40, -1);
-        let mut l = vec![0.0f32; 44100 * 2];
-        let mut r = vec![0.0f32; 44100 * 2];
-        e.render_stereo(&mut l, &mut r);
-        let peak2 = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
-        eprintln!("peak0 {peak0} peak1 {peak1} peak2 {peak2}");
-        assert!(peak0 > 0.0, "baseline silent");
-        assert!(peak1 > 0.0, "post-zap silent");
-        assert!(peak2 > 0.0, "post-zap jam silent");
+        l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()))
     }
 
     /// Jam chords leave silence behind: two voices on two channels, both
