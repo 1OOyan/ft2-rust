@@ -2963,114 +2963,8 @@ impl Ft2App {
         let item = self.disk_op_state.as_ref().map(|st| st.item).unwrap_or(0);
         let name = self.disk_op_state.as_ref().map(|st| st.filename.clone()).unwrap_or_default();
         match item {
-            3 | 4 => {
-                let bytes = match std::fs::read(&path) {
-                    Ok(b) => b,
-                    Err(_) => {
-                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during loading! Is the file in use?");
-                        return;
-                    }
-                };
-                let parsed = if item == 3 {
-                    ft2_core::loader::load_pattern_file(&bytes)
-                } else {
-                    ft2_core::loader::load_track_file(&bytes)
-                };
-                match parsed {
-                    Ok((frows, notes)) => {
-                        let ep = self.patt_idx().unwrap_or(0);
-                        if item == 3 {
-                            // C loadPattern: the file rows become the pattern
-                            // length and the cursor/song rows are clamped
-                            let rows = frows.max(1);
-                            if let Some(m) = self.module.as_mut() {
-                                m.pattern_num_rows[ep] = rows as i16;
-                                if let Some(slot) = m.patterns.get_mut(ep) {
-                                    *slot = Some(ft2_core::data::Pattern { num_rows: rows, notes });
-                                }
-                            }
-                            self.ensure_pattern(ep);
-                            let crow = self.position.map(|p| p.0 as usize).unwrap_or(0);
-                            if crow >= rows {
-                                let nr = rows - 1;
-                                if let Some(p) = self.player.as_ref() {
-                                    p.set_song_row(nr as u16);
-                                }
-                                if !self.playing {
-                                    self.cursor_row = nr as u16;
-                                }
-                            }
-                        } else {
-                            // C loadTrack: the cursor channel column only
-                            let cur = self.module.as_ref().map(|m| m.pattern_num_rows[ep].max(1) as usize).unwrap_or(0);
-                            let rows = cur.min(frows);
-                            if let Some(m) = self.module.as_mut() {
-                                if let Some(Some(p)) = m.patterns.get_mut(ep) {
-                                    for (r, &nv) in notes.iter().take(rows).enumerate() {
-                                        let idx = r * 32 + self.cursor_ch;
-                                        if idx < p.notes.len() {
-                                            p.notes[idx] = nv;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        self.sync_pattern(ep);
-                        if let Some(st) = self.disk_op_state.as_mut() {
-                            st.filename = name;
-                        }
-                    }
-                    Err(msg) => {
-                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
-                    }
-                }
-            }
-            1 => {
-                // C loadInstr: .xi into the current instrument; anything else
-                // falls back to the sample-slot path (sample loader pending)
-                if self.cur_instr == 0 {
-                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", "The zero-instrument cannot hold intrument data.");
-                    return;
-                }
-                let bytes = match std::fs::read(&path) {
-                    Ok(b) => b,
-                    Err(_) => {
-                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during loading! Is the file in use?");
-                        return;
-                    }
-                };
-                match ft2_core::loader::load_xi(&bytes) {
-                    Ok(out) if out.num_samples_file > 0 => {
-                        if out.num_samples_file > 16 {
-                            self.warn_queue
-                                .push(("System message", "Warning: The instrument contained >16 samples. The extra samples were discarded!"));
-                        }
-                        if out.stereo_warning {
-                            self.warn_queue
-                                .push(("System message", "Warning: The instrument contained stereo sample(s). They were mixed to mono!"));
-                        }
-                        self.drain_warns();
-                        let idx = self.cur_instr as usize;
-                        if let Some(m) = self.module.as_mut() {
-                            if let Some(slot) = m.instruments.get_mut(idx) {
-                                *slot = Some(out.ins.clone());
-                            }
-                        }
-                        if let Some(p) = self.player.as_ref() {
-                            p.sync_instr(self.cur_instr, &out.ins);
-                        }
-                        self.cur_smp = 0;
-                    }
-                    _ => {
-                        if let Some(st) = self.disk_op_state.as_mut() {
-                            st.filename = name;
-                        }
-                        self.disk_op_shown = false;
-                        self.dp_held = None;
-                        self.open_file(&path.to_string_lossy());
-                    }
-                }
-            }
+            3 | 4 => self.diskop_load_patt_track(&path, item, &name),
+            1 => self.diskop_load_instr(&path, &name),
             2 => {
                 // C loadSample: format detection then the per-format loader
                 let bytes = match std::fs::read(&path) {
@@ -3082,25 +2976,146 @@ impl Ft2App {
                 };
                 self.diskop_load_sample_bytes(bytes, &path);
             }
-            _ => {
-                if self.song_modified {
-                    // C ft2_diskop.c:742: unsaved-changes request before loadMusic
-                    self.open_sysreq(
-                        vec!["Yes", "No"],
-                        SysAction::LoadSongConfirm(path),
-                        "System request",
-                        "You have unsaved changes in your song. Load new song and lose all changes?",
-                    );
-                    return;
+            _ => self.diskop_load_song(&path, &name),
+        }
+    }
+
+    /// C loadPattern/loadTrack into the edited pattern
+    fn diskop_load_patt_track(&mut self, path: &std::path::Path, item: u8, name: &str) {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(_) => {
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during loading! Is the file in use?");
+                return;
+            }
+        };
+        let parsed = if item == 3 {
+            ft2_core::loader::load_pattern_file(&bytes)
+        } else {
+            ft2_core::loader::load_track_file(&bytes)
+        };
+        match parsed {
+            Ok((frows, notes)) => {
+                let ep = self.patt_idx().unwrap_or(0);
+                if item == 3 {
+                    self.diskop_pattern_apply(ep, frows, notes);
+                } else {
+                    self.diskop_track_apply(ep, frows, notes);
                 }
+                self.sync_pattern(ep);
                 if let Some(st) = self.disk_op_state.as_mut() {
-                    st.filename = name;
+                    st.filename = name.to_string();
+                }
+            }
+            Err(msg) => {
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
+            }
+        }
+    }
+
+    /// C loadPattern: the file rows become the pattern length and the
+    /// cursor/song rows are clamped
+    fn diskop_pattern_apply(&mut self, ep: usize, frows: usize, notes: Vec<ft2_core::data::PatternNote>) {
+        let rows = frows.max(1);
+        if let Some(m) = self.module.as_mut() {
+            m.pattern_num_rows[ep] = rows as i16;
+            if let Some(slot) = m.patterns.get_mut(ep) {
+                *slot = Some(ft2_core::data::Pattern { num_rows: rows, notes });
+            }
+        }
+        self.ensure_pattern(ep);
+        let crow = self.position.map(|p| p.0 as usize).unwrap_or(0);
+        if crow >= rows {
+            let nr = rows - 1;
+            if let Some(p) = self.player.as_ref() {
+                p.set_song_row(nr as u16);
+            }
+            if !self.playing {
+                self.cursor_row = nr as u16;
+            }
+        }
+    }
+
+    /// C loadTrack: the cursor channel column only
+    fn diskop_track_apply(&mut self, ep: usize, frows: usize, notes: Vec<ft2_core::data::PatternNote>) {
+        let cur = self.module.as_ref().map(|m| m.pattern_num_rows[ep].max(1) as usize).unwrap_or(0);
+        let rows = cur.min(frows);
+        if let Some(m) = self.module.as_mut() {
+            if let Some(Some(p)) = m.patterns.get_mut(ep) {
+                for (r, &nv) in notes.iter().take(rows).enumerate() {
+                    let idx = r * 32 + self.cursor_ch;
+                    if idx < p.notes.len() {
+                        p.notes[idx] = nv;
+                    }
+                }
+            }
+        }
+    }
+
+    /// C loadInstr: .xi into the current instrument; anything else
+    /// falls back to the sample-slot path (sample loader pending)
+    fn diskop_load_instr(&mut self, path: &std::path::Path, name: &str) {
+        if self.cur_instr == 0 {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "The zero-instrument cannot hold intrument data.");
+            return;
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(_) => {
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during loading! Is the file in use?");
+                return;
+            }
+        };
+        match ft2_core::loader::load_xi(&bytes) {
+            Ok(out) if out.num_samples_file > 0 => {
+                if out.num_samples_file > 16 {
+                    self.warn_queue
+                        .push(("System message", "Warning: The instrument contained >16 samples. The extra samples were discarded!"));
+                }
+                if out.stereo_warning {
+                    self.warn_queue
+                        .push(("System message", "Warning: The instrument contained stereo sample(s). They were mixed to mono!"));
+                }
+                self.drain_warns();
+                let idx = self.cur_instr as usize;
+                if let Some(m) = self.module.as_mut() {
+                    if let Some(slot) = m.instruments.get_mut(idx) {
+                        *slot = Some(out.ins.clone());
+                    }
+                }
+                if let Some(p) = self.player.as_ref() {
+                    p.sync_instr(self.cur_instr, &out.ins);
+                }
+                self.cur_smp = 0;
+            }
+            _ => {
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    st.filename = name.to_string();
                 }
                 self.disk_op_shown = false;
                 self.dp_held = None;
                 self.open_file(&path.to_string_lossy());
             }
         }
+    }
+
+    fn diskop_load_song(&mut self, path: &std::path::Path, name: &str) {
+        if self.song_modified {
+            // C ft2_diskop.c:742: unsaved-changes request before loadMusic
+            self.open_sysreq(
+                vec!["Yes", "No"],
+                SysAction::LoadSongConfirm(path.to_path_buf()),
+                "System request",
+                "You have unsaved changes in your song. Load new song and lose all changes?",
+            );
+            return;
+        }
+        if let Some(st) = self.disk_op_state.as_mut() {
+            st.filename = name.to_string();
+        }
+        self.disk_op_shown = false;
+        self.dp_held = None;
+        self.open_file(&path.to_string_lossy());
     }
 
     /// C loadSampleThread's per-format dispatch; the stereo request defers
