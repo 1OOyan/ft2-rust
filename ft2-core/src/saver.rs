@@ -3,7 +3,7 @@
 //! instrument names, packed pattern data and delta-encoded sample data.
 
 use crate::consts::MAX_PATTERNS;
-use crate::data::{Module, SamplePcm};
+use crate::data::{Instrument, Module, SamplePcm};
 
 /// C patternEmpty (ft2_replayer.c:2786): every note cell zero
 fn pattern_empty(m: &Module, idx: usize) -> bool {
@@ -116,13 +116,34 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
     f.extend_from_slice(&m.song.song_length.to_le_bytes());
     f.extend_from_slice(&m.song.song_loop_start.to_le_bytes());
     f.extend_from_slice(&(m.song.num_channels as u16).to_le_bytes());
-    // C trims trailing empty patterns from MAX_PATTERNS
+
+    // C trims trailing empty patterns from MAX_PATTERNS and trailing
+    // instruments with no samples and no name
+    let (num_patterns, num_instr) = xm_trim_counts(m);
+
+    f.extend_from_slice(&(num_patterns as u16).to_le_bytes());
+    f.extend_from_slice(&(num_instr as u16).to_le_bytes());
+    f.extend_from_slice(&u16::from(m.linear_periods).to_le_bytes());
+    f.extend_from_slice(&m.song.speed.to_le_bytes());
+    f.extend_from_slice(&m.song.bpm.to_le_bytes());
+    f.extend_from_slice(&m.song.orders);
+
+    // ---- patterns ----
+    xm_write_patterns(m, &mut f, num_patterns);
+
+    // ---- instruments ----
+    xm_write_instruments(m, &mut f, num_instr);
+
+    f
+}
+
+/// C's trailing trims: empty patterns from MAX_PATTERNS, instruments with no
+/// used samples and no name from 128.
+fn xm_trim_counts(m: &Module) -> (usize, usize) {
     let mut num_patterns = MAX_PATTERNS;
     while num_patterns > 0 && pattern_empty(m, num_patterns - 1) {
         num_patterns -= 1;
     }
-    f.extend_from_slice(&(num_patterns as u16).to_le_bytes());
-    // C trims trailing instruments with no samples and no name
     let mut num_instr = 128usize;
     while num_instr > 0 {
         let empty = m
@@ -136,13 +157,10 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
         }
         num_instr -= 1;
     }
-    f.extend_from_slice(&(num_instr as u16).to_le_bytes());
-    f.extend_from_slice(&u16::from(m.linear_periods).to_le_bytes());
-    f.extend_from_slice(&m.song.speed.to_le_bytes());
-    f.extend_from_slice(&m.song.bpm.to_le_bytes());
-    f.extend_from_slice(&m.song.orders);
+    (num_patterns, num_instr)
+}
 
-    // ---- patterns ----
+fn xm_write_patterns(m: &Module, f: &mut Vec<u8>, num_patterns: usize) {
     for i in 0..num_patterns {
         let rows = if pattern_empty(m, i) { 64usize } else { m.pattern_num_rows[i].max(0) as usize };
         let data = if m.patterns.get(i).and_then(|o| o.as_ref()).is_some() {
@@ -156,92 +174,17 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
         f.extend_from_slice(&(data.len() as u16).to_le_bytes());
         f.extend_from_slice(&data);
     }
+}
 
-    // ---- instruments ----
+fn xm_write_instruments(m: &Module, f: &mut Vec<u8>, num_instr: usize) {
     for i in 1..=num_instr {
         let ins = m.instruments.get(i).and_then(|o| o.as_ref());
         let a = used_samples(ins);
-        let mut ih: Vec<u8> = Vec::new();
         if a > 0 {
             let Some(ins) = ins else { continue };
-            ih.extend_from_slice(&263u32.to_le_bytes()); // INSTR_HEADER_SIZE
-            padded_name(&mut ih, &ins.name, 22, 0);
-            ih.push(0); // type
-            ih.extend_from_slice(&(a as i16).to_le_bytes());
-            ih.extend_from_slice(&40i32.to_le_bytes()); // sampleSize
-            ih.extend_from_slice(&ins.note2sample_lut);
-            for pt in ins.vol_env.points.iter() {
-                ih.extend_from_slice(&(pt.0).to_le_bytes());
-                ih.extend_from_slice(&(pt.1).to_le_bytes());
-            }
-            for pt in ins.pan_env.points.iter() {
-                ih.extend_from_slice(&(pt.0).to_le_bytes());
-                ih.extend_from_slice(&(pt.1).to_le_bytes());
-            }
-            ih.push(ins.vol_env.length);
-            ih.push(ins.pan_env.length);
-            ih.push(ins.vol_env.sustain);
-            ih.push(ins.vol_env.loop_start);
-            ih.push(ins.vol_env.loop_end);
-            ih.push(ins.pan_env.sustain);
-            ih.push(ins.pan_env.loop_start);
-            ih.push(ins.pan_env.loop_end);
-            ih.push(ins.vol_env.flags);
-            ih.push(ins.pan_env.flags);
-            ih.push(ins.auto_vib.typ);
-            ih.push(ins.auto_vib.sweep);
-            ih.push(ins.auto_vib.depth);
-            ih.push(ins.auto_vib.rate);
-            ih.extend_from_slice(&ins.fadeout.to_le_bytes());
-            ih.push(u8::from(ins.midi_on));
-            ih.push(ins.midi_channel);
-            ih.extend_from_slice(&ins.midi_program.to_le_bytes());
-            ih.extend_from_slice(&ins.midi_bend.to_le_bytes());
-            ih.push(ins.mute as i8 as u8);
-            ih.extend(std::iter::repeat_n(0u8, 15)); // junk
-            for k in 0..a {
-                let s = ins.samples.get(k);
-                let mut sh: Vec<u8> = Vec::new();
-                let (len, ls, ll) = match s {
-                    Some(s) => {
-                        let dbl = s.flags & 0x10 != 0; // SAMPLE_16BIT
-                        let scale = if dbl { 2 } else { 1 };
-                        (s.length * scale, s.loop_start * scale, s.loop_length * scale)
-                    }
-                    None => (0, 0, 0),
-                };
-                sh.extend_from_slice(&(len as u32).to_le_bytes());
-                sh.extend_from_slice(&(ls as u32).to_le_bytes());
-                sh.extend_from_slice(&(ll as u32).to_le_bytes());
-                match s {
-                    Some(s) => {
-                        sh.push(s.volume);
-                        sh.push(s.finetune as u8);
-                        sh.push(s.flags);
-                        sh.push(s.panning);
-                        sh.push(s.relative_note as u8);
-                        let nl = s.name.iter().take(22).position(|&c| c == 0).unwrap_or(22);
-                        sh.push(nl as u8);
-                        padded_name(&mut sh, &s.name, 22, b' ');
-                    }
-                    None => {
-                        sh.extend_from_slice(&[0u8; 1 + 1 + 1 + 1 + 1 + 1]);
-                        sh.extend(std::iter::repeat_n(b' ', 22));
-                    }
-                }
-                ih.extend_from_slice(&sh);
-            }
-        } else {
-            // C: a == 0 writes the 33-byte prefix only
-            ih.extend_from_slice(&33u32.to_le_bytes());
-            padded_name(&mut ih, ins.map(|i| &i.name[..]).unwrap_or(&[0u8; 22]), 22, 0);
-            ih.push(0); // type
-            ih.extend_from_slice(&0i16.to_le_bytes());
-            ih.extend_from_slice(&40i32.to_le_bytes());
-        }
-        f.extend_from_slice(&ih);
-        if a > 0 {
-            let Some(ins) = ins else { continue };
+            let mut ih = xm_instr_header(ins, a);
+            ih.extend_from_slice(&xm_sample_headers(ins, a));
+            f.extend_from_slice(&ih);
             for k in 0..a {
                 if let Some(s) = ins.samples.get(k) {
                     if let Some(p) = s.pcm.as_ref() {
@@ -249,10 +192,96 @@ pub fn save_xm(m: &Module, prog_name: &str) -> Vec<u8> {
                     }
                 }
             }
+        } else {
+            // C: a == 0 writes the 33-byte prefix only
+            let mut ih: Vec<u8> = Vec::new();
+            ih.extend_from_slice(&33u32.to_le_bytes());
+            padded_name(&mut ih, ins.map(|i| &i.name[..]).unwrap_or(&[0u8; 22]), 22, 0);
+            ih.push(0); // type
+            ih.extend_from_slice(&0i16.to_le_bytes());
+            ih.extend_from_slice(&40i32.to_le_bytes());
+            f.extend_from_slice(&ih);
         }
     }
+}
 
-    f
+/// The 263-byte instrument header body (env points, auto-vib, MIDI, junk).
+fn xm_instr_header(ins: &Instrument, a: usize) -> Vec<u8> {
+    let mut ih: Vec<u8> = Vec::new();
+    ih.extend_from_slice(&263u32.to_le_bytes()); // INSTR_HEADER_SIZE
+    padded_name(&mut ih, &ins.name, 22, 0);
+    ih.push(0); // type
+    ih.extend_from_slice(&(a as i16).to_le_bytes());
+    ih.extend_from_slice(&40i32.to_le_bytes()); // sampleSize
+    ih.extend_from_slice(&ins.note2sample_lut);
+    for pt in ins.vol_env.points.iter() {
+        ih.extend_from_slice(&(pt.0).to_le_bytes());
+        ih.extend_from_slice(&(pt.1).to_le_bytes());
+    }
+    for pt in ins.pan_env.points.iter() {
+        ih.extend_from_slice(&(pt.0).to_le_bytes());
+        ih.extend_from_slice(&(pt.1).to_le_bytes());
+    }
+    ih.push(ins.vol_env.length);
+    ih.push(ins.pan_env.length);
+    ih.push(ins.vol_env.sustain);
+    ih.push(ins.vol_env.loop_start);
+    ih.push(ins.vol_env.loop_end);
+    ih.push(ins.pan_env.sustain);
+    ih.push(ins.pan_env.loop_start);
+    ih.push(ins.pan_env.loop_end);
+    ih.push(ins.vol_env.flags);
+    ih.push(ins.pan_env.flags);
+    ih.push(ins.auto_vib.typ);
+    ih.push(ins.auto_vib.sweep);
+    ih.push(ins.auto_vib.depth);
+    ih.push(ins.auto_vib.rate);
+    ih.extend_from_slice(&ins.fadeout.to_le_bytes());
+    ih.push(u8::from(ins.midi_on));
+    ih.push(ins.midi_channel);
+    ih.extend_from_slice(&ins.midi_program.to_le_bytes());
+    ih.extend_from_slice(&ins.midi_bend.to_le_bytes());
+    ih.push(ins.mute as i8 as u8);
+    ih.extend(std::iter::repeat_n(0u8, 15)); // junk
+    ih
+}
+
+/// The 40-byte sample headers, lengths doubled for 16-bit slots.
+fn xm_sample_headers(ins: &Instrument, a: usize) -> Vec<u8> {
+    let mut ih: Vec<u8> = Vec::new();
+    for k in 0..a {
+        let s = ins.samples.get(k);
+        let mut sh: Vec<u8> = Vec::new();
+        let (len, ls, ll) = match s {
+            Some(s) => {
+                let dbl = s.flags & 0x10 != 0; // SAMPLE_16BIT
+                let scale = if dbl { 2 } else { 1 };
+                (s.length * scale, s.loop_start * scale, s.loop_length * scale)
+            }
+            None => (0, 0, 0),
+        };
+        sh.extend_from_slice(&(len as u32).to_le_bytes());
+        sh.extend_from_slice(&(ls as u32).to_le_bytes());
+        sh.extend_from_slice(&(ll as u32).to_le_bytes());
+        match s {
+            Some(s) => {
+                sh.push(s.volume);
+                sh.push(s.finetune as u8);
+                sh.push(s.flags);
+                sh.push(s.panning);
+                sh.push(s.relative_note as u8);
+                let nl = s.name.iter().take(22).position(|&c| c == 0).unwrap_or(22);
+                sh.push(nl as u8);
+                padded_name(&mut sh, &s.name, 22, b' ');
+            }
+            None => {
+                sh.extend_from_slice(&[0u8; 1 + 1 + 1 + 1 + 1 + 1]);
+                sh.extend(std::iter::repeat_n(b' ', 22));
+            }
+        }
+        ih.extend_from_slice(&sh);
+    }
+    ih
 }
 
 /// C modIDs (ft2_module_saver.c:21)
