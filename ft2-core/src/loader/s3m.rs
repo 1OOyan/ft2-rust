@@ -332,7 +332,7 @@ fn s3m_samples(data: &[u8], sample_offsets: &[u32], num_samples: usize, ffi: u16
         };
 
         let pcm = s3m_smp_pcm(raw, info.stereo(), info.sample_16bit(), ffi);
-        let (loop_start_v, mut loop_length) = s3m_smp_loop(length, info.loop_start, info.loop_end);
+        let (loop_start_v, loop_length) = s3m_smp_loop(length, info.loop_start, info.loop_end);
 
         let mut smp_flags = 0u8;
         if info.has_loop() && loop_length > 0 {
@@ -342,26 +342,40 @@ fn s3m_samples(data: &[u8], sample_offsets: &[u32], num_samples: usize, ffi: u16
             smp_flags |= SAMPLE_16BIT;
         }
 
-        let mut ins = Instrument::new_empty();
-        ins.name.copy_from_slice(&info.name);
-        let s = &mut ins.samples[0];
-        s.name.copy_from_slice(&info.name);
-        s.length = (pcm.logical_len()) as i32;
-        s.volume = info.volume;
-        s.loop_start = loop_start_v;
-        s.loop_length = loop_length;
-        s.flags = smp_flags;
-        set_sample_c4_hz(s, mid_c_freq);
-
-        let mut pcm = pcm;
-        let left_edge_taps = fix_sample_edges(&mut pcm, s.length, loop_start_v, loop_length, smp_flags);
-        s.left_edge_taps = left_edge_taps;
-        s.pcm = Some(Arc::new(pcm));
-
-        module.instruments[ins_idx] = Some(ins);
+        s3m_attach_sample(module, ins_idx, &info, pcm, loop_start_v, loop_length, smp_flags, mid_c_freq);
     }
 
     Ok(())
+}
+
+/// Assemble the one-sample instrument: names, fields, edge taps, install.
+fn s3m_attach_sample(
+    module: &mut Module,
+    ins_idx: usize,
+    info: &S3mSmpInfo,
+    pcm: SamplePcm,
+    loop_start_v: i32,
+    mut loop_length: i32,
+    smp_flags: u8,
+    mid_c_freq: i32,
+) {
+    let mut ins = Instrument::new_empty();
+    ins.name.copy_from_slice(&info.name);
+    let s = &mut ins.samples[0];
+    s.name.copy_from_slice(&info.name);
+    s.length = (pcm.logical_len()) as i32;
+    s.volume = info.volume;
+    s.loop_start = loop_start_v;
+    s.loop_length = loop_length;
+    s.flags = smp_flags;
+    set_sample_c4_hz(s, mid_c_freq);
+
+    let mut pcm = pcm;
+    let left_edge_taps = fix_sample_edges(&mut pcm, s.length, loop_start_v, loop_length, smp_flags);
+    s.left_edge_taps = left_edge_taps;
+    s.pcm = Some(Arc::new(pcm));
+
+    module.instruments[ins_idx] = Some(ins);
 }
 
 /// The S3M sample header fields the loader needs.
@@ -568,169 +582,190 @@ pub fn load_s3m(data: &[u8]) -> Result<Module> {
 /// ST3 effect-number conversion + shared-memory rules (C `switch (efx)`).
 fn convert_st3_effect(tn: &mut PatternNote, last_gxx: u8) {
     match tn.efx {
-        1 => {
-            // A -> F (speed); A00 does nothing, cap at 0x1F
-            tn.efx = 0xF;
-            if tn.efx_data == 0 {
-                tn.efx = 0;
-                tn.efx_data = 0;
-            } else if tn.efx_data > 0x1F {
-                tn.efx_data = 0x1F;
-            }
-        }
+        1 => st3_speed(tn),
         2 => tn.efx = 0xB, // B -> position jump
         3 => tn.efx = 0xD, // C -> pattern break
-        4 => {
-            // D -> vol slide / fine slide up/down
-            if tn.efx_data > 0xF0 {
-                tn.efx = 0xE;
-                tn.efx_data = 0xB0 | (tn.efx_data & 0xF);
-            } else if (tn.efx_data & 0x0F) == 0x0F && (tn.efx_data & 0xF0) > 0 {
-                tn.efx = 0xE;
-                tn.efx_data = 0xA0 | (tn.efx_data >> 4);
-            } else {
-                tn.efx = 0xA;
-                if tn.efx_data & 0x0F != 0 {
-                    // on D/K, last nybble has first priority in ST3
-                    tn.efx_data &= 0x0F;
-                }
-            }
-        }
-        5 | 6 => {
-            // E/F -> fine or normal pitch slides
-            if (tn.efx_data & 0xF0) >= 0xE0 {
-                let tmp = if (tn.efx_data & 0xF0) == 0xE0 { 0x21 } else { 0xE };
-                tn.efx_data &= 0x0F;
-                if tn.efx == 5 {
-                    tn.efx_data |= 0x20;
-                } else {
-                    tn.efx_data |= 0x10;
-                }
-                tn.efx = tmp;
-                if tn.efx == 0x21 && tn.efx_data == 0 {
-                    tn.efx = 0;
-                }
-            } else {
-                // convert to normal 1xx/2xx slide
-                tn.efx = 7 - tn.efx;
-            }
-        }
-        7 => {
-            // G -> porta ctrl
-            tn.efx = 3;
-            // fix illegal slides (to new instruments)
-            if tn.instr != 0 && tn.instr != last_gxx {
-                tn.instr = last_gxx;
-            }
-        }
-        11 => {
-            // K -> vol slide / fine slide with vibrato fallback
-            if tn.efx_data > 0xF0 {
-                tn.efx = 0xE;
-                tn.efx_data = 0xB0 | (tn.efx_data & 0xF);
-                if tn.vol == 0 {
-                    tn.vol = 0xB0;
-                }
-            } else if (tn.efx_data & 0x0F) == 0x0F && (tn.efx_data & 0xF0) > 0 {
-                tn.efx = 0xE;
-                tn.efx_data = 0xA0 | (tn.efx_data >> 4);
-                if tn.vol == 0 {
-                    tn.vol = 0xB0;
-                }
-            } else {
-                tn.efx = 6;
-                if tn.efx_data & 0x0F != 0 {
-                    tn.efx_data &= 0x0F;
-                }
-            }
-        }
+        4 => st3_vol_slide(tn),
+        5 | 6 => st3_pitch_slide(tn),
+        7 => st3_porta_ctrl(tn, last_gxx),
         8 => tn.efx = 0x04,  // H -> vibrato
         9 => tn.efx = 0x1D,  // I -> ?
         10 => tn.efx = 0x00, // J -> none
+        11 => st3_vol_slide_vib(tn),
         12 => tn.efx = 0x05, // L -> ?
         15 => tn.efx = 0x09, // O -> sample offset
         17 => tn.efx = 0x1B, // Q -> ?
         18 => tn.efx = 0x07, // R -> multi-retrig
-        19 => {
-            // S -> extended effect letter
-            tn.efx = 0xE;
-            let tmp = tn.efx_data >> 4;
-            tn.efx_data &= 0x0F;
-            match tmp {
-                0x1 => tn.efx_data |= 0x30,
-                0x2 => tn.efx_data |= 0x50,
-                0x3 => tn.efx_data |= 0x40,
-                0x4 => tn.efx_data |= 0x70,
-                0x8 => {
-                    tn.efx = 8;
-                    tn.efx_data = ((tn.efx_data & 0x0F) << 4) | (tn.efx_data & 0x0F);
-                }
-                0xB => tn.efx_data |= 0x60,
-                0xC => {
-                    // note cut
-                    tn.efx_data |= 0xC0;
-                    if tn.efx_data == 0xC0 {
-                        // EC0 does nothing in ST3 but cuts voice in FT2
-                        tn.efx = 0;
-                        tn.efx_data = 0;
-                    }
-                }
-                0xD => {
-                    // note delay
-                    tn.efx_data |= 0xD0;
-                    if tn.note == 0 || tn.note == NOTE_OFF {
-                        // EDx without a note does nothing in ST3
-                        tn.efx = 0;
-                        tn.efx_data = 0;
-                    } else if tn.efx_data == 0xD0 {
-                        // ED0 prevents note/smp/vol from updating in ST3
-                        tn.note = 0;
-                        tn.instr = 0;
-                        tn.vol = 0;
-                        tn.efx = 0;
-                        tn.efx_data = 0;
-                    }
-                }
-                0xE => tn.efx_data |= 0xE0,
-                0xF => tn.efx_data |= 0xF0,
-                _ => {
-                    tn.efx = 0;
-                    tn.efx_data = 0;
-                }
-            }
-        }
-        20 => {
-            // T -> speed
-            tn.efx = 0xF;
-            if tn.efx_data < 0x21 {
-                // Txx < 33 does nothing in ST3
-                tn.efx = 0;
-                tn.efx_data = 0;
-            }
-        }
-        22 => {
-            // V -> global volume
-            if tn.efx_data > 0x40 {
-                tn.efx = 0;
-                tn.efx_data = 0;
-            } else {
-                tn.efx = 0x10;
-            }
-        }
-        24 => {
-            // X -> 7-bit panning + surround
-            if tn.efx_data > 0x80 {
-                tn.efx = 0;
-                tn.efx_data = 0;
-            } else {
-                tn.efx = 8;
-                let pan = tn.efx_data as i32 * 2;
-                tn.efx_data = pan.min(255) as u8;
-            }
-        }
+        19 => st3_extended(tn),
+        20 => st3_speed_t(tn),
+        22 => st3_global_vol(tn),
+        24 => st3_panning(tn),
         _ => {
             tn.efx = 0;
             tn.efx_data = 0;
         }
+    }
+}
+
+/// A -> F (speed); A00 does nothing, cap at 0x1F
+fn st3_speed(tn: &mut PatternNote) {
+    tn.efx = 0xF;
+    if tn.efx_data == 0 {
+        tn.efx = 0;
+        tn.efx_data = 0;
+    } else if tn.efx_data > 0x1F {
+        tn.efx_data = 0x1F;
+    }
+}
+
+/// D -> vol slide / fine slide up/down
+fn st3_vol_slide(tn: &mut PatternNote) {
+    if tn.efx_data > 0xF0 {
+        tn.efx = 0xE;
+        tn.efx_data = 0xB0 | (tn.efx_data & 0xF);
+    } else if (tn.efx_data & 0x0F) == 0x0F && (tn.efx_data & 0xF0) > 0 {
+        tn.efx = 0xE;
+        tn.efx_data = 0xA0 | (tn.efx_data >> 4);
+    } else {
+        tn.efx = 0xA;
+        if tn.efx_data & 0x0F != 0 {
+            // on D/K, last nybble has first priority in ST3
+            tn.efx_data &= 0x0F;
+        }
+    }
+}
+
+/// E/F -> fine or normal pitch slides
+fn st3_pitch_slide(tn: &mut PatternNote) {
+    if (tn.efx_data & 0xF0) >= 0xE0 {
+        let tmp = if (tn.efx_data & 0xF0) == 0xE0 { 0x21 } else { 0xE };
+        tn.efx_data &= 0x0F;
+        if tn.efx == 5 {
+            tn.efx_data |= 0x20;
+        } else {
+            tn.efx_data |= 0x10;
+        }
+        tn.efx = tmp;
+        if tn.efx == 0x21 && tn.efx_data == 0 {
+            tn.efx = 0;
+        }
+    } else {
+        // convert to normal 1xx/2xx slide
+        tn.efx = 7 - tn.efx;
+    }
+}
+
+/// G -> porta ctrl; illegal slides get the last Gxx instrument
+fn st3_porta_ctrl(tn: &mut PatternNote, last_gxx: u8) {
+    tn.efx = 3;
+    // fix illegal slides (to new instruments)
+    if tn.instr != 0 && tn.instr != last_gxx {
+        tn.instr = last_gxx;
+    }
+}
+
+/// K -> vol slide / fine slide with vibrato fallback
+fn st3_vol_slide_vib(tn: &mut PatternNote) {
+    if tn.efx_data > 0xF0 {
+        tn.efx = 0xE;
+        tn.efx_data = 0xB0 | (tn.efx_data & 0xF);
+        if tn.vol == 0 {
+            tn.vol = 0xB0;
+        }
+    } else if (tn.efx_data & 0x0F) == 0x0F && (tn.efx_data & 0xF0) > 0 {
+        tn.efx = 0xE;
+        tn.efx_data = 0xA0 | (tn.efx_data >> 4);
+        if tn.vol == 0 {
+            tn.vol = 0xB0;
+        }
+    } else {
+        tn.efx = 6;
+        if tn.efx_data & 0x0F != 0 {
+            tn.efx_data &= 0x0F;
+        }
+    }
+}
+
+/// S -> extended effect letter
+fn st3_extended(tn: &mut PatternNote) {
+    tn.efx = 0xE;
+    let tmp = tn.efx_data >> 4;
+    tn.efx_data &= 0x0F;
+    st3_ext_letter(tn, tmp);
+}
+
+fn st3_ext_letter(tn: &mut PatternNote, tmp: u8) {
+    match tmp {
+        0x1 => tn.efx_data |= 0x30,
+        0x2 => tn.efx_data |= 0x50,
+        0x3 => tn.efx_data |= 0x40,
+        0x4 => tn.efx_data |= 0x70,
+        0x8 => {
+            tn.efx = 8;
+            tn.efx_data = ((tn.efx_data & 0x0F) << 4) | (tn.efx_data & 0x0F);
+        }
+        0xB => tn.efx_data |= 0x60,
+        0xC => {
+            // note cut
+            tn.efx_data |= 0xC0;
+            if tn.efx_data == 0xC0 {
+                // EC0 does nothing in ST3 but cuts voice in FT2
+                tn.efx = 0;
+                tn.efx_data = 0;
+            }
+        }
+        0xD => {
+            // note delay
+            tn.efx_data |= 0xD0;
+            if tn.note == 0 || tn.note == NOTE_OFF {
+                // EDx without a note does nothing in ST3
+                tn.efx = 0;
+                tn.efx_data = 0;
+            } else if tn.efx_data == 0xD0 {
+                // ED0 prevents note/smp/vol from updating in ST3
+                tn.note = 0;
+                tn.instr = 0;
+                tn.vol = 0;
+                tn.efx = 0;
+                tn.efx_data = 0;
+            }
+        }
+        0xE => tn.efx_data |= 0xE0,
+        0xF => tn.efx_data |= 0xF0,
+        _ => {
+            tn.efx = 0;
+            tn.efx_data = 0;
+        }
+    }
+}
+
+/// T -> speed; Txx < 33 does nothing in ST3
+fn st3_speed_t(tn: &mut PatternNote) {
+    tn.efx = 0xF;
+    if tn.efx_data < 0x21 {
+        tn.efx = 0;
+        tn.efx_data = 0;
+    }
+}
+
+/// V -> global volume
+fn st3_global_vol(tn: &mut PatternNote) {
+    if tn.efx_data > 0x40 {
+        tn.efx = 0;
+        tn.efx_data = 0;
+    } else {
+        tn.efx = 0x10;
+    }
+}
+
+/// X -> 7-bit panning + surround
+fn st3_panning(tn: &mut PatternNote) {
+    if tn.efx_data > 0x80 {
+        tn.efx = 0;
+        tn.efx_data = 0;
+    } else {
+        tn.efx = 8;
+        let pan = tn.efx_data as i32 * 2;
+        tn.efx_data = pan.min(255) as u8;
     }
 }
