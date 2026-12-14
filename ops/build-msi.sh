@@ -34,17 +34,12 @@ mkdir -p "$OUT"
     -dPlatform=x64 \
     "$ROOT/packaging/windows/ft2.wxs" \
     -o "$ROOT/build/ft2.wixobj"
-# ICE01..ICE09 validate through the Windows Installer scripting engine, and
-# from the runner service's context on the guest that engine reports the
-# service inaccessible even while msiserver runs (measured 2026-12-13: the
-# same light invocation passes from an interactive session and dies on
-# ICE01-09 from the job shell). The authoring ICEs - the ones that catch real
-# wxs mistakes - keep running.
-SICE=""
-for i in 01 02 03 04 05 06 07 08 09; do SICE="$SICE -sice:ICE$i"; done
+# The full ICE suite runs here: the guest runner now works jobs as LocalSystem
+# (measured 2026-12-13: NETWORK SERVICE carries no profile and its msiapi COM
+# activation dies on the ICE01-13 scripting-engine family while msiserver runs;
+# a SYSTEM-context run of the same light invocation passes every ICE)
 "$LIGHT" -ext WixUIExtension -ext WixUtilExtension \
     -cultures:en-us \
-    $SICE \
     "$ROOT/build/ft2.wixobj" \
     -o "$OUT/ft2-${VERSION}.msi"
 echo "wrote $OUT/ft2-${VERSION}.msi"
