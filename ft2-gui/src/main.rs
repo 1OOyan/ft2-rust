@@ -8132,7 +8132,9 @@ impl eframe::App for Ft2App {
         // fullscreen request pumps over frames: this WM ignores winit's
         // fullscreen state, so the port maximizes instead (step 1 lifts the
         // parity pin the WM honors over the maximize request, step 2 asks)
-        self.fs_inner = self.panel_size;
+        // fs_inner stays whatever the last painted frame measured (the draw
+        // site assigns it from the panel's available rect); overwriting it
+        // with the pinned mid-pump panel size here would blind the watchdog
         self.fs_mon = ui.input(|i| i.viewport().monitor_size).unwrap_or(self.panel_size);
         let (cmds, buttons) = self.fs_tick(self.win_scale_applied as f32);
         for c in cmds {
