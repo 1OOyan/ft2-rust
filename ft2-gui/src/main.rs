@@ -2302,8 +2302,8 @@ impl Ft2App {
     }
 
     /// Disk Op screen input (C testDiskOpScreen): buttons act on press,
-    /// radios/checkbox toggle, list selects on click and opens on
-    /// double-click, Enter activates the selection.
+    /// radios/checkbox toggle, list selects on press and opens on release
+    /// inside the list, Enter activates the selection.
     fn diskop_input(&mut self, ui: &egui::Ui, lx: usize, ly: usize, pressed: bool, released: bool) {
         let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         if pressed {
@@ -2383,12 +2383,27 @@ impl Ft2App {
                 if let Some(st) = self.disk_op_state.as_mut() {
                     let idx = st.dir_pos as usize + row;
                     if idx < st.entries.len() {
-                        self.diskop_list_click(idx);
+                        // C testDiskOpMouseDown: a press only selects; the
+                        // open happens on release inside the list
+                        st.selected = idx as i32;
+                        st.ensure_visible();
                     }
                 }
             }
         }
         if released {
+            // C testDiskOpMouseRelease: a release inside the list opens the
+            // entry under the pointer at the release row
+            if (169..332).contains(&lx) && (4..=168).contains(&ly) {
+                let row = (ly - 4) / 11;
+                let idx = self.disk_op_state.as_ref().and_then(|st| {
+                    let idx = st.dir_pos as usize + row;
+                    (idx < st.entries.len()).then_some(idx)
+                });
+                if let Some(idx) = idx {
+                    self.diskop_list_click(idx);
+                }
+            }
             self.dp_held = None;
             self.dp_sb_drag = None;
         }
@@ -2473,14 +2488,11 @@ impl Ft2App {
                         }
                     }
                 } else {
-                    let double = matches!(self.dp_last, Some((t, r))
-                                if r == idx as i32 && t.elapsed().as_millis() < 400);
-                    self.dp_last = Some((std::time::Instant::now(), idx as i32));
+                    // C fileListPressed in the browse mode: the release opens
+                    // the entry right away, no double-click window
                     st.selected = idx as i32;
                     st.ensure_visible();
-                    if double {
-                        self.diskop_activate();
-                    }
+                    self.diskop_activate();
                 }
                 self.diskop_mode = 0;
             }
@@ -4596,11 +4608,17 @@ impl Ft2App {
                 }
             }
             1 => (446, 99 + idx * 11, 116, 10, 1, 22),
+            2 => (424, 158, 160, 12, 2, 20),
+            // C TB_DISKOP_FILENAME: (31,158,134,12) tx 2 ty 1, PATH_MAX cap
+            3 => (31, 158, 134, 12, 2, 256),
             _ => (424, 158, 160, 12, 2, 20),
         }
     }
 
     fn text_buf(&self, kind: u8, idx: usize) -> String {
+        if kind == 3 {
+            return self.disk_op_state.as_ref().map(|st| st.filename.clone()).unwrap_or_default();
+        }
         let Some(m) = self.module.as_ref() else {
             return String::new();
         };
@@ -4618,6 +4636,12 @@ impl Ft2App {
     }
 
     fn text_set(&mut self, kind: u8, idx: usize, s: &str) {
+        if kind == 3 {
+            if let Some(st) = self.disk_op_state.as_mut() {
+                st.filename = s.to_string();
+            }
+            return;
+        }
         let Some(m) = self.module.as_mut() else { return };
         match kind {
             0 => {
@@ -4685,6 +4709,16 @@ impl Ft2App {
                 let buf = self.text_buf(2, 0);
                 let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
                 self.text_edit = Some(TextEdit { kind: 2, idx: 0, caret });
+            } else if self.disk_op_state.is_some() && {
+                let (x, y, w, h, _, _) = self.text_rect(3, 0);
+                lx >= x && lx < x + w && ly >= y && ly < y + h
+            } {
+                // C TB_DISKOP_FILENAME activates on left click like the song
+                // name box (rmb = false in the textBox table)
+                let buf = self.text_buf(3, 0);
+                let (x, _y, _w, _h, tx, _) = self.text_rect(3, 0);
+                let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
+                self.text_edit = Some(TextEdit { kind: 3, idx: 0, caret });
             }
         }
     }
@@ -4721,7 +4755,7 @@ impl Ft2App {
                 }
             }
         }
-        if changed {
+        if changed && kind != 3 {
             self.song_modified = true;
         }
         self.text_set(kind, idx, &chars.into_iter().collect::<String>());
@@ -7743,7 +7777,8 @@ impl eframe::App for Ft2App {
                     let buf = self.text_buf(te.kind, te.idx);
                     let prefix: String = buf.chars().take(te.caret).collect();
                     let cx = x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix);
-                    self.video.fill_rect(cx, y + usize::from(te.kind == 2), 1, 8, crate::video::PAL_FORGRND);
+                    self.video
+                        .fill_rect(cx, y + usize::from(te.kind == 2 || te.kind == 3), 1, 8, crate::video::PAL_FORGRND);
                 }
             }
             if self.samp_ed_shown {
@@ -7843,6 +7878,15 @@ impl eframe::App for Ft2App {
                     }
                     if let Some(st) = &self.disk_op_state {
                         diskop::draw_diskop(&mut self.video, st);
+                    }
+                    if let Some(te) = self.text_edit {
+                        if te.kind == 3 {
+                            let (x, y, _w, _h, tx, _m) = self.text_rect(3, 0);
+                            let buf = self.text_buf(3, 0);
+                            let prefix: String = buf.chars().take(te.caret).collect();
+                            let cx = x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix);
+                            self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
+                        }
                     }
                 }
                 if self.config_shown {
