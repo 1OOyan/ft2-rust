@@ -6864,7 +6864,8 @@ impl Ft2App {
         }
         self.key_on[c as usize] = note;
         if std::env::var_os("FT2_RECDBG").is_some() {
-            eprintln!("[recdbg] jam fire note={note} ch={c} ins={}", self.cur_instr);
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+            eprintln!("[recdbg] jam fire note={note} ch={c} ins={} t={t}", self.cur_instr);
         }
         if let Some(p) = self.player.as_ref() {
             p.play_tone(c as u8, self.cur_instr, note, -1);
@@ -6917,7 +6918,8 @@ impl Ft2App {
             }
             let c = if kch >= 0 { kch } else { c };
             if std::env::var_os("FT2_RECDBG").is_some() {
-                eprintln!("[recdbg] jam release note={note} kch={kch} c={c} key_on={:?}", &self.key_on[..nch.min(8)]);
+                let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+                eprintln!("[recdbg] jam release note={note} kch={kch} c={c} key_on={:?} t={t}", &self.key_on[..nch.min(8)]);
             }
             if c < 0 {
                 return;
@@ -9785,21 +9787,27 @@ impl eframe::App for Ft2App {
                     eprintln!("[keydbg] frame events={n}: {kinds:?}");
                 }
             }
-            let pressed_key = ui.input(|i| {
-                i.events.iter().find_map(|e| match e {
-                    egui::Event::Key {
-                        key,
-                        pressed: true,
-                        physical_key,
-                        modifiers,
-                        repeat: false,
-                        ..
-                    } => Some((*key, *physical_key, *modifiers)),
-                    _ => None,
-                })
+            let pressed_keys: Vec<_> = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Key {
+                            key,
+                            pressed: true,
+                            physical_key,
+                            modifiers,
+                            repeat: false,
+                            ..
+                        } => Some((*key, *physical_key, *modifiers)),
+                        _ => None,
+                    })
+                    .collect()
             });
             let mods = ui.input(|i| i.modifiers);
-            if let Some((k, pk, emods)) = pressed_key {
+            // C's SDL event loop consumes every queued key event per frame: a
+            // chord whose presses or releases land in one frame must see them
+            // all, and a single find_map dropped the second key of the pair
+            for (k, pk, emods) in pressed_keys {
                 if std::env::var_os("FT2_KEYTRACE").is_some() {
                     eprintln!("[keydbg] key={k:?} phys={pk:?} shift={} ctrl={} alt={}", mods.shift, mods.ctrl, mods.alt);
                 }
@@ -9881,13 +9889,16 @@ impl eframe::App for Ft2App {
                 }
             }
             // C testNoteKeysRelease on key-up (ft2_keyboard.c:99)
-            let released_key = ui.input(|i| {
-                i.events.iter().find_map(|e| match e {
-                    egui::Event::Key { key, pressed: false, .. } => Some(*key),
-                    _ => None,
-                })
+            let released_keys: Vec<_> = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Key { key, pressed: false, .. } => Some(*key),
+                        _ => None,
+                    })
+                    .collect()
             });
-            if let Some(k) = released_key {
+            for k in released_keys {
                 self.note_release(k);
             }
         }

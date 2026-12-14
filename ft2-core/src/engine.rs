@@ -483,6 +483,21 @@ impl Engine {
             }
             return;
         }
+        // FT2_RECDBG: sweep for idle jam voices that never received a
+        // key-off - a stuck chord note shows up here as a channel still
+        // sounding while the song sits idle
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static CHUNKS: AtomicU64 = AtomicU64::new(0);
+            if std::env::var_os("FT2_RECDBG").is_some() && CHUNKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(64) {
+                for (i, ch) in self.channels.iter().enumerate() {
+                    if !self.song_playing && !ch.key_off && ch.note_num != 0 {
+                        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+                        eprintln!("[recdbg] idle voice alive ch={i} note={} t={t}", ch.note_num);
+                    }
+                }
+            }
+        }
         let n = out_l.len().min(out_r.len()).min(MAX_RENDER_SAMPLES);
 
         // ft2-clone's audio callback chunking: SDL delivers output in fixed
