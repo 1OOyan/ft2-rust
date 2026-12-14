@@ -7786,6 +7786,7 @@ impl eframe::App for Ft2App {
             line_colors: self.config_state.line_colors,
             chan_nums: self.config_state.chan_nums,
             max_chans: self.config_state.max_chans_visible(),
+            max_chans_gate: self.config_state.max_chans_gate(),
             mark: self.patt_mark,
             held_btn: self.held_btn,
             scopes: scope_snap.as_mut(),
@@ -10897,6 +10898,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             line_colors: true,
             chan_nums: true,
             max_chans: 8,
+            max_chans_gate: 8,
             mark: [0; 4],
             held_btn: None,
             scopes: None,
@@ -12906,6 +12908,11 @@ mod btn_tests {
         assert_eq!(l.ptn_stretch, 1);
         assert_eq!(l.ptn_hex, 0);
         assert_eq!(l.max_chans, 3);
+        assert_eq!(a.config_state.max_chans_gate(), 8);
+        a.config_state.show_vol_col = false;
+        assert_eq!(a.config_state.max_chans_gate(), 12);
+        a.config_state.show_vol_col = true;
+        assert_eq!(a.config_state.max_chans_visible(), 10);
         assert_eq!(l.std_pal, 3);
         assert!(!l.rec_quant);
         assert_eq!(l.quantize, 4);
@@ -13879,6 +13886,7 @@ mod btn_tests {
                     line_colors: true,
                     chan_nums: true,
                     max_chans: 8,
+                    max_chans_gate: 8,
                     mark: [0; 4],
                     held_btn: None,
                     scopes: None,
@@ -14665,6 +14673,7 @@ mod framework_gate_tests {
                     line_colors: true,
                     chan_nums: true,
                     max_chans: 8,
+                    max_chans_gate: 8,
                     mark: [0; 4],
                     held_btn: None,
                     scopes: None,

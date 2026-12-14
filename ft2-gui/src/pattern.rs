@@ -469,6 +469,10 @@ pub struct PatternState<'a> {
     pub interp: u8,
     /// config.maxChansShown: visible channel columns (4/6/8/12)
     pub max_chans: u8,
+    /// C ui.maxVisibleChannels' scroll gate is maxVisibleChans2[ptnMaxChannels]
+    /// = {4,6,8,12}, not the 2+(idx+1)*2 width count; a song of 11-12 channels
+    /// shows no channel scrollbar at the 12 setting in C
+    pub max_chans_gate: u8,
     /// ui.helpScreenShown: C handleRedrawing (ft2_video.c:1018) skips
     /// drawScopes while the help panel is up, so the scope band stays clear
     pub help: bool,
@@ -1020,7 +1024,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     // C: ui.pattChanScrollShown = numChannelsShown > maxVisibleChannels;
     // the extended editor caps shown channels at maxVisible, so it never
     // scrolls (C's ext capture has no bottom bar on a 14-channel song)
-    let chan_scroll = !s.extended && s.num_channels > s.max_chans as usize;
+    let chan_scroll = !s.extended && s.num_channels > s.max_chans_gate as usize;
     let (frm_upper_y, frm_lower_y, frm_h, box_yu, box_hu, box_yl, box_hl, rows_text_upper, mid_text_y, lower_text_y, num_upper, num_lower) =
         // pattCoordTable[stretch][chanScroll][0]: frm = C coords - 1,
         // frm_h = (lowerRowsY - upperRowsY) - 9 (the row band);
@@ -1120,7 +1124,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
 
     // channel columns: C ft2_pattern_draw.c clamps ui.numChannelsShown to
     // ui.maxVisibleChannels, so an 8-channel song never draws 10 columns
-    let chans_vis = chans.min(s.num_channels);
+    let chans_vis = chans.min(s.num_channels).min(s.max_chans_gate as usize);
     let chan_width = (CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize) + 2;
     let step = chan_width + 1; // patternChannelWidth
     let mut xoffs = 28usize;

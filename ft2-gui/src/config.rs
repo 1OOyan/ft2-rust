@@ -771,6 +771,17 @@ impl ConfigState {
         2 + ((self.max_chans + 1) * 2)
     }
 
+    /// C getMaxVisibleChannels (ft2_pattern_ed.c:99): ptnShowVolColumn picks
+    /// maxVisibleChans1 {4,6,8,8} over maxVisibleChans2 {4,6,8,12}; the
+    /// channel-scrollbar gate and numChannelsShown both use this value
+    pub fn max_chans_gate(&self) -> u8 {
+        if self.show_vol_col {
+            [4u8, 6, 8, 8][self.max_chans as usize & 3]
+        } else {
+            [4u8, 6, 8, 12][self.max_chans as usize & 3]
+        }
+    }
+
     pub fn out_rate_hz(&self) -> u32 {
         [44100u32, 48000, 96000][(self.out_rate as usize) % 3]
     }
