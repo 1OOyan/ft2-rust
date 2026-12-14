@@ -232,16 +232,14 @@ fn xi_sample_body(bytes: &[u8], pos: usize, s: &mut Sample, length: i32) -> Resu
     };
     s.pcm = Some(std::sync::Arc::new(pcm));
     s.length = length;
-    let mut warn = false;
     if stereo {
         // C: the mixed mono halves the stored loop coordinates again
         s.flags &= !crate::consts::SAMPLE_STEREO;
         s.length >>= 1;
         s.loop_start >>= 1;
         s.loop_length >>= 1;
-        warn = true;
     }
-    Ok((pos, warn))
+    Ok((pos, stereo))
 }
 
 /// C loadDone tail: clamp, sanitize, fix edges.

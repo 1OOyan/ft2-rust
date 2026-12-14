@@ -341,6 +341,13 @@ fn s3m_smp_body(data: &[u8], info: &S3mSmpInfo, ffi: u16, ins_idx: usize, module
     };
 
     let pcm = s3m_smp_pcm(raw, info.stereo(), info.sample_16bit(), ffi);
+
+    s3m_attach_sample(module, ins_idx, info, pcm, length, mid_c_freq);
+}
+
+/// Assemble the one-sample instrument: names, fields, loop fix, flags,
+/// edge taps, install.
+fn s3m_attach_sample(module: &mut Module, ins_idx: usize, info: &S3mSmpInfo, pcm: SamplePcm, length: i32, mid_c_freq: i32) {
     let (loop_start_v, loop_length) = s3m_smp_loop(length, info.loop_start, info.loop_end);
 
     let mut smp_flags = 0u8;
@@ -351,11 +358,6 @@ fn s3m_smp_body(data: &[u8], info: &S3mSmpInfo, ffi: u16, ins_idx: usize, module
         smp_flags |= SAMPLE_16BIT;
     }
 
-    s3m_attach_sample(module, ins_idx, info, pcm, loop_start_v, loop_length, smp_flags, mid_c_freq);
-}
-
-/// Assemble the one-sample instrument: names, fields, edge taps, install.
-fn s3m_attach_sample(module: &mut Module, ins_idx: usize, info: &S3mSmpInfo, pcm: SamplePcm, loop_start_v: i32, loop_length: i32, smp_flags: u8, mid_c_freq: i32) {
     let mut ins = Instrument::new_empty();
     ins.name.copy_from_slice(&info.name);
     let s = &mut ins.samples[0];

@@ -203,7 +203,7 @@ fn xm_sanitize_and_init(ctx: &mut Ctx, num_instr: usize) {
 
     ctx.module.song.song_pos = 0;
     ctx.module.song.patt_num = ctx.module.song.orders[0] as i16;
-    ctx.module.song.curr_num_rows = ctx.module.pattern_num_rows[(ctx.module.song.patt_num as usize) & 0xFF] as i16;
+    ctx.module.song.curr_num_rows = ctx.module.pattern_num_rows[(ctx.module.song.patt_num as usize) & 0xFF];
     ctx.module.song.tick = 1;
 
     crate::loader::sanitize::sanitize_module(&mut ctx.module);
@@ -469,8 +469,8 @@ fn xm_adpcm_read(r: &mut Reader, smp_len: usize) -> Result<(usize, SamplePcm)> {
     for (k, v) in lut.iter_mut().enumerate() {
         *v = b[k] as i8;
     }
-    let data_length = (smp_len + 1) / 2;
-    let mut out = Vec::with_capacity((data_length as usize) * 2);
+    let data_length = smp_len.div_ceil(2);
+    let mut out = Vec::with_capacity(data_length * 2);
     let mut curr: i8 = 0;
     for _ in 0..data_length {
         let nibbles = r.read_u8()?;
@@ -484,7 +484,7 @@ fn xm_adpcm_read(r: &mut Reader, smp_len: usize) -> Result<(usize, SamplePcm)> {
 
 /// Plain PCM sample body: read, skip surplus, delta-decode, downmix stereo.
 fn xm_raw_read(r: &mut Reader, smp_len: usize, length_in_file: i32, sample_16bit: bool, stereo_sample: bool) -> Result<(usize, SamplePcm)> {
-    let bytes_to_read = if sample_16bit { (smp_len * 2) as usize } else { smp_len as usize };
+    let bytes_to_read = if sample_16bit { smp_len * 2 } else { smp_len };
     let raw = r.read_bytes(bytes_to_read)?.to_vec();
 
     // skip surplus the file declared but we didn't read

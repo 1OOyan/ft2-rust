@@ -430,15 +430,7 @@ impl AudioThread {
             Command::Play { mode, row } => self.cmd_play(mode, row),
             Command::MidiChans { vib, pitch } => self.cmd_midi_chans(vib, pitch),
             Command::SetMute { ch, off } => self.cmd_set_mute(ch, off),
-            Command::SongEdits {
-                orders,
-                song_length,
-                song_loop_start,
-                bpm,
-                speed,
-                initial_speed,
-                num_channels,
-            } => self.cmd_song_edits(orders, song_length, song_loop_start, bpm, speed, initial_speed, num_channels),
+            Command::SongEdits { .. } => self.cmd_song_edits(&cmd),
             Command::PatternEdit { patt, num_rows, notes } => self.cmd_pattern_edit(patt, num_rows, notes),
             Command::SyncInstr { idx, ins } => self.cmd_sync_instr(idx, ins),
             Command::Config {
@@ -585,21 +577,32 @@ impl AudioThread {
         }
     }
 
-    fn cmd_song_edits(&mut self, orders: Vec<u8>, song_length: u16, song_loop_start: u16, bpm: u16, speed: u16, initial_speed: u16, num_channels: usize) {
-        if let Some(e) = self.engine.as_mut() {
-            if let Ok(o) = orders.try_into() {
-                e.module.song.orders = o;
+    fn cmd_song_edits(&mut self, cmd: &Command) {
+        if let Command::SongEdits {
+            orders,
+            song_length,
+            song_loop_start,
+            bpm,
+            speed,
+            initial_speed,
+            num_channels,
+        } = cmd
+        {
+            if let Some(e) = self.engine.as_mut() {
+                if let Ok(o) = orders.as_slice().try_into() {
+                    e.module.song.orders = o;
+                }
+                e.module.song.song_length = *song_length;
+                e.module.song.song_loop_start = *song_loop_start;
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] recv SongEdits loop_start={song_loop_start} len={song_length}");
+                }
+                e.module.song.bpm = *bpm;
+                e.module.song.speed = *speed;
+                e.module.song.initial_speed = *initial_speed;
+                e.module.song.num_channels = *num_channels;
+                e.set_mixer_bpm(*bpm);
             }
-            e.module.song.song_length = song_length;
-            e.module.song.song_loop_start = song_loop_start;
-            if std::env::var_os("FT2_RECDBG").is_some() {
-                eprintln!("[recdbg] recv SongEdits loop_start={song_loop_start} len={song_length}");
-            }
-            e.module.song.bpm = bpm;
-            e.module.song.speed = speed;
-            e.module.song.initial_speed = initial_speed;
-            e.module.song.num_channels = num_channels;
-            e.set_mixer_bpm(bpm);
         }
     }
 
@@ -681,8 +684,8 @@ impl AudioThread {
         }
     }
 
-    /// 2) render into the (interleaved) output buffer and 3) map the stereo
-    /// scratch onto the device channel layout
+    /// Step 2 renders into the (interleaved) output buffer and step 3 maps
+    /// the stereo scratch onto the device channel layout.
     fn render(&mut self, data: &mut [f32]) {
         let channels = self.channels;
         let frames = data.len() / channels.max(1);

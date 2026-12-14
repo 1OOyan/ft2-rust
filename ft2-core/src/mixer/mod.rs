@@ -63,7 +63,7 @@ impl Engine {
     /// C handleScopesFromChQueue (ft2_scopes.c:497): mirror the last
     /// (instr, smp) per channel and track the editor's sample-playback
     /// channel for the Smp. Ed. position line
-    fn voice_trigger_scope_mirror(&mut self, i: usize) {
+    fn voice_trigger_scope_mirror(&self, i: usize) {
         if let Ok(mut sc) = self.scopes.lock() {
             if i < sc.ch.len() {
                 let instr_num = self.channels[i].instr_num;
@@ -86,7 +86,7 @@ impl Engine {
 
     /// C updateScopeState: volume from the channel final volume, deltas
     /// from the channel period
-    fn voice_scope_state_mirror(&mut self, i: usize, status: u8) {
+    fn voice_scope_state_mirror(&self, i: usize, status: u8) {
         if let Ok(mut sc) = self.scopes.lock() {
             if i < sc.ch.len() {
                 if status & CS_UPDATE_VOL != 0 {
@@ -234,7 +234,7 @@ impl Engine {
 
     /// C handleScopesFromChQueue trigger: mirror the (pcm, flags, geometry)
     /// into the scope, or deactivate the scope channel when absent.
-    fn voice_scope_trigger(&mut self, ch_idx: usize, position: i32) {
+    fn voice_scope_trigger(&self, ch_idx: usize, position: i32) {
         let instr_num = self.channels[ch_idx].instr_num as usize;
         let smp_num = self.channels[ch_idx].smp_num as usize;
         // scope trigger data extracted before the mutable scope write
@@ -403,10 +403,7 @@ impl Engine {
     /// The voice snapshot: read-only mixing context, the per-voice cursor and
     /// the fade-out flag. None when the voice has no PCM.
     fn mix_voice_setup(&self, voice_idx: usize, ramp: bool) -> Option<(MixCtx<'static>, MixState, bool)> {
-        let pcm = match &self.voices[voice_idx].pcm {
-            Some(p) => p.clone(),
-            None => return None,
-        };
+        let pcm = self.voices[voice_idx].pcm.clone()?;
         let interp = self.interpolation;
         // windowed-sinc kernel LUT (selected by resampling delta); empty for
         // other interpolation types

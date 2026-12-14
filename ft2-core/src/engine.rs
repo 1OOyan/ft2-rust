@@ -586,7 +586,7 @@ impl Engine {
     }
 
     /// FT2_CALLTRACE: one-shot open plus the per-mix-range record row.
-    fn calltrace_record(&mut self, n: usize, samples_to_mix: usize) {
+    fn calltrace_record(&self, n: usize, samples_to_mix: usize) {
         if std::env::var_os("FT2_CALLTRACE").is_some() {
             use std::io::Write;
             static CT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -614,7 +614,7 @@ impl Engine {
     }
 
     /// FT2_TICKLEN: one-shot open plus the per-range length record.
-    fn ticklen_record(&mut self, samples_to_mix: usize) {
+    fn ticklen_record(&self, samples_to_mix: usize) {
         if std::env::var_os("FT2_TICKLEN").is_some() {
             use std::io::Write;
             static TL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -633,7 +633,7 @@ impl Engine {
 
     /// parity debug: dump pre-normalization mix floats (interleaved L/R),
     /// mirrors the FT2_MIX_DUMP instrumentation in ft2-clone's audioCallback
-    fn mix_dump(&mut self, cb: usize) {
+    fn mix_dump(&self, cb: usize) {
         static DUMPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         if std::env::var_os("FT2_MIX_DUMP").is_some() {
             use std::io::Write;
@@ -683,7 +683,7 @@ impl Engine {
     /// the stop, ~-34 dB when the fade ends and the voices die, so the wire
     /// never jumps loud -> digital zero; kills the voices at zero.
     fn stop_fade_step(&mut self, l: &mut f32, r: &mut f32, frames: usize) {
-        if self.stop_fade <= 0 {
+        if self.stop_fade == 0 {
             return;
         }
         if std::env::var_os("FT2_RECDBG").is_some() && self.stop_fade == self.stop_fade_total {
@@ -707,7 +707,7 @@ impl Engine {
     }
 
     /// FT2_OUTDUMP: wire the post-fade floats while the arm counters run
-    fn outdump_tap(&mut self, l: f32, r: f32) {
+    fn outdump_tap(&self, l: f32, r: f32) {
         if OUT_ARM.load(std::sync::atomic::Ordering::Relaxed) && self.stop_fade > 0
             || (OUT_ARM.load(std::sync::atomic::Ordering::Relaxed) && OUT_POST.load(std::sync::atomic::Ordering::Relaxed) > 0)
         {
