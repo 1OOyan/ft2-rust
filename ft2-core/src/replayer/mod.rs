@@ -694,20 +694,7 @@ impl Engine {
         }
 
         if !env_did_interpolate {
-            ch.vol_env_value = ch.vol_env_value.wrapping_add(ch.vol_env_delta);
-            env_val = ch.vol_env_value as i32;
-
-            // FT2 tests the upper byte (unsigned!)
-            let env_hi_byte = ((env_val >> 8) & 0xFF) as u8;
-            if env_hi_byte > 64 {
-                if env_hi_byte <= 160 {
-                    // 160 unsigned is -64 signed
-                    env_val = 64 * 256;
-                } else {
-                    env_val = 0;
-                }
-                ch.vol_env_delta = 0;
-            }
+            Self::env_finalize(&mut ch.vol_env_value, &mut ch.vol_env_delta, &mut env_val);
         }
 
         env_val
@@ -766,21 +753,29 @@ impl Engine {
         }
 
         if !env_did_interpolate {
-            ch.pan_env_value = ch.pan_env_value.wrapping_add(ch.pan_env_delta);
-            env_val = ch.pan_env_value as i32;
-
-            let env_hi_byte = ((env_val >> 8) & 0xFF) as u8;
-            if env_hi_byte > 64 {
-                if env_hi_byte <= 160 {
-                    env_val = 64 * 256;
-                } else {
-                    env_val = 0;
-                }
-                ch.pan_env_delta = 0;
-            }
+            Self::env_finalize(&mut ch.pan_env_value, &mut ch.pan_env_delta, &mut env_val);
         }
 
         env_val
+    }
+
+    /// Envelope fall-back integration: value += delta, then C's unsigned
+    /// upper-byte clamp (160 unsigned is -64 signed).
+    fn env_finalize(value: &mut i16, delta: &mut i16, env_val: &mut i32) {
+        *value = value.wrapping_add(*delta);
+        *env_val = *value as i32;
+
+        // FT2 tests the upper byte (unsigned!)
+        let env_hi_byte = ((*env_val >> 8) & 0xFF) as u8;
+        if env_hi_byte > 64 {
+            if env_hi_byte <= 160 {
+                // 160 unsigned is -64 signed
+                *env_val = 64 * 256;
+            } else {
+                *env_val = 0;
+            }
+            *delta = 0;
+        }
     }
 
     // ------------------------------------------------------------------
