@@ -12465,6 +12465,25 @@ mod btn_tests {
     }
 
     #[test]
+    fn backspace_erases_in_textbox() {
+        let mut a = app();
+        a.text_set(4, 0, "abc");
+        a.text_edit = Some(TextEdit {
+            kind: 4,
+            idx: 0,
+            caret: 3,
+            offs: 0,
+        });
+        a.text_edit_keys(egui::Key::Backspace, egui::Modifiers::default());
+        assert_eq!(a.text_buf(4, 0), "ab");
+        assert_eq!(a.text_edit.unwrap().caret, 2);
+        a.text_edit_keys(egui::Key::Backspace, egui::Modifiers::default());
+        a.text_edit_keys(egui::Key::Backspace, egui::Modifiers::default());
+        assert_eq!(a.text_buf(4, 0), "");
+        assert_eq!(a.text_edit.unwrap().caret, 0);
+    }
+
+    #[test]
     fn shift_types_uppercase_in_text_paths() {
         let mut a = app();
         let dir = std::env::temp_dir().join(format!("ft2_shift_test_{}", std::process::id()));
