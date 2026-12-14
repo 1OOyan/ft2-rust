@@ -286,7 +286,16 @@ fn draw_cell(
 ) {
     let fb = (font as usize) * FONT4_FRAME;
     let fb5 = (4 + font as usize) * FONT4_FRAME;
-    // note column (C showNoteNum)
+    cell_note(v, x, y, c, color, alt, acc, fb);
+    cell_instr(v, x, y, c, color, alt, zeroes, show_vol, chans, fb, fb5);
+    if show_vol {
+        cell_vol(v, x, y, c, color, alt, chans, fb);
+    }
+    cell_efx(v, x, y, c, color, alt, show_vol, chans, fb, fb5);
+}
+
+/// note column (C showNoteNum)
+fn cell_note(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, color: u8, alt: bool, acc: bool, fb: usize) {
     let nx = x + 3;
     if c.note == 0 || c.note > 97 {
         if alt {
@@ -311,7 +320,22 @@ fn draw_cell(
         font4_glyph(v, nx + 8, y, fb + c2, 8, color);
         font4_glyph(v, nx + 16, y, fb + c3, 8, color);
     }
-    // instrument (C showInstrNum / showInstrNumNoVolColumn)
+}
+
+/// instrument (C showInstrNum / showInstrNumNoVolColumn)
+fn cell_instr(
+    v: &mut Video,
+    x: usize,
+    y: usize,
+    c: &ft2_core::data::PatternNote,
+    color: u8,
+    alt: bool,
+    zeroes: bool,
+    show_vol: bool,
+    chans: usize,
+    fb: usize,
+    fb5: usize,
+) {
     let (ifont4, ioff, isx, isd, ipitch) = if show_vol {
         if chans <= 4 {
             (true, x + 67, 4usize, 8usize, 8usize)
@@ -365,32 +389,36 @@ fn draw_cell(
             }
         }
     }
-    if show_vol {
-        // volume column (C showVolEfx)
-        let (vfont4, voff, vzchar, vsx, vsd) = if chans <= 4 {
-            (true, x + 91, 39u8, 4u8, 8u8)
-        } else if chans <= 6 {
-            (true, x + 51, 39, 4, 8)
+}
+
+/// volume column (C showVolEfx)
+fn cell_vol(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, color: u8, alt: bool, chans: usize, fb: usize) {
+    let (vfont4, voff, vzchar, vsx, vsd) = if chans <= 4 {
+        (true, x + 91, 39u8, 4u8, 8u8)
+    } else if chans <= 6 {
+        (true, x + 51, 39, 4, 8)
+    } else {
+        (false, x + 43, 42, 1, 4)
+    };
+    if alt && c.vol == 0 {
+        v.px(voff + vsx as usize, y + 3, color);
+        v.px(voff + vsx as usize + vsd as usize, y + 3, color);
+    } else {
+        let tab = if vfont4 { VOL2CHAR_TAB1 } else { VOL2CHAR_TAB2 };
+        let v1 = tab[(c.vol >> 4) as usize];
+        let v2 = if c.vol < 0x10 { vzchar } else { c.vol & 15 };
+        if vfont4 {
+            font4_glyph(v, voff, y, fb + v1 as usize * 8, 8, color);
+            font4_glyph(v, voff + 8, y, fb + v2 as usize * 8, 8, color);
         } else {
-            (false, x + 43, 42, 1, 4)
-        };
-        if alt && c.vol == 0 {
-            v.px(voff + vsx as usize, y + 3, color);
-            v.px(voff + vsx as usize + vsd as usize, y + 3, color);
-        } else {
-            let tab = if vfont4 { VOL2CHAR_TAB1 } else { VOL2CHAR_TAB2 };
-            let v1 = tab[(c.vol >> 4) as usize];
-            let v2 = if c.vol < 0x10 { vzchar } else { c.vol & 15 };
-            if vfont4 {
-                font4_glyph(v, voff, y, fb + v1 as usize * 8, 8, color);
-                font4_glyph(v, voff + 8, y, fb + v2 as usize * 8, 8, color);
-            } else {
-                patt_char_out3(v, voff, y, v1, color);
-                patt_char_out3(v, voff + 4, y, v2, color);
-            }
+            patt_char_out3(v, voff, y, v1, color);
+            patt_char_out3(v, voff + 4, y, v2, color);
         }
     }
-    // effect + data (C showEfx / showEfxNoVolColumn)
+}
+
+/// effect + data (C showEfx / showEfxNoVolColumn)
+fn cell_efx(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, color: u8, alt: bool, show_vol: bool, chans: usize, fb: usize, fb5: usize) {
     let (efont4, eoff, epitch, esx, esd) = if show_vol {
         if chans <= 4 {
             (true, x + 115, 8usize, 4usize, 8usize)
