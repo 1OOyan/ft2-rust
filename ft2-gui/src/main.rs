@@ -490,7 +490,7 @@ pub(crate) fn box_text_scrolled(v: &mut crate::video::Video, text_x: usize, y: u
     let mut cx = 0usize;
     for ch in buf.chars() {
         let cw = crate::video::text_width(crate::video::Font::Font1, &ch.to_string());
-        if cx >= offs && cx < offs + render_w {
+        if cx >= offs && cx + cw <= offs + render_w {
             v.text_out(crate::video::Font::Font1, text_x + (cx - offs), y, color, &ch.to_string());
         }
         cx += cw;
@@ -7507,6 +7507,10 @@ impl eframe::App for Ft2App {
     /// pattern region) uploaded as a nearest-filtered texture, shown 1:1 at
     /// 2x upscale filling the 1264x800 window.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // a press while a textbox is active belongs to the textbox: it ends
+        // the edit (text_click) and must not also drive the pattern editor
+        // or the scroll arrows
+        let te_was_active = self.text_edit.is_some();
         // stall probe: a GUI frame longer than 50 ms delays click dispatch and
         // would show up as input lag on the FT2_RECDBG timeline
         let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
@@ -7918,10 +7922,12 @@ impl eframe::App for Ft2App {
                 }
                 // C SPRITE_TEXT_CURSOR caret blit; drawn as a 1px bar
                 if let Some(te) = self.text_edit {
-                    let (x, y, _w, _h, tx, _m) = self.text_rect(te.kind, te.idx);
+                    let (x, y, w, _h, tx, _m) = self.text_rect(te.kind, te.idx);
                     let buf = self.text_buf(te.kind, te.idx);
                     let prefix: String = buf.chars().take(te.caret).collect();
-                    let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix)).saturating_sub(te.offs);
+                    let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
+                        .saturating_sub(te.offs)
+                        .min(x + w - tx);
                     self.video
                         .fill_rect(cx, y + usize::from(te.kind == 2 || te.kind == 3), 1, 8, crate::video::PAL_FORGRND);
                 }
@@ -8026,10 +8032,12 @@ impl eframe::App for Ft2App {
                     }
                     if let Some(te) = self.text_edit {
                         if te.kind == 3 {
-                            let (x, y, _w, _h, tx, _m) = self.text_rect(3, 0);
+                            let (x, y, w, _h, tx, _m) = self.text_rect(3, 0);
                             let buf = self.text_buf(3, 0);
                             let prefix: String = buf.chars().take(te.caret).collect();
-                            let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix)).saturating_sub(te.offs);
+                            let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
+                                .saturating_sub(te.offs)
+                                .min(x + w - tx);
                             self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
                         }
                     }
@@ -8039,10 +8047,12 @@ impl eframe::App for Ft2App {
                     config::draw_config(&mut self.video, &self.config_state, self.text_edit.filter(|t| t.kind == 4).map(|t| (t.idx, t.offs)));
                     if let Some(te) = self.text_edit {
                         if te.kind == 4 {
-                            let (x, y, _w, _h, tx, _m) = self.text_rect(4, te.idx);
+                            let (x, y, w, _h, tx, _m) = self.text_rect(4, te.idx);
                             let buf = self.text_buf(4, te.idx);
                             let prefix: String = buf.chars().take(te.caret).collect();
-                            let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix)).saturating_sub(te.offs);
+                            let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
+                                .saturating_sub(te.offs)
+                                .min(x + w - tx);
                             self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
                         }
                     }
@@ -8328,7 +8338,7 @@ impl eframe::App for Ft2App {
             // arrows step the cursor slot (C cursorLeft/cursorRight); channel
             // movement lives on TAB (C cursorTabLeft/cursorTabRight)
             let (nch, chans_vis) = self.module.as_ref().map(|m| (m.song.num_channels, m.song.num_channels.min(8))).unwrap_or((32, 8));
-            if keys.0 {
+            if keys.0 && !te_was_active {
                 if self.cursor_slot == 0 {
                     self.cursor_slot = 7; // wrap to EFX2, step channel left
                     if self.cursor_ch == 0 {
@@ -8344,7 +8354,7 @@ impl eframe::App for Ft2App {
                     self.cursor_slot -= 1;
                 }
             }
-            if keys.1 {
+            if keys.1 && !te_was_active {
                 if self.cursor_slot == 7 {
                     self.cursor_slot = 0; // wrap to NOTE, step channel right
                     if self.cursor_ch + 1 >= nch {
@@ -8442,7 +8452,7 @@ impl eframe::App for Ft2App {
             let shift = ui.input(|i| i.modifiers.shift);
             let alt = ui.input(|i| i.modifiers.alt);
             let nrows_us = nrows as usize;
-            if keys.2 {
+            if keys.2 && !te_was_active {
                 if shift {
                     self.dec_cur_ins();
                 } else if alt {
@@ -8451,7 +8461,7 @@ impl eframe::App for Ft2App {
                     self.cursor_row = ((self.cursor_row as usize + nrows_us - 1) % nrows_us) as u16;
                 }
             }
-            if keys.3 {
+            if keys.3 && !te_was_active {
                 if shift {
                     self.inc_cur_ins();
                 } else if alt {
@@ -8487,7 +8497,7 @@ impl eframe::App for Ft2App {
                     self.cursor_row = row;
                 }
             }
-            if (keys.0 || keys.1 || keys.2 || keys.3 || page.0 || page.1 || page.2 || page.3) && !self.playing {
+            if (keys.0 || keys.1 || keys.2 || keys.3 || page.0 || page.1 || page.2 || page.3) && !te_was_active && !self.playing {
                 let sp = self.position.map_or(0, |(p, _, _)| p);
                 self.seek(sp as i16, self.cursor_row as i16);
             }
@@ -8502,7 +8512,7 @@ impl eframe::App for Ft2App {
                         let upper_y = 175.0;
                         let lower_end = if chan_scroll { 383.0 } else { 398.0 };
                         let press_l = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
-                        if press_l && lx >= 29.0 && lx < 29.0 + chans_vis as f32 * step && ly >= upper_y && ly < lower_end {
+                        if press_l && !te_was_active && lx >= 29.0 && lx < 29.0 + chans_vis as f32 * step && ly >= upper_y && ly < lower_end {
                             let curr = self.cursor_row as i32;
                             let row = pattern::row_at_y(ly as usize, curr, chan_scroll);
                             let ch = ((lx - 29.0) / step) as usize;
@@ -8537,17 +8547,17 @@ impl eframe::App for Ft2App {
                     let chan_scroll = m.song.num_channels > 8;
                     let step = pattern::pattern_step(m.song.num_channels) as f32;
                     let in_data = (29.0..=602.0).contains(&dlx) && (176.0..=396.0).contains(&dly);
-                    if pressed_r && (176.0..=396.0).contains(&dly) {
+                    if pressed_r && !te_was_active && (176.0..=396.0).contains(&dly) {
                         // C: right button removes pattern marking
                         self.patt_mark = [0; 4];
                         self.dragging_mark = false;
-                    } else if pressed_l && in_data {
+                    } else if pressed_l && !te_was_active && in_data {
                         self.dragging_mark = true;
                         let curr = self.cursor_row as i32;
                         let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
                         let ch = ((dlx - 29.0) / step) as i32;
                         self.mark_anchor = (ch.clamp(0, nch - 1), row.clamp(0, 1023));
-                    } else if pressed_l && !in_data {
+                    } else if pressed_l && !te_was_active && !in_data {
                         self.dragging_mark = false;
                     }
                     if self.dragging_mark && held {
@@ -9235,7 +9245,7 @@ impl eframe::App for Ft2App {
                 self.dragging_chan = false;
                 self.ie_sb = None;
             }
-            if (28..604).contains(&lx) && (385..398).contains(&ly) && pressed {
+            if (28..604).contains(&lx) && (385..398).contains(&ly) && pressed && !te_was_active {
                 self.dragging_chan = true;
             }
             if held_primary && self.dragging_chan && (28..604).contains(&lx) && (385..398).contains(&ly) {
@@ -9257,7 +9267,7 @@ impl eframe::App for Ft2App {
             }
             // channel scroll arrows (3,385,25,13) / (604,385,25,13):
             // C scrollChannelLeft/Right = scrollBarScroll Left/Right 1
-            if pressed && (385..398).contains(&ly) {
+            if pressed && !te_was_active && (385..398).contains(&ly) {
                 if let Some(m) = self.module.as_ref() {
                     let end = m.song.num_channels as u32;
                     let page = 8u32;

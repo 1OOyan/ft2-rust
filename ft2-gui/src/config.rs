@@ -929,7 +929,7 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usiz
         // around each default-directory textbox
         crate::framework::draw_framework(v, 485, (15 + i * 15) as u16, 145, 14, false);
         let o = dir_edit.filter(|(di, _)| *di == i).map(|(_, o)| o).unwrap_or(0);
-        crate::box_text_scrolled(v, 488, 17 + i * 15, d, o, 143, PAL_FORGRND);
+        crate::box_text_scrolled(v, 488, 17 + i * 15, d, o, 139, PAL_FORGRND);
     }
     // nudge arrows
     for (x, y, cap) in [
