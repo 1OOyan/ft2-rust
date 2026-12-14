@@ -8,7 +8,7 @@
 mod effects;
 
 use crate::consts::*;
-use crate::data::{Envelope, Instrument, PatternNote};
+use crate::data::{Channel, Envelope, Instrument, PatternNote};
 use crate::engine::Engine;
 use crate::tables::{AMIGA_PERIOD_LUT, LINEAR_PERIOD_LUT};
 
@@ -288,6 +288,16 @@ impl Engine {
             ch.finetune = sample_finetune;
         }
 
+        Self::trigger_set_period(ch, note, lut);
+
+        ch.status |= CF_UPDATE_PERIOD | CS_UPDATE_VOL | CS_UPDATE_PAN | CS_TRIGGER_VOICE | CS_USE_QUICK_VOLRAMP;
+
+        Self::trigger_set_sample_offset(ch, efx, efx_data);
+    }
+
+    /// note + finetune -> out_period/real_period via the period LUT
+    /// (C's note_index < 1936 guard).
+    fn trigger_set_period(ch: &mut Channel, note: u8, lut: &[u16]) {
         if note != 0 {
             let finetune_offset = (((ch.finetune >> 3) as i32) + 16) as usize;
             let note_index = (note as usize - 1) * 16 + finetune_offset;
@@ -296,11 +306,11 @@ impl Engine {
                 ch.real_period = ch.out_period;
             }
         }
+    }
 
-        ch.status |= CF_UPDATE_PERIOD | CS_UPDATE_VOL | CS_UPDATE_PAN | CS_TRIGGER_VOICE | CS_USE_QUICK_VOLRAMP;
-
+    /// 9xx (Set Sample Offset); anything else restarts at 0.
+    fn trigger_set_sample_offset(ch: &mut Channel, efx: u8, efx_data: u8) {
         if efx == 9 {
-            // 9xx (Set Sample Offset)
             if efx_data > 0 {
                 ch.sample_offset = efx_data;
             }
