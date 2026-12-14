@@ -4844,6 +4844,8 @@ impl Ft2App {
             }
             egui::Key::ArrowLeft => caret = caret.saturating_sub(1),
             egui::Key::ArrowRight => caret = (caret + 1).min(chars.len()),
+            egui::Key::Home => caret = 0,
+            egui::Key::End => caret = chars.len(),
             _ => {
                 if let Some(c) = key_to_char(k) {
                     let c = if mods.shift && c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c };
@@ -4874,24 +4876,17 @@ impl Ft2App {
         };
         let cx = cum(caret);
         let total = cum(chars.len());
-        match k {
-            egui::Key::ArrowLeft => {
-                if cx + 1 < offs {
-                    offs = offs.saturating_sub(30);
-                }
-            }
-            egui::Key::ArrowRight => {
-                if cx >= offs + w {
-                    offs = (offs + 30).min(total.saturating_sub(w));
-                }
-            }
-            _ => {
-                if cx + 1 < offs {
-                    offs = offs.saturating_sub(30);
-                } else if cx >= offs + w {
-                    offs = (offs + 30).min(total.saturating_sub(w));
-                }
-            }
+        // the window follows the caret by the minimum amount (port-side UX
+        // call: C's fixed 30px TEXT_SCROLL_VALUE step felt sluggish); the
+        // invariant C guarantees - the caret stays visible - is kept
+        let cw = chars
+            .get(caret.min(chars.len().saturating_sub(1)))
+            .map(|c| crate::video::text_width(crate::video::Font::Font1, &c.to_string()))
+            .unwrap_or(0);
+        if cx < offs {
+            offs = cx;
+        } else if cx + cw > offs + w {
+            offs = (cx + cw - w).min(total.saturating_sub(w));
         }
         self.text_set(kind, idx, &chars.into_iter().collect::<String>());
         self.text_edit = Some(TextEdit { kind, idx, caret, offs });
@@ -10015,6 +10010,21 @@ impl eframe::App for Ft2App {
 
         // note entry at the cursor (C ft2_edit.c testNoteKeys via the USB
         // scancode->note table in ft2_keyboard.c; F1..F8 pick the octave)
+        let repeat_keys: Vec<_> = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        repeat: true,
+                        ..
+                    } => Some((*key, *modifiers)),
+                    _ => None,
+                })
+                .collect()
+        });
         {
             if std::env::var_os("FT2_KEYTRACE").is_some() {
                 let n = ui.input(|i| i.events.len());
@@ -10165,6 +10175,14 @@ impl eframe::App for Ft2App {
                             self.scope_click(i, left, right);
                         }
                     }
+                }
+            }
+            // keyboard auto-repeat: a held arrow or letter key keeps repeating
+            // inside the focused textbox (repeat:true events were dropped, which
+            // made long paths painful to walk)
+            if self.text_edit.is_some() {
+                for (k, rmods) in repeat_keys {
+                    self.text_edit_keys(k, rmods);
                 }
             }
         }
@@ -12424,6 +12442,26 @@ mod btn_tests {
             a.text_edit_keys(egui::Key::ArrowLeft, egui::Modifiers::default());
         }
         assert_eq!(a.text_edit.unwrap().offs, 0);
+    }
+
+    #[test]
+    fn home_end_jump_the_textbox_window() {
+        let mut a = app();
+        a.text_set(4, 0, &"a".repeat(40));
+        a.text_edit = Some(TextEdit {
+            kind: 4,
+            idx: 0,
+            caret: 0,
+            offs: 0,
+        });
+        a.text_edit_keys(egui::Key::End, egui::Modifiers::default());
+        let te = a.text_edit.unwrap();
+        assert_eq!(te.caret, 40);
+        assert!(te.offs > 0, "End must scroll the window to the tail");
+        a.text_edit_keys(egui::Key::Home, egui::Modifiers::default());
+        let te = a.text_edit.unwrap();
+        assert_eq!(te.caret, 0);
+        assert_eq!(te.offs, 0);
     }
 
     #[test]
