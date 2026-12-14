@@ -510,7 +510,7 @@ pub(crate) fn box_text_scrolled(
     color: u8,
     h: usize,
     mark: Option<(usize, usize)>,
-) {
+) -> usize {
     if let Some((ma, mb)) = mark {
         let chars: Vec<char> = buf.chars().collect();
         let cum = |n: usize| -> usize {
@@ -548,6 +548,14 @@ pub(crate) fn box_text_scrolled(
             break;
         }
     }
+    // the end column of the last cell actually drawn, in window coords:
+    // the caret sites place the bar at exactly this column so the caret can
+    // never drift from the text no matter how the window math moves
+    if cx > 0 {
+        let last = cx.min(offs + render_w) - offs;
+        return last;
+    }
+    0
 }
 
 /// C handleScrollBars fixed-thumb horizontal mapping: pos =
@@ -8179,6 +8187,7 @@ impl eframe::App for Ft2App {
         // the RGB overlay (about screen stars/logo) must not leak into other
         // screens: clear it every frame
         self.video.rgb_overlay.fill(0);
+        let mut chrome_cc: Option<usize> = None;
         if self.about_shown {
             // C showAboutScreen calls hideTopScreen (chrome and scopes off)
             // but the pattern editor stays visible below the overlay
@@ -8197,17 +8206,15 @@ impl eframe::App for Ft2App {
                 if self.extended {
                     framework::draw_main_chrome_ext(&mut self.video, &state);
                 } else {
-                    framework::draw_main_chrome(&mut self.video, &state);
+                    framework::draw_main_chrome(&mut self.video, &state, &mut chrome_cc);
                 }
                 // C SPRITE_TEXT_CURSOR caret blit; drawn as a 1px bar
                 if let Some(te) = self.text_edit {
                     let (x, y, w, _h, tx, _m) = self.text_rect(te.kind, te.idx);
-                    let buf = self.text_buf(te.kind, te.idx);
-                    let prefix: String = buf.chars().take(te.caret).collect();
-                    let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
-                        .saturating_sub(te.offs)
-                        .min(x + w - tx);
-                    if te.mark.is_none() && self.text_blink < 128 {
+                    // the caret column comes back from the very loop that
+                    // drew the text: flush with the last cell by construction
+                    let cx = (x + tx + chrome_cc.unwrap_or(0)).min(x + w - tx);
+                    if te.kind <= 2 && te.mark.is_none() && self.text_blink < 128 {
                         // C SPRITE_TEXT_CURSOR: 1x12 FORGRND bar at
                         // y + ty - 1 (ft2_video.c:404, 1115)
                         self.video
@@ -8313,22 +8320,20 @@ impl eframe::App for Ft2App {
                     if let Some(st) = self.disk_op_state.as_mut() {
                         st.held = self.dp_held;
                     }
+                    let mut diskop_cc: Option<usize> = None;
                     if let Some(st) = &self.disk_op_state {
                         diskop::draw_diskop(
                             &mut self.video,
                             st,
                             self.text_edit.map_or(0, |t| if t.kind == 3 { t.offs } else { 0 }),
                             self.text_edit.and_then(|t| if t.kind == 3 { t.mark } else { None }),
+                            &mut diskop_cc,
                         );
                     }
                     if let Some(te) = self.text_edit {
                         if te.kind == 3 {
                             let (x, y, w, _h, tx, _m) = self.text_rect(3, 0);
-                            let buf = self.text_buf(3, 0);
-                            let prefix: String = buf.chars().take(te.caret).collect();
-                            let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
-                                .saturating_sub(te.offs)
-                                .min(x + w - tx);
+                            let cx = (x + tx + diskop_cc.unwrap_or(0)).min(x + w - tx);
                             if te.mark.is_none() && self.text_blink < 128 {
                                 self.video.fill_rect(cx, y, 1, 12, crate::video::PAL_FORGRND);
                             }
@@ -8337,20 +8342,18 @@ impl eframe::App for Ft2App {
                 }
                 if self.config_shown {
                     self.config_state.held = self.cfg_held;
+                    let mut config_cc: Option<usize> = None;
                     config::draw_config(
                         &mut self.video,
                         &self.config_state,
                         self.text_edit.filter(|t| t.kind == 4).map(|t| (t.idx, t.offs)),
                         self.text_edit.and_then(|t| if t.kind == 4 { t.mark } else { None }),
+                        &mut config_cc,
                     );
                     if let Some(te) = self.text_edit {
                         if te.kind == 4 {
                             let (x, y, w, _h, tx, _m) = self.text_rect(4, te.idx);
-                            let buf = self.text_buf(4, te.idx);
-                            let prefix: String = buf.chars().take(te.caret).collect();
-                            let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
-                                .saturating_sub(te.offs)
-                                .min(x + w - tx);
+                            let cx = (x + tx + config_cc.unwrap_or(0)).min(x + w - tx);
                             if te.mark.is_none() && self.text_blink < 128 {
                                 self.video.fill_rect(cx, y, 1, 12, crate::video::PAL_FORGRND);
                             }
@@ -11245,7 +11248,8 @@ fn dump_video(path: &str, module_path: Option<&str>) {
     if std::env::var("FT2_DUMP_EXT").is_ok() {
         framework::draw_main_chrome_ext(&mut v, &state);
     } else {
-        framework::draw_main_chrome(&mut v, &state);
+        let mut dump_cc: Option<usize> = None;
+        framework::draw_main_chrome(&mut v, &state, &mut dump_cc);
     }
     let (notes, num_rows) = module_owned
         .as_ref()

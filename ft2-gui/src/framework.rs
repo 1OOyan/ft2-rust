@@ -462,7 +462,7 @@ pub fn draw_logo_area(v: &mut Video, logo_type: u8, badge_type: u8, held_logo: b
 }
 
 /// The full main-screen chrome above the pattern editor (non-extended).
-pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
+pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) {
     // position editor
     draw_framework(v, 0, 0, 112, 77, true);
     draw_framework(v, 2, 2, 51, 19, false);
@@ -615,7 +615,10 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
             Some((0, k, o, m)) if k == i => (o, m),
             _ => (0, None),
         };
-        crate::box_text_scrolled(v, 447, 5 + i * 11, name, offs, 138, PAL_FORGRND, 10, mark);
+        let l = crate::box_text_scrolled(v, 447, 5 + i * 11, name, offs, 138, PAL_FORGRND, 10, mark);
+        if matches!(s.name_edit, Some((0, k, _, _)) if k == i) {
+            *cc = Some(l);
+        }
     }
 
     // sample list
@@ -640,7 +643,10 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
             Some((1, k, o, m)) if k == i => (o, m),
             _ => (0, None),
         };
-        crate::box_text_scrolled(v, 447, 99 + i * 11, name, offs, 114, PAL_FORGRND, 10, mark);
+        let l = crate::box_text_scrolled(v, 447, 99 + i * 11, name, offs, 114, PAL_FORGRND, 10, mark);
+        if matches!(s.name_edit, Some((1, k, _, _)) if k == i) {
+            *cc = Some(l);
+        }
     }
 
     // C updateInstrumentSwitcher (ft2_pattern_ed.c:2405) shows buttons 1-8
@@ -658,7 +664,10 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState) {
         Some((2, 0, o, m)) => (o, m),
         _ => (0, None),
     };
-    crate::box_text_scrolled(v, 426, 159, s.song_name, offs, 156, PAL_FORGRND, 12, mark);
+    let l = crate::box_text_scrolled(v, 426, 159, s.song_name, offs, 156, PAL_FORGRND, 12, mark);
+    if matches!(s.name_edit, Some((2, 0, _, _))) {
+        *cc = Some(l);
+    }
 }
 /// C patternEditorExtended chrome (ft2_pattern_ed.c:630-680): the extended
 /// editor's own top area replaces the normal chrome.

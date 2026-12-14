@@ -289,7 +289,7 @@ const B_EXIT: PushButton = PushButton {
 };
 
 /// C drawConfigScreen: left panel + the selected page.
-pub fn draw_config(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usize)>, dir_mark: Option<(usize, usize)>) {
+pub fn draw_config(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usize)>, dir_mark: Option<(usize, usize)>, cc: &mut Option<usize>) {
     draw_framework(v, 0, 0, 110, 173, true);
 
     v.text_out_shadow(Font::Font1, 4, 4, PAL_FORGRND, PAL_DESKTOP, "Configuration:");
@@ -316,7 +316,7 @@ pub fn draw_config(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usi
 
     match st.screen {
         SCREEN_LAYOUT => draw_layout_page(v, st),
-        SCREEN_MISC => draw_misc_page(v, st, dir_edit, dir_mark),
+        SCREEN_MISC => draw_misc_page(v, st, dir_edit, dir_mark, cc),
         SCREEN_MIDI => draw_midi_page(v, st),
         _ => draw_audio_page(v, st),
     }
@@ -822,7 +822,7 @@ fn draw_hscroll_fixed(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos
 }
 
 /// C showConfigScreen CONFIG_SCREEN_MISCELLANEOUS branch.
-fn draw_misc_page(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usize)>, dir_mark: Option<(usize, usize)>) {
+fn draw_misc_page(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usize)>, dir_mark: Option<(usize, usize)>, cc: &mut Option<usize>) {
     draw_framework(v, 110, 0, 99, 43, true);
     draw_framework(v, 209, 0, 199, 55, true);
     draw_framework(v, 408, 0, 224, 91, true);
@@ -930,7 +930,10 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usiz
         crate::framework::draw_framework(v, 485, (15 + i * 15) as u16, 145, 14, false);
         let o = dir_edit.filter(|(di, _)| *di == i).map(|(_, o)| o).unwrap_or(0);
         let m = dir_edit.map(|(di, _)| di == i).unwrap_or(false).then_some(dir_mark).flatten();
-        crate::box_text_scrolled(v, 488, 17 + i * 15, d, o, 139, PAL_FORGRND, 12, m);
+        let l = crate::box_text_scrolled(v, 488, 17 + i * 15, d, o, 139, PAL_FORGRND, 12, m);
+        if dir_edit.map(|(di, _)| di == i).unwrap_or(false) {
+            *cc = Some(l);
+        }
     }
     // nudge arrows
     for (x, y, cap) in [
