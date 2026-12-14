@@ -12812,6 +12812,17 @@ mod btn_tests {
     }
 
     #[test]
+    fn load_trims_trailing_spaces_from_path_fields() {
+        let mut buf = config_io::DEFAULT_CFG.to_vec();
+        let off = config_io::OFF_MODS_PATH_LEN;
+        let padded = b"/tmp/padded path    ";
+        buf[off] = padded.len() as u8;
+        buf[off + 1..off + 1 + padded.len()].copy_from_slice(padded);
+        let l = config_io::load_config_plain(&buf).unwrap();
+        assert_eq!(l.def_mods, "/tmp/padded path");
+    }
+
+    #[test]
     fn click_beyond_window_snaps_window_to_caret() {
         let mut a = app();
         let long = "/home/stoyan/Music/extra/deep/path";

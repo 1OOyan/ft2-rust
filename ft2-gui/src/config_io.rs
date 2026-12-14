@@ -116,7 +116,10 @@ fn read_path(buf: &[u8], off_len: usize) -> String {
     let len = (buf[off_len] as usize).min(79);
     let raw = &buf[off_len + 1..off_len + 1 + len];
     let end = raw.iter().position(|b| *b == 0).unwrap_or(raw.len());
-    String::from_utf8_lossy(&raw[..end]).into_owned()
+    // C-written images can carry the field padded with trailing spaces
+    // (the char array keeps old bytes past a shorter string); a path never
+    // means to end in blanks, so the boxes load them trimmed
+    String::from_utf8_lossy(&raw[..end]).trim_end().to_owned()
 }
 
 /// C saveConfig: start from the default template, patch the modeled fields
