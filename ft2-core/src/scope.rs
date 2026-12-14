@@ -172,40 +172,48 @@ pub fn draw_points(s: &mut ScopeCh, width: usize) -> Vec<i32> {
         position_frac &= (1u64 << SCOPE_FRAC_BITS) - 1;
         // SCOPE_HANDLE_POS_* (write-back state lives in the caller's copy)
         if position >= s.sample_end {
-            match s.loop_type {
-                2 => {
-                    if s.loop_length >= 2 {
-                        let overflow = position - s.sample_end;
-                        let cycles = overflow / s.loop_length;
-                        let phase = overflow % s.loop_length;
-                        position = s.loop_start + phase;
-                        if cycles & 1 == 0 {
-                            backwards = !backwards;
-                        }
-                    } else {
-                        position = s.loop_start;
-                    }
-                    s.has_loop = true;
-                }
-                1 => {
-                    if s.loop_length >= 2 {
-                        position = s.loop_start + (position - s.sample_end) % s.loop_length;
-                    } else {
-                        position = s.loop_start;
-                    }
-                    s.has_loop = true;
-                }
-                _ => {
-                    s.active = false;
-                    position = s.sample_end;
-                }
-            }
+            position = scope_handle_pos(s, position, &mut backwards);
         }
     }
     s.position = position;
     s.position_frac = position_frac;
     s.backwards = backwards;
     out
+}
+
+/// SCOPE_HANDLE_POS_*: ping-pong phase/cycle flip, forward wrap, or the
+/// end-of-sample deactivate.
+fn scope_handle_pos(s: &mut ScopeCh, position: i64, backwards: &mut bool) -> i64 {
+    let mut position = position;
+    match s.loop_type {
+        2 => {
+            if s.loop_length >= 2 {
+                let overflow = position - s.sample_end;
+                let cycles = overflow / s.loop_length;
+                let phase = overflow % s.loop_length;
+                position = s.loop_start + phase;
+                if cycles & 1 == 0 {
+                    *backwards = !*backwards;
+                }
+            } else {
+                position = s.loop_start;
+            }
+            s.has_loop = true;
+        }
+        1 => {
+            if s.loop_length >= 2 {
+                position = s.loop_start + (position - s.sample_end) % s.loop_length;
+            } else {
+                position = s.loop_start;
+            }
+            s.has_loop = true;
+        }
+        _ => {
+            s.active = false;
+            position = s.sample_end;
+        }
+    }
+    position
 }
 
 fn raw_point_raw(s: &ScopeCh, pos: i64) -> Option<i32> {
