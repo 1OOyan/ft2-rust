@@ -549,6 +549,26 @@ pub fn cheat_feed(st: &mut NibblesState, ch: u8) -> Option<&'static str> {
 
 /// C showNibblesScreen chrome + the play area while a game runs.
 pub fn draw_nibbles(v: &mut Video, st: &NibblesState, scores: &[HighScore]) {
+    nibbles_chrome(v, st);
+
+    // C nibblesHelp / nibblesHighScore: clear the play area and draw the
+    // panel over it
+    if st.help {
+        nibbles_help_panel(v);
+        return;
+    }
+    if st.highs {
+        nibbles_highs_panel(v, scores);
+        return;
+    }
+
+    if !st.playing {
+        return;
+    }
+    nibbles_play_area(v, st);
+}
+
+fn nibbles_chrome(v: &mut Video, st: &NibblesState) {
     draw_framework(v, 0, 0, 632, 3, true);
     draw_framework(v, 0, 3, 148, 49, true);
     draw_framework(v, 0, 52, 148, 49, true);
@@ -590,15 +610,11 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState, scores: &[HighScore]) {
     blit_checkbox(v, 3, 146, st.grid);
     blit_checkbox(v, 3, 159, st.wrap);
 
-    // logo + buttons
-    for py in 0..NIBBLES_LOGO_H {
-        for px in 0..NIBBLES_LOGO_W {
-            let idx = NIBBLES_LOGO_PIXELS[py * NIBBLES_LOGO_W + px];
-            if idx != 127 {
-                v.px(569 + px, 7 + py, idx);
-            }
-        }
-    }
+    nibbles_logo(v);
+    nibbles_buttons(v, st);
+}
+
+fn nibbles_buttons(v: &mut Video, st: &NibblesState) {
     let held = st.held;
     let hb = |r: Option<[u16; 4]>, b: &PushButton| -> bool {
         match r {
@@ -609,60 +625,66 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState, scores: &[HighScore]) {
     for b in [&B_PLAY, &B_HELP, &B_HIGHS, &B_EXIT] {
         draw_push_button(v, b, hb(held, b));
     }
+}
 
-    // C nibblesHelp / nibblesHighScore: clear the play area and draw the
-    // panel over it
-    if st.help {
-        v.fill_rect(152, 7, 409, 162, PAL_BCKGRND);
-        v.text_out(Font::Font2, 160, 10, PAL_FORGRND, "Fasttracker Nibbles Help");
-        for (i, line) in HELP_LINES.iter().enumerate() {
-            v.text_out(Font::Font1, 160, 36 + i * 11, PAL_BUTTONS, line);
+fn nibbles_logo(v: &mut Video) {
+    for py in 0..NIBBLES_LOGO_H {
+        for px in 0..NIBBLES_LOGO_W {
+            let idx = NIBBLES_LOGO_PIXELS[py * NIBBLES_LOGO_W + px];
+            if idx != 127 {
+                v.px(569 + px, 7 + py, idx);
+            }
         }
-        return;
     }
-    if st.highs {
-        v.fill_rect(152, 7, 409, 162, PAL_BCKGRND);
-        v.text_out(Font::Font2, 160, 10, PAL_FORGRND, "Fasttracker Nibbles Highscore");
-        for i in 0..5 {
-            for col in 0..2 {
-                let hs = &scores[col * 5 + i];
-                let nx = if col == 0 { 160 } else { 360 };
-                let y = 42 + i * 26;
-                // C highScoreTextOutClipX clips the name at +70 px
-                let mut name = String::new();
-                let mut acc = 0;
-                for c in hs.name.chars() {
-                    let w = crate::video::text_width(Font::Font1, &c.to_string());
-                    if acc + w > 70 {
-                        break;
-                    }
-                    acc += w;
-                    name.push(c);
+}
+
+fn nibbles_help_panel(v: &mut Video) {
+    v.fill_rect(152, 7, 409, 162, PAL_BCKGRND);
+    v.text_out(Font::Font2, 160, 10, PAL_FORGRND, "Fasttracker Nibbles Help");
+    for (i, line) in HELP_LINES.iter().enumerate() {
+        v.text_out(Font::Font1, 160, 36 + i * 11, PAL_BUTTONS, line);
+    }
+}
+
+fn nibbles_highs_panel(v: &mut Video, scores: &[HighScore]) {
+    v.fill_rect(152, 7, 409, 162, PAL_BCKGRND);
+    v.text_out(Font::Font2, 160, 10, PAL_FORGRND, "Fasttracker Nibbles Highscore");
+    for i in 0..5 {
+        for col in 0..2 {
+            let hs = &scores[col * 5 + i];
+            let nx = if col == 0 { 160 } else { 360 };
+            let y = 42 + i * 26;
+            // C highScoreTextOutClipX clips the name at +70 px
+            let mut name = String::new();
+            let mut acc = 0;
+            for c in hs.name.chars() {
+                let w = crate::video::text_width(Font::Font1, &c.to_string());
+                if acc + w > 70 {
+                    break;
                 }
-                v.text_out_shadow(Font::Font1, nx, y, PAL_FORGRND, PAL_DSKTOP2, &name);
-                v.hex_out_bg(nx + 76, y, PAL_FORGRND, PAL_DSKTOP2, hs.score.max(0) as u32, 8);
-                // C nibbleWriteLevelSprite: 53x25 window of the stage sheet
-                let lvl = (hs.level as usize).clamp(0, 29);
-                let read_x = 53 * (lvl % 10);
-                let read_y = 25 * (lvl / 10);
-                for ly in 0..25usize {
-                    for lx in 0..53usize {
-                        let idx = crate::gfxdata::NIBBLES_STAGES_PIXELS[(read_y + ly) * 530 + read_x + lx];
-                        if idx != 127 {
-                            v.px(nx + 136 + lx, y - 9 + ly, idx);
-                        }
+                acc += w;
+                name.push(c);
+            }
+            v.text_out_shadow(Font::Font1, nx, y, PAL_FORGRND, PAL_DSKTOP2, &name);
+            v.hex_out_bg(nx + 76, y, PAL_FORGRND, PAL_DSKTOP2, hs.score.max(0) as u32, 8);
+            // C nibbleWriteLevelSprite: 53x25 window of the stage sheet
+            let lvl = (hs.level as usize).clamp(0, 29);
+            let read_x = 53 * (lvl % 10);
+            let read_y = 25 * (lvl / 10);
+            for ly in 0..25usize {
+                for lx in 0..53usize {
+                    let idx = crate::gfxdata::NIBBLES_STAGES_PIXELS[(read_y + ly) * 530 + read_x + lx];
+                    if idx != 127 {
+                        v.px(nx + 136 + lx, y - 9 + ly, idx);
                     }
                 }
             }
         }
-        return;
     }
+}
 
-    if !st.playing {
-        return;
-    }
-
-    // play area: clear + cells (C setNibbleDot geometry 152+x*8, 7+y*7)
+/// play area: clear + cells (C setNibbleDot geometry 152+x*8, 7+y*7)
+fn nibbles_play_area(v: &mut Video, st: &NibblesState) {
     v.fill_rect(152, 7, (GRID_W * 8) as usize, (GRID_H * 7) as usize, PAL_BCKGRND);
     for y in 0..GRID_H {
         for x in 0..GRID_W {
