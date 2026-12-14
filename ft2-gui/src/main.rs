@@ -4850,6 +4850,12 @@ impl Ft2App {
         if let Some(te) = self.text_edit {
             let (x, y, w, h, _, _) = self.text_rect(te.kind, te.idx);
             if !(lx >= x && lx < x + w && ly >= y && ly < y + h) {
+                let buf = self.text_buf(te.kind, te.idx);
+                let trimmed = buf.chars().rev().take_while(|c| *c == ' ').count();
+                if trimmed > 0 {
+                    let s: String = buf.chars().take(buf.chars().count() - trimmed).collect();
+                    self.text_set(te.kind, te.idx, &s);
+                }
                 self.text_edit = None;
             }
         }
@@ -4908,6 +4914,14 @@ impl Ft2App {
         let span = || mark.map(|(a, b)| (a.min(b), a.max(b)));
         match k {
             egui::Key::Enter | egui::Key::Escape => {
+                // trailing spaces draw no glyph but keep occupying cells, so
+                // a committed name ending in blanks reads as a phantom gap:
+                // the commit trims them (mid-string spaces are untouched)
+                let trimmed = chars.iter().rev().take_while(|c| **c == ' ').count();
+                if trimmed > 0 {
+                    chars.truncate(chars.len() - trimmed);
+                    self.text_set(kind, idx, &chars.into_iter().collect::<String>());
+                }
                 self.text_edit = None;
                 return;
             }
@@ -12922,6 +12936,32 @@ mod btn_tests {
         assert!(te.offs > 0, "End must scroll the window to the tail");
         assert_eq!(cum(te.caret).saturating_sub(te.offs), render_w, "caret flush at the window end after End");
     }
+    #[test]
+    fn commit_trims_trailing_spaces() {
+        let mut a = app();
+        a.text_set(4, 0, "");
+        a.text_edit = Some(TextEdit {
+            kind: 4,
+            idx: 0,
+            caret: 0,
+            offs: 0,
+            mark: None,
+            anchor: 0,
+        });
+        for c in "ab   ".chars() {
+            a.text_edit_keys(
+                match c {
+                    'a' => egui::Key::A,
+                    'b' => egui::Key::B,
+                    _ => egui::Key::Space,
+                },
+                egui::Modifiers::default(),
+            );
+        }
+        a.text_edit_keys(egui::Key::Enter, egui::Modifiers::default());
+        assert_eq!(a.text_buf(4, 0), "ab");
+    }
+
     #[test]
     fn shift_types_uppercase_in_text_paths() {
         let mut a = app();
