@@ -590,6 +590,29 @@ pub fn save_instr(ins: &crate::data::Instrument) -> Result<Vec<u8>, &'static str
     }
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(b"Extended Instrument: ");
+    xi_names(&mut out, ins);
+    xi_env_block(&mut out, ins);
+    out.extend_from_slice(&(ns as i16).to_le_bytes());
+
+    // sample headers (40 bytes each, XM layout, 16-bit lengths doubled)
+    xi_sample_headers(&mut out, ins, ns);
+
+    // sample data: delta-encoded like C's samp2Delta
+    for i in 0..ns {
+        if let Some(s) = ins.samples.get(i) {
+            if let Some(pcm) = &s.pcm {
+                if s.length > 0 {
+                    out.extend_from_slice(&delta_encode(pcm, s.length));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// XI names block: space-padded 22-char instrument name with 0x1A
+/// terminator, space-padded 20-char program name, version 0x0102.
+fn xi_names(out: &mut Vec<u8>, ins: &crate::data::Instrument) {
     // song name: space-padded, 22 chars, 0x1A terminator
     let mut nm = [b' '; 22];
     let nl = ins.name.iter().position(|&c| c == 0).unwrap_or(22).min(22);
@@ -603,6 +626,10 @@ pub fn save_instr(ins: &crate::data::Instrument) -> Result<Vec<u8>, &'static str
     out.extend(std::iter::repeat_n(b' ', 20 - pl));
     out.extend_from_slice(&0x0102u16.to_le_bytes());
     out.extend_from_slice(&ins.note2sample_lut);
+}
+
+/// Envelope points, env/vib scalars, fadeout, MIDI and mute, 15 junk bytes.
+fn xi_env_block(out: &mut Vec<u8>, ins: &crate::data::Instrument) {
     for env in [&ins.vol_env, &ins.pan_env] {
         for (x, y) in env.points {
             out.extend_from_slice(&x.to_le_bytes());
@@ -630,8 +657,10 @@ pub fn save_instr(ins: &crate::data::Instrument) -> Result<Vec<u8>, &'static str
     out.extend_from_slice(&ins.midi_bend.to_le_bytes());
     out.push(ins.mute as u8);
     out.extend(std::iter::repeat_n(0u8, 15));
-    out.extend_from_slice(&(ns as i16).to_le_bytes());
-    // sample headers (40 bytes each, XM layout, 16-bit lengths doubled)
+}
+
+/// 40-byte sample headers, XM layout, 16-bit lengths doubled.
+fn xi_sample_headers(out: &mut Vec<u8>, ins: &crate::data::Instrument, ns: usize) {
     for i in 0..ns {
         let s = &ins.samples[i.min(ins.samples.len() - 1)];
         let has = s.pcm.is_some();
@@ -652,17 +681,6 @@ pub fn save_instr(ins: &crate::data::Instrument) -> Result<Vec<u8>, &'static str
         out.extend_from_slice(&s.name[..snl]);
         out.extend(std::iter::repeat_n(0u8, 22 - snl));
     }
-    // sample data: delta-encoded like C's samp2Delta
-    for i in 0..ns {
-        if let Some(s) = ins.samples.get(i) {
-            if let Some(pcm) = &s.pcm {
-                if s.length > 0 {
-                    out.extend_from_slice(&delta_encode(pcm, s.length));
-                }
-            }
-        }
-    }
-    Ok(out)
 }
 
 /// C savePattern (ft2_pattern_ed.c:1391): xpHdr (version 1, numRows) then
