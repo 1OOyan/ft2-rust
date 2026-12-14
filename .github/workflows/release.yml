@@ -197,6 +197,7 @@ jobs:
           WIX_DIR: C:\wix
         run: sh ops/build-msi.sh
       - name: the release and its assets
+        shell: bash
         # each build job uploads its own bytes straight to the release: the
         # cache hand-off to a single publisher died on the one crossing this
         # stack cannot read (a windows-saved entry never resolved from the
