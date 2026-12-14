@@ -923,6 +923,34 @@ pub fn field_pos(ins: &ft2_core::data::Instrument, field: usize, smp: usize) -> 
 }
 
 /// C relativeNoteOctUp/OctDown/Up/Down on the current sample.
+#[cfg(test)]
+mod sb_tests {
+    use super::*;
+
+    #[test]
+    fn sb_drag_drops_on_miss_like_c_release() {
+        let mut st = EdState {
+            sel_point: [0, 0],
+            drag_env: 0,
+            drag: None,
+            sb_drag: Some((0, 2)),
+            sb_pos: [40, 0, 128, 0, 0, 0, 0],
+        };
+        // a press that hits no bar disarms the stale drag (C drops
+        // lastUsedObjectID on release, ft2_mouse.c:743)
+        assert!(!sb_press(&mut st, 10, 10));
+        assert!(st.sb_drag.is_none());
+        // a press on the volume bar thumb arms with a grab bias
+        assert!(sb_press(&mut st, 575, 181));
+        let (idx, bias) = st.sb_drag.unwrap();
+        assert_eq!(idx, 0);
+        assert_eq!(bias, 2);
+        // drag clamps to both extremes, never past
+        assert_eq!(sb_drag(&st, 0).map(|(_, p)| p), Some(0));
+        assert_eq!(sb_drag(&st, 1000).map(|(_, p)| p), Some(64));
+    }
+}
+
 pub fn rel_oct_up(ins: &mut ft2_core::data::Instrument, smp: usize) {
     if let Some(s) = ins.samples.get_mut(smp) {
         if s.relative_note <= 71 - 12 {
@@ -973,6 +1001,8 @@ fn thumb_x_for(idx: usize, pos: u32) -> usize {
 /// C scrollbar press: grab bias = offset into the thumb when clicked on it,
 /// thumbW/2 when clicked on the track (C scrollBar mouse-down branch).
 pub fn sb_press(st: &mut EdState, mx: i32, my: i32) -> bool {
+    // C sets lastUsedObjectID only on a hit; a miss leaves nothing armed
+    st.sb_drag = None;
     for (idx, &(x, y, w, h, _end)) in INST_SCROLLBARS.iter().enumerate() {
         let (x, y, w, h) = (x as i32, y as i32, w as i32, h as i32);
         if my < y || my >= y + h || mx < x || mx >= x + w {

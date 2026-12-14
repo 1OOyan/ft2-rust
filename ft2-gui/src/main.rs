@@ -9620,6 +9620,12 @@ impl eframe::App for Ft2App {
                 if pressed {
                     let _ = inst_ed::sb_press(&mut self.inst_ed_state, mx, my);
                 }
+                // C ft2_mouse.c:743 drops lastUsedObjectID on release: the
+                // scrollbar drag must not survive it, or the next press
+                // anywhere re-applies the stale bar at the new mouse x
+                if released {
+                    self.inst_ed_state.sb_drag = None;
+                }
                 if held && self.inst_ed_state.sb_drag.is_some() {
                     let mut sb_changed = false;
                     if let Some(m) = self.module.as_mut() {
