@@ -184,11 +184,13 @@ jobs:
         with:
           path: build/packages
           fail-on-cache-miss: true
+          key: ft2-rel-pkg-${{ github.run_id }}
       - name: the MSI the build job produced
         uses: actions/cache/restore@v4
         with:
           path: build/msi
           fail-on-cache-miss: true
+          key: ft2-rel-msi-${{ github.run_id }}
           # saved on the Windows guest, restored here on Linux: same crossing flag
           enableCrossOsArchive: true
       - name: the release
