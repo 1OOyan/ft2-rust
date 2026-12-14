@@ -177,6 +177,9 @@ struct Ft2App {
     /// (C reads the SDL system clipboard; the egui copy command keeps the
     /// system clipboard in sync on copy)
     clip: String,
+    /// C editor.textCursorBlinkCounter: u8, +TEXT_CURSOR_BLINK_RATE (6)
+    /// per frame; the caret sprite shows while it is below 128
+    text_blink: u8,
     /// a sysreq button press consumed this frame (C okBox modal loop)
     sysreq_press_consumed: bool,
     /// position scrollbar drag bookkeeping: (grab bias, last mouse y)
@@ -664,6 +667,7 @@ impl Ft2App {
             },
             held_btn: None,
             clip: String::new(),
+            text_blink: 0,
             sysreq_press_consumed: false,
             sysreq: None,
             sys_held: None,
@@ -5050,6 +5054,10 @@ impl Ft2App {
         // scroll window by TEXT_SCROLL_VALUE (30px) so the caret stays in
         // the render window while the name scrolls
         let w = self.text_rect(kind, idx).2;
+        // the draw window is the box width minus the two text margins; the
+        // follow rule must use the same width or the caret character falls
+        // outside the drawn window and the gap to the caret bar grows
+        let render_w = w.saturating_sub(4);
         let cum = |n: usize| -> usize {
             chars
                 .iter()
@@ -5068,12 +5076,12 @@ impl Ft2App {
             .unwrap_or(0);
         if cx < offs {
             offs = cx;
-        } else if cx + cw > offs + w {
-            offs = (cx + cw - w).min(total.saturating_sub(w));
+        } else if cx + cw > offs + render_w {
+            offs = (cx + cw - render_w).min(total.saturating_sub(render_w));
         }
         // a deletion shortens the buffer: the window can never sit past its
         // new end (C clamps bufOffset the same way)
-        offs = offs.min(total.saturating_sub(w));
+        offs = offs.min(total.saturating_sub(render_w));
         self.text_set(kind, idx, &chars.into_iter().collect::<String>());
         self.text_edit = Some(TextEdit {
             kind,
@@ -7720,6 +7728,11 @@ impl eframe::App for Ft2App {
         // the edit (text_click) and must not also drive the pattern editor
         // or the scroll arrows
         let te_was_active = self.text_edit.is_some();
+        // C ft2_video.c:1119 advances the caret blink counter every frame
+        // the edit is open; u8 wrap matches C's uint8_t
+        if self.text_edit.is_some() {
+            self.text_blink = self.text_blink.wrapping_add(6);
+        }
         // stall probe: a GUI frame longer than 50 ms delays click dispatch and
         // would show up as input lag on the FT2_RECDBG timeline
         let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
@@ -8137,9 +8150,11 @@ impl eframe::App for Ft2App {
                     let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
                         .saturating_sub(te.offs)
                         .min(x + w - tx);
-                    if te.mark.is_none() {
+                    if te.mark.is_none() && self.text_blink < 128 {
+                        // C SPRITE_TEXT_CURSOR: 1x12 FORGRND bar at
+                        // y + ty - 1 (ft2_video.c:404, 1115)
                         self.video
-                            .fill_rect(cx, y + usize::from(te.kind == 2 || te.kind == 3), 1, 8, crate::video::PAL_FORGRND);
+                            .fill_rect(cx, y.saturating_sub(1) + usize::from(te.kind >= 2), 1, 12, crate::video::PAL_FORGRND);
                     }
                 }
             }
@@ -8254,8 +8269,8 @@ impl eframe::App for Ft2App {
                             let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
                                 .saturating_sub(te.offs)
                                 .min(x + w - tx);
-                            if te.mark.is_none() {
-                                self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
+                            if te.mark.is_none() && self.text_blink < 128 {
+                                self.video.fill_rect(cx, y, 1, 12, crate::video::PAL_FORGRND);
                             }
                         }
                     }
@@ -8276,8 +8291,8 @@ impl eframe::App for Ft2App {
                             let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
                                 .saturating_sub(te.offs)
                                 .min(x + w - tx);
-                            if te.mark.is_none() {
-                                self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
+                            if te.mark.is_none() && self.text_blink < 128 {
+                                self.video.fill_rect(cx, y, 1, 12, crate::video::PAL_FORGRND);
                             }
                         }
                     }
@@ -11819,6 +11834,7 @@ mod btn_tests {
             },
             held_btn: None,
             clip: String::new(),
+            text_blink: 0,
             sysreq_press_consumed: false,
             sysreq: None,
             sys_held: None,
@@ -12809,6 +12825,26 @@ mod btn_tests {
         let te = a.text_edit.unwrap();
         assert_eq!(te.mark, Some((0, 2)));
         assert_eq!(te.caret, 2);
+    }
+
+    #[test]
+    fn typed_caret_char_stays_inside_drawn_window() {
+        let mut a = app();
+        a.config_shown = true;
+        a.config_state.screen = config::SCREEN_MISC;
+        a.text_set(4, 0, "");
+        let (x, _y, w, _h, tx, _) = a.text_rect(4, 0);
+        a.text_activate(4, 0, x, tx, x + tx);
+        for _ in 0..40 {
+            a.text_edit_keys(egui::Key::A, egui::Modifiers::default());
+        }
+        let te = a.text_edit.unwrap();
+        let render_w = w - 4;
+        let cw = crate::video::text_width(crate::video::Font::Font1, "a");
+        // caret bar column (after 40 chars) must land at or before the
+        // window end, i.e. flush against the last drawn char
+        let cum: usize = 40 * cw;
+        assert!(cum <= te.offs + render_w, "caret at cum {cum} past window end (offs {} render_w {render_w})", te.offs);
     }
 
     #[test]
