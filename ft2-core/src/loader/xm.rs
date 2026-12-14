@@ -596,55 +596,62 @@ fn unpack_pattern(src: &[u8], rows: usize, num_channels: usize) -> Result<Patter
             if bytes_written >= unpacked_bytes || src_pos >= src.len() {
                 return Ok(patt); // pack error / truncated: stop early
             }
-            let byte = src[src_pos];
-            src_pos += 1;
-
-            let (note, instr, vol, efx, efx_data) = if byte & 128 != 0 {
-                (
-                    take_if(src, &mut src_pos, byte & 1 != 0),
-                    take_if(src, &mut src_pos, byte & 2 != 0),
-                    take_if(src, &mut src_pos, byte & 4 != 0),
-                    take_if(src, &mut src_pos, byte & 8 != 0),
-                    take_if(src, &mut src_pos, byte & 16 != 0),
-                )
-            } else {
-                (
-                    byte,
-                    take(src, &mut src_pos),
-                    take(src, &mut src_pos),
-                    take(src, &mut src_pos),
-                    take(src, &mut src_pos),
-                )
-            };
-
+            let (note, instr, vol, efx, efx_data) = unpack_cell(src, &mut src_pos);
             patt.notes[row * MAX_CHANNELS + j] = PatternNote { note, instr, vol, efx, efx_data };
             bytes_written += 5;
         }
 
         // skip channel data beyond the loaded set (files declaring >num_channels)
-        let mut j = channels_to_load;
-        while j < num_channels {
-            if bytes_written >= unpacked_bytes || src_pos >= src.len() {
-                return Ok(patt);
-            }
-            let byte = src[src_pos];
-            src_pos += 1;
-            if byte & 128 != 0 {
-                for bit in [1u8, 2, 4, 8, 16] {
-                    if byte & bit != 0 {
-                        src_pos += 1;
-                    }
-                }
-            } else {
-                src_pos += 4;
-            }
-            bytes_written += 5;
-            j += 1;
+        if !unpack_skip_extra(src, &mut src_pos, bytes_written, unpacked_bytes, channels_to_load, num_channels) {
+            return Ok(patt);
         }
         // cells [num_channels..MAX_CHANNELS] remain default (zero)
     }
 
     Ok(patt)
+}
+
+/// One packed XM cell: the 128-bit presence mask picks take_if vs take.
+fn unpack_cell(src: &[u8], src_pos: &mut usize) -> (u8, u8, u8, u8, u8) {
+    let byte = src[*src_pos];
+    *src_pos += 1;
+    if byte & 128 != 0 {
+        (
+            take_if(src, src_pos, byte & 1 != 0),
+            take_if(src, src_pos, byte & 2 != 0),
+            take_if(src, src_pos, byte & 4 != 0),
+            take_if(src, src_pos, byte & 8 != 0),
+            take_if(src, src_pos, byte & 16 != 0),
+        )
+    } else {
+        (byte, take(src, src_pos), take(src, src_pos), take(src, src_pos), take(src, src_pos))
+    }
+}
+
+/// Skip channel data beyond the loaded set; false when the stream ended
+/// early (pack error / truncated file).
+fn unpack_skip_extra(src: &[u8], src_pos: &mut usize, bytes_written: usize, unpacked_bytes: usize, channels_to_load: usize, num_channels: usize) -> bool {
+    let mut j = channels_to_load;
+    let mut bytes_written = bytes_written;
+    while j < num_channels {
+        if bytes_written >= unpacked_bytes || *src_pos >= src.len() {
+            return false;
+        }
+        let byte = src[*src_pos];
+        *src_pos += 1;
+        if byte & 128 != 0 {
+            for bit in [1u8, 2, 4, 8, 16] {
+                if byte & bit != 0 {
+                    *src_pos += 1;
+                }
+            }
+        } else {
+            *src_pos += 4;
+        }
+        bytes_written += 5;
+        j += 1;
+    }
+    true
 }
 
 #[inline]
