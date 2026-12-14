@@ -326,79 +326,28 @@ impl Engine {
     /// Mix one voice into the mix buffer. `ramp` selects the volume-ramping
     /// variant (fadeout voices always ramp).
     fn mix_voice(&mut self, voice_idx: usize, buffer_position: usize, num_samples: usize, ramp: bool) {
-        // snapshot voice state into locals (avoids holding borrows across the loop)
-        let pcm = match &self.voices[voice_idx].pcm {
-            Some(p) => p.clone(),
-            None => return,
-        };
-        let left_edge_taps = self.voices[voice_idx].left_edge_taps.clone();
-        let delta = self.voices[voice_idx].delta;
-        let mut pos = self.voices[voice_idx].position;
-        let mut frac = self.voices[voice_idx].position_frac;
-        let sample_end = self.voices[voice_idx].sample_end;
-        let loop_start = self.voices[voice_idx].loop_start;
-        let loop_length = self.voices[voice_idx].loop_length;
-        let loop_end = loop_start + loop_length;
-        let loop_type = self.voices[voice_idx].loop_type;
-        let mut sb = self.voices[voice_idx].sampling_backwards;
-        let mut has_loop = self.voices[voice_idx].has_loop;
-        let mut ramp_length = self.voices[voice_idx].volume_ramp_length;
-        let is_fade_out = self.voices[voice_idx].is_fade_out_voice;
-        let mut vol_l = self.voices[voice_idx].f_curr_volume_l;
-        let mut vol_r = self.voices[voice_idx].f_curr_volume_r;
-        let mut vol_l_delta = if ramp { self.voices[voice_idx].f_volume_l_delta } else { 0.0 };
-        let mut vol_r_delta = if ramp { self.voices[voice_idx].f_volume_r_delta } else { 0.0 };
-        let interp = self.interpolation;
-        let is16 = pcm.is_16bit();
-        // windowed-sinc kernel LUT (selected by resampling delta); empty for
-        // other interpolation types
-        let sinc_lut: &[f32] = if interp == INTERPOLATION_SINC8 || interp == INTERPOLATION_SINC16 {
-            let tables = sinc::sinc_tables();
-            let kernel = tables.kernel_for_delta(delta);
-            tables.lut_for(interp, kernel)
-        } else {
-            &[]
+        // snapshot voice state (avoids holding borrows across the loop)
+        let Some((ctx, mut st, is_fade_out)) = self.mix_voice_setup(voice_idx, ramp) else {
+            return;
         };
 
         let end = (buffer_position + num_samples).min(self.mix_buffer_l.len());
-        let mut active = true;
         {
             let buf_l = &mut self.mix_buffer_l[buffer_position..end];
             let buf_r = &mut self.mix_buffer_r[buffer_position..end];
 
             let mut samples_left = num_samples;
-            let mut buf_idx = 0usize;
 
-            while samples_left > 0 && active {
+            while samples_left > 0 && st.active {
                 // LIMIT_MIX_NUM: how many samples until we reach sample_end
-                let mut samples_to_mix: u32 = {
-                    let i = (sample_end - 1 - pos) as i64;
-                    let frac32 = frac & MIXER_FRAC_MASK;
-                    let dividend = ((i as u64) << MIXER_FRAC_BITS) | (MIXER_FRAC_MASK - frac32);
-                    match dividend.checked_div(delta) {
-                        Some(p) => (p as u32) + 1,
-                        None => u32::MAX,
-                    }
-                };
+                let mut samples_to_mix = mix_limit_num(st.pos, st.frac, ctx.delta, ctx.sample_end, samples_left);
                 if (samples_to_mix as usize) > samples_left {
                     samples_to_mix = samples_left as u32;
                 }
 
                 // LIMIT_MIX_NUM_RAMP
-                if ramp {
-                    if ramp_length == 0 {
-                        vol_l_delta = 0.0;
-                        vol_r_delta = 0.0;
-                        if is_fade_out {
-                            active = false;
-                            break;
-                        }
-                    } else {
-                        if samples_to_mix > ramp_length {
-                            samples_to_mix = ramp_length;
-                        }
-                        ramp_length -= samples_to_mix;
-                    }
+                if !mix_ramp_step(&mut st, ramp, is_fade_out, &mut samples_to_mix) {
+                    break;
                 }
 
                 samples_left -= samples_to_mix as usize;
@@ -406,123 +355,242 @@ impl Engine {
                     break;
                 }
 
-                if sb && loop_type == LOOP_PINGPONG {
-                    // ---- backward (ping-pong reverse) chunk ----
-                    // C: tmpDelta = 0 - delta (uint64); deltaHi = (int32)((int64)tmpDelta >> 32);
-                    //    deltaLo = (uint32)(tmpDelta & MASK)
-                    let tmp_delta = delta.wrapping_neg();
-                    let rev_base_off = (loop_start + loop_end) as i64;
-                    let rpos = !pos;
-                    let mut roff = rev_base_off + (rpos as i64);
-                    let mut bfrac = frac ^ MIXER_FRAC_MASK;
-                    let delta_hi = ((tmp_delta as i64) >> 32) as i32;
-                    let delta_lo = (tmp_delta & MIXER_FRAC_MASK) as u32;
-
-                    for _ in 0..samples_to_mix {
-                        if buf_idx >= buf_l.len() {
-                            break;
-                        }
-                        let tapfix = if has_loop && roff <= loop_start as i64 + MAX_LEFT_TAPS as i64 {
-                            Some((left_edge_taps.as_slice(), loop_start))
-                        } else {
-                            None
-                        };
-                        let fs = render_sample(&pcm, roff, bfrac, interp, is16, sinc_lut, tapfix);
-                        buf_l[buf_idx] += fs * vol_l;
-                        buf_r[buf_idx] += fs * vol_r;
-                        buf_idx += 1;
-                        vol_l += vol_l_delta;
-                        vol_r += vol_r_delta;
-                        // INC_POS_PINGPONG
-                        bfrac = bfrac.wrapping_add(delta_lo as u64);
-                        roff += (bfrac >> MIXER_FRAC_BITS) as i64;
-                        roff += delta_hi as i64;
-                        bfrac &= MIXER_FRAC_MASK;
-                    }
-
-                    // END_PINGPONG (backward)
-                    bfrac ^= MIXER_FRAC_MASK;
-                    pos = !((roff - rev_base_off) as i32);
-                    frac = bfrac;
-
-                    // WRAP_PINGPONG_LOOP
-                    if pos >= sample_end {
-                        let mut guard = 0;
-                        while pos >= sample_end && guard < 1_000_000 {
-                            pos = pos.wrapping_sub(loop_length);
-                            sb = !sb;
-                            guard += 1;
-                        }
-                        has_loop = true;
-                    }
-                } else {
-                    // ---- forward chunk ----
-                    for _ in 0..samples_to_mix {
-                        if buf_idx >= buf_l.len() {
-                            break;
-                        }
-                        let tapfix = if has_loop && (pos as i64) <= loop_start as i64 + MAX_LEFT_TAPS as i64 {
-                            Some((left_edge_taps.as_slice(), loop_start))
-                        } else {
-                            None
-                        };
-                        let fs = render_sample(&pcm, pos as i64, frac, interp, is16, sinc_lut, tapfix);
-                        buf_l[buf_idx] += fs * vol_l;
-                        buf_r[buf_idx] += fs * vol_r;
-                        buf_idx += 1;
-                        vol_l += vol_l_delta;
-                        vol_r += vol_r_delta;
-                        // INC_POS
-                        frac = frac.wrapping_add(delta);
-                        pos = pos.wrapping_add((frac >> MIXER_FRAC_BITS) as i32);
-                        frac &= MIXER_FRAC_MASK;
-                    }
-
-                    if pos >= sample_end {
-                        match loop_type {
-                            LOOP_DISABLED => {
-                                // HANDLE_SAMPLE_END
-                                active = false;
-                                break;
-                            }
-                            LOOP_FORWARD => {
-                                // WRAP_LOOP
-                                let mut guard = 0;
-                                while pos >= sample_end && guard < 1_000_000 {
-                                    pos = pos.wrapping_sub(loop_length);
-                                    guard += 1;
-                                }
-                                has_loop = true;
-                            }
-                            _ => {
-                                // ping-pong forward chunk done → wrap + flip
-                                let mut guard = 0;
-                                while pos >= sample_end && guard < 1_000_000 {
-                                    pos = pos.wrapping_sub(loop_length);
-                                    sb = !sb;
-                                    guard += 1;
-                                }
-                                has_loop = true;
-                            }
-                        }
-                    }
+                if st.sb && ctx.loop_type == LOOP_PINGPONG {
+                    mix_back_chunk(&ctx, &mut st, buf_l, buf_r, samples_to_mix);
+                } else if !mix_fwd_chunk(&ctx, &mut st, buf_l, buf_r, samples_to_mix) {
+                    break;
                 }
             }
         }
 
         // write voice state back
         let v = &mut self.voices[voice_idx];
-        v.position = pos;
-        v.position_frac = frac;
-        v.sampling_backwards = sb;
-        v.has_loop = has_loop;
-        v.volume_ramp_length = ramp_length;
-        v.f_curr_volume_l = vol_l;
-        v.f_curr_volume_r = vol_r;
-        v.active = active;
+        v.position = st.pos;
+        v.position_frac = st.frac;
+        v.sampling_backwards = st.sb;
+        v.has_loop = st.has_loop;
+        v.volume_ramp_length = st.ramp_length;
+        v.f_curr_volume_l = st.vol_l;
+        v.f_curr_volume_r = st.vol_r;
+        v.active = st.active;
+    }
+
+    /// The voice snapshot: read-only mixing context, the per-voice cursor and
+    /// the fade-out flag. None when the voice has no PCM.
+    fn mix_voice_setup(&self, voice_idx: usize, ramp: bool) -> Option<(MixCtx<'static>, MixState, bool)> {
+        let pcm = match &self.voices[voice_idx].pcm {
+            Some(p) => p.clone(),
+            None => return None,
+        };
+        let interp = self.interpolation;
+        // windowed-sinc kernel LUT (selected by resampling delta); empty for
+        // other interpolation types
+        let sinc_lut: &'static [f32] = if interp == INTERPOLATION_SINC8 || interp == INTERPOLATION_SINC16 {
+            let tables = sinc::sinc_tables();
+            let kernel = tables.kernel_for_delta(self.voices[voice_idx].delta);
+            tables.lut_for(interp, kernel)
+        } else {
+            &[]
+        };
+        let is16 = pcm.is_16bit();
+        let is_fade_out = self.voices[voice_idx].is_fade_out_voice;
+        let ctx = MixCtx {
+            pcm,
+            taps: self.voices[voice_idx].left_edge_taps.clone(),
+            delta: self.voices[voice_idx].delta,
+            sample_end: self.voices[voice_idx].sample_end,
+            loop_start: self.voices[voice_idx].loop_start,
+            loop_length: self.voices[voice_idx].loop_length,
+            loop_end: self.voices[voice_idx].loop_start + self.voices[voice_idx].loop_length,
+            loop_type: self.voices[voice_idx].loop_type,
+            interp,
+            is16,
+            sinc_lut,
+        };
+        let st = MixState {
+            pos: self.voices[voice_idx].position,
+            frac: self.voices[voice_idx].position_frac,
+            sb: self.voices[voice_idx].sampling_backwards,
+            has_loop: self.voices[voice_idx].has_loop,
+            ramp_length: self.voices[voice_idx].volume_ramp_length,
+            vol_l: self.voices[voice_idx].f_curr_volume_l,
+            vol_r: self.voices[voice_idx].f_curr_volume_r,
+            vol_l_delta: if ramp { self.voices[voice_idx].f_volume_l_delta } else { 0.0 },
+            vol_r_delta: if ramp { self.voices[voice_idx].f_volume_r_delta } else { 0.0 },
+            active: true,
+            buf_idx: 0,
+        };
+        Some((ctx, st, is_fade_out))
     }
 }
 
+/// Read-only voice state a mixing chunk works over.
+struct MixCtx<'a> {
+    pcm: std::sync::Arc<SamplePcm>,
+    taps: Vec<i32>,
+    delta: u64,
+    sample_end: i32,
+    loop_start: i32,
+    loop_length: i32,
+    loop_end: i32,
+    loop_type: u8,
+    interp: u8,
+    is16: bool,
+    sinc_lut: &'a [f32],
+}
+
+/// The per-voice mixing cursor: position, volumes and ramp bookkeeping.
+struct MixState {
+    pos: i32,
+    frac: u64,
+    sb: bool,
+    has_loop: bool,
+    ramp_length: u32,
+    vol_l: f32,
+    vol_r: f32,
+    vol_l_delta: f32,
+    vol_r_delta: f32,
+    active: bool,
+    buf_idx: usize,
+}
+
+/// LIMIT_MIX_NUM: samples until the voice reaches sample_end.
+/// LIMIT_MIX_NUM: samples until the voice reaches sample_end.
+fn mix_limit_num(pos: i32, frac: u64, delta: u64, sample_end: i32, samples_left: usize) -> u32 {
+    let _ = samples_left;
+    let i = (sample_end - 1 - pos) as i64;
+    let frac32 = frac & MIXER_FRAC_MASK;
+    let dividend = ((i as u64) << MIXER_FRAC_BITS) | (MIXER_FRAC_MASK - frac32);
+    match dividend.checked_div(delta) {
+        Some(p) => (p as u32) + 1,
+        None => u32::MAX,
+    }
+}
+
+/// LIMIT_MIX_NUM_RAMP: clamp to the volume ramp, zero the deltas at its end;
+/// false when the fade-out voice dies here.
+fn mix_ramp_step(st: &mut MixState, ramp: bool, is_fade_out: bool, samples_to_mix: &mut u32) -> bool {
+    if ramp {
+        if st.ramp_length == 0 {
+            st.vol_l_delta = 0.0;
+            st.vol_r_delta = 0.0;
+            if is_fade_out {
+                return false;
+            }
+        } else {
+            if *samples_to_mix > st.ramp_length {
+                *samples_to_mix = st.ramp_length;
+            }
+            st.ramp_length -= *samples_to_mix;
+        }
+    }
+    true
+}
+
+/// ---- backward (ping-pong reverse) chunk ----
+/// C: tmpDelta = 0 - delta (uint64); deltaHi = (int32)((int64)tmpDelta >> 32);
+///    deltaLo = (uint32)(tmpDelta & MASK)
+fn mix_back_chunk(ctx: &MixCtx, st: &mut MixState, buf_l: &mut [f32], buf_r: &mut [f32], samples_to_mix: u32) {
+    let tmp_delta = ctx.delta.wrapping_neg();
+    let rev_base_off = (ctx.loop_start + ctx.loop_end) as i64;
+    let rpos = !st.pos;
+    let mut roff = rev_base_off + (rpos as i64);
+    let mut bfrac = st.frac ^ MIXER_FRAC_MASK;
+    let delta_hi = ((tmp_delta as i64) >> 32) as i32;
+    let delta_lo = (tmp_delta & MIXER_FRAC_MASK) as u32;
+
+    for _ in 0..samples_to_mix {
+        if st.buf_idx >= buf_l.len() {
+            break;
+        }
+        let tapfix = if st.has_loop && roff <= ctx.loop_start as i64 + MAX_LEFT_TAPS as i64 {
+            Some((ctx.taps.as_slice(), ctx.loop_start))
+        } else {
+            None
+        };
+        let fs = render_sample(&ctx.pcm, roff, bfrac, ctx.interp, ctx.is16, ctx.sinc_lut, tapfix);
+        buf_l[st.buf_idx] += fs * st.vol_l;
+        buf_r[st.buf_idx] += fs * st.vol_r;
+        st.buf_idx += 1;
+        st.vol_l += st.vol_l_delta;
+        st.vol_r += st.vol_r_delta;
+        // INC_POS_PINGPONG
+        bfrac = bfrac.wrapping_add(delta_lo as u64);
+        roff += (bfrac >> MIXER_FRAC_BITS) as i64;
+        roff += delta_hi as i64;
+        bfrac &= MIXER_FRAC_MASK;
+    }
+
+    // END_PINGPONG (backward)
+    bfrac ^= MIXER_FRAC_MASK;
+    st.pos = !((roff - rev_base_off) as i32);
+    st.frac = bfrac;
+
+    // WRAP_PINGPONG_LOOP
+    if st.pos >= ctx.sample_end {
+        let mut guard = 0;
+        while st.pos >= ctx.sample_end && guard < 1_000_000 {
+            st.pos = st.pos.wrapping_sub(ctx.loop_length);
+            st.sb = !st.sb;
+            guard += 1;
+        }
+        st.has_loop = true;
+    }
+}
+
+/// ---- forward chunk ----; false when the sample end kills the voice
+fn mix_fwd_chunk(ctx: &MixCtx, st: &mut MixState, buf_l: &mut [f32], buf_r: &mut [f32], samples_to_mix: u32) -> bool {
+    for _ in 0..samples_to_mix {
+        if st.buf_idx >= buf_l.len() {
+            break;
+        }
+        let tapfix = if st.has_loop && (st.pos as i64) <= ctx.loop_start as i64 + MAX_LEFT_TAPS as i64 {
+            Some((ctx.taps.as_slice(), ctx.loop_start))
+        } else {
+            None
+        };
+        let fs = render_sample(&ctx.pcm, st.pos as i64, st.frac, ctx.interp, ctx.is16, ctx.sinc_lut, tapfix);
+        buf_l[st.buf_idx] += fs * st.vol_l;
+        buf_r[st.buf_idx] += fs * st.vol_r;
+        st.buf_idx += 1;
+        st.vol_l += st.vol_l_delta;
+        st.vol_r += st.vol_r_delta;
+        // INC_POS
+        st.frac = st.frac.wrapping_add(ctx.delta);
+        st.pos = st.pos.wrapping_add((st.frac >> MIXER_FRAC_BITS) as i32);
+        st.frac &= MIXER_FRAC_MASK;
+    }
+
+    if st.pos >= ctx.sample_end {
+        match ctx.loop_type {
+            LOOP_DISABLED => {
+                // HANDLE_SAMPLE_END
+                st.active = false;
+                return false;
+            }
+            LOOP_FORWARD => {
+                // WRAP_LOOP
+                let mut guard = 0;
+                while st.pos >= ctx.sample_end && guard < 1_000_000 {
+                    st.pos = st.pos.wrapping_sub(ctx.loop_length);
+                    guard += 1;
+                }
+                st.has_loop = true;
+            }
+            _ => {
+                // ping-pong forward chunk done → wrap + flip
+                let mut guard = 0;
+                while st.pos >= ctx.sample_end && guard < 1_000_000 {
+                    st.pos = st.pos.wrapping_sub(ctx.loop_length);
+                    st.sb = !st.sb;
+                    guard += 1;
+                }
+                st.has_loop = true;
+            }
+        }
+    }
+    true
+}
 /// Read a raw sample value at logical offset `roff + tap` (zero-filled outside
 /// the logical data, matching the padded buffer).
 #[inline]
