@@ -9915,12 +9915,32 @@ impl eframe::App for Ft2App {
                     let row = (ly - 5) / 11;
                     if row < 8 {
                         if self.extended {
-                            // C extended switcher: column 1 (src) rows 0-3,
-                            // column 2 (cur) rows 4-7
-                            if (406..505).contains(&lx) && row < 4 {
-                                self.src_instr = (self.instr_bank_offset + row as u8 + 1).min(ft2_core::consts::MAX_INST as u8);
-                            } else if (529..628).contains(&lx) && row >= 4 {
-                                self.cur_instr = (self.instr_bank_offset + (row - 4) as u8 + 1).min(ft2_core::consts::MAX_INST as u8);
+                            // C testInstrSwitcherExtended: y 5..47, four
+                            // rows per column pair; the 1px spacer row
+                            // ((y-5)%11==10) is consumed, not clicked. In
+                            // each column pair the index strip (388..402 /
+                            // 511..525) picks the source instrument and the
+                            // name box (406..503 / 529..626) the
+                            // destination, so the name highlight follows
+                            // the row just like the index highlight does
+                            let y5 = ly - 5;
+                            if y5 <= 42 && y5 % 11 != 10 {
+                                let row = y5 / 11;
+                                let base = if lx >= 511 { 5 } else { 1 };
+                                let is_dst = if lx >= 511 { (529..=626).contains(&lx) } else { (406..=503).contains(&lx) };
+                                let in_col = if lx >= 511 {
+                                    (511..=525).contains(&lx) || (529..=626).contains(&lx)
+                                } else {
+                                    (388..=402).contains(&lx) || (406..=503).contains(&lx)
+                                };
+                                if in_col {
+                                    let entry = (self.instr_bank_offset + base as u8 + row as u8).min(ft2_core::consts::MAX_INST as u8);
+                                    if is_dst {
+                                        self.cur_instr = entry;
+                                    } else {
+                                        self.src_instr = entry;
+                                    }
+                                }
                             }
                         } else if (424..439).contains(&lx) {
                             self.src_instr = (self.instr_bank_offset + row as u8 + 1).min(ft2_core::consts::MAX_INST as u8);
@@ -10031,6 +10051,28 @@ impl eframe::App for Ft2App {
                 }
             }
             if pressed && !swallowed {
+                // C showPatternEditorExtended draws only the pos-ed arrows,
+                // swap, pattern arrows, pattern length and exit over the top
+                // band: the main-screen buttons behind it are not on screen
+                // and must not take clicks that land on the switcher or the
+                // extended chrome
+                const EXT_CLICKABLE: [&str; 15] = [
+                    "pos_up",
+                    "pos_down",
+                    "ins",
+                    "del",
+                    "patt_up",
+                    "patt_down",
+                    "len_up",
+                    "len_down",
+                    "rep_up",
+                    "rep_down",
+                    "edit_patt_up",
+                    "edit_patt_down",
+                    "ptn_len_up",
+                    "ptn_len_down",
+                    "ext_exit",
+                ];
                 let hit = [
                     ("disk_op", &framework::DISK_OP),
                     ("logo", &framework::PB_LOGO),
@@ -10112,7 +10154,8 @@ impl eframe::App for Ft2App {
                 ]
                 .iter()
                 .find(|(_, b)| lx >= b.x as usize && lx < b.x as usize + b.w as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
-                .map(|(id, _)| *id);
+                .map(|(id, _)| *id)
+                .filter(|id| !self.extended || EXT_CLICKABLE.contains(id));
                 match hit {
                     Some("rec_sng") | Some("rec_patt") => {
                         if let Some(p) = self.player.as_ref() {
