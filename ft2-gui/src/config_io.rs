@@ -213,7 +213,7 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
         (OFF_PAT_PATH_LEN, &c.def_patts),
         (OFF_TRK_PATH_LEN, &c.def_tracks),
     ] {
-        let bytes = &val.as_bytes()[..val.as_bytes().len().min(79)];
+        let bytes = &val.as_bytes()[..val.len().min(79)];
         buf[off] = bytes.len() as u8;
         buf[off + 1..off + 81].fill(0);
         buf[off + 1..off + 1 + bytes.len()].copy_from_slice(bytes);
