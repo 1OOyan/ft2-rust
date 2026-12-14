@@ -189,35 +189,10 @@ impl Engine {
     fn voice_trigger(&mut self, ch_idx: usize, position: i32) {
         let instr_num = self.channels[ch_idx].instr_num as usize;
         let smp_num = self.channels[ch_idx].smp_num as usize;
-        // scope trigger data extracted before the mutable scope write
-        let scope_data = self
-            .module
-            .instrument(instr_num)
-            .and_then(|ins| ins.samples.get(smp_num))
-            .map(|s| (s.pcm.clone(), s.flags, s.length, s.loop_start, s.loop_length));
-        match &scope_data {
-            Some(d) => self.scope_trigger(ch_idx, d, position),
-            None => {
-                if let Ok(mut sc) = self.scopes.lock() {
-                    if ch_idx < sc.ch.len() {
-                        sc.ch[ch_idx].active = false;
-                    }
-                }
-            }
-        }
+        self.voice_scope_trigger(ch_idx, position);
 
-        let pcm = match self.module.instrument(instr_num).and_then(|ins| ins.samples.get(smp_num)) {
-            Some(s) => match &s.pcm {
-                Some(p) => p.clone(),
-                None => {
-                    self.voices[ch_idx].active = false;
-                    return;
-                }
-            },
-            None => {
-                self.voices[ch_idx].active = false;
-                return;
-            }
+        let Some(pcm) = self.voice_take_pcm(ch_idx, instr_num, smp_num) else {
+            return;
         };
 
         let Some(s) = self.module.instrument(instr_num).and_then(|ins| ins.samples.get(smp_num)) else {
@@ -255,6 +230,46 @@ impl Engine {
             return;
         }
         v.active = true;
+    }
+
+    /// C handleScopesFromChQueue trigger: mirror the (pcm, flags, geometry)
+    /// into the scope, or deactivate the scope channel when absent.
+    fn voice_scope_trigger(&mut self, ch_idx: usize, position: i32) {
+        let instr_num = self.channels[ch_idx].instr_num as usize;
+        let smp_num = self.channels[ch_idx].smp_num as usize;
+        // scope trigger data extracted before the mutable scope write
+        let scope_data = self
+            .module
+            .instrument(instr_num)
+            .and_then(|ins| ins.samples.get(smp_num))
+            .map(|s| (s.pcm.clone(), s.flags, s.length, s.loop_start, s.loop_length));
+        match &scope_data {
+            Some(d) => self.scope_trigger(ch_idx, d, position),
+            None => {
+                if let Ok(mut sc) = self.scopes.lock() {
+                    if ch_idx < sc.ch.len() {
+                        sc.ch[ch_idx].active = false;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The voice's PCM clone; a missing sample or PCM deactivates the voice.
+    fn voice_take_pcm(&mut self, ch_idx: usize, instr_num: usize, smp_num: usize) -> Option<std::sync::Arc<SamplePcm>> {
+        match self.module.instrument(instr_num).and_then(|ins| ins.samples.get(smp_num)) {
+            Some(s) => match &s.pcm {
+                Some(p) => Some(p.clone()),
+                None => {
+                    self.voices[ch_idx].active = false;
+                    None
+                }
+            },
+            None => {
+                self.voices[ch_idx].active = false;
+                None
+            }
+        }
     }
 
     // ------------------------------------------------------------------
