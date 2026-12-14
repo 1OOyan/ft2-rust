@@ -94,7 +94,7 @@ jobs:
             fi
           fi
           for f in build/packages/*; do
-            code=$(curl -s -o /tmp/ft2_up.json -w "%{http_code}" -X POST "${hdr[@]}" -H "Content-Type: application/octet-stream" \
+            code=$(curl -s --http1.1 --retry 3 --retry-delay 5 -o /tmp/ft2_up.json -w "%{http_code}" -X POST "${hdr[@]}" -H "Content-Type: application/octet-stream" \
               --data-binary @"$f" \
               "$api/$rid/assets?name=$(basename "$f")")
             echo "asset upload $(basename "$f"): $code"
@@ -223,7 +223,7 @@ jobs:
             fi
           fi
           for f in build/msi/*; do
-            code=$(curl -s -o /tmp/ft2_up.json -w "%{http_code}" -X POST "${hdr[@]}" -H "Content-Type: application/octet-stream" \
+            code=$(curl -s --http1.1 --retry 3 --retry-delay 5 -o /tmp/ft2_up.json -w "%{http_code}" -X POST "${hdr[@]}" -H "Content-Type: application/octet-stream" \
               --data-binary @"$f" \
               "$api/$rid/assets?name=$(basename "$f")")
             echo "asset upload $(basename "$f"): $code"
