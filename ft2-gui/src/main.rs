@@ -7937,7 +7937,12 @@ impl Ft2App {
         match self.fs_step {
             1 if self.fs_wait == 0 => {
                 if self.fullscreen {
-                    cmds.push(FsCmd::Resizable(self.fullscreen));
+                    // lift the non-resizable pin during the transition: the
+                    // hint makes winit clamp the incoming fullscreen resize,
+                    // so the panel would never learn the new size and the
+                    // paint would stay small inside the fullscreen window;
+                    // exit step 3 re-pins for the windowed steady state
+                    cmds.push(FsCmd::Resizable(true));
                     cmds.push(FsCmd::Decorations(!self.fullscreen));
                 } else {
                     // leaving fullscreen releases the WM state first: the WM
@@ -7995,19 +8000,25 @@ impl Ft2App {
                 }
             }
             2 if self.fs_wait == 0 => {
-                // watchdog: the request went out 20 frames ago; did the WM
-                // actually take the fullscreen state?
-                let ok = self.fs_inner.x >= self.fs_mon.x * 0.95 && self.fs_inner.y >= self.fs_mon.y * 0.95;
+                // watchdog: the request went out twenty frames ago; did the WM
+                // take the fullscreen state? This WM sometimes answers a
+                // fullscreen request with a maximize instead (the title bar
+                // strip keeps the interior ~4.7% short), which is still a
+                // fullscreen-shaped window the paint must fill
+                let ok = self.fs_inner.x >= self.fs_mon.x * 0.95 && self.fs_inner.y >= self.fs_mon.y * 0.9;
                 if ok {
                     self.fs_check = 0;
                     self.fs_step = 0;
                     if std::env::var_os("FT2_RECDBG").is_some() {
                         eprintln!("[recdbg] fs watchdog: accepted, pump idle");
                     }
-                } else if self.fs_retries == 0 {
-                    self.fs_retries = 1;
+                } else if self.fs_retries < 3 {
+                    // this WM grants the fullscreen state non-deterministically;
+                    // ride out the flaky window with spaced retries before the
+                    // decorated fallback
+                    self.fs_retries += 1;
                     cmds.push(FsCmd::Fullscreen(true));
-                    self.fs_wait = 60;
+                    self.fs_wait = 30 * self.fs_retries as u32;
                 } else {
                     // still not fullscreen: fall back to a decorated windowed
                     // state so the user never stares at a bare window; the
@@ -8037,6 +8048,13 @@ impl Ft2App {
                 "[recdbg] fs chk step={} wait={} inner={:?} mon={:?}",
                 self.fs_step, self.fs_wait, self.fs_inner, self.fs_mon
             );
+        }
+        if std::env::var_os("FT2_RECDBG").is_some()
+            && self.fs_step == 0
+            && self.fs_wait == 0
+            && self.frame_count.load(std::sync::atomic::Ordering::Relaxed).is_multiple_of(30)
+        {
+            eprintln!("[recdbg] fs idle avail={:?} panel={:?} fs={}", self.fs_inner, self.panel_size, self.fullscreen);
         }
         (cmds, buttons)
     }
@@ -15778,10 +15796,11 @@ mod btn_tests {
             }
         }
         assert!(saw_request);
-        // the WM never takes it: one retry, then the bail restores decorations
+        // the WM never takes it: three spaced retries, then the bail restores
+        // the decorations
         let mut retries = 0;
         let mut bailed = false;
-        for _ in 0..220 {
+        for _ in 0..260 {
             let (c, _) = a.fs_tick(2.0);
             if c == vec![FsCmd::Fullscreen(true)] {
                 retries += 1;
@@ -15792,7 +15811,7 @@ mod btn_tests {
             }
         }
         assert!(bailed, "the watchdog must restore the decorations");
-        assert_eq!(retries, 1);
+        assert_eq!(retries, 3);
         assert!(!a.fullscreen);
         assert_eq!(a.fs_step, 0);
         // and when the WM accepts, the pump just completes
