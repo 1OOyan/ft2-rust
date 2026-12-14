@@ -7404,154 +7404,172 @@ impl Ft2App {
     fn transpose_notes(&mut self, mode: u8, add: i8, all_ins: bool) {
         if mode == 3 {
             // C TRANSP_BLOCK (ft2_edit.c:1088): mark range, empty mark no-ops
-            let (mark_x1, mark_x2, mark_y1, mark_y2) = (self.patt_mark[0], self.patt_mark[1], self.patt_mark[2], self.patt_mark[3]);
-            if mark_y1 >= mark_y2 {
-                return;
-            }
-            let num_ch = self.module.as_ref().map(|m| m.song.num_channels as i32).unwrap_or(8);
-            let mark_x1 = mark_x1.min(num_ch - 1);
-            let mut mark_x2 = mark_x2.min(num_ch - 1);
-            if mark_x2 < mark_x1 {
-                mark_x2 = mark_x1;
-            }
-            let num_rows = self
-                .module
-                .as_ref()
-                .map(|m| m.pattern_num_rows[m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize] as i32)
-                .unwrap_or(64);
-            let mut mark_y1 = mark_y1;
-            let mut mark_y2 = mark_y2;
-            if mark_y1 >= num_rows {
-                mark_y1 = num_rows - 1;
-            }
-            if mark_y2 > num_rows {
-                mark_y2 = num_rows - mark_y1;
-            }
-            if mark_x1 < 0 || mark_y1 < 0 || mark_x2 < 0 || mark_y2 < 0 {
-                return;
-            }
-            let edit_pattern = {
-                let Some(m) = self.module.as_ref() else { return };
-                let patt = m.song.song_pos.max(0) as usize % m.song.orders.len();
-                m.song.orders[patt] as usize
-            };
-            {
-                let Some(m) = self.module.as_mut() else { return };
-                let cur_instr = self.cur_instr;
-                if let Some(Some(p)) = m.patterns.get_mut(edit_pattern) {
-                    for row in mark_y1..mark_y2 {
-                        for ch in mark_x1..=mark_x2 {
-                            let idx = (row as usize) * ft2_core::consts::MAX_CHANNELS + ch as usize;
-                            if idx < p.notes.len() {
-                                let pn = &mut p.notes[idx];
-                                if (1..=96).contains(&pn.note) && (all_ins || pn.instr == cur_instr) {
-                                    pn.note = pn.note.wrapping_add(add as i16 as u8);
-                                    if pn.note > 96 {
-                                        pn.note = 0;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
-                if let Some(Some(patt)) = m.patterns.get(edit_pattern) {
-                    p.pattern_edit(edit_pattern as u16, m.pattern_num_rows[edit_pattern], patt.notes.clone());
-                }
-            }
+            self.transpose_block(add, all_ins);
             return;
         }
-        let touched: Vec<usize> = {
-            let Some(m) = self.module.as_mut() else { return };
-            let num_ch = m.song.num_channels;
-            let cur_instr = self.cur_instr;
-            let mut touched = Vec::new();
-            let shift = |p: &mut ft2_core::data::PatternNote| {
-                if (1..=96).contains(&p.note) && (all_ins || p.instr == cur_instr) {
-                    p.note = p.note.wrapping_add(add as i16 as u8);
-                    if p.note > 96 {
-                        p.note = 0;
-                    }
-                }
-            };
-            match mode {
-                0 => {
-                    // track: cursor channel column, every row of the pattern
-                    let sp = m.song.song_pos.max(0) as usize;
-                    let patt = m.song.orders[sp] as usize;
-                    if let Some(Some(p)) = m.patterns.get_mut(patt) {
-                        let ch = self.cursor_ch;
-                        let mut idx = ch;
-                        for _ in 0..p.num_rows {
-                            if idx < p.notes.len() {
-                                let before = p.notes[idx].note;
-                                shift(&mut p.notes[idx]);
-                                if p.notes[idx].note != before {
-                                    touched.push(patt);
-                                }
-                            }
-                            idx += ft2_core::consts::MAX_CHANNELS;
-                        }
-                    }
-                }
-                1 => {
-                    // pattern: every channel, every row
-                    let sp = m.song.song_pos.max(0) as usize;
-                    let patt = m.song.orders[sp] as usize;
-                    if let Some(Some(p)) = m.patterns.get_mut(patt) {
-                        let mut changed = false;
-                        for row in 0..p.num_rows {
-                            for ch in 0..num_ch {
-                                let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
-                                if idx < p.notes.len() {
-                                    let before = p.notes[idx].note;
-                                    shift(&mut p.notes[idx]);
-                                    if p.notes[idx].note != before {
-                                        changed = true;
-                                    }
-                                }
-                            }
-                        }
-                        if changed {
-                            touched.push(patt);
-                        }
-                    }
-                }
-                _ => {
-                    // song: every non-empty pattern
-                    for patt in 0..m.patterns.len() {
-                        if let Some(Some(p)) = m.patterns.get_mut(patt) {
-                            let mut changed = false;
-                            for row in 0..p.num_rows {
-                                for ch in 0..num_ch {
-                                    let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
-                                    if idx < p.notes.len() {
-                                        let before = p.notes[idx].note;
-                                        shift(&mut p.notes[idx]);
-                                        if p.notes[idx].note != before {
-                                            changed = true;
-                                        }
-                                    }
-                                }
-                            }
-                            if changed {
-                                touched.push(patt);
-                            }
-                        }
-                    }
-                }
-            }
-            touched.sort_unstable();
-            touched.dedup();
-            touched
-        };
+        let touched = self.transpose_collect(mode, add, all_ins);
         for patt in touched {
             if let Some(m) = self.module.as_ref() {
                 if let Some(Some(p)) = m.patterns.get(patt) {
                     if let Some(pl) = self.player.as_ref() {
                         pl.pattern_edit(patt as u16, p.num_rows as i16, p.notes.clone());
                     }
+                }
+            }
+        }
+    }
+
+    /// C doTranspose block mode: clamp the mark, shift the marked cell box,
+    /// sync the touched pattern.
+    fn transpose_block(&mut self, add: i8, all_ins: bool) {
+        let Some((mx1, mx2, my1, my2, edit_pattern)) = self.transpose_block_mark() else {
+            return;
+        };
+        if let Some(m) = self.module.as_mut() {
+            Self::transpose_block_apply(m, (mx1, mx2, my1, my2), edit_pattern, add, all_ins, self.cur_instr);
+        }
+        if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
+            if let Some(Some(patt)) = m.patterns.get(edit_pattern) {
+                p.pattern_edit(edit_pattern as u16, m.pattern_num_rows[edit_pattern], patt.notes.clone());
+            }
+        }
+    }
+
+    /// C TRANSP_BLOCK mark guards: channel/row clamps and the negative bail.
+    fn transpose_block_mark(&self) -> Option<(i32, i32, i32, i32, usize)> {
+        let (mark_x1, mark_x2, mark_y1, mark_y2) = (self.patt_mark[0], self.patt_mark[1], self.patt_mark[2], self.patt_mark[3]);
+        if mark_y1 >= mark_y2 {
+            return None;
+        }
+        let num_ch = self.module.as_ref().map(|m| m.song.num_channels as i32).unwrap_or(8);
+        let mark_x1 = mark_x1.min(num_ch - 1);
+        let mut mark_x2 = mark_x2.min(num_ch - 1);
+        if mark_x2 < mark_x1 {
+            mark_x2 = mark_x1;
+        }
+        let num_rows = self
+            .module
+            .as_ref()
+            .map(|m| m.pattern_num_rows[m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize] as i32)
+            .unwrap_or(64);
+        let mut mark_y1 = mark_y1;
+        let mut mark_y2 = mark_y2;
+        if mark_y1 >= num_rows {
+            mark_y1 = num_rows - 1;
+        }
+        if mark_y2 > num_rows {
+            mark_y2 = num_rows - mark_y1;
+        }
+        if mark_x1 < 0 || mark_y1 < 0 || mark_x2 < 0 || mark_y2 < 0 {
+            return None;
+        }
+        let Some(m) = self.module.as_ref() else { return None };
+        let patt = m.song.song_pos.max(0) as usize % m.song.orders.len();
+        Some((mark_x1, mark_x2, mark_y1, mark_y2, m.song.orders[patt] as usize))
+    }
+
+    fn transpose_block_apply(m: &mut Module, (mx1, mx2, my1, my2): (i32, i32, i32, i32), edit_pattern: usize, add: i8, all_ins: bool, cur_instr: u8) {
+        if let Some(Some(p)) = m.patterns.get_mut(edit_pattern) {
+            for row in my1..my2 {
+                for ch in mx1..=mx2 {
+                    let idx = (row as usize) * ft2_core::consts::MAX_CHANNELS + ch as usize;
+                    if idx < p.notes.len() {
+                        let pn = &mut p.notes[idx];
+                        Self::shift_note(pn, add, all_ins, cur_instr);
+                    }
+                }
+            }
+        }
+    }
+
+    /// C doTranspose non-block modes: collect the touched pattern indices.
+    fn transpose_collect(&mut self, mode: u8, add: i8, all_ins: bool) -> Vec<usize> {
+        let Some(m) = self.module.as_mut() else { return Vec::new() };
+        let mut touched = Vec::new();
+        match mode {
+            0 => Self::transpose_track(m, self.cursor_ch, add, all_ins, self.cur_instr, &mut touched),
+            1 => Self::transpose_pattern(m, add, all_ins, self.cur_instr, &mut touched),
+            _ => Self::transpose_song(m, add, all_ins, self.cur_instr, &mut touched),
+        }
+        touched.sort_unstable();
+        touched.dedup();
+        touched
+    }
+
+    /// C doTranspose shift filter + wrap (notes outside 1..=96 erase to 0).
+    fn shift_note(p: &mut PatternNote, add: i8, all_ins: bool, cur_instr: u8) {
+        if (1..=96).contains(&p.note) && (all_ins || p.instr == cur_instr) {
+            p.note = p.note.wrapping_add(add as i16 as u8);
+            if p.note > 96 {
+                p.note = 0;
+            }
+        }
+    }
+
+    /// track: cursor channel column, every row of the pattern
+    fn transpose_track(m: &mut Module, cursor_ch: usize, add: i8, all_ins: bool, cur_instr: u8, touched: &mut Vec<usize>) {
+        let sp = m.song.song_pos.max(0) as usize;
+        let patt = m.song.orders[sp] as usize;
+        if let Some(Some(p)) = m.patterns.get_mut(patt) {
+            let mut idx = cursor_ch;
+            for _ in 0..p.num_rows {
+                if idx < p.notes.len() {
+                    let before = p.notes[idx].note;
+                    Self::shift_note(&mut p.notes[idx], add, all_ins, cur_instr);
+                    if p.notes[idx].note != before {
+                        touched.push(patt);
+                    }
+                }
+                idx += ft2_core::consts::MAX_CHANNELS;
+            }
+        }
+    }
+
+    /// pattern: every channel, every row
+    fn transpose_pattern(m: &mut Module, add: i8, all_ins: bool, cur_instr: u8, touched: &mut Vec<usize>) {
+        let sp = m.song.song_pos.max(0) as usize;
+        let patt = m.song.orders[sp] as usize;
+        let num_ch = m.song.num_channels;
+        if let Some(Some(p)) = m.patterns.get_mut(patt) {
+            let mut changed = false;
+            for row in 0..p.num_rows {
+                for ch in 0..num_ch {
+                    let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
+                    if idx < p.notes.len() {
+                        let before = p.notes[idx].note;
+                        Self::shift_note(&mut p.notes[idx], add, all_ins, cur_instr);
+                        if p.notes[idx].note != before {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if changed {
+                touched.push(patt);
+            }
+        }
+    }
+
+    /// song: every non-empty pattern
+    fn transpose_song(m: &mut Module, add: i8, all_ins: bool, cur_instr: u8, touched: &mut Vec<usize>) {
+        let num_ch = m.song.num_channels;
+        for patt in 0..m.patterns.len() {
+            if let Some(Some(p)) = m.patterns.get_mut(patt) {
+                let mut changed = false;
+                for row in 0..p.num_rows {
+                    for ch in 0..num_ch {
+                        let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
+                        if idx < p.notes.len() {
+                            let before = p.notes[idx].note;
+                            Self::shift_note(&mut p.notes[idx], add, all_ins, cur_instr);
+                            if p.notes[idx].note != before {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    touched.push(patt);
                 }
             }
         }
