@@ -460,6 +460,17 @@ struct TextEdit {
     anchor: usize,
 }
 
+/// Scratch state of one text-box edit pass (C textBox_t fields the key
+/// handlers mutate together).
+struct TeBox {
+    chars: Vec<char>,
+    caret: usize,
+    offs: usize,
+    mark: Option<(usize, usize)>,
+    anchor: usize,
+    changed: bool,
+}
+
 /// C PROG_NAME_STR (ft2_header.h)
 const PROG_NAME: &str = "Fasttracker II clone";
 
@@ -4923,161 +4934,27 @@ impl Ft2App {
     /// marked span, backspace/delete/type replace it
     fn text_edit_keys(&mut self, k: egui::Key, mods: egui::Modifiers) {
         let Some(te) = self.text_edit else { return };
-        let (kind, idx, mut caret, mut offs, mut mark, mut anchor) = (te.kind, te.idx, te.caret, te.offs, te.mark, te.anchor);
+        let (kind, idx) = (te.kind, te.idx);
         let maxc = self.text_rect(kind, idx).5;
-        let mut chars: Vec<char> = self.text_buf(kind, idx).chars().collect();
-        let mut changed = false;
-        let span = || mark.map(|(a, b)| (a.min(b), a.max(b)));
-        match k {
-            egui::Key::Enter | egui::Key::Escape => {
-                // trailing spaces draw no glyph but keep occupying cells, so
-                // a committed name ending in blanks reads as a phantom gap:
-                // the commit trims them (mid-string spaces are untouched)
-                let trimmed = chars.iter().rev().take_while(|c| **c == ' ').count();
-                if trimmed > 0 {
-                    chars.truncate(chars.len() - trimmed);
-                    self.text_set(kind, idx, &chars.into_iter().collect::<String>());
-                }
-                self.text_edit = None;
-                return;
-            }
-            egui::Key::A if mods.ctrl => {
-                // C SDLK_a (ft2_textboxes.c:829): Ctrl+A marks the whole text
-                mark = Some((0, chars.len()));
-                caret = chars.len();
-            }
-            egui::Key::C if mods.ctrl => {
-                if let Some((a, b)) = span() {
-                    self.clip = chars[a..b].iter().collect();
-                }
-                return;
-            }
-            egui::Key::X if mods.ctrl => {
-                if let Some((a, b)) = span() {
-                    self.clip = chars[a..b].iter().collect();
-                    chars.drain(a..b);
-                    caret = a;
-                    mark = None;
-                    changed = true;
-                } else {
-                    return;
-                }
-            }
-            egui::Key::V if mods.ctrl => {
-                // C pasteText: insert at the caret, clamp to maxChars, the
-                // cursor walks over the pasted run
-                let ins: Vec<char> = self.clip.chars().collect();
-                let take = ins.len().min(maxc.saturating_sub(chars.len()));
-                for (j, c) in ins.iter().take(take).enumerate() {
-                    chars.insert(caret + j, *c);
-                }
-                caret += take;
-                mark = None;
-                if take == 0 {
-                    return;
-                }
-                changed = true;
-            }
-            egui::Key::Backspace => {
-                if let Some((a, b)) = span() {
-                    // C deleteMarkedText: backspace erases the whole mark
-                    chars.drain(a..b);
-                    caret = a;
-                    mark = None;
-                } else {
-                    text_delete(&mut chars, &mut caret);
-                }
-                changed = true;
-            }
-            egui::Key::Delete => {
-                if let Some((a, b)) = span() {
-                    chars.drain(a..b);
-                    caret = a;
-                    mark = None;
-                } else if caret < chars.len() {
-                    // C SDLK_DELETE (ft2_textboxes.c:1045): drop the char
-                    // under the caret, the caret itself stays put
-                    chars.remove(caret);
-                }
-                changed = true;
-            }
-            egui::Key::ArrowLeft => {
-                if mods.shift {
-                    // C SDLK_LEFT shift branch: extend/shrink the mark left
-                    if let Some((a, b)) = mark {
-                        if a > 0 {
-                            mark = Some((a - 1, b));
-                            caret = a - 1;
-                        }
-                    } else if caret > 0 {
-                        let old = caret;
-                        caret -= 1;
-                        mark = Some((old, caret));
-                        anchor = caret;
-                    } else {
-                        return;
-                    }
-                } else if let Some((a, _)) = span() {
-                    // C setCursorToMarkStart on a plain arrow with a mark
-                    caret = a;
-                    mark = None;
-                } else {
-                    caret = caret.saturating_sub(1);
-                }
-            }
-            egui::Key::ArrowRight => {
-                if mods.shift {
-                    if let Some((a, b)) = mark {
-                        if b < chars.len() {
-                            mark = Some((a, b + 1));
-                            caret = b + 1;
-                        }
-                    } else if caret < chars.len() {
-                        let old = caret;
-                        caret += 1;
-                        mark = Some((old, caret));
-                        anchor = caret;
-                    } else {
-                        return;
-                    }
-                } else if let Some((_, b)) = span() {
-                    // C setCursorToMarkEnd
-                    caret = b;
-                    mark = None;
-                } else {
-                    caret = (caret + 1).min(chars.len());
-                }
-            }
-            egui::Key::Home => {
-                caret = 0;
-                mark = None;
-            }
-            egui::Key::End => {
-                caret = chars.len();
-                mark = None;
-            }
-            _ => {
-                if let Some(c) = key_to_char(k, mods.shift) {
-                    if !mods.ctrl && !mods.alt {
-                        if let Some((a, b)) = span() {
-                            // typing over a mark replaces the marked span
-                            chars.drain(a..b);
-                            chars.insert(a, c);
-                            caret = a + 1;
-                            mark = None;
-                        } else {
-                            text_insert(&mut chars, &mut caret, c, maxc);
-                        }
-                        changed = true;
-                    } else {
-                        return;
-                    }
-                } else {
-                    return;
-                }
-            }
+        let mut st = TeBox {
+            chars: self.text_buf(kind, idx).chars().collect(),
+            caret: te.caret,
+            offs: te.offs,
+            mark: te.mark,
+            anchor: te.anchor,
+            changed: false,
+        };
+        if self.te_ops(k, mods, &mut st, kind, idx, maxc) {
+            return;
         }
-        if changed && kind <= 2 {
+        if self.te_cursor(k, mods, &mut st) {
+            return;
+        }
+        if self.te_edit2(k, &mut st) {
+            return;
+        }
+        self.te_type(k, mods, &mut st, maxc);
+        if st.changed && kind <= 2 {
             self.song_modified = true;
         }
         // C moveTextCursorLeft/Right and handleTextEditInputChar step the
@@ -5089,36 +4966,214 @@ impl Ft2App {
         // outside the drawn window and the gap to the caret bar grows
         let render_w = w.saturating_sub(4);
         let cum = |n: usize| -> usize {
-            chars
+            st.chars
                 .iter()
                 .take(n)
                 .map(|c| crate::video::text_width(crate::video::Font::Font1, &c.to_string()))
                 .sum()
         };
-        let cx = cum(caret);
-        let total = cum(chars.len());
+        let cx = cum(st.caret);
+        let total = cum(st.chars.len());
         // the window follows the caret by the minimum amount (port-side UX
         // call: C's fixed 30px TEXT_SCROLL_VALUE step felt sluggish); the
         // invariant C guarantees - the caret stays visible - is kept
-        if cx < offs {
-            offs = cx;
-        } else if cx >= offs + render_w {
+        if cx < st.offs {
+            st.offs = cx;
+        } else if cx >= st.offs + render_w {
             // pin the caret column to the window end: anchoring on cx + cw
             // would park the bar cw pixels early, on top of the last char
-            offs = (cx - (render_w - 1)).min(total.saturating_sub(render_w));
+            st.offs = (cx - (render_w - 1)).min(total.saturating_sub(render_w));
         }
         // a deletion shortens the buffer: the window can never sit past its
         // new end (C clamps bufOffset the same way)
-        offs = offs.min(total.saturating_sub(render_w));
-        self.text_set(kind, idx, &chars.into_iter().collect::<String>());
+        st.offs = st.offs.min(total.saturating_sub(render_w));
+        self.text_set(kind, idx, &st.chars.into_iter().collect::<String>());
         self.text_edit = Some(TextEdit {
             kind,
             idx,
-            caret,
-            offs,
-            mark,
-            anchor,
+            caret: st.caret,
+            offs: st.offs,
+            mark: st.mark,
+            anchor: st.anchor,
         });
+    }
+
+    /// Commit/clipboard keys; true when the key ended the edit.
+    fn te_ops(&mut self, k: egui::Key, mods: egui::Modifiers, st: &mut TeBox, kind: u8, idx: usize, maxc: usize) -> bool {
+        let span = || st.mark.map(|(a, b)| (a.min(b), a.max(b)));
+        match k {
+            egui::Key::Enter | egui::Key::Escape => {
+                // trailing spaces draw no glyph but keep occupying cells, so
+                // a committed name ending in blanks reads as a phantom gap:
+                // the commit trims them (mid-string spaces are untouched)
+                let trimmed = st.chars.iter().rev().take_while(|c| **c == ' ').count();
+                if trimmed > 0 {
+                    st.chars.truncate(st.chars.len() - trimmed);
+                    self.text_set(kind, idx, &st.chars.iter().collect::<String>());
+                }
+                self.text_edit = None;
+                true
+            }
+            egui::Key::A if mods.ctrl => {
+                // C SDLK_a (ft2_textboxes.c:829): Ctrl+A marks the whole text
+                st.mark = Some((0, st.chars.len()));
+                st.caret = st.chars.len();
+                false
+            }
+            egui::Key::C if mods.ctrl => {
+                if let Some((a, b)) = span() {
+                    self.clip = st.chars[a..b].iter().collect();
+                }
+                true
+            }
+            egui::Key::X if mods.ctrl => {
+                if let Some((a, b)) = span() {
+                    self.clip = st.chars[a..b].iter().collect();
+                    st.chars.drain(a..b);
+                    st.caret = a;
+                    st.mark = None;
+                    st.changed = true;
+                } else {
+                    return true;
+                }
+                false
+            }
+            egui::Key::V if mods.ctrl => {
+                // C pasteText: insert at the caret, clamp to maxChars, the
+                // cursor walks over the pasted run
+                let ins: Vec<char> = self.clip.chars().collect();
+                let take = ins.len().min(maxc.saturating_sub(st.chars.len()));
+                for (j, c) in ins.iter().take(take).enumerate() {
+                    st.chars.insert(st.caret + j, *c);
+                }
+                st.caret += take;
+                st.mark = None;
+                if take == 0 {
+                    return true;
+                }
+                st.changed = true;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Cursor movement keys; true when the key ended the edit.
+    fn te_cursor(&mut self, k: egui::Key, mods: egui::Modifiers, st: &mut TeBox) -> bool {
+        let span = || st.mark.map(|(a, b)| (a.min(b), a.max(b)));
+        match k {
+            egui::Key::ArrowLeft => {
+                if mods.shift {
+                    // C SDLK_LEFT shift branch: extend/shrink the mark left
+                    if let Some((a, b)) = st.mark {
+                        if a > 0 {
+                            st.mark = Some((a - 1, b));
+                            st.caret = a - 1;
+                        }
+                    } else if st.caret > 0 {
+                        let old = st.caret;
+                        st.caret -= 1;
+                        st.mark = Some((old, st.caret));
+                        st.anchor = st.caret;
+                    } else {
+                        return true;
+                    }
+                } else if let Some((a, _)) = span() {
+                    // C setCursorToMarkStart on a plain arrow with a mark
+                    st.caret = a;
+                    st.mark = None;
+                } else {
+                    st.caret = st.caret.saturating_sub(1);
+                }
+                false
+            }
+            egui::Key::ArrowRight => {
+                if mods.shift {
+                    if let Some((a, b)) = st.mark {
+                        if b < st.chars.len() {
+                            st.mark = Some((a, b + 1));
+                            st.caret = b + 1;
+                        }
+                    } else if st.caret < st.chars.len() {
+                        let old = st.caret;
+                        st.caret += 1;
+                        st.mark = Some((old, st.caret));
+                        st.anchor = st.caret;
+                    } else {
+                        return true;
+                    }
+                } else if let Some((_, b)) = span() {
+                    // C setCursorToMarkEnd
+                    st.caret = b;
+                    st.mark = None;
+                } else {
+                    st.caret = (st.caret + 1).min(st.chars.len());
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Deletion and row-edge keys; true when the key ended the edit.
+    fn te_edit2(&mut self, k: egui::Key, st: &mut TeBox) -> bool {
+        let span = || st.mark.map(|(a, b)| (a.min(b), a.max(b)));
+        match k {
+            egui::Key::Backspace => {
+                if let Some((a, b)) = span() {
+                    // C deleteMarkedText: backspace erases the whole mark
+                    st.chars.drain(a..b);
+                    st.caret = a;
+                    st.mark = None;
+                } else {
+                    text_delete(&mut st.chars, &mut st.caret);
+                }
+                st.changed = true;
+                false
+            }
+            egui::Key::Delete => {
+                if let Some((a, b)) = span() {
+                    st.chars.drain(a..b);
+                    st.caret = a;
+                    st.mark = None;
+                } else if st.caret < st.chars.len() {
+                    // C SDLK_DELETE (ft2_textboxes.c:1045): drop the char
+                    // under the caret, the caret itself stays put
+                    st.chars.remove(st.caret);
+                }
+                st.changed = true;
+                false
+            }
+            egui::Key::Home => {
+                st.caret = 0;
+                st.mark = None;
+                false
+            }
+            egui::Key::End => {
+                st.caret = st.chars.len();
+                st.mark = None;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// Printable input: typing over a mark replaces the marked span.
+    fn te_type(&mut self, k: egui::Key, mods: egui::Modifiers, st: &mut TeBox, maxc: usize) {
+        if let Some(c) = key_to_char(k, mods.shift) {
+            if !mods.ctrl && !mods.alt {
+                if let Some((a, b)) = st.mark.map(|(a, b)| (a.min(b), a.max(b))) {
+                    // typing over a mark replaces the marked span
+                    st.chars.drain(a..b);
+                    st.chars.insert(a, c);
+                    st.caret = a + 1;
+                    st.mark = None;
+                } else {
+                    text_insert(&mut st.chars, &mut st.caret, c, maxc);
+                }
+                st.changed = true;
+            }
+        }
     }
 
     /// C testTextBoxes drag branch: while the button is held inside the box
