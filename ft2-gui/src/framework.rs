@@ -519,8 +519,8 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) 
     chrome_status_bar(v, s);
     chrome_right_menu(v, s);
     chrome_switcher_frame(v, s);
-    chrome_instr_list(v, s, cc);
-    chrome_sample_list(v, s, cc);
+    chrome_name_list(v, s, cc, 0);
+    chrome_name_list(v, s, cc, 1);
     chrome_banks_songname(v, s, cc);
 }
 
@@ -667,61 +667,37 @@ fn chrome_switcher_frame(v: &mut Video, s: &ChromeState) {
 }
 
 /// instrument list (C non-extended branch, src/ft2_pattern_ed.c:2298+)
-fn chrome_instr_list(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) {
-    v.fill_rect(424, 5, 15, 87, PAL_BCKGRND);
-    v.fill_rect(446, 5, 139, 87, PAL_BCKGRND);
-    let ioff = s.instr_bank_offset;
-    if (ioff..=ioff + 8).contains(&s.src_instr) {
-        let y = 5 + ((s.src_instr - ioff - 1) * 11) as usize;
-        if (5..=82).contains(&y) {
-            v.fill_rect(424, y, 15, 10, PAL_BUTTONS);
-        }
-    }
-    if (ioff..=ioff + 8).contains(&s.cur_instr) {
-        let y = 5 + ((s.cur_instr - ioff - 1) * 11) as usize;
-        if (5..=82).contains(&y) {
-            v.fill_rect(446, y, 139, 10, PAL_BUTTONS);
-        }
-    }
-    for (i, name) in s.instr_names.iter().take(8).enumerate() {
-        v.hex_out_fg(424, 5 + i * 11, PAL_FORGRND, (1 + ioff + i as u16) as u32, 2);
+fn chrome_name_list(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>, kind: u8) {
+    let (base_y, rows, y_max, name_w, off, delta) = if kind == 0 {
+        (5usize, 8usize, 82usize, 138usize, s.instr_bank_offset, 1u16)
+    } else {
+        (99, 5, 143, 114, s.sample_bank_offset, 0u16)
+    };
+    let (name_col_w, list_h) = if kind == 0 { (139, 87) } else { (115, 54) };
+    v.fill_rect(424, base_y, 15, list_h, PAL_BCKGRND);
+    v.fill_rect(446, base_y, name_col_w, list_h, PAL_BCKGRND);
+    let (sel, cur) = if kind == 0 { (s.src_instr, s.cur_instr) } else { (s.src_smp, s.cur_smp) };
+    list_row_bar(v, off, rows, sel, base_y, y_max, 424, 15, delta);
+    list_row_bar(v, off, rows, cur, base_y, y_max, 446, name_col_w, delta);
+    let names: &[&str] = if kind == 0 { &s.instr_names } else { &s.sample_names };
+    for (i, name) in names.iter().take(rows).enumerate() {
+        v.hex_out_fg(424, base_y + i * 11, PAL_FORGRND, (off + delta + i as u16) as u32, 2);
         let (offs, mark) = match s.name_edit {
-            Some((0, k, o, m)) if k == i => (o, m),
+            Some((k, j, o, m)) if k == kind && j == i => (o, m),
             _ => (0, None),
         };
-        let l = crate::box_text_scrolled(v, 447, 5 + i * 11, name, offs, 138, PAL_FORGRND, 10, mark);
-        if matches!(s.name_edit, Some((0, k, _, _)) if k == i) {
+        let l = crate::box_text_scrolled(v, 447, base_y + i * 11, name, offs, name_w, PAL_FORGRND, 10, mark);
+        if matches!(s.name_edit, Some((k, j, _, _)) if k == kind && j == i) {
             *cc = Some(l);
         }
     }
 }
 
-fn chrome_sample_list(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) {
-    // sample list
-    v.fill_rect(424, 99, 15, 54, PAL_BCKGRND);
-    v.fill_rect(446, 99, 115, 54, PAL_BCKGRND);
-    let soff = s.sample_bank_offset;
-    if (soff..=soff + 4).contains(&s.src_smp) {
-        let y = 99 + ((s.src_smp - soff) * 11) as usize;
-        if (36..=143).contains(&y) {
-            v.fill_rect(424, y, 15, 10, PAL_BUTTONS);
-        }
-    }
-    if (soff..=soff + 4).contains(&s.cur_smp) {
-        let y = 99 + ((s.cur_smp - soff) * 11) as usize;
-        if (36..=143).contains(&y) {
-            v.fill_rect(446, y, 115, 10, PAL_BUTTONS);
-        }
-    }
-    for (i, name) in s.sample_names.iter().take(5).enumerate() {
-        v.hex_out_fg(424, 99 + i * 11, PAL_FORGRND, (soff + i as u16) as u32, 2);
-        let (offs, mark) = match s.name_edit {
-            Some((1, k, o, m)) if k == i => (o, m),
-            _ => (0, None),
-        };
-        let l = crate::box_text_scrolled(v, 447, 99 + i * 11, name, offs, 114, PAL_FORGRND, 10, mark);
-        if matches!(s.name_edit, Some((1, k, _, _)) if k == i) {
-            *cc = Some(l);
+fn list_row_bar(v: &mut Video, off: u16, span: usize, sel: u16, base_y: usize, y_max: usize, x: usize, w: usize, delta: u16) {
+    if (off..=off + span as u16).contains(&sel) {
+        let y = base_y + ((sel - off - delta) * 11) as usize;
+        if (base_y..=y_max).contains(&y) {
+            v.fill_rect(x, y, w, 10, PAL_BUTTONS);
         }
     }
 }

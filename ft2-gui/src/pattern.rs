@@ -336,24 +336,7 @@ fn cell_instr(
     fb: usize,
     fb5: usize,
 ) {
-    let (ifont4, ioff, isx, isd, ipitch) = if show_vol {
-        if chans <= 4 {
-            (true, x + 67, 4usize, 8usize, 8usize)
-        } else if chans <= 6 {
-            (true, x + 27, 4, 8, 8)
-        } else {
-            (false, x + 31, 1, 4, 4)
-        }
-    } else if chans <= 4 {
-        // FONT5 16-wide cells at +59
-        (true, x + 59, 7, 16, 16)
-    } else if chans <= 6 {
-        (true, x + 51, 4, 8, 8)
-    } else if chans <= 8 {
-        (true, x + 27, 4, 8, 8)
-    } else {
-        (false, x + 23, 1, 4, 4)
-    };
+    let (ifont4, ioff, isx, isd, ipitch) = cell_instr_tier(x, chans, show_vol);
     let iwide = if !show_vol && chans <= 4 { 16 } else { 8 };
     if alt && c.instr == 0 {
         v.px(ioff + isx, y + 3, color);
@@ -388,6 +371,28 @@ fn cell_instr(
                 patt_char_out3(v, ioff + ipitch, y, chr2, color);
             }
         }
+    }
+}
+
+/// C showInstrNum per-tier instrument offsets (font4 vs font3, 8/16 wide).
+fn cell_instr_tier(x: usize, chans: usize, show_vol: bool) -> (bool, usize, usize, usize, usize) {
+    if show_vol {
+        if chans <= 4 {
+            (true, x + 67, 4usize, 8usize, 8usize)
+        } else if chans <= 6 {
+            (true, x + 27, 4, 8, 8)
+        } else {
+            (false, x + 31, 1, 4, 4)
+        }
+    } else if chans <= 4 {
+        // FONT5 16-wide cells at +59
+        (true, x + 59, 7, 16, 16)
+    } else if chans <= 6 {
+        (true, x + 51, 4, 8, 8)
+    } else if chans <= 8 {
+        (true, x + 27, 4, 8, 8)
+    } else {
+        (false, x + 23, 1, 4, 4)
     }
 }
 
@@ -1198,13 +1203,7 @@ fn pattern_borders(
     let band_y = frm_lower_y - 9;
     v.fill_rect(2, band_y, 628, 9, PAL_DESKTOP);
 
-    // row number boxes: C ft2_pattern_draw.c:123-126 draws them from
-    // pattCoord2Table with the box's own y/h; the +1 on w/h compensates
-    // draw_framework's inclusive-edge convention so C's edges land exact
-    draw_framework(v, 2, box_yu as u16, 25, box_hu as u16, false);
-    draw_framework(v, 604, box_yu as u16, 26, box_hu as u16, false);
-    draw_framework(v, 2, box_yl as u16, 25, box_hl as u16, false);
-    draw_framework(v, 604, box_yl as u16, 26, box_hl as u16, false);
+    pattern_row_boxes(v, box_yu, box_hu, box_yl, box_hl);
 
     let mut xoffs = 28usize;
     for _ in 0..chans_vis {
@@ -1231,6 +1230,16 @@ fn pattern_borders(
     // C draws the closing separator one past the last channel column
     v.v_line(xoffs - 1, frm_upper_y, frm_h, PAL_DESKTOP);
     v.v_line(xoffs - 1, box_yl as usize, box_hl as usize + 1, PAL_DESKTOP);
+}
+
+/// row number boxes: C ft2_pattern_draw.c:123-126 draws them from
+/// pattCoord2Table with the box's own y/h; the +1 on w/h compensates
+/// draw_framework's inclusive-edge convention so C's edges land exact
+fn pattern_row_boxes(v: &mut Video, box_yu: usize, box_hu: usize, box_yl: usize, box_hl: usize) {
+    draw_framework(v, 2, box_yu as u16, 25, box_hu as u16, false);
+    draw_framework(v, 604, box_yu as u16, 26, box_hu as u16, false);
+    draw_framework(v, 2, box_yl as u16, 25, box_hl as u16, false);
+    draw_framework(v, 604, box_yl as u16, 26, box_hl as u16, false);
 }
 
 /// C showScrollBar(SB_CHAN_SCROLL) runs last in drawPatternBorders
