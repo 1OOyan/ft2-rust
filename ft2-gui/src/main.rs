@@ -269,6 +269,14 @@ struct Ft2App {
     fs_wait: u32,
     /// config-sourced fullscreen requests queue here until the pump is idle
     fs_pending: bool,
+    /// watchdog: after the fullscreen request goes out, verify the WM really
+    /// took it; one retry, then the decorations come back so the window is
+    /// never left bare (the startup pump used to strand a borderless window)
+    fs_check: u8,
+    fs_retries: u8,
+    /// measured window interior / monitor size for the watchdog comparison
+    fs_inner: egui::Vec2,
+    fs_mon: egui::Vec2,
     win_buttons_set: bool,
     /// the one-shot non-resizable hint that keeps the maximize button away
     win_resizable_set: bool,
@@ -749,6 +757,10 @@ impl Ft2App {
             fs_settle: 0,
             fs_wait: 0,
             fs_pending: false,
+            fs_check: 0,
+            fs_retries: 0,
+            fs_inner: egui::vec2(0.0, 0.0),
+            fs_mon: egui::vec2(0.0, 0.0),
             win_buttons_set: false,
             win_resizable_set: false,
             last_content_rect: (0.0, 0.0),
@@ -7886,6 +7898,8 @@ impl Ft2App {
             self.fullscreen = !self.fullscreen;
             self.fs_step = 1;
             self.fs_settle = 60;
+            self.fs_check = 0;
+            self.fs_retries = 0;
         }
     }
 
@@ -7924,16 +7938,44 @@ impl Ft2App {
                 self.fs_step = 2;
                 self.fs_wait = 30;
             }
-            2 if self.fs_wait == 0 => {
+            2 if self.fs_wait == 0 && self.fs_check == 0 => {
                 if self.fullscreen {
                     cmds.push(FsCmd::Fullscreen(true));
+                    // the watchdog verifies the acceptance on the next settle
+                    // window: on a WM that drops the request while the window
+                    // is still mapping, the window would otherwise stay bare;
+                    // step stays 2 so the watchdog arms can run
+                    self.fs_check = 1;
+                    self.fs_wait = 60;
                 } else {
                     cmds.push(FsCmd::Resizable(false));
                     cmds.push(FsCmd::Decorations(true));
                     cmds.push(FsCmd::InnerSize(632.0 * f, 400.0 * f));
                     buttons = true;
+                    self.fs_check = 0;
+                    self.fs_step = 0;
                 }
-                self.fs_step = 0;
+            }
+            2 if self.fs_wait == 0 => {
+                // watchdog: the request went out 20 frames ago; did the WM
+                // actually take the fullscreen state?
+                let ok = self.fs_inner.x >= self.fs_mon.x * 0.95 && self.fs_inner.y >= self.fs_mon.y * 0.95;
+                if ok {
+                    self.fs_check = 0;
+                    self.fs_step = 0;
+                } else if self.fs_retries == 0 {
+                    self.fs_retries = 1;
+                    cmds.push(FsCmd::Fullscreen(true));
+                    self.fs_wait = 120;
+                } else {
+                    // still not fullscreen: fall back to a decorated windowed
+                    // state so the user never stares at a bare window
+                    cmds.push(FsCmd::Decorations(true));
+                    self.fullscreen = false;
+                    self.fs_step = 0;
+                    self.fs_check = 0;
+                    self.fs_retries = 0;
+                }
             }
             _ => {}
         }
@@ -8019,6 +8061,8 @@ impl eframe::App for Ft2App {
         // fullscreen request pumps over frames: this WM ignores winit's
         // fullscreen state, so the port maximizes instead (step 1 lifts the
         // parity pin the WM honors over the maximize request, step 2 asks)
+        self.fs_inner = self.panel_size;
+        self.fs_mon = ui.input(|i| i.viewport().monitor_size).unwrap_or(self.panel_size);
         let (cmds, buttons) = self.fs_tick(self.win_scale_applied as f32);
         for c in cmds {
             match c {
@@ -12150,6 +12194,10 @@ mod btn_tests {
             fs_settle: 0,
             fs_wait: 0,
             fs_pending: false,
+            fs_check: 0,
+            fs_retries: 0,
+            fs_inner: egui::vec2(0.0, 0.0),
+            fs_mon: egui::vec2(0.0, 0.0),
             win_buttons_set: false,
             win_resizable_set: false,
             last_content_rect: (0.0, 0.0),
@@ -15614,6 +15662,13 @@ mod btn_tests {
             }
         }
         assert!(fired, "the fullscreen request fires after the settle window");
+        // the watchdog verifies the acceptance before the pump goes idle
+        for _ in 0..100 {
+            let _ = a.fs_tick(2.0);
+            if a.fs_step == 0 && a.fs_wait == 0 {
+                break;
+            }
+        }
         assert_eq!(a.fs_step, 0);
         // toggling back: the WM state releases first, then the settled
         // window gets decorations, the pin and the button request in one frame
@@ -15639,6 +15694,67 @@ mod btn_tests {
         assert_eq!(last, vec![FsCmd::Resizable(false), FsCmd::Decorations(true), FsCmd::InnerSize(1264.0, 800.0)]);
     }
 
+    #[test]
+    fn fs_watchdog_restores_decorations_when_fullscreen_drops() {
+        let mut a = app();
+        a.fullscreen = true;
+        a.fs_pending = true;
+        a.fs_inner = egui::vec2(1264.0, 800.0);
+        a.fs_mon = egui::vec2(1920.0, 1200.0);
+        let (c, _) = a.fs_tick(2.0);
+        assert_eq!(c, vec![FsCmd::Resizable(true), FsCmd::Decorations(false)]);
+        let mut saw_request = false;
+        for _ in 0..40 {
+            let (c, _) = a.fs_tick(2.0);
+            if c == vec![FsCmd::Fullscreen(true)] {
+                saw_request = true;
+                break;
+            }
+        }
+        assert!(saw_request);
+        // the WM never takes it: one retry, then the bail restores decorations
+        let mut retries = 0;
+        let mut bailed = false;
+        for _ in 0..220 {
+            let (c, _) = a.fs_tick(2.0);
+            if c == vec![FsCmd::Fullscreen(true)] {
+                retries += 1;
+            }
+            if c.contains(&FsCmd::Decorations(true)) {
+                bailed = true;
+                break;
+            }
+        }
+        assert!(bailed, "the watchdog must restore the decorations");
+        assert_eq!(retries, 1);
+        assert!(!a.fullscreen);
+        assert_eq!(a.fs_step, 0);
+        // and when the WM accepts, the pump just completes
+        let mut b = app();
+        b.fullscreen = true;
+        b.fs_pending = true;
+        b.fs_inner = egui::vec2(1920.0, 1200.0);
+        b.fs_mon = egui::vec2(1920.0, 1200.0);
+        let _ = b.fs_tick(2.0);
+        let mut requested = false;
+        for _ in 0..40 {
+            let (c, _) = b.fs_tick(2.0);
+            if c == vec![FsCmd::Fullscreen(true)] {
+                requested = true;
+                break;
+            }
+        }
+        assert!(requested);
+        for _ in 0..100 {
+            let (c, _) = b.fs_tick(2.0);
+            if c.is_empty() && b.fs_step == 0 {
+                break;
+            }
+        }
+        assert_eq!(b.fs_step, 0);
+        assert_eq!(b.fs_check, 0);
+    }
+
     /// Config-sourced requests queue until the pump is idle, and the pointer
     /// scale follows the measured panel instead of the flag
     #[test]
@@ -15653,8 +15769,19 @@ mod btn_tests {
         for _ in 0..5 {
             let _ = a.fs_tick(2.0);
         }
-        let (c, _) = a.fs_tick(2.0);
-        assert_eq!(c, vec![FsCmd::Resizable(true), FsCmd::Decorations(false)]);
+        // the request fires, the watchdog accepts it (unknown monitor reads
+        // as accepted), and the queued pending request then takes the pump:
+        // its step-1 frame is the first non-empty cmd after the pending flag
+        // clears
+        let mut got = Vec::new();
+        for _ in 0..160 {
+            let (c, _) = a.fs_tick(2.0);
+            if !a.fs_pending && !c.is_empty() {
+                got = c;
+                break;
+            }
+        }
+        assert_eq!(got, vec![FsCmd::Resizable(true), FsCmd::Decorations(false)]);
         assert!(!a.fs_pending);
         // the pump is idle again here: step 2 already fired on the tick above
         a.fs_step = 0;
