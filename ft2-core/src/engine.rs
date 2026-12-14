@@ -483,21 +483,7 @@ impl Engine {
             }
             return;
         }
-        // FT2_RECDBG: sweep for idle jam voices that never received a
-        // key-off - a stuck chord note shows up here as a channel still
-        // sounding while the song sits idle
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static CHUNKS: AtomicU64 = AtomicU64::new(0);
-            if std::env::var_os("FT2_RECDBG").is_some() && CHUNKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(64) {
-                for (i, ch) in self.channels.iter().enumerate() {
-                    if !self.song_playing && !ch.key_off && ch.note_num != 0 {
-                        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
-                        eprintln!("[recdbg] idle voice alive ch={i} note={} t={t}", ch.note_num);
-                    }
-                }
-            }
-        }
+        self.idle_voice_sweep();
         let n = out_l.len().min(out_r.len()).min(MAX_RENDER_SAMPLES);
 
         // ft2-clone's audio callback chunking: SDL delivers output in fixed
@@ -520,170 +506,24 @@ impl Engine {
             let mut buffer_position = 0usize;
             let mut samples_left = cb;
             while samples_left > 0 {
-                if self.tick_sample_counter <= 0 {
-                    // new replayer tick
-                    if !self.music_paused {
-                        if self.volume_ramping {
-                            self.reset_ramp_volumes();
-                        }
-                        self.tick_replayer();
-                        self.update_voices();
-                        self.update_piano_snapshot();
-                        self.secs.store(self.module.song.playback_seconds, std::sync::atomic::Ordering::Relaxed);
-                    }
-
-                    self.tick_sample_counter = self.samples_per_tick_int as i32;
-                    self.tick_sample_counter_frac += self.samples_per_tick_frac;
-                    if self.tick_sample_counter_frac >= BPM_FRAC_SCALE {
-                        self.tick_sample_counter_frac &= BPM_FRAC_MASK;
-                        self.tick_sample_counter += 1;
-                    }
-                }
+                self.tick_boundary();
 
                 let mut samples_to_mix = samples_left;
                 if self.tick_sample_counter > 0 && samples_to_mix > self.tick_sample_counter as usize {
                     samples_to_mix = self.tick_sample_counter as usize;
                 }
 
-                if std::env::var_os("FT2_CALLTRACE").is_some() {
-                    use std::io::Write;
-                    static CT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                    if !CT.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                        if let Ok(path) = std::env::var("FT2_CALLTRACE") {
-                            if let Ok(f) = std::fs::File::create(path) {
-                                crate::mtx_lock(&CT_FILE).replace(f);
-                            }
-                        }
-                    }
-                    if let Some(f) = crate::mtx_lock(&CT_FILE).as_mut() {
-                        let rec = [
-                            n as u32,
-                            samples_to_mix as u32,
-                            self.tick_sample_counter as u32,
-                            self.samples_per_tick_int,
-                            self.tick_sample_counter_frac as u32,
-                            (self.tick_sample_counter_frac >> 32) as u32,
-                        ];
-                        for v in rec {
-                            let _ = f.write_all(&v.to_le_bytes());
-                        }
-                    }
-                }
-
-                if std::env::var_os("FT2_TICKLEN").is_some() {
-                    use std::io::Write;
-                    static TL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                    if !TL.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                        if let Ok(path) = std::env::var("FT2_TICKLEN") {
-                            if let Ok(f) = std::fs::File::create(path) {
-                                crate::mtx_lock(&TL_FILE).replace(f);
-                            }
-                        }
-                    }
-                    if let Some(f) = crate::mtx_lock(&TL_FILE).as_mut() {
-                        let _ = f.write_all(&(samples_to_mix as u32).to_le_bytes());
-                    }
-                }
+                self.calltrace_record(n, samples_to_mix);
+                self.ticklen_record(samples_to_mix);
                 self.do_channel_mixing(buffer_position, samples_to_mix);
                 buffer_position += samples_to_mix;
                 self.tick_sample_counter -= samples_to_mix as i32;
                 samples_left -= samples_to_mix;
             }
 
-            // parity debug: dump pre-normalization mix floats (interleaved L/R),
-            // mirrors the FT2_MIX_DUMP instrumentation in ft2-clone's audioCallback
-            static DUMPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            if std::env::var_os("FT2_MIX_DUMP").is_some() {
-                use std::io::Write;
-                let limit = 48000u64 * 4;
-                let dumped = DUMPED.load(std::sync::atomic::Ordering::Relaxed);
-                if dumped < limit {
-                    let mut cnt = cb as u64;
-                    if dumped + cnt > limit {
-                        cnt = limit - dumped;
-                    }
-                    let mut bytes = Vec::with_capacity(cnt as usize * 8);
-                    for i in 0..cnt as usize {
-                        bytes.extend_from_slice(&self.mix_buffer_l[i].to_le_bytes());
-                        bytes.extend_from_slice(&self.mix_buffer_r[i].to_le_bytes());
-                    }
-                    if let Ok(path) = std::env::var("FT2_MIX_DUMP") {
-                        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
-                            let _ = f.write_all(&bytes[..(cnt as usize) * 8]);
-                            DUMPED.store(dumped + cnt, std::sync::atomic::Ordering::Relaxed);
-                        }
-                    }
-                }
-            }
+            self.mix_dump(cb);
+            self.consume_chunk(out_l, out_r, out_pos, cb);
 
-            // consume this callback's mix buffer (ft2-clone clears on read)
-            let mul = self.f_audio_normalize_mul;
-            for i in 0..cb {
-                let mut l = (self.mix_buffer_l[i] * mul).clamp(-1.0, 1.0);
-                let mut r = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
-                if self.stop_fade > 0 {
-                    if std::env::var_os("FT2_RECDBG").is_some() && self.stop_fade == self.stop_fade_total {
-                        eprintln!("[recdbg] fade call cb frames={}", out_l.len());
-                        eprintln!(
-                            "[recdbg] fade consume start mix0={} v0act={} v0volL={} mul={}",
-                            self.mix_buffer_l[0], self.voices[0].active, self.voices[0].f_curr_volume_l, mul
-                        );
-                    }
-                    // exponential release like C's note-off tail: full at
-                    // the stop, ~-34 dB when the fade ends and the voices
-                    // die, so the wire never jumps loud -> digital zero
-                    let t = 1.0 - self.stop_fade as f32 / self.stop_fade_total as f32;
-                    // exp release times (1-t) so the curve lands on exact zero:
-                    // the voice kill afterwards then starts from silence
-                    let f = (-4.0 * t).exp() * (1.0 - t);
-                    l *= f;
-                    r *= f;
-                    self.stop_fade -= 1;
-                    if self.stop_fade == 0 {
-                        self.stop_voices();
-                        OUT_POST.store(4800, std::sync::atomic::Ordering::Relaxed);
-                    }
-                }
-                if OUT_ARM.load(std::sync::atomic::Ordering::Relaxed) && self.stop_fade > 0
-                    || (OUT_ARM.load(std::sync::atomic::Ordering::Relaxed) && OUT_POST.load(std::sync::atomic::Ordering::Relaxed) > 0)
-                {
-                    if let Ok(path) = std::env::var("FT2_OUTDUMP") {
-                        use std::io::Write;
-                        let mut g = crate::mtx_lock(&OUT_FILE);
-                        if g.is_none() {
-                            *g = std::fs::File::create(path).ok();
-                        }
-                        if let Some(f) = g.as_mut() {
-                            let _ = f.write_all(&l.to_le_bytes());
-                            let _ = f.write_all(&r.to_le_bytes());
-                            if self.stop_fade == 0 {
-                                if OUT_POST.load(std::sync::atomic::Ordering::Relaxed) == 4780 {
-                                    let act: Vec<usize> = self.voices.iter().enumerate().filter(|(_, v)| v.active).map(|(i, _)| i).collect();
-                                    let st: Vec<usize> = (0..self.channels.len()).filter(|&i| self.channels[i].status != 0).collect();
-                                    eprintln!(
-                                        "[recdbg] post-kill state voices={act:?} chstatus={st:?} playing={} tickcnt={}",
-                                        self.song_playing, self.tick_sample_counter
-                                    );
-                                }
-                                let n = OUT_POST.load(std::sync::atomic::Ordering::Relaxed);
-                                if n > 0 {
-                                    OUT_POST.store(n - 1, std::sync::atomic::Ordering::Relaxed);
-                                } else {
-                                    OUT_ARM.store(false, std::sync::atomic::Ordering::Relaxed);
-                                }
-                            }
-                        }
-                    }
-                }
-                if self.stop_fade == 0 && !self.song_playing && self.stop_silent {
-                    l = 0.0;
-                    r = 0.0;
-                }
-                out_l[out_pos + i] = l;
-                out_r[out_pos + i] = r;
-                self.mix_buffer_l[i] = 0.0;
-                self.mix_buffer_r[i] = 0.0;
-            }
             if std::env::var_os("FT2_RECDBG").is_some() && self.stop_fade != self.stop_fade_total {
                 eprintln!("[recdbg] fade after chunk stop_fade={}", self.stop_fade);
             }
@@ -697,6 +537,202 @@ impl Engine {
             v.f_curr_volume_l = v.f_target_volume_l;
             v.f_curr_volume_r = v.f_target_volume_r;
             v.volume_ramp_length = 0;
+        }
+    }
+
+    /// FT2_RECDBG: sweep for idle jam voices that never received a
+    /// key-off - a stuck chord note shows up here as a channel still
+    /// sounding while the song sits idle
+    fn idle_voice_sweep(&self) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static CHUNKS: AtomicU64 = AtomicU64::new(0);
+        if std::env::var_os("FT2_RECDBG").is_some() && CHUNKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(64) {
+            for (i, ch) in self.channels.iter().enumerate() {
+                if !self.song_playing && !ch.key_off && ch.note_num != 0 {
+                    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+                    eprintln!("[recdbg] idle voice alive ch={i} note={} t={t}", ch.note_num);
+                }
+            }
+        }
+    }
+
+    /// The replayer tick boundary: counter, ramp reset, tick + voice + piano
+    /// advance, seconds publish and the fractional BPM carry.
+    fn tick_boundary(&mut self) {
+        if self.tick_sample_counter <= 0 {
+            // new replayer tick
+            if !self.music_paused {
+                if self.volume_ramping {
+                    self.reset_ramp_volumes();
+                }
+                self.tick_replayer();
+                self.update_voices();
+                self.update_piano_snapshot();
+                self.secs.store(self.module.song.playback_seconds, std::sync::atomic::Ordering::Relaxed);
+            }
+
+            self.tick_sample_counter = self.samples_per_tick_int as i32;
+            self.tick_sample_counter_frac += self.samples_per_tick_frac;
+            if self.tick_sample_counter_frac >= BPM_FRAC_SCALE {
+                self.tick_sample_counter_frac &= BPM_FRAC_MASK;
+                self.tick_sample_counter += 1;
+            }
+        }
+    }
+
+    /// FT2_CALLTRACE: one-shot open plus the per-mix-range record row.
+    fn calltrace_record(&mut self, n: usize, samples_to_mix: usize) {
+        if std::env::var_os("FT2_CALLTRACE").is_some() {
+            use std::io::Write;
+            static CT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !CT.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                if let Ok(path) = std::env::var("FT2_CALLTRACE") {
+                    if let Ok(f) = std::fs::File::create(path) {
+                        crate::mtx_lock(&CT_FILE).replace(f);
+                    }
+                }
+            }
+            if let Some(f) = crate::mtx_lock(&CT_FILE).as_mut() {
+                let rec = [
+                    n as u32,
+                    samples_to_mix as u32,
+                    self.tick_sample_counter as u32,
+                    self.samples_per_tick_int,
+                    self.tick_sample_counter_frac as u32,
+                    (self.tick_sample_counter_frac >> 32) as u32,
+                ];
+                for v in rec {
+                    let _ = f.write_all(&v.to_le_bytes());
+                }
+            }
+        }
+    }
+
+    /// FT2_TICKLEN: one-shot open plus the per-range length record.
+    fn ticklen_record(&mut self, samples_to_mix: usize) {
+        if std::env::var_os("FT2_TICKLEN").is_some() {
+            use std::io::Write;
+            static TL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !TL.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                if let Ok(path) = std::env::var("FT2_TICKLEN") {
+                    if let Ok(f) = std::fs::File::create(path) {
+                        crate::mtx_lock(&TL_FILE).replace(f);
+                    }
+                }
+            }
+            if let Some(f) = crate::mtx_lock(&TL_FILE).as_mut() {
+                let _ = f.write_all(&(samples_to_mix as u32).to_le_bytes());
+            }
+        }
+    }
+
+    /// parity debug: dump pre-normalization mix floats (interleaved L/R),
+    /// mirrors the FT2_MIX_DUMP instrumentation in ft2-clone's audioCallback
+    fn mix_dump(&mut self, cb: usize) {
+        static DUMPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if std::env::var_os("FT2_MIX_DUMP").is_some() {
+            use std::io::Write;
+            let limit = 48000u64 * 4;
+            let dumped = DUMPED.load(std::sync::atomic::Ordering::Relaxed);
+            if dumped < limit {
+                let mut cnt = cb as u64;
+                if dumped + cnt > limit {
+                    cnt = limit - dumped;
+                }
+                let mut bytes = Vec::with_capacity(cnt as usize * 8);
+                for i in 0..cnt as usize {
+                    bytes.extend_from_slice(&self.mix_buffer_l[i].to_le_bytes());
+                    bytes.extend_from_slice(&self.mix_buffer_r[i].to_le_bytes());
+                }
+                if let Ok(path) = std::env::var("FT2_MIX_DUMP") {
+                    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
+                        let _ = f.write_all(&bytes[..(cnt as usize) * 8]);
+                        DUMPED.store(dumped + cnt, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+    }
+
+    /// consume this callback's mix buffer (ft2-clone clears on read): fade,
+    /// optional FT2_OUTDUMP tap, silence gate, normalize and clamp
+    fn consume_chunk(&mut self, out_l: &mut [f32], out_r: &mut [f32], out_pos: usize, cb: usize) {
+        let mul = self.f_audio_normalize_mul;
+        for i in 0..cb {
+            let mut l = (self.mix_buffer_l[i] * mul).clamp(-1.0, 1.0);
+            let mut r = (self.mix_buffer_r[i] * mul).clamp(-1.0, 1.0);
+            self.stop_fade_step(&mut l, &mut r, out_l.len());
+            self.outdump_tap(l, r);
+            if self.stop_fade == 0 && !self.song_playing && self.stop_silent {
+                l = 0.0;
+                r = 0.0;
+            }
+            out_l[out_pos + i] = l;
+            out_r[out_pos + i] = r;
+            self.mix_buffer_l[i] = 0.0;
+            self.mix_buffer_r[i] = 0.0;
+        }
+    }
+
+    /// The stop fade: exponential release like C's note-off tail, full at
+    /// the stop, ~-34 dB when the fade ends and the voices die, so the wire
+    /// never jumps loud -> digital zero; kills the voices at zero.
+    fn stop_fade_step(&mut self, l: &mut f32, r: &mut f32, frames: usize) {
+        if self.stop_fade <= 0 {
+            return;
+        }
+        if std::env::var_os("FT2_RECDBG").is_some() && self.stop_fade == self.stop_fade_total {
+            eprintln!("[recdbg] fade call cb frames={frames}");
+            eprintln!(
+                "[recdbg] fade consume start mix0={} v0act={} v0volL={} mul={}",
+                self.mix_buffer_l[0], self.voices[0].active, self.voices[0].f_curr_volume_l, self.f_audio_normalize_mul
+            );
+        }
+        // exp release times (1-t) so the curve lands on exact zero: the
+        // voice kill afterwards then starts from silence
+        let t = 1.0 - self.stop_fade as f32 / self.stop_fade_total as f32;
+        let f = (-4.0 * t).exp() * (1.0 - t);
+        *l *= f;
+        *r *= f;
+        self.stop_fade -= 1;
+        if self.stop_fade == 0 {
+            self.stop_voices();
+            OUT_POST.store(4800, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// FT2_OUTDUMP: wire the post-fade floats while the arm counters run
+    fn outdump_tap(&mut self, l: f32, r: f32) {
+        if OUT_ARM.load(std::sync::atomic::Ordering::Relaxed) && self.stop_fade > 0
+            || (OUT_ARM.load(std::sync::atomic::Ordering::Relaxed) && OUT_POST.load(std::sync::atomic::Ordering::Relaxed) > 0)
+        {
+            if let Ok(path) = std::env::var("FT2_OUTDUMP") {
+                use std::io::Write;
+                let mut g = crate::mtx_lock(&OUT_FILE);
+                if g.is_none() {
+                    *g = std::fs::File::create(path).ok();
+                }
+                if let Some(f) = g.as_mut() {
+                    let _ = f.write_all(&l.to_le_bytes());
+                    let _ = f.write_all(&r.to_le_bytes());
+                    if self.stop_fade == 0 {
+                        if OUT_POST.load(std::sync::atomic::Ordering::Relaxed) == 4780 {
+                            let act: Vec<usize> = self.voices.iter().enumerate().filter(|(_, v)| v.active).map(|(i, _)| i).collect();
+                            let st: Vec<usize> = (0..self.channels.len()).filter(|&i| self.channels[i].status != 0).collect();
+                            eprintln!(
+                                "[recdbg] post-kill state voices={act:?} chstatus={st:?} playing={} tickcnt={}",
+                                self.song_playing, self.tick_sample_counter
+                            );
+                        }
+                        let n = OUT_POST.load(std::sync::atomic::Ordering::Relaxed);
+                        if n > 0 {
+                            OUT_POST.store(n - 1, std::sync::atomic::Ordering::Relaxed);
+                        } else {
+                            OUT_ARM.store(false, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                }
+            }
         }
     }
 
