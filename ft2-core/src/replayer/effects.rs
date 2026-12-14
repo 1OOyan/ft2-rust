@@ -866,28 +866,8 @@ impl Engine {
 
     fn vol_column_tick_non_zero(&mut self, ch_idx: usize, vol_col: u8) {
         match vol_col >> 4 {
-            6 => {
-                // volume slide down
-                let ch = &mut self.channels[ch_idx];
-                let mut new_vol = (0i32).wrapping_sub((vol_col & 0x0F) as i32) + ch.real_vol as i32;
-                if new_vol < 0 {
-                    new_vol = 0;
-                }
-                ch.out_vol = new_vol as u8;
-                ch.real_vol = new_vol as u8;
-                ch.status |= CS_UPDATE_VOL;
-            }
-            7 => {
-                // volume slide up
-                let ch = &mut self.channels[ch_idx];
-                let mut new_vol = (vol_col & 0x0F) + ch.real_vol;
-                if new_vol > 64 {
-                    new_vol = 64;
-                }
-                ch.out_vol = new_vol;
-                ch.real_vol = new_vol;
-                ch.status |= CS_UPDATE_VOL;
-            }
+            6 => volcol_slide_down(&mut self.channels[ch_idx], vol_col & 0x0F),
+            7 => volcol_slide_up(&mut self.channels[ch_idx], vol_col & 0x0F),
             0xB => {
                 // vibrato
                 let param = vol_col & 0x0F;
@@ -896,27 +876,8 @@ impl Engine {
                 }
                 self.do_vibrato(ch_idx);
             }
-            0xD => {
-                // pan slide left
-                let ch = &mut self.channels[ch_idx];
-                let mut tmp = (ch.out_pan as u32).wrapping_add((0i32).wrapping_sub((vol_col & 0x0F) as i32) as u32);
-                if tmp < 256 {
-                    // includes FT2 bug: pan-slide-left of 0 = set pan to 0
-                    tmp = 0;
-                }
-                ch.out_pan = tmp as u8;
-                ch.status |= CS_UPDATE_PAN;
-            }
-            0xE => {
-                // pan slide right
-                let ch = &mut self.channels[ch_idx];
-                let mut tmp = (ch.out_pan as u32) + (vol_col & 0x0F) as u32;
-                if tmp > 255 {
-                    tmp = 255;
-                }
-                ch.out_pan = tmp as u8;
-                ch.status |= CS_UPDATE_PAN;
-            }
+            0xD => volcol_pan_left(&mut self.channels[ch_idx], vol_col & 0x0F),
+            0xE => volcol_pan_right(&mut self.channels[ch_idx], vol_col & 0x0F),
             0xF => {
                 // portamento (uses portamentoSpeed from gxx)
                 self.efx_portamento(ch_idx);
@@ -924,6 +885,49 @@ impl Engine {
             _ => {}
         }
     }
+}
+
+/// Volume slide down (vol column 6xx).
+fn volcol_slide_down(ch: &mut crate::data::Channel, amount: u8) {
+    let mut new_vol = (0i32).wrapping_sub((amount) as i32) + ch.real_vol as i32;
+    if new_vol < 0 {
+        new_vol = 0;
+    }
+    ch.out_vol = new_vol as u8;
+    ch.real_vol = new_vol as u8;
+    ch.status |= CS_UPDATE_VOL;
+}
+
+/// Volume slide up (vol column 7xx).
+fn volcol_slide_up(ch: &mut crate::data::Channel, amount: u8) {
+    let mut new_vol = (amount) + ch.real_vol;
+    if new_vol > 64 {
+        new_vol = 64;
+    }
+    ch.out_vol = new_vol;
+    ch.real_vol = new_vol;
+    ch.status |= CS_UPDATE_VOL;
+}
+
+/// Pan slide left (vol column Dxx); includes the FT2 bug where a 0 slide
+/// sets the pan to 0.
+fn volcol_pan_left(ch: &mut crate::data::Channel, amount: u8) {
+    let mut tmp = (ch.out_pan as u32).wrapping_add((0i32).wrapping_sub((amount) as i32) as u32);
+    if tmp < 256 {
+        tmp = 0;
+    }
+    ch.out_pan = tmp as u8;
+    ch.status |= CS_UPDATE_PAN;
+}
+
+/// Pan slide right (vol column Exx).
+fn volcol_pan_right(ch: &mut crate::data::Channel, amount: u8) {
+    let mut tmp = (ch.out_pan as u32) + (amount) as u32;
+    if tmp > 255 {
+        tmp = 255;
+    }
+    ch.out_pan = tmp as u8;
+    ch.status |= CS_UPDATE_PAN;
 }
 
 /// Exy set-env-pos tick rewind (C: tick = param - 1).
