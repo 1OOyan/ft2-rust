@@ -8202,6 +8202,9 @@ impl eframe::App for Ft2App {
                         // y + ty - 1 (ft2_video.c:404, 1115)
                         self.video
                             .fill_rect(cx, y.saturating_sub(1) + usize::from(te.kind >= 2), 1, 12, crate::video::PAL_FORGRND);
+                        if std::env::var_os("FT2_CARETDBG").is_some() {
+                            eprintln!("[caretdbg] kind={} idx={} caret={} offs={} cx={}", te.kind, te.idx, te.caret, te.offs, cx);
+                        }
                     }
                 }
             }
