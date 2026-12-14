@@ -509,7 +509,23 @@ pub fn draw_logo_area(v: &mut Video, logo_type: u8, badge_type: u8, held_logo: b
 
 /// The full main-screen chrome above the pattern editor (non-extended).
 pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) {
-    // position editor
+    chrome_pos_ed(v, s);
+
+    // logo + badge
+    draw_logo_area(v, s.logo_type, s.badge_type, btn_is_held(s.held_btn, &PB_LOGO), btn_is_held(s.held_btn, &PB_BADGE));
+
+    chrome_left_menu(v, s);
+    chrome_song_box(v, s);
+    chrome_status_bar(v, s);
+    chrome_right_menu(v, s);
+    chrome_switcher_frame(v, s);
+    chrome_instr_list(v, s, cc);
+    chrome_sample_list(v, s, cc);
+    chrome_banks_songname(v, s, cc);
+}
+
+/// position editor box + buttons + pos scrollbar + songlen/repstart hexes
+fn chrome_pos_ed(v: &mut Video, s: &ChromeState) {
     draw_framework(v, 0, 0, 112, 77, true);
     draw_framework(v, 2, 2, 51, 19, false);
     draw_framework(v, 2, 30, 51, 19, false);
@@ -535,10 +551,9 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) 
     draw_pos_ed_nums(v, s, false);
     v.hex_out_bg(59, 52, PAL_FORGRND, PAL_DESKTOP, s.song_length as u32, 2);
     v.hex_out_bg(59, 64, PAL_FORGRND, PAL_DESKTOP, s.loop_start as u32, 2);
+}
 
-    // logo + badge
-    draw_logo_area(v, s.logo_type, s.badge_type, btn_is_held(s.held_btn, &PB_LOGO), btn_is_held(s.held_btn, &PB_BADGE));
-
+fn chrome_left_menu(v: &mut Video, s: &ChromeState) {
     // left menu
     draw_framework(v, 291, 0, 65, 173, true);
     for b in [
@@ -556,7 +571,10 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) 
     ] {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
+}
 
+/// song/pattern box: BPM/spd/add arrows + ptn/len hexes
+fn chrome_song_box(v: &mut Video, s: &ChromeState) {
     // song/pattern box
     draw_framework(v, 112, 32, 94, 45, true);
     draw_framework(v, 206, 32, 85, 45, true);
@@ -586,7 +604,10 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) 
     v.text_out_fixed(Font::Font1, 152, 64, PAL_FORGRND, PAL_DESKTOP, &dec2(s.row_skip));
     v.hex_out_bg(237, 36, PAL_FORGRND, PAL_DESKTOP, s.edit_pattern as u32, 2);
     v.hex_out_bg(230, 50, PAL_FORGRND, PAL_DESKTOP, s.patt_len as u32, 3);
+}
 
+/// status bar: global volume, mode text, playback time
+fn chrome_status_bar(v: &mut Video, s: &ChromeState) {
     // status bar
     draw_framework(v, 0, 77, 291, 15, true);
     v.text_out_shadow(Font::Font1, 4, 80, PAL_FORGRND, PAL_DSKTOP2, "Global volume");
@@ -615,13 +636,18 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) 
     v.text_out_fixed(Font::Font1, 235, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_h as u16));
     v.text_out_fixed(Font::Font1, 255, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_m as u16));
     v.text_out_fixed(Font::Font1, 275, 80, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_s as u16));
+}
 
+fn chrome_right_menu(v: &mut Video, s: &ChromeState) {
     // right menu
     draw_framework(v, 356, 0, 65, 173, true);
     for b in [&PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED, &SMP_ED, &CONFIG, &HELP] {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
+}
 
+/// instrument switcher frame + sample list arrows
+fn chrome_switcher_frame(v: &mut Video, s: &ChromeState) {
     // instrument switcher
     draw_framework(v, 421, 0, 166, 3, true);
     draw_framework(v, 442, 3, 3, 91, true);
@@ -638,8 +664,10 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) 
     draw_push_button(v, &SAMPLE_LIST_UP, btn_is_held(s.held_btn, &SAMPLE_LIST_UP));
     draw_push_button(v, &SAMPLE_LIST_DOWN, btn_is_held(s.held_btn, &SAMPLE_LIST_DOWN));
     draw_scrollbar_v(v, 566, 112, 18, 28, 5, 16, 0);
+}
 
-    // instrument list (C non-extended branch, src/ft2_pattern_ed.c:2298+)
+/// instrument list (C non-extended branch, src/ft2_pattern_ed.c:2298+)
+fn chrome_instr_list(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) {
     v.fill_rect(424, 5, 15, 87, PAL_BCKGRND);
     v.fill_rect(446, 5, 139, 87, PAL_BCKGRND);
     let ioff = s.instr_bank_offset;
@@ -666,7 +694,9 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) 
             *cc = Some(l);
         }
     }
+}
 
+fn chrome_sample_list(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) {
     // sample list
     v.fill_rect(424, 99, 15, 54, PAL_BCKGRND);
     v.fill_rect(446, 99, 115, 54, PAL_BCKGRND);
@@ -694,7 +724,10 @@ pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) 
             *cc = Some(l);
         }
     }
+}
 
+/// bank buttons 1-8 / 9-16 + swap, then the song name box
+fn chrome_banks_songname(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) {
     // C updateInstrumentSwitcher (ft2_pattern_ed.c:2405) shows buttons 1-8
     // unswapped and 9-16 swapped, at shared rects
     let bstart = if s.instr_bank_swapped { 8 } else { 0 };
