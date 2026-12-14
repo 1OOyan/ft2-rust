@@ -444,72 +444,89 @@ fn load_instr_sample(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
             smp_len = MAX_SAMPLE_LEN;
         }
 
-        let (pcm_len, pcm): (usize, SamplePcm) = if adpcm_sample {
+        let (pcm_len, pcm) = if adpcm_sample {
             // ModPlug 4-bit ADPCM (8-bit mono): 16-byte delta LUT + nibbles.
-            let mut lut = [0i8; 16];
-            let b = r.read_bytes(16)?;
-            for (k, v) in lut.iter_mut().enumerate() {
-                *v = b[k] as i8;
-            }
-            let data_length = (smp_len + 1) / 2;
-            let mut out = Vec::with_capacity((data_length as usize) * 2);
-            let mut curr: i8 = 0;
-            for _ in 0..data_length {
-                let nibbles = r.read_u8()?;
-                curr = curr.wrapping_add(lut[(nibbles & 0x0F) as usize]);
-                out.push(curr);
-                curr = curr.wrapping_add(lut[(nibbles >> 4) as usize]);
-                out.push(curr);
-            }
-            (out.len(), SamplePcm::from_i8(&out))
+            xm_adpcm_read(r, smp_len as usize)?
         } else {
-            let bytes_to_read = if sample_16bit { (smp_len * 2) as usize } else { smp_len as usize };
-            let raw = r.read_bytes(bytes_to_read)?.to_vec();
-
-            // skip surplus the file declared but we didn't read
-            if bytes_to_read < length_in_file as usize {
-                r.skip(length_in_file as usize - bytes_to_read);
-            }
-
-            if sample_16bit {
-                let values: Vec<i16> = raw.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
-                if stereo_sample {
-                    let m = delta_decode_stereo_i16(&values);
-                    (m.len(), SamplePcm::from_i16(&m))
-                } else {
-                    let m = delta_decode_i16(&values);
-                    (m.len(), SamplePcm::from_i16(&m))
-                }
-            } else {
-                let values: Vec<i8> = raw.iter().map(|&b| b as i8).collect();
-                if stereo_sample {
-                    let m = delta_decode_stereo_i8(&values);
-                    (m.len(), SamplePcm::from_i8(&m))
-                } else {
-                    let m = delta_decode_i8(&values);
-                    (m.len(), SamplePcm::from_i8(&m))
-                }
-            }
+            xm_raw_read(r, smp_len as usize, length_in_file, sample_16bit, stereo_sample)?
         };
 
         // Finalize the buffer for the mixer: pad the edges and precompute the
         // loop tap-fix window (ft2-clone's fixSample).
-        let mut pcm = pcm;
-        let left_edge_taps = fix_sample_edges(&mut pcm, pcm_len as i32, loop_start, loop_length, flags);
-
-        s.length = pcm_len as i32;
-        s.loop_start = loop_start;
-        s.loop_length = loop_length;
-        s.left_edge_taps = left_edge_taps;
-        s.pcm = Some(Arc::new(pcm));
-        // stereo already downmixed; clear the flag
-        s.flags &= !SAMPLE_STEREO;
+        xm_finalize_sample(s, pcm, pcm_len, loop_start, loop_length, flags);
     }
 
     // skip sample data for samples beyond the first 16 (>16-sample instruments)
     r.skip(ctx.data_skip[ins_num]);
 
     Ok(())
+}
+
+/// ModPlug 4-bit ADPCM (8-bit mono): 16-byte delta LUT + nibbles.
+fn xm_adpcm_read(r: &mut Reader, smp_len: usize) -> Result<(usize, SamplePcm)> {
+    let mut lut = [0i8; 16];
+    let b = r.read_bytes(16)?;
+    for (k, v) in lut.iter_mut().enumerate() {
+        *v = b[k] as i8;
+    }
+    let data_length = (smp_len + 1) / 2;
+    let mut out = Vec::with_capacity((data_length as usize) * 2);
+    let mut curr: i8 = 0;
+    for _ in 0..data_length {
+        let nibbles = r.read_u8()?;
+        curr = curr.wrapping_add(lut[(nibbles & 0x0F) as usize]);
+        out.push(curr);
+        curr = curr.wrapping_add(lut[(nibbles >> 4) as usize]);
+        out.push(curr);
+    }
+    Ok((out.len(), SamplePcm::from_i8(&out)))
+}
+
+/// Plain PCM sample body: read, skip surplus, delta-decode, downmix stereo.
+fn xm_raw_read(r: &mut Reader, smp_len: usize, length_in_file: i32, sample_16bit: bool, stereo_sample: bool) -> Result<(usize, SamplePcm)> {
+    let bytes_to_read = if sample_16bit { (smp_len * 2) as usize } else { smp_len as usize };
+    let raw = r.read_bytes(bytes_to_read)?.to_vec();
+
+    // skip surplus the file declared but we didn't read
+    if bytes_to_read < length_in_file as usize {
+        r.skip(length_in_file as usize - bytes_to_read);
+    }
+
+    if sample_16bit {
+        let values: Vec<i16> = raw.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        if stereo_sample {
+            let m = delta_decode_stereo_i16(&values);
+            Ok((m.len(), SamplePcm::from_i16(&m)))
+        } else {
+            let m = delta_decode_i16(&values);
+            Ok((m.len(), SamplePcm::from_i16(&m)))
+        }
+    } else {
+        let values: Vec<i8> = raw.iter().map(|&b| b as i8).collect();
+        if stereo_sample {
+            let m = delta_decode_stereo_i8(&values);
+            Ok((m.len(), SamplePcm::from_i8(&m)))
+        } else {
+            let m = delta_decode_i8(&values);
+            Ok((m.len(), SamplePcm::from_i8(&m)))
+        }
+    }
+}
+
+/// Finalize the buffer for the mixer: pad the edges and precompute the
+/// loop tap-fix window (ft2-clone's fixSample); stereo is already
+/// downmixed so the flag clears.
+fn xm_finalize_sample(s: &mut Sample, pcm: SamplePcm, pcm_len: usize, loop_start: i32, loop_length: i32, flags: u8) {
+    let mut pcm = pcm;
+    let left_edge_taps = fix_sample_edges(&mut pcm, pcm_len as i32, loop_start, loop_length, flags);
+
+    s.length = pcm_len as i32;
+    s.loop_start = loop_start;
+    s.loop_length = loop_length;
+    s.left_edge_taps = left_edge_taps;
+    s.pcm = Some(Arc::new(pcm));
+    // stereo already downmixed; clear the flag
+    s.flags &= !SAMPLE_STEREO;
 }
 
 fn load_patterns(ctx: &mut Ctx, num_patterns: usize, xm_version: u16, num_channels: usize) -> Result<()> {
