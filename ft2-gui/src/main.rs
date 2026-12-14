@@ -5984,113 +5984,121 @@ impl Ft2App {
     fn sfx_input_confirm_text(&mut self) {
         let Some(inp) = self.sfx_input.take() else { return };
         match inp.action {
-            8 => {
-                // C pbDiskOpMakeDir
-                if inp.buf.is_empty() {
-                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Name can't be empty!");
-                    return;
-                }
-                let target = self.disk_op_state.as_ref().map(|st| st.cur_path.join(&inp.buf));
-                if let (Some(target), Some(st)) = (target, self.disk_op_state.as_mut()) {
-                    match std::fs::create_dir(&target) {
-                        Ok(()) => st.refresh(),
-                        Err(_) => {
-                            self.open_sysreq(
-                                vec!["OK"],
-                                SysAction::None,
-                                "System message",
-                                "Couldn't create directory: Access denied, or a dir with the same name already exists!",
-                            );
-                        }
-                    }
-                }
-            }
-            12 | 13 => {
-                // C game-over highscore name prompts
-                let p = self.nibbles.p1_score;
-                let q = self.nibbles.p2_score;
-                let lvl = self.nibbles.level.clamp(0, 29) as u8;
-                let (name, score) = if inp.action == 12 { (inp.buf, p) } else { (inp.buf, q) };
-                let cheated = nibbles::highscore_insert(&mut self.high_scores, &name, score, lvl);
-                if cheated {
-                    self.open_sysreq(vec!["OK"], SysAction::None, "Nibbles message", "You've probably cheated!");
-                }
-                if inp.action == 12 && self.nibbles.num_players == 1 && q > self.high_scores[9].score {
-                    self.sfx_input = Some(smpfx::SfxInput {
-                        prompt: "Player 2 - Enter your name:",
-                        buf: "Unknown".to_string(),
-                        action: 13,
-                        min: 0,
-                        max: 0,
-                        even: false,
-                        text: true,
-                    });
-                }
-            }
-            9 => {
-                // C MOUSE_MODE_RENAME click: rename the clicked entry
-                let idx = self.diskop_rename_idx;
-                if inp.buf.is_empty() {
-                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", "New name can't be empty!");
-                    return;
-                }
-                let (from, to, is_dir) = self
-                    .disk_op_state
-                    .as_ref()
-                    .filter(|st| idx >= 0 && (idx as usize) < st.entries.len())
-                    .map(|st| {
-                        (
-                            st.cur_path.join(&st.entries[idx as usize].name),
-                            st.cur_path.join(&inp.buf),
-                            st.entries[idx as usize].is_dir,
-                        )
-                    })
-                    .unwrap_or((std::path::PathBuf::new(), std::path::PathBuf::new(), false));
-                if std::fs::rename(&from, &to).is_ok() {
-                    if let Some(st) = self.disk_op_state.as_mut() {
-                        st.selected = -1;
-                        st.refresh();
-                    }
-                } else {
+            8 => self.sfx_conf_mkdir(&inp.buf),
+            9 => self.sfx_conf_rename(&inp.buf),
+            10 => self.sfx_conf_saverange(&inp.buf),
+            12 | 13 => self.sfx_conf_score(inp.action, &inp.buf),
+            _ => {}
+        }
+    }
+
+    /// C pbDiskOpMakeDir
+    fn sfx_conf_mkdir(&mut self, buf: &str) {
+        if buf.is_empty() {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Name can't be empty!");
+            return;
+        }
+        let target = self.disk_op_state.as_ref().map(|st| st.cur_path.join(buf));
+        if let (Some(target), Some(st)) = (target, self.disk_op_state.as_mut()) {
+            match std::fs::create_dir(&target) {
+                Ok(()) => st.refresh(),
+                Err(_) => {
                     self.open_sysreq(
                         vec!["OK"],
                         SysAction::None,
                         "System message",
-                        if is_dir {
-                            "Couldn't rename directory: Access denied, or dir already exists!"
-                        } else {
-                            "Couldn't rename file: Access denied, or file already exists!"
-                        },
+                        "Couldn't create directory: Access denied, or a dir with the same name already exists!",
                     );
                 }
             }
-            10 => {
-                // C saveRange: validate, extension, overwrite, write the range
-                if let Some(msg) = validate_filename(&inp.buf) {
-                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
-                    return;
-                }
-                let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
-                let fname = wav_path_for(&inp.buf);
-                let path = std::env::current_dir().map(|d| d.join(&fname)).unwrap_or(std::path::PathBuf::from(&fname));
-                if path.exists() {
-                    let msg = format!("Overwrite file \"{}\"?", fname);
-                    self.sfx_input = None;
-                    self.open_sysreq(vec!["Yes", "No"], SysAction::SaveRange(path, rx1, rx2), "System request", &msg);
-                    return;
-                }
-                let res = self.module.as_ref().and_then(|m| {
-                    m.instruments
-                        .get(self.cur_instr as usize)
-                        .and_then(|o| o.as_ref())
-                        .and_then(|i| i.samples.get(self.cur_smp as usize))
-                        .map(|s| write_wav_range(&path, s, Some((rx1, rx2))))
-                });
-                if let Some(Err(_)) = res {
-                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during saving! Is the file in use?");
-                }
+        }
+    }
+
+    /// C MOUSE_MODE_RENAME click: rename the clicked entry
+    fn sfx_conf_rename(&mut self, buf: &str) {
+        let idx = self.diskop_rename_idx;
+        if buf.is_empty() {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "New name can't be empty!");
+            return;
+        }
+        let (from, to, is_dir) = self
+            .disk_op_state
+            .as_ref()
+            .filter(|st| idx >= 0 && (idx as usize) < st.entries.len())
+            .map(|st| {
+                (
+                    st.cur_path.join(&st.entries[idx as usize].name),
+                    st.cur_path.join(buf),
+                    st.entries[idx as usize].is_dir,
+                )
+            })
+            .unwrap_or((std::path::PathBuf::new(), std::path::PathBuf::new(), false));
+        if std::fs::rename(&from, &to).is_ok() {
+            if let Some(st) = self.disk_op_state.as_mut() {
+                st.selected = -1;
+                st.refresh();
             }
-            _ => {}
+        } else {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                if is_dir {
+                    "Couldn't rename directory: Access denied, or dir already exists!"
+                } else {
+                    "Couldn't rename file: Access denied, or file already exists!"
+                },
+            );
+        }
+    }
+
+    /// C saveRange: validate, extension, overwrite, write the range
+    fn sfx_conf_saverange(&mut self, buf: &str) {
+        if let Some(msg) = validate_filename(buf) {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
+            return;
+        }
+        let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
+        let fname = wav_path_for(buf);
+        let path = std::env::current_dir().map(|d| d.join(&fname)).unwrap_or(std::path::PathBuf::from(&fname));
+        if path.exists() {
+            let msg = format!("Overwrite file \"{}\"?", fname);
+            self.sfx_input = None;
+            self.open_sysreq(vec!["Yes", "No"], SysAction::SaveRange(path, rx1, rx2), "System request", &msg);
+            return;
+        }
+        let res = self.module.as_ref().and_then(|m| {
+            m.instruments
+                .get(self.cur_instr as usize)
+                .and_then(|o| o.as_ref())
+                .and_then(|i| i.samples.get(self.cur_smp as usize))
+                .map(|s| write_wav_range(&path, s, Some((rx1, rx2))))
+        });
+        if let Some(Err(_)) = res {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during saving! Is the file in use?");
+        }
+    }
+
+    /// C game-over highscore name prompts
+    fn sfx_conf_score(&mut self, action: u8, buf: &str) {
+        let p = self.nibbles.p1_score;
+        let q = self.nibbles.p2_score;
+        let lvl = self.nibbles.level.clamp(0, 29) as u8;
+        let (name, score) = if action == 12 { (buf.to_string(), p) } else { (buf.to_string(), q) };
+        let cheated = nibbles::highscore_insert(&mut self.high_scores, &name, score, lvl);
+        if cheated {
+            self.open_sysreq(vec!["OK"], SysAction::None, "Nibbles message", "You've probably cheated!");
+        }
+        if action == 12 && self.nibbles.num_players == 1 && q > self.high_scores[9].score {
+            self.sfx_input = Some(smpfx::SfxInput {
+                prompt: "Player 2 - Enter your name:",
+                buf: "Unknown".to_string(),
+                action: 13,
+                min: 0,
+                max: 0,
+                even: false,
+                text: true,
+            });
         }
     }
 
