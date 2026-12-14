@@ -530,8 +530,18 @@ pub(crate) fn box_text_scrolled(
     let mut cx = 0usize;
     for ch in buf.chars() {
         let cw = crate::video::text_width(crate::video::Font::Font1, &ch.to_string());
-        if cx >= offs && cx + cw <= offs + render_w {
+        if cx >= offs && cx < offs + render_w {
             v.text_out(crate::video::Font::Font1, text_x + (cx - offs), y, color, &ch.to_string());
+            // C clips partial glyphs at the render buffer edge
+            // (blitClipX); dropping them whole left a gap of up to one cell
+            // between the last drawn ink and the caret at the window end
+            let over = (cx + cw).saturating_sub(offs + render_w);
+            if over > 0 {
+                // C reads the textbox background from the framebuffer pixel
+                // under the box; mirror that for the clipped edge column
+                let bg = v.px_get(text_x + render_w, y);
+                v.fill_rect(text_x + render_w, y, over, h, bg);
+            }
         }
         cx += cw;
         if cx >= offs + render_w {
