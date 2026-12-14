@@ -7738,6 +7738,16 @@ impl eframe::App for Ft2App {
                             mark: None,
                             anchor: 0,
                         });
+                        // the name/dir boxes only draw on their own screen
+                        if k == 4 {
+                            self.config_shown = true;
+                            self.config_state.screen = config::SCREEN_MISC;
+                        }
+                        if k == 3 && self.disk_op_state.is_none() {
+                            self.disk_op_state = Some(diskop::DiskOpState::new(std::env::temp_dir()));
+                        }
+                        // screenshots need the caret: pin the blink to on
+                        self.text_blink = 0;
                     }
                 }
             }
@@ -7749,7 +7759,11 @@ impl eframe::App for Ft2App {
         // C ft2_video.c:1119 advances the caret blink counter every frame
         // the edit is open; u8 wrap matches C's uint8_t
         if self.text_edit.is_some() {
-            self.text_blink = self.text_blink.wrapping_add(6);
+            if std::env::var_os("FT2_TEST_EDIT").is_some() {
+                self.text_blink = 0; // screenshots need the caret on
+            } else {
+                self.text_blink = self.text_blink.wrapping_add(6);
+            }
         }
         // stall probe: a GUI frame longer than 50 ms delays click dispatch and
         // would show up as input lag on the FT2_RECDBG timeline
