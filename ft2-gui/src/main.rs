@@ -4805,6 +4805,42 @@ impl Ft2App {
     /// C testTextBoxes: instrument/sample names activate on right click
     /// (rmb = true in the textBox table), the song name on left click; any
     /// press outside the active box ends the edit
+    /// C testTextBoxes click-to-activate: map the click x through the
+    /// current scroll window (C reads bufOffset into the mouse mapping) and
+    /// snap the window so the caret char stays visible, which is what kept
+    /// the caret bar parked in the blank tail beyond a truncated string
+    fn text_activate(&mut self, kind: u8, idx: usize, x: usize, tx: usize, lx: usize) {
+        let buf = self.text_buf(kind, idx);
+        let cur_offs = match self.text_edit {
+            Some(te) if te.kind == kind && te.idx == idx => te.offs,
+            _ => 0,
+        };
+        let caret = caret_from_x(&buf, cur_offs + lx.saturating_sub(x + tx));
+        let (_x2, _y, w, _h, _tx, _m) = self.text_rect(kind, idx);
+        let render_w = w.saturating_sub(4);
+        let chars: Vec<char> = buf.chars().collect();
+        let cw_of = |c: char| crate::video::text_width(crate::video::Font::Font1, &c.to_string());
+        let cum = |n: usize| -> usize { chars.iter().take(n).map(|c| cw_of(*c)).sum() };
+        let total = cum(chars.len());
+        let cx = cum(caret);
+        let cw = chars.get(caret.min(chars.len()).saturating_sub(1)).map(|c| cw_of(*c)).unwrap_or(0);
+        let mut offs = cur_offs;
+        if cx + cw > offs + render_w {
+            offs = (cx + cw - render_w).min(total.saturating_sub(render_w));
+        }
+        if cx < offs {
+            offs = cx;
+        }
+        self.text_edit = Some(TextEdit {
+            kind,
+            idx,
+            caret,
+            offs,
+            mark: None,
+            anchor: caret,
+        });
+    }
+
     fn text_click(&mut self, lx: usize, ly: usize, right: bool) {
         if let Some(te) = self.text_edit {
             let (x, y, w, h, _, _) = self.text_rect(te.kind, te.idx);
@@ -4816,81 +4852,36 @@ impl Ft2App {
             for i in 0..8 {
                 let (x, y, w, h, tx, _) = self.text_rect(0, i);
                 if lx >= x && lx < x + w && ly >= y && ly < y + h {
-                    let buf = self.text_buf(0, i);
-                    let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                    self.text_edit = Some(TextEdit {
-                        kind: 0,
-                        idx: i,
-                        caret,
-                        offs: 0,
-                        mark: None,
-                        anchor: caret,
-                    });
+                    self.text_activate(0, i, x, tx, lx);
                     return;
                 }
             }
             for i in 0..5 {
                 let (x, y, w, h, tx, _) = self.text_rect(1, i);
                 if lx >= x && lx < x + w && ly >= y && ly < y + h {
-                    let buf = self.text_buf(1, i);
-                    let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                    self.text_edit = Some(TextEdit {
-                        kind: 1,
-                        idx: i,
-                        caret,
-                        offs: 0,
-                        mark: None,
-                        anchor: caret,
-                    });
+                    self.text_activate(1, i, x, tx, lx);
                     return;
                 }
             }
         } else {
             let (x, y, w, h, tx, _) = self.text_rect(2, 0);
             if lx >= x && lx < x + w && ly >= y && ly < y + h {
-                let buf = self.text_buf(2, 0);
-                let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                self.text_edit = Some(TextEdit {
-                    kind: 2,
-                    idx: 0,
-                    caret,
-                    offs: 0,
-                    mark: None,
-                    anchor: caret,
-                });
+                self.text_activate(2, 0, x, tx, lx);
             } else if self.disk_op_state.is_some() && {
                 let (x, y, w, h, _, _) = self.text_rect(3, 0);
                 lx >= x && lx < x + w && ly >= y && ly < y + h
             } {
                 // C TB_DISKOP_FILENAME activates on left click like the song
                 // name box (rmb = false in the textBox table)
-                let buf = self.text_buf(3, 0);
                 let (x, _y, _w, _h, tx, _) = self.text_rect(3, 0);
-                let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                self.text_edit = Some(TextEdit {
-                    kind: 3,
-                    idx: 0,
-                    caret,
-                    offs: 0,
-                    mark: None,
-                    anchor: caret,
-                });
+                self.text_activate(3, 0, x, tx, lx);
             } else if self.config_shown && self.config_state.screen == config::SCREEN_MISC {
                 // C TB_CONF_DEF_*_DIR activate on left click like the other
                 // non-rmb boxes
                 for i in 0..5usize {
                     let (x, y, w, h, tx, _) = self.text_rect(4, i);
                     if lx >= x && lx < x + w && ly >= y && ly < y + h {
-                        let buf = self.text_buf(4, i);
-                        let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                        self.text_edit = Some(TextEdit {
-                            kind: 4,
-                            idx: i,
-                            caret,
-                            offs: 0,
-                            mark: None,
-                            anchor: caret,
-                        });
+                        self.text_activate(4, i, x, tx, lx);
                         return;
                     }
                 }
@@ -12818,6 +12809,35 @@ mod btn_tests {
         let te = a.text_edit.unwrap();
         assert_eq!(te.mark, Some((0, 2)));
         assert_eq!(te.caret, 2);
+    }
+
+    #[test]
+    fn click_beyond_window_snaps_window_to_caret() {
+        let mut a = app();
+        let long = "/home/stoyan/Music/extra/deep/path";
+        a.text_set(4, 0, long);
+        a.config_shown = true;
+        a.config_state.screen = config::SCREEN_MISC;
+        let (x, y, w, h, tx, _) = a.text_rect(4, 0);
+        // click the blank tail at the right edge while the string outgrows
+        // the box: the caret must land at the end AND the window must snap
+        // to it, never park the caret bar in the empty tail
+        a.text_click(x + w - 1, y + 2, false);
+        let te = a.text_edit.unwrap();
+        let expected = caret_from_x(long, (x + w - 1) - (x + tx));
+        assert_eq!(te.caret, expected, "click maps through the window");
+        assert!(te.offs > 0, "window must snap to the caret, offs={}", te.offs);
+        // End walks the caret to the true end; the window follows it
+        a.text_edit_keys(egui::Key::End, egui::Modifiers::default());
+        let te = a.text_edit.unwrap();
+        assert_eq!(te.caret, long.chars().count());
+        assert!(te.offs > 0, "End must scroll the window to the tail");
+        let chars: Vec<char> = long.chars().collect();
+        let cw_of = |c: char| crate::video::text_width(crate::video::Font::Font1, &c.to_string());
+        let cum: usize = chars.iter().take(te.caret).map(|c| cw_of(*c)).sum();
+        let cx = (x + tx + cum).saturating_sub(te.offs).min(x + w - tx);
+        assert!(cx < x + w, "caret column {cx} must sit inside the box");
+        assert!(cx >= x + tx, "caret column {cx} must be past the frame");
     }
 
     #[test]
