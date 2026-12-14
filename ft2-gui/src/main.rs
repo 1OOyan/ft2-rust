@@ -6503,177 +6503,217 @@ impl Ft2App {
         let mut seek_delta: Option<i32> = None;
         let mut editor_row: Option<u16> = None;
         match hit {
-            "ins" => {
-                if song.song_length < 255 {
-                    let old = song.orders[sp];
-                    for i in 0..(255 - sp) {
-                        song.orders[255 - i] = song.orders[254 - i];
-                    }
-                    song.orders[sp] = old;
-                    song.song_length += 1;
-                }
-            }
-            "del" => {
-                if song.song_length > 1 {
-                    let old = song.orders[sp];
-                    if sp < 254 {
-                        for i in 0..(254 - sp) {
-                            song.orders[sp + i] = song.orders[sp + 1 + i];
-                        }
-                    }
-                    song.song_length -= 1;
-                    if song.song_loop_start >= song.song_length {
-                        song.song_loop_start = song.song_length - 1;
-                    }
-                    if sp > song.song_length as usize - 1 {
-                        song.song_pos = (song.song_length - 1) as i16;
-                    }
-                    let _ = old;
-                }
-            }
-            "patt_up" => {
-                if song.orders[sp] < 255 {
-                    song.orders[sp] += 1;
-                    Self::patt_follow(song, &m.pattern_num_rows, &mut patt_override, &mut editor_row, self.playing);
-                }
-            }
-            "patt_down" => {
-                if song.orders[sp] > 0 {
-                    song.orders[sp] -= 1;
-                    Self::patt_follow(song, &m.pattern_num_rows, &mut patt_override, &mut editor_row, self.playing);
-                }
-            }
-            "len_up" => {
-                if song.song_length < 255 {
-                    song.song_length += 1;
-                }
-            }
-            "len_down" => {
-                if song.song_length > 1 {
-                    song.song_length -= 1;
-                }
-            }
-            "rep_up" => {
-                if song.song_loop_start < song.song_length - 1 {
-                    song.song_loop_start += 1;
-                    if std::env::var_os("FT2_RECDBG").is_some() {
-                        eprintln!("[recdbg] rep_up gui mirror loop_start={}", song.song_loop_start);
-                    }
-                }
-            }
-            "rep_down" => {
-                if song.song_loop_start > 0 {
-                    song.song_loop_start -= 1;
-                    if std::env::var_os("FT2_RECDBG").is_some() {
-                        eprintln!("[recdbg] rep_down gui mirror loop_start={}", song.song_loop_start);
-                    }
-                }
-            }
-            "bpm_up" => {
-                if song.bpm < 255 {
-                    song.bpm += 1;
-                }
-            }
-            "bpm_down" => {
-                if song.bpm > 1 {
-                    song.bpm -= 1;
-                }
-            }
-            "speed_up" => {
-                if song.speed < 31 {
-                    song.speed += 1;
-                }
-            }
-            "speed_down" => {
-                if song.speed > 1 {
-                    song.speed -= 1;
-                }
-            }
-            "edit_patt_up" => {
-                if song.patt_num < 255 {
-                    song.patt_num += 1;
-                    let rows = m.pattern_num_rows[(song.patt_num as usize) & 0xFF];
-                    if song.row >= rows {
-                        song.row = rows - 1;
-                    }
-                    // C pbEditPattUp: stopped editing follows song.pattNum;
-                    // while playing the replayer overwrites pattNum on the
-                    // next row read, so the arrow seeks the song position to
-                    // the neighbouring order slot instead (user-visible)
-                    if self.playing {
-                        seek_delta = Some(1);
-                    } else {
-                        patt_override = Some(song.patt_num as u8);
-                    }
-                }
-            }
-            "edit_patt_down" => {
-                if song.patt_num > 0 {
-                    song.patt_num -= 1;
-                    let rows = m.pattern_num_rows[(song.patt_num as usize) & 0xFF];
-                    if song.row >= rows {
-                        song.row = rows - 1;
-                    }
-                    if self.playing {
-                        seek_delta = Some(-1);
-                    } else {
-                        patt_override = Some(song.patt_num as u8);
-                    }
-                }
-            }
+            "ins" => Self::nudge_ins(song, sp),
+            "del" => Self::nudge_del(song, sp),
+            "patt_up" => Self::nudge_patt(song, sp, true, &m.pattern_num_rows, &mut patt_override, &mut editor_row, self.playing),
+            "patt_down" => Self::nudge_patt(song, sp, false, &m.pattern_num_rows, &mut patt_override, &mut editor_row, self.playing),
+            "len_up" => Self::nudge_len(song, true),
+            "len_down" => Self::nudge_len(song, false),
+            "rep_up" => Self::nudge_rep(song, true),
+            "rep_down" => Self::nudge_rep(song, false),
+            "bpm_up" => Self::nudge_bpm(song, true),
+            "bpm_down" => Self::nudge_bpm(song, false),
+            "speed_up" => Self::nudge_speed(song, true),
+            "speed_down" => Self::nudge_speed(song, false),
+            "edit_patt_up" => Self::nudge_edit_patt(song, &m.pattern_num_rows, true, self.playing, &mut patt_override, &mut seek_delta),
+            "edit_patt_down" => Self::nudge_edit_patt(song, &m.pattern_num_rows, false, self.playing, &mut patt_override, &mut seek_delta),
             "ptn_len_up" | "ptn_len_down" | "expand" | "shrink" => {
                 // C pbPattLenUp/Down act on editor.editPattern
-                let patt = edit_patt0;
-                let rows = m.pattern_num_rows[patt] as usize;
-                let new_rows = match hit {
-                    "ptn_len_up" => {
-                        if rows < ft2_core::consts::MAX_PATT_LEN {
-                            rows + 1
-                        } else {
-                            return;
-                        }
+                if let Some((pi, nr)) = Self::nudge_patt_len(m, edit_patt0, hit) {
+                    let notes = m.patterns.get(pi as usize).and_then(|p| p.as_ref()).map(|p| p.notes.clone()).unwrap_or_default();
+                    if let Some(p) = self.player.as_ref() {
+                        p.pattern_edit(pi, nr, notes);
                     }
-                    "ptn_len_down" => {
-                        if rows > 1 {
-                            rows - 1
-                        } else {
-                            return;
-                        }
-                    }
-                    "expand" => {
-                        if rows > ft2_core::consts::MAX_PATT_LEN / 2 {
-                            return;
-                        }
-                        rows * 2
-                    }
-                    _ => {
-                        // shrink (C asks via okBox; the headless GUI skips the dialog)
-                        if rows > 1 {
-                            rows / 2
-                        } else {
-                            return;
-                        }
-                    }
-                };
-                if let Some(Some(p)) = m.patterns.get_mut(patt) {
-                    if hit == "expand" {
-                        // C copies rows[0..numRows] into rows[numRows..2*numRows]
-                        let src: Vec<ft2_core::data::PatternNote> = p.notes.clone();
-                        p.notes.extend_from_slice(&src[..rows]);
-                    } else {
-                        p.notes.truncate(new_rows * ft2_core::consts::MAX_CHANNELS);
-                    }
-                    p.num_rows = new_rows;
-                }
-                m.pattern_num_rows[patt] = new_rows as i16;
-                let notes = m.patterns.get(patt).and_then(|p| p.as_ref()).map(|p| p.notes.clone()).unwrap_or_default();
-                if let Some(p) = self.player.as_ref() {
-                    p.pattern_edit(patt as u16, new_rows as i16, notes);
                 }
                 return;
             }
             _ => return,
         }
+        self.nudge_apply(patt_override, editor_row, seek_delta);
+    }
+
+    fn nudge_ins(song: &mut ft2_core::data::Song, sp: usize) {
+        if song.song_length < 255 {
+            let old = song.orders[sp];
+            for i in 0..(255 - sp) {
+                song.orders[255 - i] = song.orders[254 - i];
+            }
+            song.orders[sp] = old;
+            song.song_length += 1;
+        }
+    }
+
+    fn nudge_del(song: &mut ft2_core::data::Song, sp: usize) {
+        if song.song_length > 1 {
+            let old = song.orders[sp];
+            if sp < 254 {
+                for i in 0..(254 - sp) {
+                    song.orders[sp + i] = song.orders[sp + 1 + i];
+                }
+            }
+            song.song_length -= 1;
+            if song.song_loop_start >= song.song_length {
+                song.song_loop_start = song.song_length - 1;
+            }
+            if sp > song.song_length as usize - 1 {
+                song.song_pos = (song.song_length - 1) as i16;
+            }
+            let _ = old;
+        }
+    }
+
+    fn nudge_patt(
+        song: &mut ft2_core::data::Song,
+        sp: usize,
+        up: bool,
+        patt_num_rows: &[i16],
+        patt_override: &mut Option<u8>,
+        editor_row: &mut Option<u16>,
+        playing: bool,
+    ) {
+        if up {
+            if song.orders[sp] < 255 {
+                song.orders[sp] += 1;
+                Self::patt_follow(song, patt_num_rows, patt_override, editor_row, playing);
+            }
+        } else if song.orders[sp] > 0 {
+            song.orders[sp] -= 1;
+            Self::patt_follow(song, patt_num_rows, patt_override, editor_row, playing);
+        }
+    }
+
+    fn nudge_len(song: &mut ft2_core::data::Song, up: bool) {
+        if up {
+            if song.song_length < 255 {
+                song.song_length += 1;
+            }
+        } else if song.song_length > 1 {
+            song.song_length -= 1;
+        }
+    }
+
+    fn nudge_rep(song: &mut ft2_core::data::Song, up: bool) {
+        if up {
+            if song.song_loop_start < song.song_length - 1 {
+                song.song_loop_start += 1;
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] rep_up gui mirror loop_start={}", song.song_loop_start);
+                }
+            }
+        } else if song.song_loop_start > 0 {
+            song.song_loop_start -= 1;
+            if std::env::var_os("FT2_RECDBG").is_some() {
+                eprintln!("[recdbg] rep_down gui mirror loop_start={}", song.song_loop_start);
+            }
+        }
+    }
+
+    fn nudge_bpm(song: &mut ft2_core::data::Song, up: bool) {
+        if up {
+            if song.bpm < 255 {
+                song.bpm += 1;
+            }
+        } else if song.bpm > 1 {
+            song.bpm -= 1;
+        }
+    }
+
+    fn nudge_speed(song: &mut ft2_core::data::Song, up: bool) {
+        if up {
+            if song.speed < 31 {
+                song.speed += 1;
+            }
+        } else if song.speed > 1 {
+            song.speed -= 1;
+        }
+    }
+
+    fn nudge_edit_patt(
+        song: &mut ft2_core::data::Song,
+        patt_num_rows: &[i16],
+        up: bool,
+        playing: bool,
+        patt_override: &mut Option<u8>,
+        seek_delta: &mut Option<i32>,
+    ) {
+        if up {
+            if song.patt_num < 255 {
+                song.patt_num += 1;
+                let rows = patt_num_rows[(song.patt_num as usize) & 0xFF];
+                if song.row >= rows {
+                    song.row = rows - 1;
+                }
+                // C pbEditPattUp: stopped editing follows song.pattNum;
+                // while playing the replayer overwrites pattNum on the
+                // next row read, so the arrow seeks the song position to
+                // the neighbouring order slot instead (user-visible)
+                if playing {
+                    *seek_delta = Some(1);
+                } else {
+                    *patt_override = Some(song.patt_num as u8);
+                }
+            }
+        } else if song.patt_num > 0 {
+            song.patt_num -= 1;
+            let rows = patt_num_rows[(song.patt_num as usize) & 0xFF];
+            if song.row >= rows {
+                song.row = rows - 1;
+            }
+            if playing {
+                *seek_delta = Some(-1);
+            } else {
+                *patt_override = Some(song.patt_num as u8);
+            }
+        }
+    }
+
+    fn nudge_patt_len(m: &mut Module, patt: usize, hit: &str) -> Option<(u16, i16)> {
+        let rows = m.pattern_num_rows[patt] as usize;
+        let new_rows = match hit {
+            "ptn_len_up" => {
+                if rows < ft2_core::consts::MAX_PATT_LEN {
+                    rows + 1
+                } else {
+                    return None;
+                }
+            }
+            "ptn_len_down" => {
+                if rows > 1 {
+                    rows - 1
+                } else {
+                    return None;
+                }
+            }
+            "expand" => {
+                if rows > ft2_core::consts::MAX_PATT_LEN / 2 {
+                    return None;
+                }
+                rows * 2
+            }
+            _ => {
+                // shrink (C asks via okBox; the headless GUI skips the dialog)
+                if rows > 1 {
+                    rows / 2
+                } else {
+                    return None;
+                }
+            }
+        };
+        if let Some(Some(p)) = m.patterns.get_mut(patt) {
+            if hit == "expand" {
+                // C copies rows[0..numRows] into rows[numRows..2*numRows]
+                let src: Vec<PatternNote> = p.notes.clone();
+                p.notes.extend_from_slice(&src[..rows]);
+            } else {
+                p.notes.truncate(new_rows * ft2_core::consts::MAX_CHANNELS);
+            }
+            p.num_rows = new_rows;
+        }
+        m.pattern_num_rows[patt] = new_rows as i16;
+        Some((patt as u16, new_rows as i16))
+    }
+
+    fn nudge_apply(&mut self, patt_override: Option<u8>, editor_row: Option<u16>, seek_delta: Option<i32>) {
         if let Some(v) = patt_override {
             self.editor_pattern = Some(v);
         }
