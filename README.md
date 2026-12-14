@@ -1,8 +1,9 @@
 # ft2-rust
 
-A Rust port of the [Fasttracker II](https://www.wildform.com/ft2/) tracker frontend and
-replayer engine, built to reproduce **ft2-clone** — the open-source FT2 clone by Oliver
-Sillner — 1:1, pixel for pixel and sample for sample: same screens, same coordinates,
+A Rust port of the [Fasttracker II](https://en.wikipedia.org/wiki/FastTracker_2) tracker
+frontend and replayer engine, built to reproduce
+[ft2-clone](https://github.com/8bitbubsy/ft2-clone) — the open-source FT2 clone by Olav
+Sørensen (8bitbubsy) — 1:1, pixel for pixel and sample for sample: same screens, same coordinates,
 same fonts and palettes, same mixer arithmetic, same module format behaviour.
 
 ![ft2-rust playing camelmag.xm](screenshot.png)
