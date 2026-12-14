@@ -4616,46 +4616,10 @@ impl Ft2App {
         match i {
             0 => self.sfx_state.cycles = (self.sfx_state.cycles + 1).min(256),
             1 => self.sfx_state.cycles = self.sfx_state.cycles.saturating_sub(1).max(1),
-            2..=5 => {
-                let kind = i - 2;
-                let (prompt, min, max, even) = match kind {
-                    0 => ("Enter new waveform length (3..9999):", 3, 9999, false),
-                    1 => ("Enter new waveform length (3..9999):", 3, 9999, false),
-                    2 => ("Enter new waveform length (6..9999):", 6, 9999, false),
-                    _ => ("Enter new waveform length (2..9999, even):", 2, 9999, true),
-                };
-                self.sfx_input = Some(smpfx::SfxInput {
-                    prompt,
-                    buf: self.sfx_state.wave_len.to_string(),
-                    action: kind as u8,
-                    min,
-                    max,
-                    even,
-                    text: false,
-                });
-            }
+            2..=5 => self.sfx_wave_input(i - 2),
             6 => self.sfx_state.resonance = (self.sfx_state.resonance + 1).min(smpfx::RESONANCE_RANGE),
             7 => self.sfx_state.resonance = self.sfx_state.resonance.saturating_sub(1),
-            8 | 9 => {
-                let lp = i == 8;
-                self.sfx_input = Some(smpfx::SfxInput {
-                    text: false,
-                    prompt: if lp {
-                        "Enter low-pass filter cutoff (in Hz):"
-                    } else {
-                        "Enter high-pass filter cutoff (in Hz):"
-                    },
-                    buf: if lp {
-                        self.sfx_state.lp_cutoff.to_string()
-                    } else {
-                        self.sfx_state.hp_cutoff.to_string()
-                    },
-                    action: if lp { 4 } else { 5 },
-                    min: 1,
-                    max: 99999,
-                    even: false,
-                });
-            }
+            8 | 9 => self.sfx_cutoff_input(i == 8),
             10 => self.sfx_op(smpfx::sub_bass, true),
             11 => {
                 let norm = self.sfx_state.normalization;
@@ -4668,68 +4632,112 @@ impl Ft2App {
                 let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
                 self.sfx_op(move |s, lin| smpfx::shelf(s, lin, true, -1.0, norm, rx1, rx2), true);
             }
-            14 => {
-                self.sfx_input = Some(smpfx::SfxInput {
-                    prompt: "Change sample amplitude (in percentage, 0..999):",
-                    buf: self.sfx_state.amp.to_string(),
-                    action: 6,
-                    min: 0,
-                    max: 999,
-                    even: false,
-                    text: false,
-                });
-            }
-            15 => {
-                // C pbSfxUndo: restore only when the backup matches the
-                // currently displayed sample
-                let ok = self
-                    .sfx_state
-                    .undo
-                    .as_ref()
-                    .map(|u| u.instr == self.cur_instr && u.smp == self.cur_smp)
-                    .unwrap_or(false);
-                if ok {
-                    if let Some(m) = self.module.as_mut() {
-                        if let Some(s) = m
-                            .instruments
-                            .get_mut(self.cur_instr as usize)
-                            .and_then(|o| o.as_mut())
-                            .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
-                        {
-                            if let Some(u) = self.sfx_state.undo.clone() {
-                                smpfx::restore_undo(s, &u);
-                            }
-                        }
-                    }
-                    if !self.sfx_state.undo.as_ref().map(|u| u.keep_mark).unwrap_or(false) {
-                        self.samp_ed_state.rx1 = 0;
-                        self.samp_ed_state.rx2 = 0;
-                    }
-                    self.sfx_state.undo = None;
-                    self.sync_cur_instrument();
-                    self.refresh_samp_ed_state();
-                }
-            }
-            16 => {
-                let res = self.module.as_mut().and_then(|m| {
-                    m.instruments
-                        .get_mut(self.cur_instr as usize)
-                        .and_then(|o| o.as_mut())
-                        .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
-                        .map(|s| smpfx::xfade(s, self.samp_ed_state.rx1, self.samp_ed_state.rx2))
-                });
-                match res {
-                    Some(Err(msg)) => {
-                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
-                    }
-                    Some(Ok(())) => {
-                        self.sync_cur_instrument();
-                        self.refresh_samp_ed_state();
-                    }
-                    None => {}
-                }
-            }
+            14 => self.sfx_amp_input(),
+            15 => self.sfx_undo(),
+            16 => self.sfx_xfade(),
             _ => self.smpfx_shown = false,
+        }
+    }
+
+    fn sfx_wave_input(&mut self, kind: usize) {
+        let (prompt, min, max, even) = match kind {
+            0 => ("Enter new waveform length (3..9999):", 3, 9999, false),
+            1 => ("Enter new waveform length (3..9999):", 3, 9999, false),
+            2 => ("Enter new waveform length (6..9999):", 6, 9999, false),
+            _ => ("Enter new waveform length (2..9999, even):", 2, 9999, true),
+        };
+        self.sfx_input = Some(smpfx::SfxInput {
+            prompt,
+            buf: self.sfx_state.wave_len.to_string(),
+            action: kind as u8,
+            min,
+            max,
+            even,
+            text: false,
+        });
+    }
+
+    fn sfx_cutoff_input(&mut self, lp: bool) {
+        self.sfx_input = Some(smpfx::SfxInput {
+            text: false,
+            prompt: if lp {
+                "Enter low-pass filter cutoff (in Hz):"
+            } else {
+                "Enter high-pass filter cutoff (in Hz):"
+            },
+            buf: if lp {
+                self.sfx_state.lp_cutoff.to_string()
+            } else {
+                self.sfx_state.hp_cutoff.to_string()
+            },
+            action: if lp { 4 } else { 5 },
+            min: 1,
+            max: 99999,
+            even: false,
+        });
+    }
+
+    fn sfx_amp_input(&mut self) {
+        self.sfx_input = Some(smpfx::SfxInput {
+            prompt: "Change sample amplitude (in percentage, 0..999):",
+            buf: self.sfx_state.amp.to_string(),
+            action: 6,
+            min: 0,
+            max: 999,
+            even: false,
+            text: false,
+        });
+    }
+
+    /// C pbSfxUndo: restore only when the backup matches the
+    /// currently displayed sample
+    fn sfx_undo(&mut self) {
+        let ok = self
+            .sfx_state
+            .undo
+            .as_ref()
+            .map(|u| u.instr == self.cur_instr && u.smp == self.cur_smp)
+            .unwrap_or(false);
+        if ok {
+            if let Some(m) = self.module.as_mut() {
+                if let Some(s) = m
+                    .instruments
+                    .get_mut(self.cur_instr as usize)
+                    .and_then(|o| o.as_mut())
+                    .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
+                {
+                    if let Some(u) = self.sfx_state.undo.clone() {
+                        smpfx::restore_undo(s, &u);
+                    }
+                }
+            }
+            if !self.sfx_state.undo.as_ref().map(|u| u.keep_mark).unwrap_or(false) {
+                self.samp_ed_state.rx1 = 0;
+                self.samp_ed_state.rx2 = 0;
+            }
+            self.sfx_state.undo = None;
+            self.sync_cur_instrument();
+            self.refresh_samp_ed_state();
+        }
+    }
+
+    fn sfx_xfade(&mut self) {
+        let res = self.module.as_mut().and_then(|m| {
+            m.instruments
+                .get_mut(self.cur_instr as usize)
+                .and_then(|o| o.as_mut())
+                .and_then(|i| i.samples.get_mut(self.cur_smp as usize))
+                .map(|s| smpfx::xfade(s, self.samp_ed_state.rx1, self.samp_ed_state.rx2))
+        });
+        match res {
+            Some(Err(msg)) => {
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", msg);
+            }
+            Some(Ok(())) => {
+                self.sync_cur_instrument();
+                self.refresh_samp_ed_state();
+            }
+            None => {}
         }
     }
 
