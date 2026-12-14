@@ -858,8 +858,8 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState) {
     v.char_out_shadow(Font::Font1, 547, 160, PAL_FORGRND, PAL_DESKTOP, b'%');
 
     // radios + checkboxes (sprite rects per the C tables)
-    blit_radio(v, 115, 15, st.dir_sort == 0);
-    blit_radio(v, 115, 29, st.dir_sort == 1);
+    blit_radio(v, 114, 15, st.dir_sort == 0);
+    blit_radio(v, 114, 29, st.dir_sort == 1);
     for (x, y, on) in [
         (212, 2, st.samp_cut),
         (212, 15, st.patt_cut),
@@ -872,24 +872,24 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState) {
         (212, 120, st.rec_quant),
         (212, 133, st.rec_true_insert),
         (212, 159, st.alt_pattern),
-        (412, 93, st.midi_enable),
+        (411, 93, st.midi_enable),
         (530, 106, st.midi_all_chn),
-        (412, 119, st.midi_transp_on),
-        (412, 132, st.midi_vel_on),
-        (412, 145, st.midi_at_on),
-        (114, 115, !st.vsync),
-        (114, 128, st.fullscreen),
-        (114, 141, st.stretched),
-        (114, 154, st.pixel_filter),
+        (411, 119, st.midi_transp_on),
+        (411, 132, st.midi_vel_on),
+        (411, 145, st.midi_at_on),
+        (113, 115, !st.vsync),
+        (113, 128, st.fullscreen),
+        (113, 141, st.stretched),
+        (113, 154, st.pixel_filter),
     ] {
         blit_checkbox(v, x, y, on);
     }
     for (x, y, on) in [
-        (115, 58, st.window_size == 0),
-        (115, 72, st.window_size == 1),
-        (157, 72, st.window_size == 3),
-        (115, 86, st.window_size == 2),
-        (157, 86, st.window_size == 4),
+        (114, 58, st.window_size == 0),
+        (114, 72, st.window_size == 1),
+        (156, 72, st.window_size == 3),
+        (114, 86, st.window_size == 2),
+        (156, 86, st.window_size == 4),
     ] {
         blit_radio(v, x, y, on);
     }
