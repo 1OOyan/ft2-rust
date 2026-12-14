@@ -308,7 +308,6 @@ struct Ft2App {
     disk_op_shown: bool,
     disk_op_state: Option<diskop::DiskOpState>,
     dp_held: Option<[u16; 4]>,
-    dp_last: Option<(std::time::Instant, i32)>,
     /// disk op list scrollbar drag: (grab bias, last pointer y) while held
     dp_sb_drag: Option<(i32, i32)>,
     /// Config screen state (C config struct)
@@ -617,7 +616,6 @@ impl Ft2App {
                 .is_some()
                 .then(|| diskop::DiskOpState::new(std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/tmp/xmtest")))),
             dp_held: None,
-            dp_last: None,
             dp_sb_drag: None,
             config_shown: std::env::var_os("FT2_CONFIG").is_some(),
             config_state: {
@@ -11885,7 +11883,6 @@ mod btn_tests {
             disk_op_shown: false,
             disk_op_state: None,
             dp_held: None,
-            dp_last: None,
             dp_sb_drag: None,
             module: Some(m),
             path: String::new(),

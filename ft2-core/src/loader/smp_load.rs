@@ -72,7 +72,7 @@ pub fn load_iff(bytes: &[u8]) -> Result<SmpOut, &'static str> {
         return Err("Error loading sample: The sample is not supported or is invalid!");
     }
     let sample16 = &bytes[8..12] == b"16SV";
-    let (vhdr, vhdr_len, name, name_len, mut body, mut body_len) = iff_scan_blocks(bytes);
+    let (vhdr, vhdr_len, name, name_len, body, mut body_len) = iff_scan_blocks(bytes);
     if vhdr == 0 || vhdr_len < 20 || body == 0 {
         return Err("Error loading sample: The sample is not supported or is invalid!");
     }
