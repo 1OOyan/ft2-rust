@@ -389,6 +389,26 @@ fn brr_decode_sample(nybble: i32, shift: i32, filter: i32, s1: &mut i32, s2: &mu
 
 /// C loadBRR (ft2_load_brr.c:134): 9-byte blocks, 8 payload bytes each
 pub fn load_brr(bytes: &[u8]) -> Result<Sample, &'static str> {
+    let (pos, loop_start, block_bytes) = brr_header(bytes)?;
+
+    let (data, sample_length, loop_flag) = brr_decode_blocks(bytes, pos, block_bytes);
+
+    let mut s = Sample::new_empty();
+    s.volume = 64;
+    s.panning = 128;
+    s.flags |= crate::consts::SAMPLE_16BIT;
+    s.length = sample_length;
+    if loop_flag {
+        s.flags |= crate::consts::LOOP_FORWARD;
+        s.loop_start = loop_start;
+        s.loop_length = sample_length - loop_start;
+    }
+    s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(data)));
+    Ok(s)
+}
+
+/// C BRR header: a 2-byte loop block prefix when filesize % 9 == 2.
+fn brr_header(bytes: &[u8]) -> Result<(usize, i32, usize), &'static str> {
     let filesize = bytes.len();
     let m9 = filesize % 9;
     let mut pos = 0usize;
@@ -403,6 +423,11 @@ pub fn load_brr(bytes: &[u8]) -> Result<Sample, &'static str> {
         pos = 2;
         block_bytes -= 2;
     }
+    Ok((pos, loop_start, block_bytes))
+}
+
+/// The 9-byte BRR block walk: header byte then eight nibble pairs.
+fn brr_decode_blocks(bytes: &[u8], pos: usize, block_bytes: usize) -> (Vec<i16>, i32, bool) {
     let mut sample_length = ((block_bytes as i32) * 16) / 9;
     let mut shift: i32 = 0;
     let mut filter: i32 = 0;
@@ -430,18 +455,7 @@ pub fn load_brr(bytes: &[u8]) -> Result<Sample, &'static str> {
             break;
         }
     }
-    let mut s = Sample::new_empty();
-    s.volume = 64;
-    s.panning = 128;
-    s.flags |= crate::consts::SAMPLE_16BIT;
-    s.length = sample_length;
-    if loop_flag {
-        s.flags |= crate::consts::LOOP_FORWARD;
-        s.loop_start = loop_start;
-        s.loop_length = sample_length - loop_start;
-    }
-    s.pcm = Some(std::sync::Arc::new(SamplePcm::I16(data)));
-    Ok(s)
+    (data, sample_length, loop_flag)
 }
 
 /// C wavIsStereo: the fmt chunk's channel count
