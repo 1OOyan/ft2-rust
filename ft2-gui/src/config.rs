@@ -907,7 +907,10 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState) {
     // default directory textboxes
     let dirs = [&st.def_mods, &st.def_instrs, &st.def_samps, &st.def_patts, &st.def_tracks];
     for (i, d) in dirs.iter().enumerate() {
-        v.text_out(Font::Font1, 487, 17 + i * 15, PAL_FORGRND, d);
+        // C draws a recessed FRAMEWORK_TYPE2 box at (485,15+i*15,145,14)
+        // around each default-directory textbox
+        crate::framework::draw_framework(v, 485, (15 + i * 15) as u16, 145, 14, false);
+        v.text_out(Font::Font1, 488, 17 + i * 15, PAL_FORGRND, d);
     }
     // nudge arrows
     for (x, y, cap) in [

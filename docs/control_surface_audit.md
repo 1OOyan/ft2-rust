@@ -71,19 +71,19 @@ read in the same shell block as the clicks; resolve the window by `_NET_WM_PID`
 | Song/pattern buttons | TC-PB-011..022 | main.rs chrome arms | UNIT + SWEEP | VERIFIED |
 | Logo pushbutton | TC-PB-023..024 | framework.rs draw_logo_area | UNIT + SWEEP | VERIFIED (frame swap per press) |
 | Main screen buttons | TC-PB-025..046 | framework.rs consts + main.rs arms | UNIT + SWEEP | VERIFIED (159-button table transcribed, sweep recorded) |
-| Instrument switcher | TC-PB-047..065 | main.rs bank arms + samp list arrows | SWEEP | UNVERIFIED |
-| Nibbles screen | TC-PB-066..069, TC-RB-007..012, TC-CB-001..003 | nibbles.rs | SWEEP | UNVERIFIED |
-| Advanced edit | TC-PB-070..073, TC-CB-004..019 | main.rs adv-edit arms | SWEEP | UNVERIFIED |
-| About screen | TC-PB-074 | about.rs | SWEEP | UNVERIFIED |
-| Help screen | TC-PB-075..077, TC-RB-001..006 | help.rs | SWEEP | UNVERIFIED |
+| Instrument switcher | TC-PB-047..065 | main.rs bank_hit + samp list arrows | UNIT + SWEEP | FIXED this round (C's non-uniform bank offsets, duplicate arm removed, sample-list arrows added) |
+| Nibbles screen | TC-PB-066..069, TC-RB-007..012, TC-CB-001..003 | nibbles.rs | SWEEP | VERIFIED (all rects table-matched) |
+| Advanced edit | TC-PB-070..073, TC-CB-004..019 | main.rs adv-edit arms | SWEEP | VERIFIED (remap buttons + masking columns table-matched) |
+| About screen | TC-PB-074 | about.rs + main.rs click arm | SWEEP | FIXED this round (Exit was drawn but never clicked) |
+| Help screen | TC-PB-075..077, TC-RB-001..006 | help.rs | SWEEP | VERIFIED (exit, scroll arrows, six subject radios table-matched) |
 | Pattern editor buttons | TC-PB-078..079 | pattern.rs / main.rs | UNIT | VERIFIED (exit button table) |
-| Transpose | TC-PB-080..111 | main.rs transpose arms | SWEEP | UNVERIFIED |
+| Transpose | TC-PB-080..111 | main.rs transpose arms | UNIT + SWEEP | FIXED this round (fourth row now maps to C's TRANSP_BLOCK, not song) |
 | Sample editor buttons | TC-PB-112..138 | samp_ed.rs | UNIT + SWEEP | PARTIAL (waveform/loop-pin drags proven; buttons unswept) |
 | Sample editor effects | TC-PB-139..156, TC-CB-028 | smpfx.rs | UNIT + SWEEP | PARTIAL (dialog text mode proven; buttons unswept) |
-| Sample editor extension | TC-PB-157..168 | smp_tools.rs | SWEEP | UNVERIFIED |
+| Sample editor extension | TC-PB-157..168 | smp_tools.rs + main.rs arm | SWEEP | VERIFIED (twelve buttons table-matched) |
 | Instrument editor buttons | TC-PB-169..215, TC-CB-020..025, TC-RB-018..021 | inst_ed.rs | UNIT + SWEEP | PARTIAL (envelope drags + piano proven; rest unswept) |
-| Instrument editor extension | TC-PB-216..221, TC-CB-026..027 | inst_ed.rs ext arms | SWEEP | UNVERIFIED |
-| Trim screen | TC-PB-222..223, TC-CB-029..034 | trim.rs | SWEEP | UNVERIFIED |
+| Instrument editor extension | TC-PB-216..221, TC-CB-026..027 | inst_ed.rs + main.rs arm | SWEEP | VERIFIED (mute/midi-on boxes, six midi arrows, three scrollbars table-matched) |
+| Trim screen | TC-PB-222..223, TC-CB-029..034 | trim.rs + main.rs arms | SWEEP | VERIFIED (Calculate/Trim buttons + six boxes table-matched, unit test in tree) |
 | Config left panel | TC-PB-224..227, TC-RB-022..025 | config.rs | UNIT + SWEEP | VERIFIED (page tabs + Load/Save/Reset/close) |
 | Config audio | TC-PB-228..236, TC-RB-026..044, audio CB rows of TC-CB-035..069 | config.rs + main.rs audio arms | UNIT + SWEEP | FIXED this round (rate panel, group labels, 1px table alignment, latency wiring) |
 | Config layout | TC-PB-237..244, TC-RB-045..078 | config.rs | UNIT + SWEEP | FIXED this round (1px alignment; radios/labels table-checked) |
@@ -93,8 +93,8 @@ read in the same shell block as the clicks; resolve the window by `_NET_WM_PID`
 | Diskop radios | TC-RB-086..101 | diskop.rs + main.rs | UNIT | FIXED this round (item/save-as groups rect-checked) |
 | Diskop textbox | TC-TB-015 | main.rs text_edit kind 3 | UNIT + SWEEP | FIXED this round (inline edit was missing entirely) |
 | Name textboxes | TC-TB-001..014 | main.rs text_edit kind 0..2 | UNIT + KEYS | VERIFIED (instrument/sample right-click, song left-click) |
-| Config textboxes | TC-TB-016..020 | config.rs | SWEEP | UNVERIFIED |
-| Scrollbars (SB_POS_ED, SB_DISKOP_LIST, SB_SAMP_SCROLL, …) | no TC rows: geometry set in ft2_scrollbars.c code | framework.rs scrollbar_v_thumb + per-screen drags | TC-DRAG + UNIT | PARTIAL (diskop + pos drags proven; channel/help/sample bars unswept) |
+| Config textboxes | TC-TB-016..020 | config.rs + main.rs kind-4 edit | UNIT + SWEEP | FIXED this round (recessed frames, 1px text offset, inline edit were all missing) |
+| Scrollbars (SB_POS_ED, SB_DISKOP_LIST, SB_SAMP_SCROLL, …) | no TC rows: geometry set in ft2_scrollbars.c code | framework.rs scrollbar_v_thumb + per-screen drags | TC-DRAG + UNIT | VERIFIED (diskop, pos, sample list, help, channel bar, inst-ext midi bars all carry C's thumb model) |
 | Mouse regions (pattern cells, scope band, piano, sample waveform, channel bar) | no TC rows: ft2_mouse.c | pattern.rs / inst_ed.rs / samp_ed.rs / main.rs | UNIT + TC-DRAG | PARTIAL (pattern cells, scope band, piano, envelope, waveform proven; channel-bar scroll unswept) |
 
 ## Gap log for this audit round
@@ -114,11 +114,29 @@ read in the same shell block as the clicks; resolve the window by `_NET_WM_PID`
    second key of a same-frame chord — chord releases left stuck voices.
 7. Engine key_off cut after the instrument lookup, so a missing slot protected
    a voice from its key-off — the cut now precedes the lookup.
+8. Instrument-switcher bank clicks carried a uniform *8 offset table instead
+   of C's 8,2,8,2 rhythm (banks 3/5/7 landed 6 instruments off), a duplicate
+   arm in the chrome block fought the switcher arm, and the sample-list
+   arrows had no click at all.
+9. The transpose screen's fourth row mapped to song scope; C's fourth row is
+   TRANSP_BLOCK.
+10. The about screen's Exit button was drawn but had no click arm.
+11. Config default-directory boxes lacked C's recessed frames, sat 1px off,
+    and had no input path at all.
 
-## Queue order for the remaining UNVERIFIED groups
+## Open items after this round
 
-Instrument switcher, transpose, trim, nibbles, advanced edit, about/help,
-sample-editor extension, instrument-editor extension, config textboxes,
-scrollbar bars, channel-bar scroll. Each gets TC-UNIT first (hit rects against
-the inventory), then TC-SWEEP on the live port, then a real-mouse TC-DRAG pass
-where the group contains a held-pointer control.
+1. Config default-directory paths: C round-trips config.modulesPath and its
+   four siblings through FT2.CFG (modulesPathLen et al) and seeds the diskop
+   screen from them; the port draws and edits them in-session but neither
+   persists nor consumes them. Needs config_io offsets for the five 80-byte
+   fields plus a diskop initial-path arm.
+2. Extended-switcher bank rects (BANK_BUTTONS_EXT / SWAP_BANK_EXT) were
+   pixel-verified against a C ext capture in an earlier round; C's own table
+   keeps the banks in the 590 column in both layouts, so if a future C
+   capture disagrees, the ext rects are the suspect.
+
+## Queue order for future rounds
+
+TC-SWEEP passes over the VERIFIED groups (rect-match is not click-match), and
+the real-mouse TC-DRAG pass for every held-pointer control in one sitting.

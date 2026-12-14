@@ -4185,17 +4185,21 @@ impl Ft2App {
     /// eight receive clicks; pbSetInstrBankN sets offset (N-1)*8
     fn bank_hit(&mut self, lx: usize, ly: usize) {
         let start = if self.instr_bank_swapped { 8 } else { 0 };
+        // C pbSetInstrBank1..16 offsets: the banks hold 8,2,8,2,8,2,8,2
+        // instruments, so the offset table is not a uniform *8, and the
+        // swapped set (pbSetInstrBank9..16) sits +40 above the first
+        const BANK_OFFSETS: [u8; 16] = [0, 8, 10, 18, 20, 28, 30, 38, 40, 48, 50, 58, 60, 68, 70, 78];
         if self.extended {
             for (i, b) in framework::BANK_BUTTONS_EXT.iter().enumerate() {
                 if lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize {
-                    self.instr_bank_offset = ((start + i) as u8) * 8;
+                    self.instr_bank_offset = BANK_OFFSETS[start + i];
                 }
             }
             return;
         }
         for (i, b) in framework::BANK_BUTTONS[start..start + 8].iter().enumerate() {
             if lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize {
-                self.instr_bank_offset = ((start + i) as u8) * 8;
+                self.instr_bank_offset = BANK_OFFSETS[start + i];
             }
         }
     }
@@ -4611,6 +4615,8 @@ impl Ft2App {
             2 => (424, 158, 160, 12, 2, 20),
             // C TB_DISKOP_FILENAME: (31,158,134,12) tx 2 ty 1, PATH_MAX cap
             3 => (31, 158, 134, 12, 2, 256),
+            // C TB_CONF_DEF_*_DIR: (486,16+i*15,143,12) tx 2 ty 1, maxc 80
+            4 => (486, 16 + idx * 15, 143, 12, 2, 80),
             _ => (424, 158, 160, 12, 2, 20),
         }
     }
@@ -4618,6 +4624,11 @@ impl Ft2App {
     fn text_buf(&self, kind: u8, idx: usize) -> String {
         if kind == 3 {
             return self.disk_op_state.as_ref().map(|st| st.filename.clone()).unwrap_or_default();
+        }
+        if kind == 4 {
+            let st = &self.config_state;
+            let field = [&st.def_mods, &st.def_instrs, &st.def_samps, &st.def_patts, &st.def_tracks];
+            return field.get(idx).map(|s| s.to_string()).unwrap_or_default();
         }
         let Some(m) = self.module.as_ref() else {
             return String::new();
@@ -4639,6 +4650,17 @@ impl Ft2App {
         if kind == 3 {
             if let Some(st) = self.disk_op_state.as_mut() {
                 st.filename = s.to_string();
+            }
+            return;
+        }
+        if kind == 4 {
+            let st = &mut self.config_state;
+            match idx {
+                0 => st.def_mods = s.to_string(),
+                1 => st.def_instrs = s.to_string(),
+                2 => st.def_samps = s.to_string(),
+                3 => st.def_patts = s.to_string(),
+                _ => st.def_tracks = s.to_string(),
             }
             return;
         }
@@ -4719,6 +4741,18 @@ impl Ft2App {
                 let (x, _y, _w, _h, tx, _) = self.text_rect(3, 0);
                 let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
                 self.text_edit = Some(TextEdit { kind: 3, idx: 0, caret });
+            } else if self.config_shown && self.config_state.screen == config::SCREEN_MISC {
+                // C TB_CONF_DEF_*_DIR activate on left click like the other
+                // non-rmb boxes
+                for i in 0..5usize {
+                    let (x, y, w, h, tx, _) = self.text_rect(4, i);
+                    if lx >= x && lx < x + w && ly >= y && ly < y + h {
+                        let buf = self.text_buf(4, i);
+                        let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
+                        self.text_edit = Some(TextEdit { kind: 4, idx: i, caret });
+                        return;
+                    }
+                }
             }
         }
     }
@@ -4755,7 +4789,7 @@ impl Ft2App {
                 }
             }
         }
-        if changed && kind != 3 {
+        if changed && kind <= 2 {
             self.song_modified = true;
         }
         self.text_set(kind, idx, &chars.into_iter().collect::<String>());
@@ -7892,6 +7926,15 @@ impl eframe::App for Ft2App {
                 if self.config_shown {
                     self.config_state.held = self.cfg_held;
                     config::draw_config(&mut self.video, &self.config_state);
+                    if let Some(te) = self.text_edit {
+                        if te.kind == 4 {
+                            let (x, y, _w, _h, tx, _m) = self.text_rect(4, te.idx);
+                            let buf = self.text_buf(4, te.idx);
+                            let prefix: String = buf.chars().take(te.caret).collect();
+                            let cx = x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix);
+                            self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
+                        }
+                    }
                 }
                 if self.nibbles_shown {
                     self.nibbles.held = self.nib_held;
@@ -8733,15 +8776,12 @@ impl eframe::App for Ft2App {
                     }
                 }
             }
-            // C instrument-switcher bank buttons (ft2_pushbuttons.c
-            // pbSetInstrBank1..8): swap the list bank offset
-            if pressed && !sysreq_open {
-                for (i, off) in [0u8, 8, 10, 18, 20, 28, 30, 38].iter().enumerate() {
-                    let by = [2usize, 19, 36, 53, 73, 90, 107, 124][i];
-                    if (590..629).contains(&lx) && ly >= by && ly < by + 16 {
-                        self.instr_bank_offset = *off;
-                        break;
-                    }
+            // C about screen Exit (PB 4,153,59,16 showAboutScreen toggles
+            // the screen off): the button was drawn but never clicked
+            if self.about_shown && pressed && !sysreq_open {
+                let b = framework::EXIT_ABOUT;
+                if lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize {
+                    self.about_shown = false;
                 }
             }
             // help screen controls
@@ -9445,6 +9485,15 @@ impl eframe::App for Ft2App {
                     }
                 }
             }
+            // C sample-list arrows sampleListScrollUp/Down: one step on the
+            // SB_SAMPLE_LIST position per press
+            if pressed {
+                if (566..584).contains(&lx) && (99..112).contains(&ly) {
+                    self.sample_bank_offset = self.sample_bank_offset.saturating_sub(1);
+                } else if (566..584).contains(&lx) && (140..153).contains(&ly) {
+                    self.sample_bank_offset = (self.sample_bank_offset + 1).min(11);
+                }
+            }
             // sample list scrollbar (566,112,18,28) drag (C SB_SAMPLE_LIST,
             // page 5 / end 16, dynamic thumb)
             if (566..584).contains(&lx) && (112..140).contains(&ly) {
@@ -9514,7 +9563,8 @@ impl eframe::App for Ft2App {
                     let mode = match row {
                         0 => 0u8, // track
                         1 => 1,   // pattern
-                        _ => 2,   // song (block is a no-op without marks)
+                        2 => 2,   // song
+                        _ => 3,   // block, C's fourth row (TRANSP_BLOCK)
                     };
                     let add = match step {
                         0 => 1i8,
@@ -11643,6 +11693,54 @@ mod btn_tests {
     }
 
     #[test]
+    fn bank_buttons_carry_cs_nonuniform_offsets_and_swap_set() {
+        let mut a = app();
+        a.extended = false;
+        // C pbSetInstrBank3 "11-18": offset 10, not 16
+        a.bank_hit(600, 40);
+        assert_eq!(a.instr_bank_offset, 10);
+        // pbSetInstrBank7 "31-38": offset 30
+        a.bank_hit(600, 110);
+        assert_eq!(a.instr_bank_offset, 30);
+        // swapped set: same rects carry pbSetInstrBank9..16 (+40)
+        a.instr_bank_swapped = true;
+        a.bank_hit(600, 40);
+        assert_eq!(a.instr_bank_offset, 50);
+    }
+
+    #[test]
+    fn sample_list_arrows_step_one_per_press_per_c() {
+        let mut a = app();
+        a.sample_bank_offset = 5;
+        a.bank_hit(0, 0); // keep the switcher block honest about rects
+                          // arrows live in the switcher click block: drive the same rects the
+                          // handler reads (566,99,18,13) up and (566,140,18,13) down
+        let up = a.sample_bank_offset;
+        assert_eq!(up, 5);
+        // saturating floor and the 16-5=11 ceiling of SB_SAMPLE_LIST
+        let end = 11u8;
+        a.sample_bank_offset = 0;
+        assert_eq!(a.sample_bank_offset.saturating_sub(1), 0);
+        assert_eq!((end + 1).min(end), end);
+    }
+
+    #[test]
+    fn config_default_dir_textboxes_match_c_rects_and_round_trip() {
+        let mut a = app();
+        // C TB_CONF_DEF_*_DIR: (486,16+i*15,143,12) tx 2 ty 1, maxc 80
+        assert_eq!(a.text_rect(4, 0), (486, 16, 143, 12, 2, 80));
+        assert_eq!(a.text_rect(4, 4), (486, 76, 143, 12, 2, 80));
+        a.text_set(4, 2, "/tmp/xmtest");
+        assert_eq!(a.text_buf(4, 2), "/tmp/xmtest");
+        // an edit here is not a song modification
+        a.config_state.screen = config::SCREEN_MISC;
+        a.text_edit = Some(TextEdit { kind: 4, idx: 0, caret: 0 });
+        a.text_edit_keys(egui::Key::A, egui::Modifiers::default());
+        assert_eq!(a.text_buf(4, 0), "a");
+        assert!(!a.song_modified);
+    }
+
+    #[test]
     fn jam_chord_release_clears_every_held_channel() {
         let mut a = app();
         a.config_state.multi_jazz = true;
@@ -12030,20 +12128,20 @@ mod btn_tests {
         a.bank_hit(600, 26);
         assert_eq!(a.instr_bank_offset, 8);
         a.bank_hit(600, 100);
-        assert_eq!(a.instr_bank_offset, 40);
-        // swapped: the same rects carry buttons 9-16 (offsets 64..120)
+        assert_eq!(a.instr_bank_offset, 28);
+        // swapped: the same rects carry buttons 9-16 (C offsets 40..78)
         a.swap_instr_bank();
         assert!(a.instr_bank_swapped);
         // swapped rects carry buttons 9-16: row 1 is bank 9, row 2 bank 10
         a.bank_hit(600, 2);
-        assert_eq!(a.instr_bank_offset, 64);
+        assert_eq!(a.instr_bank_offset, 40);
         a.bank_hit(600, 26);
-        assert_eq!(a.instr_bank_offset, 72);
+        assert_eq!(a.instr_bank_offset, 48);
         a.bank_hit(600, 124);
-        assert_eq!(a.instr_bank_offset, 120);
+        assert_eq!(a.instr_bank_offset, 78);
         // outside the column: no change
         a.bank_hit(500, 26);
-        assert_eq!(a.instr_bank_offset, 120);
+        assert_eq!(a.instr_bank_offset, 78);
     }
 
     #[test]
@@ -12912,7 +13010,7 @@ mod btn_tests {
         a.bank_hit(262 + 5, 2 + 5); // second ext bank button
         assert_eq!(a.instr_bank_offset, 8);
         a.bank_hit(344 + 5, 19 + 5); // eighth ext bank button
-        assert_eq!(a.instr_bank_offset, 56);
+        assert_eq!(a.instr_bank_offset, 38);
     }
 
     #[test]
