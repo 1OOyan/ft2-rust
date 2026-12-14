@@ -1021,29 +1021,30 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     // the extended editor caps shown channels at maxVisible, so it never
     // scrolls (C's ext capture has no bottom bar on a 14-channel song)
     let chan_scroll = !s.extended && s.num_channels > s.max_chans as usize;
-    let (frm_upper_y, frm_lower_y, frm_h, rows_text_upper, mid_text_y, lower_text_y, num_upper, num_lower) =
+    let (frm_upper_y, frm_lower_y, frm_h, box_yu, box_hu, box_yl, box_hl, rows_text_upper, mid_text_y, lower_text_y, num_upper, num_lower) =
         // pattCoordTable[stretch][chanScroll][0]: frm = C coords - 1,
-        // frm_h = (lowerRowsY - upperRowsY) - 9 (the row band)
+        // frm_h = (lowerRowsY - upperRowsY) - 9 (the row band);
+        // box_* = pattCoord2Table row-number box (y, h) verbatim from C
         if s.extended && chan_scroll && s.stretch {
-            // pattCoordTable[1][1][1] - 1
-            (70, 237, 158, 75, 229, 240, 14, 13)
+            // pattCoordTable[1][1][1] - 1 / pattCoord2Table[1][1][1]
+            (70, 237, 158, 70, 158, 237, 148, 75, 229, 240, 14, 13)
         } else if s.extended && chan_scroll {
-            // pattCoordTable[0][1][1] - 1
-            (70, 235, 156, 73, 227, 237, 19, 18)
+            // pattCoordTable[0][1][1] - 1 / pattCoord2Table[1][0][1]
+            (70, 235, 156, 70, 156, 235, 149, 73, 227, 237, 19, 18)
         } else if s.extended && s.stretch {
-            // pattCoordTable[1][0][1] - 1
-            (70, 239, 160, 77, 231, 242, 14, 14)
+            // pattCoordTable[1][0][1] - 1 / pattCoord2Table[1][1][0]
+            (70, 239, 160, 70, 160, 239, 159, 77, 231, 242, 14, 14)
         } else if s.extended {
-            // pattCoordTable[0][0][1] - 1
-            (70, 235, 156, 73, 227, 237, 19, 20)
+            // pattCoordTable[0][0][1] - 1 / pattCoord2Table[1][0][0]
+            (70, 235, 156, 70, 156, 235, 163, 73, 227, 237, 19, 20)
         } else if chan_scroll && s.stretch {
-            (175, 284, 100, 177, 276, 286, 9, 9)
+            (175, 284, 100, 175, 100, 284, 100, 177, 276, 286, 9, 9)
         } else if chan_scroll {
-            (175, 284, 100, 177, 276, 286, 12, 12)
+            (175, 284, 100, 175, 101, 285, 113, 177, 276, 286, 12, 12)
         } else if s.stretch {
-            (176, 285, 100, 178, 277, 288, 9, 10)
+            (176, 285, 100, 175, 100, 284, 100, 178, 277, 288, 9, 10)
         } else {
-            (175, 291, 107, 177, 283, 293, 13, 13)
+            (175, 291, 107, 175, 107, 291, 107, 177, 283, 293, 13, 13)
         };
 
     if chan_scroll {
@@ -1085,6 +1086,10 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
             v.v_line(631, 68, 331, PAL_DSKTOP2);
             v.v_line(1, 69, 330, PAL_DESKTOP);
             v.v_line(630, 69, 330, PAL_DESKTOP);
+            v.h_line(0, 68, 631, PAL_DSKTOP1);
+            v.h_line(1, 69, 630, PAL_DESKTOP);
+            v.h_line(1, 398, 630, PAL_DESKTOP);
+            v.h_line(0, 399, 632, PAL_DSKTOP2);
         } else {
             v.v_line(0, 174, 225, PAL_DSKTOP1);
             v.v_line(631, 173, 226, PAL_DSKTOP2);
@@ -1105,10 +1110,13 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     v.fill_rect(2, band_y, 628, 9, PAL_DESKTOP);
 
     // row number boxes
-    draw_framework(v, 2, frm_upper_y as u16, 25, frm_h as u16, false);
-    draw_framework(v, 604, frm_upper_y as u16, 26, frm_h as u16, false);
-    draw_framework(v, 2, frm_lower_y as u16, 25, frm_h as u16, false);
-    draw_framework(v, 604, frm_lower_y as u16, 26, frm_h as u16, false);
+    // row number boxes: C ft2_pattern_draw.c:123-126 draws them from
+    // pattCoord2Table with the box's own y/h; the +1 on w/h compensates
+    // draw_framework's inclusive-edge convention so C's edges land exact
+    draw_framework(v, 2, box_yu as u16, 25, box_hu as u16, false);
+    draw_framework(v, 604, box_yu as u16, 26, box_hu as u16, false);
+    draw_framework(v, 2, box_yl as u16, 25, box_hl as u16, false);
+    draw_framework(v, 604, box_yl as u16, 26, box_hl as u16, false);
 
     // channel columns: C ft2_pattern_draw.c clamps ui.numChannelsShown to
     // ui.maxVisibleChannels, so an 8-channel song never draws 10 columns
@@ -1118,14 +1126,14 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     let mut xoffs = 28usize;
     for _ in 0..chans_vis {
         v.v_line(xoffs - 1, frm_upper_y, frm_h, PAL_DESKTOP);
-        v.v_line(xoffs - 1, frm_lower_y, frm_h + 1, PAL_DESKTOP);
-        draw_framework(v, xoffs as u16, frm_upper_y as u16, chan_width as u16, frm_h as u16, false);
-        draw_framework(v, xoffs as u16, frm_lower_y as u16, chan_width as u16, frm_h as u16, false);
+        v.v_line(xoffs - 1, box_yl as usize, box_hl as usize + 1, PAL_DESKTOP);
+        draw_framework(v, xoffs as u16, frm_upper_y as u16, chan_width as u16, box_hu as u16, false);
+        draw_framework(v, xoffs as u16, box_yl as u16, chan_width as u16, box_hl as u16, false);
         xoffs += step;
     }
     // C draws the closing separator one past the last channel column
     v.v_line(xoffs - 1, frm_upper_y, frm_h, PAL_DESKTOP);
-    v.v_line(xoffs - 1, frm_lower_y, frm_h + 1, PAL_DESKTOP);
+    v.v_line(xoffs - 1, box_yl as usize, box_hl as usize + 1, PAL_DESKTOP);
 
     // channel numbering (drawn last in C)
 
