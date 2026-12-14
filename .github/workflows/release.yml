@@ -103,7 +103,7 @@ jobs:
             fi
             code=$(curl -s --http1.1 --retry 3 --retry-delay 5 -o /tmp/ft2_up.json -w "%{http_code}" -X POST "${hdr[@]}" -H "Content-Type: application/octet-stream" \
               --data-binary @"$f" \
-              "$api/$rid/assets?name=$(basename "$f")")
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$rid/assets?name=$b")
             echo "asset upload $(basename "$f"): $code"
             [ "$code" = "201" ] || { head -c 300 /tmp/ft2_up.json; echo; exit 1; }
             echo "uploaded $(basename "$f") to release $rid"
@@ -240,7 +240,7 @@ jobs:
             fi
             code=$(curl -s --http1.1 --retry 3 --retry-delay 5 -o /tmp/ft2_up.json -w "%{http_code}" -X POST "${hdr[@]}" -H "Content-Type: application/octet-stream" \
               --data-binary @"$f" \
-              "$api/$rid/assets?name=$(basename "$f")")
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$rid/assets?name=$b")
             echo "asset upload $(basename "$f"): $code"
             [ "$code" = "201" ] || { head -c 300 /tmp/ft2_up.json; echo; exit 1; }
             echo "uploaded $(basename "$f") to release $rid"
