@@ -2,9 +2,11 @@
 # the Linux .deb/.rpm built from the tag's own commit.
 #
 # ─────────────────────────────────────────────────────────────────────────────────────
-# Two build jobs on the two self-hosted runners and one publisher, because an MSI cannot be
-# built on Linux (WiX P/Invokes msi.dll, upstream wixtoolset/issues#7154) and a publisher that
-# built bytes as it published them would tie the release notes to whichever machine won.
+# Two build jobs on the two self-hosted runners, each uploading its own bytes to the release:
+# an MSI cannot be built on Linux (WiX P/Invokes msi.dll, upstream wixtoolset/issues#7154),
+# and the cache hand-off to a single publisher died on the one crossing this stack cannot
+# read - a windows-saved entry never resolved from the linux runner across four measured
+# runs - so the publisher job is gone and the jobs that build the bytes carry them.
 #
 # A tag push, or a hand-started run naming a tag: the second is how a tag published before
 # this workflow existed gets its release without cutting a new version. Both paths check the
@@ -30,11 +32,7 @@ on:
         required: false
 
 permissions:
-  contents: write
-  # the publish wait step polls the caches API with the job token, which needs
-  # this scope to list entries (measured 2026-12-14: without it the poll saw
-  # zero entries while the cache list plainly carried both keys)
-  actions: read
+  contents: write # create the release and upload its assets from both build jobs
 
 concurrency:
   group: release-${{ github.ref }}
@@ -69,11 +67,36 @@ jobs:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
       - name: linux packages
         run: sh ops/build-packages.sh
-      - name: keep the packages for the publisher
-        uses: actions/cache/save@v4
-        with:
-          path: build/packages
-          key: ft2-rel-pkg-${{ github.run_id }}
+      - name: the release and its assets
+        # each build job uploads its own bytes straight to the release: the
+        # cache hand-off to a single publisher died on the one crossing this
+        # stack cannot read (a windows-saved entry never resolved from the
+        # linux runner, measured across four runs), and every job already
+        # holds the token
+        run: |
+          set -eu
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/releases"
+          hdr=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
+          rid=$(curl -sf "${hdr[@]}" "$api/tags/$TAG" 2>/dev/null | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
+          if [ -z "$rid" ]; then
+            notes=$(git tag -l --format='%(contents)' "$TAG" | head -40 | tr '\n' ' ' | sed 's/"/\\"/g')
+            [ -n "$notes" ] || notes="FT2 clone $TAG"
+            rid=$(curl -sf -X POST "${hdr[@]}" "$api" -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":\"$notes\"}" | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
+            if [ -z "$rid" ]; then
+              # the other job won the create race: take its release id
+              rid=$(curl -sf "${hdr[@]}" "$api/tags/$TAG" | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
+            fi
+          fi
+          for f in build/packages/*; do
+            curl -sf -X POST "${hdr[@]}" -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" \
+              "$api/$rid/assets?name=$(basename "$f")" > /dev/null
+            echo "uploaded $(basename "$f") to release $rid"
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          ASSET_GLOB: build/packages/*
 
   windows-cross:
     # The ci-win guest carries no Visual Studio, so the exes cross-compile for the GNU ABI
@@ -165,67 +188,33 @@ jobs:
           FT2_WIN_BIN: ${{ github.workspace }}\target\x86_64-pc-windows-gnu\release
           WIX_DIR: C:\wix
         run: sh ops/build-msi.sh
-      - name: keep the MSI for the publisher
-        uses: actions/cache/save@v4
-        with:
-          path: build/msi
-          key: ft2-rel-msi-${{ github.run_id }}
-
-  publish:
-    needs: [linux-build, windows-build]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
-    runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","linux","ft2-lab"]') }}
-    timeout-minutes: 30
-    env:
-      TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-          fetch-depth: 0
-      - name: wait for the build jobs' cache entries to commit
-        # the cache service commits a save after the saving job ends: the MSI
-        # entry landed 19 s before the first publish read and missed it (the
-        # package entry, committed eight minutes earlier, hit), so the restores
-        # wait for both keys to appear instead of racing the commit
+      - name: the release and its assets
+        # each build job uploads its own bytes straight to the release: the
+        # cache hand-off to a single publisher died on the one crossing this
+        # stack cannot read (a windows-saved entry never resolved from the
+        # linux runner, measured across four runs), and every job already
+        # holds the token
         run: |
-          for i in $(seq 1 36); do
-            if ! gh api "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
-              --jq ".actions_cache_entries[] | select(.key == \"ft2-rel-pkg-$GITHUB_RUN_ID\" or .key == \"ft2-rel-msi-$GITHUB_RUN_ID\") | .key" > /tmp/ft2_caches.txt 2>/dev/null; then
-              echo "caches API unavailable; falling back to a fixed wait"
-              sleep 90
-              exit 0
+          set -eu
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/releases"
+          hdr=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
+          rid=$(curl -sf "${hdr[@]}" "$api/tags/$TAG" 2>/dev/null | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
+          if [ -z "$rid" ]; then
+            notes=$(git tag -l --format='%(contents)' "$TAG" | head -40 | tr '\n' ' ' | sed 's/"/\\"/g')
+            [ -n "$notes" ] || notes="FT2 clone $TAG"
+            rid=$(curl -sf -X POST "${hdr[@]}" "$api" -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":\"$notes\"}" | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
+            if [ -z "$rid" ]; then
+              # the other job won the create race: take its release id
+              rid=$(curl -sf "${hdr[@]}" "$api/tags/$TAG" | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
             fi
-            found=$(sort -u /tmp/ft2_caches.txt | wc -l)
-            if [ "$found" -ge 2 ]; then
-              echo "both cache entries committed"
-              exit 0
-            fi
-            sleep 5
+          fi
+          for f in build/msi/*; do
+            curl -sf -X POST "${hdr[@]}" -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" \
+              "$api/$rid/assets?name=$(basename "$f")" > /dev/null
+            echo "uploaded $(basename "$f") to release $rid"
           done
-          echo "cache entries never committed"
-          exit 1
         env:
           GH_TOKEN: ${{ github.token }}
-      - name: the packages the build jobs produced
-        uses: actions/cache/restore@v4
-        with:
-          path: build/packages
-          fail-on-cache-miss: true
-          key: ft2-rel-pkg-${{ github.run_id }}
-      - name: the MSI the build job produced
-        uses: actions/cache/restore@v4
-        with:
-          path: build/msi
-          fail-on-cache-miss: true
-          key: ft2-rel-msi-${{ github.run_id }}
-          # saved on the Windows guest, restored here on Linux: same crossing flag
-          enableCrossOsArchive: true
-      - name: the release
-        run: |
-          notes=$(git tag -l --format='%(contents)' "$TAG" | head -40)
-          if [ -z "$notes" ]; then notes="FT2 clone $TAG"; fi
-          gh release create "$TAG" --title "$TAG" --notes "$notes"
-          gh release upload "$TAG" build/packages/* build/msi/* --clobber
-        env:
-          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          ASSET_GLOB: build/msi/*
