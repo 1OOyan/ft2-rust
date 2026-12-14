@@ -432,20 +432,10 @@ fn mod_pattern_warnings(m: &Module, num_patterns: usize) -> (Vec<&'static str>, 
         if rows > 64 {
             too_long = true;
         }
-        for row in 0..64 {
-            for ch in 0..m.song.num_channels {
-                let pn = p.get(row, ch);
-                if pn.instr > 31 {
-                    too_many_instr = true;
-                }
-                if pn.efx > 0xF || pn.vol != 0 {
-                    incompat_efx = true;
-                }
-                if pn.note > 0 && pn.note < 10 {
-                    note_underflow = true;
-                }
-            }
-        }
+        let (a, b, c) = mod_pattern_cell_flags(p, m.song.num_channels);
+        too_many_instr |= a;
+        incompat_efx |= b;
+        note_underflow |= c;
     }
     if too_long {
         warnings.push("Warning: Song has pattern lengths above 64!");
@@ -460,6 +450,29 @@ fn mod_pattern_warnings(m: &Module, num_patterns: usize) -> (Vec<&'static str>, 
         warnings.push("Warning: Patterns have notes below A-0!");
     }
     (warnings, None)
+}
+
+/// The per-cell MOD warnings: instrument above 31, incompatible effect or
+/// nonzero volume column, note below A-0.
+fn mod_pattern_cell_flags(p: &crate::data::Pattern, chans: usize) -> (bool, bool, bool) {
+    let mut too_many_instr = false;
+    let mut incompat_efx = false;
+    let mut note_underflow = false;
+    for row in 0..64 {
+        for ch in 0..chans {
+            let pn = p.get(row, ch);
+            if pn.instr > 31 {
+                too_many_instr = true;
+            }
+            if pn.efx > 0xF || pn.vol != 0 {
+                incompat_efx = true;
+            }
+            if pn.note > 0 && pn.note < 10 {
+                note_underflow = true;
+            }
+        }
+    }
+    (too_many_instr, incompat_efx, note_underflow)
 }
 
 /// The 1084-byte MOD header: name, 31 instrument slots, song fields, orders
