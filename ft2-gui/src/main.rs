@@ -4826,6 +4826,7 @@ impl Ft2App {
             egui::Key::ArrowRight => caret = (caret + 1).min(chars.len()),
             _ => {
                 if let Some(c) = key_to_char(k) {
+                    let c = if mods.shift && c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c };
                     if !mods.ctrl && !mods.alt {
                         changed = true;
                         text_insert(&mut chars, &mut caret, c, maxc);
@@ -5569,7 +5570,7 @@ impl Ft2App {
     }
 
     /// C inputBox keys: digits type, Enter confirms, Backspace edits, Esc cancels
-    fn sfx_input_key(&mut self, k: egui::Key) {
+    fn sfx_input_key(&mut self, k: egui::Key, mods: egui::Modifiers) {
         if self.sfx_input.as_ref().map(|i| i.text).unwrap_or(false) {
             match k {
                 egui::Key::Backspace => {
@@ -5581,6 +5582,7 @@ impl Ft2App {
                 egui::Key::Enter => self.sfx_input_confirm_text(),
                 _ => {
                     if let Some(c) = key_to_char(k) {
+                        let c = if mods.shift && c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c };
                         if let Some(inp) = self.sfx_input.as_mut() {
                             if inp.buf.len() < 64 {
                                 inp.buf.push(c);
@@ -10010,7 +10012,7 @@ impl eframe::App for Ft2App {
                     // C ft2_events.c:405: any key stops the recording
                     self.stop_sampling();
                 } else if self.sfx_input.is_some() {
-                    self.sfx_input_key(k);
+                    self.sfx_input_key(k, mods);
                 } else if right(egui::Key::ControlRight, pk) {
                     // C ft2_keyboard.c:390 SDL_RCTRL -> startPlaying(PLAYMODE_SONG,
                     // 0): right Ctrl always starts the song from the current
@@ -12332,6 +12334,28 @@ mod btn_tests {
     }
 
     #[test]
+    fn shift_types_uppercase_in_text_paths() {
+        let mut a = app();
+        let dir = std::env::temp_dir().join(format!("ft2_shift_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        a.disk_op_state = Some(diskop::DiskOpState::new(dir.clone()));
+        a.diskop_button("makedir");
+        a.sfx_input.as_mut().unwrap().buf.clear();
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        a.sfx_input_key(egui::Key::A, shift);
+        a.sfx_input_key(egui::Key::B, egui::Modifiers::default());
+        assert_eq!(a.sfx_input.as_ref().unwrap().buf, "Ab");
+        // the config/diskop textbox path shares the rule
+        a.text_edit = Some(TextEdit { kind: 4, idx: 0, caret: 0 });
+        a.text_edit_keys(egui::Key::C, shift);
+        let buf = a.text_buf(4, 0);
+        assert!(buf.contains('C'), "shift+C must land uppercase: {buf}");
+    }
+
+    #[test]
     fn sfx_input_dialog_builds_wave_sample() {
         let mut a = app();
         a.sfx_press(2); // Triangle opens the length input
@@ -12339,9 +12363,9 @@ mod btn_tests {
         // C inputBox prefills the current value; the user replaces it
         a.sfx_input.as_mut().unwrap().buf.clear();
         for k in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num8] {
-            a.sfx_input_key(k);
+            a.sfx_input_key(k, egui::Modifiers::default());
         }
-        a.sfx_input_key(egui::Key::Enter);
+        a.sfx_input_key(egui::Key::Enter, egui::Modifiers::default());
         assert!(a.sfx_input.is_none());
         assert_eq!(a.sfx_state.wave_len, 128);
         let m = a.module.as_ref().unwrap();
@@ -12357,9 +12381,9 @@ mod btn_tests {
         a.sfx_press(2);
         a.sfx_input.as_mut().unwrap().buf.clear();
         for k in [egui::Key::Num1, egui::Key::Num0, egui::Key::Num0, egui::Key::Num0, egui::Key::Num0] {
-            a.sfx_input_key(k);
+            a.sfx_input_key(k, egui::Modifiers::default());
         }
-        a.sfx_input_key(egui::Key::Enter);
+        a.sfx_input_key(egui::Key::Enter, egui::Modifiers::default());
         assert!(a.sysreq.is_some());
     }
 
@@ -12407,7 +12431,7 @@ mod btn_tests {
                 '.' => egui::Key::Period,
                 _ => continue,
             };
-            a.sfx_input_key(k);
+            a.sfx_input_key(k, egui::Modifiers::default());
         }
     }
 
@@ -12421,7 +12445,7 @@ mod btn_tests {
         a.diskop_button("makedir");
         assert!(a.sfx_input.as_ref().unwrap().text);
         type_text(&mut a, "newdir");
-        a.sfx_input_key(egui::Key::Enter);
+        a.sfx_input_key(egui::Key::Enter, egui::Modifiers::default());
         assert!(dir.join("newdir").is_dir());
         let idx = a.disk_op_state.as_ref().unwrap().entries.iter().position(|e| e.name == "newdir").unwrap();
         // C rename mode: input prefilled, confirm renames
@@ -12431,7 +12455,7 @@ mod btn_tests {
         inp.buf.clear();
         a.sfx_input = Some(inp);
         type_text(&mut a, "newdir2");
-        a.sfx_input_key(egui::Key::Enter);
+        a.sfx_input_key(egui::Key::Enter, egui::Modifiers::default());
         assert!(dir.join("newdir2").is_dir());
         assert!(!dir.join("newdir").exists());
         // C delete mode: yes-confirm then remove
@@ -13391,13 +13415,13 @@ mod btn_tests {
         a.samp_ed_press(13);
         assert!(a.sfx_input.is_some());
         type_text(&mut a, "rngtest");
-        a.sfx_input_key(egui::Key::Enter);
+        a.sfx_input_key(egui::Key::Enter, egui::Modifiers::default());
         let path = std::env::current_dir().unwrap().join("rngtest.wav");
         assert!(path.exists());
         // overwrite request fires on the second save
         a.samp_ed_press(13);
         type_text(&mut a, "rngtest");
-        a.sfx_input_key(egui::Key::Enter);
+        a.sfx_input_key(egui::Key::Enter, egui::Modifiers::default());
         let sr = a.sysreq.as_ref().unwrap();
         assert!(sr.text.starts_with("Overwrite file"));
         let action = sr.action.clone();
