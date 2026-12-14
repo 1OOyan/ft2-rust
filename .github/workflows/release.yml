@@ -48,6 +48,11 @@ jobs:
     runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","linux","ft2-lab"]') }}
     timeout-minutes: 90
     steps:
+      # the rpm container writes root-owned files into the runner's shared
+      # workspace and checkout's own clean cannot remove them, so the job
+      # would die before the packaging script's chown-back ever runs
+      - name: clear root-owned packaging leftovers
+        run: sudo rm -rf "$GITHUB_WORKSPACE/build" || true
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
@@ -122,6 +127,11 @@ jobs:
     runs-on: ${{ fromJSON(vars.RUNNER_LABELS || '["self-hosted","linux","ft2-lab"]') }}
     timeout-minutes: 120
     steps:
+      # the rpm container writes root-owned files into the runner's shared
+      # workspace and checkout's own clean cannot remove them, so the job
+      # would die before the packaging script's chown-back ever runs
+      - name: clear root-owned packaging leftovers
+        run: sudo rm -rf "$GITHUB_WORKSPACE/build" || true
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
