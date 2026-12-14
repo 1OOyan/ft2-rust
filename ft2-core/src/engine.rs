@@ -147,15 +147,20 @@ impl Engine {
             panning_table: Vec::new(),
         };
 
-        engine.log_tab = calc_log_table();
-        engine.panning_table = calc_panning_table();
-        engine.calc_misc_replayer_vars();
-        // the cpal device stream is float32: C's float-stream branch uses
-        // the multiplier without the 16-bit 32768 factor
-        engine.set_audio_amp(engine.boost_level, engine.master_vol, true);
-        engine.calc_replayer_vars(FT2_REF_AUDIO_RATE, audio_freq as i32);
-        engine.set_mixer_bpm(engine.module.song.bpm);
+        engine.init_replayer_tables(audio_freq);
         engine
+    }
+
+    /// Post-literal init: log/panning tables, replayer misc + vars, audio
+    /// amp (cpal device stream is float32: C's float-stream branch uses the
+    /// multiplier without the 16-bit 32768 factor) and mixer bpm.
+    fn init_replayer_tables(&mut self, audio_freq: u32) {
+        self.log_tab = calc_log_table();
+        self.panning_table = calc_panning_table();
+        self.calc_misc_replayer_vars();
+        self.set_audio_amp(self.boost_level, self.master_vol, true);
+        self.calc_replayer_vars(FT2_REF_AUDIO_RATE, audio_freq as i32);
+        self.set_mixer_bpm(self.module.song.bpm);
     }
 
     /// Load a module (replaces the current one) and reset playback state.
