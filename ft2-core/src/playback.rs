@@ -426,24 +426,59 @@ impl AudioThread {
 
     fn handle_cmd(&mut self, cmd: Command) {
         match cmd {
-            Command::Load(bytes) => match load_module_auto(&bytes) {
-                Ok(module) => {
-                    let freq = self.freq;
-                    let eng = self.engine.get_or_insert_with(|| Engine::new(freq));
-                    eng.attach_scopes(self.cb_scopes.clone());
-                    eng.attach_secs(self.p_secs.clone());
-                    eng.attach_piano(self.cb_piano.clone());
-                    eng.attach_env(self.cb_env.clone());
-                    eng.load_module(module);
-                }
-                Err(err) => eprintln!("XM load error: {err}"),
-            },
-            Command::Play { mode, row } => {
-                recdbg("recv Play");
-                if let Some(e) = self.engine.as_mut() {
-                    e.start_playing(mode, row);
-                }
+            Command::Load(bytes) => self.cmd_load(bytes),
+            Command::Play { mode, row } => self.cmd_play(mode, row),
+            Command::MidiChans { vib, pitch } => self.cmd_midi_chans(vib, pitch),
+            Command::SetMute { ch, off } => self.cmd_set_mute(ch, off),
+            Command::SongEdits {
+                orders,
+                song_length,
+                song_loop_start,
+                bpm,
+                speed,
+                initial_speed,
+                num_channels,
+            } => self.cmd_song_edits(orders, song_length, song_loop_start, bpm, speed, initial_speed, num_channels),
+            Command::PatternEdit { patt, num_rows, notes } => self.cmd_pattern_edit(patt, num_rows, notes),
+            Command::SyncInstr { idx, ins } => self.cmd_sync_instr(idx, ins),
+            Command::Config {
+                interp,
+                amp,
+                master_vol,
+                bit_depth32,
+                vol_ramp,
+                precise_bpm,
+            } => self.cmd_config(interp, amp, master_vol, bit_depth32, vol_ramp, precise_bpm),
+            Command::Edit { patt, row, ch, cell } => self.cmd_edit(patt, row, ch, cell),
+            other => self.cmd_engine_simple(other),
+        }
+    }
+
+    fn cmd_load(&mut self, bytes: Vec<u8>) {
+        match load_module_auto(&bytes) {
+            Ok(module) => {
+                let freq = self.freq;
+                let eng = self.engine.get_or_insert_with(|| Engine::new(freq));
+                eng.attach_scopes(self.cb_scopes.clone());
+                eng.attach_secs(self.p_secs.clone());
+                eng.attach_piano(self.cb_piano.clone());
+                eng.attach_env(self.cb_env.clone());
+                eng.load_module(module);
             }
+            Err(err) => eprintln!("XM load error: {err}"),
+        }
+    }
+
+    fn cmd_play(&mut self, mode: i8, row: i16) {
+        recdbg("recv Play");
+        if let Some(e) = self.engine.as_mut() {
+            e.start_playing(mode, row);
+        }
+    }
+
+    /// The engine-forwarding commands.
+    fn cmd_engine_simple(&mut self, cmd: Command) {
+        match cmd {
             Command::Stop => {
                 recdbg("recv Stop");
                 if let Some(e) = self.engine.as_mut() {
@@ -490,137 +525,6 @@ impl AudioThread {
                     e.play_sample(ch, ins, smp, note, offset, length);
                 }
             }
-            Command::MidiChans { vib, pitch } => {
-                if let Some(e) = self.engine.as_mut() {
-                    for k in 0..32 {
-                        if let Some(ch) = e.channels.get_mut(k) {
-                            ch.midi_vib_depth = vib[k];
-                            ch.midi_pitch = pitch[k];
-                        }
-                    }
-                }
-            }
-            Command::SetMute { ch, off } => {
-                if let Some(e) = self.engine.as_mut() {
-                    if let Some(c) = e.channels.get_mut(ch as usize) {
-                        c.channel_off = off;
-                        if off {
-                            // C setChannelMute: silence immediately
-                            c.efx = 0;
-                            c.efx_data = 0;
-                            c.real_vol = 0;
-                            c.out_vol = 0;
-                            c.old_vol = 0;
-                        }
-                    }
-                }
-            }
-            Command::SongEdits {
-                orders,
-                song_length,
-                song_loop_start,
-                bpm,
-                speed,
-                initial_speed,
-                num_channels,
-            } => {
-                if let Some(e) = self.engine.as_mut() {
-                    if let Ok(o) = orders.try_into() {
-                        e.module.song.orders = o;
-                    }
-                    e.module.song.song_length = song_length;
-                    e.module.song.song_loop_start = song_loop_start;
-                    if std::env::var_os("FT2_RECDBG").is_some() {
-                        eprintln!("[recdbg] recv SongEdits loop_start={song_loop_start} len={song_length}");
-                    }
-                    e.module.song.bpm = bpm;
-                    e.module.song.speed = speed;
-                    e.module.song.initial_speed = initial_speed;
-                    e.module.song.num_channels = num_channels;
-                    e.set_mixer_bpm(bpm);
-                }
-            }
-            Command::PatternEdit { patt, num_rows, notes } => {
-                if let Some(e) = self.engine.as_mut() {
-                    let idx = patt as usize;
-                    if let Some(slot) = e.module.patterns.get_mut(idx) {
-                        // a freed slot (post-Zap) is re-allocated
-                        // zero-filled here, mirroring C's
-                        // allocatePattern on the replayer side
-                        match slot {
-                            Some(p) => {
-                                p.num_rows = num_rows as usize;
-                                p.notes = notes;
-                            }
-                            None => {
-                                *slot = Some(crate::data::Pattern {
-                                    num_rows: num_rows as usize,
-                                    notes,
-                                });
-                            }
-                        }
-                    }
-                    if idx < e.module.pattern_num_rows.len() {
-                        e.module.pattern_num_rows[idx] = num_rows;
-                    }
-                }
-            }
-            Command::SyncInstr { idx, ins } => {
-                if let Some(e) = self.engine.as_mut() {
-                    if (idx as usize) < e.module.instruments.len() {
-                        e.module.instruments[idx as usize] = Some(*ins);
-                    }
-                }
-            }
-            Command::Config {
-                interp,
-                amp,
-                master_vol,
-                bit_depth32,
-                vol_ramp,
-                precise_bpm,
-            } => {
-                if let Some(e) = self.engine.as_mut() {
-                    e.set_interpolation(interp);
-                    // float device stream: C's float-scaling branch
-                    let _ = bit_depth32;
-                    e.set_audio_amp(amp, master_vol, true);
-                    e.set_volume_ramping(vol_ramp);
-                    e.precise_bpm = precise_bpm;
-                }
-            }
-            Command::Edit { patt, row, ch, cell } => {
-                if std::env::var_os("FT2_RECDBG").is_some() {
-                    eprintln!("[recdbg] recv Edit patt={patt} row={row} ch={ch}");
-                }
-                if let Some(e) = self.engine.as_mut() {
-                    match e.module.patterns.get_mut(patt as usize) {
-                        Some(Some(p)) => {
-                            let idx = (row as usize) * crate::consts::MAX_CHANNELS + ch as usize;
-                            if idx < p.notes.len() {
-                                p.notes[idx] = cell;
-                                if std::env::var_os("FT2_RECDBG").is_some() {
-                                    eprintln!("[recdbg] engine edit patt={patt} row={row} ch={ch} note={}", cell.note);
-                                }
-                            } else if std::env::var_os("FT2_RECDBG").is_some() {
-                                eprintln!("[recdbg] engine edit idx OOB patt={patt} idx={idx} len={}", p.notes.len());
-                            }
-                        }
-                        Some(None) => {
-                            if std::env::var_os("FT2_RECDBG").is_some() {
-                                eprintln!("[recdbg] engine slot {patt} None");
-                            }
-                        }
-                        None => {
-                            if std::env::var_os("FT2_RECDBG").is_some() {
-                                eprintln!("[recdbg] engine patterns OOB patt={patt} len={}", e.module.patterns.len());
-                            }
-                        }
-                    }
-                } else if std::env::var_os("FT2_RECDBG").is_some() {
-                    eprintln!("[recdbg] engine None at Edit");
-                }
-            }
             Command::PlayTone { ch, ins, note, vol } => {
                 if let Some(e) = self.engine.as_mut() {
                     e.play_tone(ch, ins, note, vol);
@@ -631,9 +535,131 @@ impl AudioThread {
                     e.scope_advance_elapsed(dt_ms as f64 / 1000.0);
                 }
             }
-            Command::Quit => {
-                self.run_data.store(false, Ordering::Relaxed);
+            Command::Quit => self.run_data.store(false, Ordering::Relaxed),
+            _ => {}
+        }
+    }
+
+    fn cmd_midi_chans(&mut self, vib: [u16; 32], pitch: [i16; 32]) {
+        if let Some(e) = self.engine.as_mut() {
+            for k in 0..32 {
+                if let Some(ch) = e.channels.get_mut(k) {
+                    ch.midi_vib_depth = vib[k];
+                    ch.midi_pitch = pitch[k];
+                }
             }
+        }
+    }
+
+    fn cmd_set_mute(&mut self, ch: u8, off: bool) {
+        if let Some(e) = self.engine.as_mut() {
+            if let Some(c) = e.channels.get_mut(ch as usize) {
+                c.channel_off = off;
+                if off {
+                    // C setChannelMute: silence immediately
+                    c.efx = 0;
+                    c.efx_data = 0;
+                    c.real_vol = 0;
+                    c.out_vol = 0;
+                    c.old_vol = 0;
+                }
+            }
+        }
+    }
+
+    fn cmd_song_edits(&mut self, orders: Vec<u8>, song_length: u16, song_loop_start: u16, bpm: u16, speed: u16, initial_speed: u16, num_channels: usize) {
+        if let Some(e) = self.engine.as_mut() {
+            if let Ok(o) = orders.try_into() {
+                e.module.song.orders = o;
+            }
+            e.module.song.song_length = song_length;
+            e.module.song.song_loop_start = song_loop_start;
+            if std::env::var_os("FT2_RECDBG").is_some() {
+                eprintln!("[recdbg] recv SongEdits loop_start={song_loop_start} len={song_length}");
+            }
+            e.module.song.bpm = bpm;
+            e.module.song.speed = speed;
+            e.module.song.initial_speed = initial_speed;
+            e.module.song.num_channels = num_channels;
+            e.set_mixer_bpm(bpm);
+        }
+    }
+
+    fn cmd_pattern_edit(&mut self, patt: u16, num_rows: i16, notes: Vec<crate::data::PatternNote>) {
+        if let Some(e) = self.engine.as_mut() {
+            let idx = patt as usize;
+            if let Some(slot) = e.module.patterns.get_mut(idx) {
+                // a freed slot (post-Zap) is re-allocated
+                // zero-filled here, mirroring C's
+                // allocatePattern on the replayer side
+                match slot {
+                    Some(p) => {
+                        p.num_rows = num_rows as usize;
+                        p.notes = notes;
+                    }
+                    None => {
+                        *slot = Some(crate::data::Pattern {
+                            num_rows: num_rows as usize,
+                            notes,
+                        });
+                    }
+                }
+            }
+            if idx < e.module.pattern_num_rows.len() {
+                e.module.pattern_num_rows[idx] = num_rows;
+            }
+        }
+    }
+
+    fn cmd_sync_instr(&mut self, idx: u8, ins: Box<crate::data::Instrument>) {
+        if let Some(e) = self.engine.as_mut() {
+            if (idx as usize) < e.module.instruments.len() {
+                e.module.instruments[idx as usize] = Some(*ins);
+            }
+        }
+    }
+
+    fn cmd_config(&mut self, interp: u8, amp: u8, master_vol: u16, bit_depth32: bool, vol_ramp: bool, precise_bpm: bool) {
+        if let Some(e) = self.engine.as_mut() {
+            e.set_interpolation(interp);
+            // float device stream: C's float-scaling branch
+            let _ = bit_depth32;
+            e.set_audio_amp(amp, master_vol, true);
+            e.set_volume_ramping(vol_ramp);
+            e.precise_bpm = precise_bpm;
+        }
+    }
+
+    fn cmd_edit(&mut self, patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote) {
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!("[recdbg] recv Edit patt={patt} row={row} ch={ch}");
+        }
+        if let Some(e) = self.engine.as_mut() {
+            match e.module.patterns.get_mut(patt as usize) {
+                Some(Some(p)) => {
+                    let idx = (row as usize) * crate::consts::MAX_CHANNELS + ch as usize;
+                    if idx < p.notes.len() {
+                        p.notes[idx] = cell;
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] engine edit patt={patt} row={row} ch={ch} note={}", cell.note);
+                        }
+                    } else if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] engine edit idx OOB patt={patt} idx={idx} len={}", p.notes.len());
+                    }
+                }
+                Some(None) => {
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] engine slot {patt} None");
+                    }
+                }
+                None => {
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] engine patterns OOB patt={patt} len={}", e.module.patterns.len());
+                    }
+                }
+            }
+        } else if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!("[recdbg] engine None at Edit");
         }
     }
 
