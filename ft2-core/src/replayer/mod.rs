@@ -8,7 +8,7 @@
 mod effects;
 
 use crate::consts::*;
-use crate::data::{Channel, Envelope, Instrument, PatternNote};
+use crate::data::{Channel, Envelope, Instrument, PatternNote, Sample};
 use crate::engine::Engine;
 use crate::tables::{AMIGA_PERIOD_LUT, LINEAR_PERIOD_LUT};
 
@@ -344,20 +344,8 @@ impl Engine {
             None => return,
         };
         // FT2 bugfix guard: only play notes that map to a usable sample
-        if note != crate::consts::NOTE_OFF {
-            if note == 0 || note > 96 {
-                return;
-            }
-            let smp = ins.note2sample_lut[(note - 1) as usize] & 0xF;
-            match ins.samples.get(smp as usize) {
-                Some(s) => {
-                    let final_note = note as i16 + s.relative_note as i16;
-                    if s.pcm.is_none() || s.length <= 0 || final_note <= 0 || final_note >= 120 {
-                        return;
-                    }
-                }
-                None => return,
-            }
+        if !Self::playtone_note_ok(ins, note) {
+            return;
         }
         {
             let ch = &mut self.channels[ch_idx];
@@ -382,12 +370,35 @@ impl Engine {
             ch.out_vol = vol as u8;
             ch.old_vol = vol as u8;
         }
-        {
-            let ch = &mut self.channels[ch_idx];
-            ch.midi_vib_depth = 0;
-            ch.midi_pitch = 0;
-        }
+        self.clear_jam_midi(ch_idx);
         self.update_vol_pan_auto_vib(ch_idx);
+    }
+
+    /// FT2 bugfix guard: only play notes that map to a usable sample
+    fn playtone_note_ok(ins: &Instrument, note: u8) -> bool {
+        if note != crate::consts::NOTE_OFF {
+            if note == 0 || note > 96 {
+                return false;
+            }
+            let smp = ins.note2sample_lut[(note - 1) as usize] & 0xF;
+            match ins.samples.get(smp as usize) {
+                Some(s) => {
+                    let final_note = note as i16 + s.relative_note as i16;
+                    if s.pcm.is_none() || s.length <= 0 || final_note <= 0 || final_note >= 120 {
+                        return false;
+                    }
+                }
+                None => return false,
+            }
+        }
+        true
+    }
+
+    /// Jam paths clear the MIDI vibrato/bend state (C playTone tail).
+    fn clear_jam_midi(&mut self, ch_idx: usize) {
+        let ch = &mut self.channels[ch_idx];
+        ch.midi_vib_depth = 0;
+        ch.midi_pitch = 0;
     }
 
     /// C playSample / playRange (ft2_replayer.c:3115/3166), the sample
@@ -420,10 +431,7 @@ impl Engine {
         }
         if offset != 0 || length != 0 {
             // C playRange: play a sub-range, loop disabled
-            play_smp.length = offset + length;
-            play_smp.loop_start = 0;
-            play_smp.loop_length = 0;
-            play_smp.flags &= !(crate::consts::LOOP_FORWARD | crate::consts::LOOP_PINGPONG);
+            Self::playrange_apply(&mut play_smp, offset, length);
         }
         play_ins.samples = vec![play_smp];
         self.module.instruments[slot] = Some(play_ins);
@@ -444,12 +452,16 @@ impl Engine {
             ch.out_vol = vol;
             ch.old_vol = vol;
         }
-        {
-            let ch = &mut self.channels[ch_idx];
-            ch.midi_vib_depth = 0;
-            ch.midi_pitch = 0;
-        }
+        self.clear_jam_midi(ch_idx);
         self.update_vol_pan_auto_vib(ch_idx);
+    }
+
+    /// C playRange: play a sub-range, loop disabled
+    fn playrange_apply(play_smp: &mut Sample, offset: i32, length: i32) {
+        play_smp.length = offset + length;
+        play_smp.loop_start = 0;
+        play_smp.loop_length = 0;
+        play_smp.flags &= !(crate::consts::LOOP_FORWARD | crate::consts::LOOP_PINGPONG);
     }
 
     pub fn update_vol_pan_auto_vib(&mut self, ch_idx: usize) {
