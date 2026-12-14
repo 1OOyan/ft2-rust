@@ -310,42 +310,48 @@ fn s3m_samples(data: &[u8], sample_offsets: &[u32], num_samples: usize, ffi: u16
             continue;
         }
 
-        let mut mid_c_freq = info.mid_c_freq;
-        if mid_c_freq > 65535 {
-            mid_c_freq = 65535; // ST3 (and OpenMPT) does this
-        }
-        // fix "miracle man.s3m" and other broken S3Ms
-        let off_us = info.offset_in_file as usize;
-        let mut length = info.length;
-        if off_us + length as usize > data.len() {
-            length = (data.len() - off_us) as i32;
-        }
-        if info.stereo() {
-            length <<= 1;
-        }
-
-        let raw_len = length as usize;
-        let raw = if off_us + raw_len > data.len() {
-            &data[off_us..]
-        } else {
-            &data[off_us..off_us + raw_len]
-        };
-
-        let pcm = s3m_smp_pcm(raw, info.stereo(), info.sample_16bit(), ffi);
-        let (loop_start_v, loop_length) = s3m_smp_loop(length, info.loop_start, info.loop_end);
-
-        let mut smp_flags = 0u8;
-        if info.has_loop() && loop_length > 0 {
-            smp_flags |= LOOP_FORWARD;
-        }
-        if info.sample_16bit() {
-            smp_flags |= SAMPLE_16BIT;
-        }
-
-        s3m_attach_sample(module, ins_idx, &info, pcm, loop_start_v, loop_length, smp_flags, mid_c_freq);
+        s3m_smp_body(data, &info, ffi, ins_idx, module);
     }
 
     Ok(())
+}
+
+/// Per-sample body: mid-C4 clamp, miracle-man length clamp, stereo doubling,
+/// raw slice, PCM, loop fix, flags and assembly.
+fn s3m_smp_body(data: &[u8], info: &S3mSmpInfo, ffi: u16, ins_idx: usize, module: &mut Module) {
+    let mut mid_c_freq = info.mid_c_freq;
+    if mid_c_freq > 65535 {
+        mid_c_freq = 65535; // ST3 (and OpenMPT) does this
+    }
+    // fix "miracle man.s3m" and other broken S3Ms
+    let off_us = info.offset_in_file as usize;
+    let mut length = info.length;
+    if off_us + length as usize > data.len() {
+        length = (data.len() - off_us) as i32;
+    }
+    if info.stereo() {
+        length <<= 1;
+    }
+
+    let raw_len = length as usize;
+    let raw = if off_us + raw_len > data.len() {
+        &data[off_us..]
+    } else {
+        &data[off_us..off_us + raw_len]
+    };
+
+    let pcm = s3m_smp_pcm(raw, info.stereo(), info.sample_16bit(), ffi);
+    let (loop_start_v, loop_length) = s3m_smp_loop(length, info.loop_start, info.loop_end);
+
+    let mut smp_flags = 0u8;
+    if info.has_loop() && loop_length > 0 {
+        smp_flags |= LOOP_FORWARD;
+    }
+    if info.sample_16bit() {
+        smp_flags |= SAMPLE_16BIT;
+    }
+
+    s3m_attach_sample(module, ins_idx, info, pcm, loop_start_v, loop_length, smp_flags, mid_c_freq);
 }
 
 /// Assemble the one-sample instrument: names, fields, edge taps, install.
