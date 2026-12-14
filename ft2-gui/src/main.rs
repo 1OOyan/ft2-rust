@@ -2255,6 +2255,12 @@ impl Ft2App {
                         match i {
                             0 => st.vsync = !st.vsync,
                             1 => {
+                                // fs_set_want cannot be called here: st holds
+                                // a &mut borrow of config_state across this
+                                // arm, so the writes stay field-level (which
+                                // the borrow checker allows) and mirror what
+                                // fs_set_want does; pending is consumed by
+                                // fs_tick the frame after the click
                                 let want = !st.fullscreen;
                                 st.fullscreen = want;
                                 self.fullscreen = want;
