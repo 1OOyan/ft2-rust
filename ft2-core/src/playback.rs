@@ -525,11 +525,7 @@ impl AudioThread {
                     e.play_sample(ch, ins, smp, note, offset, length);
                 }
             }
-            Command::PlayTone { ch, ins, note, vol } => {
-                if let Some(e) = self.engine.as_mut() {
-                    e.play_tone(ch, ins, note, vol);
-                }
-            }
+            Command::PlayTone { ch, ins, note, vol } => self.cmd_play_tone(ch, ins, note, vol),
             Command::ScopeAdvance { dt_ms } => {
                 if let Some(e) = self.engine.as_mut() {
                     e.scope_advance_elapsed(dt_ms as f64 / 1000.0);
@@ -537,6 +533,12 @@ impl AudioThread {
             }
             Command::Quit => self.run_data.store(false, Ordering::Relaxed),
             _ => {}
+        }
+    }
+
+    fn cmd_play_tone(&mut self, ch: u8, ins: u8, note: u8, vol: i8) {
+        if let Some(e) = self.engine.as_mut() {
+            e.play_tone(ch, ins, note, vol);
         }
     }
 
@@ -696,31 +698,7 @@ impl AudioThread {
         }
 
         if played {
-            match channels {
-                0 => {}
-                1 => {
-                    for i in 0..frames {
-                        data[i] = (self.scratch_l[i] + self.scratch_r[i]) * 0.5;
-                    }
-                }
-                2 => {
-                    for i in 0..frames {
-                        data[2 * i] = self.scratch_l[i];
-                        data[2 * i + 1] = self.scratch_r[i];
-                    }
-                }
-                _ => {
-                    for s in data.iter_mut() {
-                        *s = 0.0;
-                    }
-                    for i in 0..frames {
-                        data[channels * i] = self.scratch_l[i];
-                        if channels > 1 {
-                            data[channels * i + 1] = self.scratch_r[i];
-                        }
-                    }
-                }
-            }
+            map_channels(data, &self.scratch_l, &self.scratch_r, channels, frames);
         } else {
             for s in data.iter_mut() {
                 *s = 0.0;
@@ -782,6 +760,36 @@ fn audio_error_callback(run_err: Arc<AtomicBool>) -> impl Fn(cpal::Error) {
     move |e: cpal::Error| {
         eprintln!("audio stream error: {e}");
         run_err.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Map the stereo scratch onto the device channel layout (mono sums, >2ch
+/// places the pair at the front of the frame).
+fn map_channels(data: &mut [f32], scratch_l: &[f32], scratch_r: &[f32], channels: usize, frames: usize) {
+    match channels {
+        0 => {}
+        1 => {
+            for i in 0..frames {
+                data[i] = (scratch_l[i] + scratch_r[i]) * 0.5;
+            }
+        }
+        2 => {
+            for i in 0..frames {
+                data[2 * i] = scratch_l[i];
+                data[2 * i + 1] = scratch_r[i];
+            }
+        }
+        _ => {
+            for s in data.iter_mut() {
+                *s = 0.0;
+            }
+            for i in 0..frames {
+                data[channels * i] = scratch_l[i];
+                if channels > 1 {
+                    data[channels * i + 1] = scratch_r[i];
+                }
+            }
+        }
     }
 }
 
