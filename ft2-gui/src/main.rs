@@ -7723,6 +7723,25 @@ impl eframe::App for Ft2App {
     /// pattern region) uploaded as a nearest-filtered texture, shown 1:1 at
     /// 2x upscale filling the 1264x800 window.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // test hook: FT2_TEST_EDIT="kind:idx" opens that textbox without a
+        // synthetic click (click synthesis on this desktop is unreliable,
+        // which kept hiding repeat/caret behavior behind an unfocused box)
+        if self.text_edit.is_none() {
+            if let Ok(spec) = std::env::var("FT2_TEST_EDIT") {
+                if let Some((k, i)) = spec.split_once(':') {
+                    if let (Ok(k), Ok(i)) = (k.parse::<u8>(), i.parse::<usize>()) {
+                        self.text_edit = Some(TextEdit {
+                            kind: k,
+                            idx: i,
+                            caret: 0,
+                            offs: 0,
+                            mark: None,
+                            anchor: 0,
+                        });
+                    }
+                }
+            }
+        }
         // a press while a textbox is active belongs to the textbox: it ends
         // the edit (text_click) and must not also drive the pattern editor
         // or the scroll arrows
