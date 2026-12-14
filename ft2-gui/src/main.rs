@@ -4827,10 +4827,11 @@ impl Ft2App {
         let cum = |n: usize| -> usize { chars.iter().take(n).map(|c| cw_of(*c)).sum() };
         let total = cum(chars.len());
         let cx = cum(caret);
-        let cw = chars.get(caret.min(chars.len()).saturating_sub(1)).map(|c| cw_of(*c)).unwrap_or(0);
         let mut offs = cur_offs;
-        if cx + cw > offs + render_w {
-            offs = (cx + cw - render_w).min(total.saturating_sub(render_w));
+        if cx >= offs + render_w {
+            // pin the caret column to the window end: anchoring on cx + cw
+            // would park the bar cw pixels early, on top of the last char
+            offs = (cx - (render_w - 1)).min(total.saturating_sub(render_w));
         }
         if cx < offs {
             offs = cx;
@@ -5070,14 +5071,12 @@ impl Ft2App {
         // the window follows the caret by the minimum amount (port-side UX
         // call: C's fixed 30px TEXT_SCROLL_VALUE step felt sluggish); the
         // invariant C guarantees - the caret stays visible - is kept
-        let cw = chars
-            .get(caret.min(chars.len().saturating_sub(1)))
-            .map(|c| crate::video::text_width(crate::video::Font::Font1, &c.to_string()))
-            .unwrap_or(0);
         if cx < offs {
             offs = cx;
-        } else if cx + cw > offs + render_w {
-            offs = (cx + cw - render_w).min(total.saturating_sub(render_w));
+        } else if cx >= offs + render_w {
+            // pin the caret column to the window end: anchoring on cx + cw
+            // would park the bar cw pixels early, on top of the last char
+            offs = (cx - (render_w - 1)).min(total.saturating_sub(render_w));
         }
         // a deletion shortens the buffer: the window can never sit past its
         // new end (C clamps bufOffset the same way)
@@ -12848,6 +12847,9 @@ mod btn_tests {
         // window end, i.e. flush against the last drawn char
         let cum: usize = 40 * cw;
         assert!(cum <= te.offs + render_w, "caret at cum {cum} past window end (offs {} render_w {render_w})", te.offs);
+        // and flush against the window end, not cw pixels early on top of
+        // the last char: that early park is what read as a growing gap
+        assert_eq!(cum.saturating_sub(te.offs), render_w, "caret column flush at the window end (buffer tail clamp)");
     }
 
     #[test]
@@ -12869,27 +12871,24 @@ mod btn_tests {
         a.config_shown = true;
         a.config_state.screen = config::SCREEN_MISC;
         let (x, y, w, h, tx, _) = a.text_rect(4, 0);
-        // click the blank tail at the right edge while the string outgrows
-        // the box: the caret must land at the end AND the window must snap
-        // to it, never park the caret bar in the empty tail
+        let render_w = w - 4;
+        let chars: Vec<char> = long.chars().collect();
+        let cw_of = |c: char| crate::video::text_width(crate::video::Font::Font1, &c.to_string());
+        let cum = |n: usize| -> usize { chars.iter().take(n).map(|c| cw_of(*c)).sum() };
+        // click the right edge: the caret lands on the char under the click
+        // and its column must sit inside the drawn window
         a.text_click(x + w - 1, y + 2, false);
         let te = a.text_edit.unwrap();
-        let expected = caret_from_x(long, (x + w - 1) - (x + tx));
-        assert_eq!(te.caret, expected, "click maps through the window");
-        assert!(te.offs > 0, "window must snap to the caret, offs={}", te.offs);
-        // End walks the caret to the true end; the window follows it
+        assert_eq!(te.caret, caret_from_x(long, (x + w - 1) - (x + tx)), "click maps through the window");
+        assert!(cum(te.caret).saturating_sub(te.offs) < render_w, "caret column must sit inside the drawn window");
+        // End walks the caret to the true end; the window follows it and the
+        // bar lands flush at the window end (clamped by the buffer tail)
         a.text_edit_keys(egui::Key::End, egui::Modifiers::default());
         let te = a.text_edit.unwrap();
         assert_eq!(te.caret, long.chars().count());
         assert!(te.offs > 0, "End must scroll the window to the tail");
-        let chars: Vec<char> = long.chars().collect();
-        let cw_of = |c: char| crate::video::text_width(crate::video::Font::Font1, &c.to_string());
-        let cum: usize = chars.iter().take(te.caret).map(|c| cw_of(*c)).sum();
-        let cx = (x + tx + cum).saturating_sub(te.offs).min(x + w - tx);
-        assert!(cx < x + w, "caret column {cx} must sit inside the box");
-        assert!(cx >= x + tx, "caret column {cx} must be past the frame");
+        assert_eq!(cum(te.caret).saturating_sub(te.offs), render_w, "caret flush at the window end after End");
     }
-
     #[test]
     fn shift_types_uppercase_in_text_paths() {
         let mut a = app();
