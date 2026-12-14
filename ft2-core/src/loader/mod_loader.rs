@@ -47,6 +47,9 @@ fn digit(c: u8) -> bool {
 }
 
 /// Format detection + channel count from the 4-byte MOD ID (C `getModType`).
+// C's getModType is one flat ID chain; the predicates stay inline so the
+// table reads against ft2_load_mod.c line for line.
+#[allow(clippy::cognitive_complexity)]
 fn get_mod_type(id: &[u8]) -> (ModFormat, u8) {
     let mut num_channels = 4u8;
 
@@ -124,24 +127,34 @@ fn convert_pattern_effect(p: &mut PatternNote, format: ModFormat) {
     }
 
     if format == ModFormat::Nt || format == ModFormat::Hmnt {
-        // any Dxx == D00 in NT/HMNT
-        if p.efx == 0xD {
-            p.efx_data = 0;
-        }
-        // effect F with param 0x00 does nothing in NT/HMNT
-        if p.efx == 0xF && p.efx_data == 0 {
-            p.efx = 0;
-        }
+        convert_nt_hmnt(p);
     } else if format == ModFormat::Flt4 || format == ModFormat::Flt8 {
-        // Startrekker: remove unsupported "assembly macros" command
-        if p.efx == 0xE {
-            p.efx = 0;
-            p.efx_data = 0;
-        }
-        // Startrekker is always in vblank mode, and limits speed to 0x1F
-        if p.efx == 0xF && p.efx_data > 0x1F {
-            p.efx_data = 0x1F;
-        }
+        convert_flt(p);
+    }
+}
+
+/// Any Dxx == D00 in NT/HMNT, and effect F with param 0 does nothing there.
+fn convert_nt_hmnt(p: &mut PatternNote) {
+    // any Dxx == D00 in NT/HMNT
+    if p.efx == 0xD {
+        p.efx_data = 0;
+    }
+    // effect F with param 0x00 does nothing in NT/HMNT
+    if p.efx == 0xF && p.efx_data == 0 {
+        p.efx = 0;
+    }
+}
+
+/// Startrekker: no assembly macros, vblank speed capped at 0x1F.
+fn convert_flt(p: &mut PatternNote) {
+    // Startrekker: remove unsupported "assembly macros" command
+    if p.efx == 0xE {
+        p.efx = 0;
+        p.efx_data = 0;
+    }
+    // Startrekker is always in vblank mode, and limits speed to 0x1F
+    if p.efx == 0xF && p.efx_data > 0x1F {
+        p.efx_data = 0x1F;
     }
 }
 
