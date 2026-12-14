@@ -162,318 +162,45 @@ impl Player {
         let frames_rendered = Arc::new(AtomicU64::new(0));
         let running = Arc::new(AtomicBool::new(true));
         let pos = Arc::new(AtomicU32::new(0));
+        let tick = Arc::new(AtomicU32::new(0));
+        let speed = Arc::new(AtomicU32::new(0));
 
         let scopes: crate::scope::SharedScopes = std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8)));
         let secs = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let cb_scopes = scopes.clone();
-        let p_secs = secs.clone();
         let piano: crate::scope::SharedPiano = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let cb_piano = piano.clone();
         let env: crate::scope::SharedEnv = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let cb_env = env.clone();
 
-        let fr = frames_rendered.clone();
-        let pos_c = pos.clone();
-        let tick = Arc::new(AtomicU32::new(0));
-        let speed = Arc::new(AtomicU32::new(0));
-        let tick_c = tick.clone();
-        let speed_c = speed.clone();
         let run_err = running.clone();
-        let run_data = running.clone();
         let error_callback = move |e: cpal::Error| {
             eprintln!("audio stream error: {e}");
             run_err.store(false, Ordering::Relaxed);
         };
 
         // State owned by the audio thread (moved into the callback).
-        let mut engine: Option<Engine> = None;
-        let mut last_sp = false;
-        let mut scratch_l: Vec<f32> = Vec::new();
-        let mut scratch_r: Vec<f32> = Vec::new();
-
+        let mut audio = AudioThread {
+            cmd_rx,
+            run_data: running.clone(),
+            engine: None,
+            freq,
+            cb_scopes: scopes.clone(),
+            p_secs: secs.clone(),
+            cb_piano: piano.clone(),
+            cb_env: env.clone(),
+            fr: frames_rendered.clone(),
+            pos_c: pos.clone(),
+            tick_c: tick.clone(),
+            speed_c: speed.clone(),
+            channels,
+            scratch_l: Vec::new(),
+            scratch_r: Vec::new(),
+            last_sp: false,
+        };
         let data_callback = move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| {
             // stall probe: an audio callback longer than 50 ms starves the
             // device buffer and shows up as start/stop lag on the wire
             let t_cb = std::time::Instant::now();
-            // 1) drain control commands
-            loop {
-                match cmd_rx.try_recv() {
-                    Ok(Command::Load(bytes)) => match load_module_auto(&bytes) {
-                        Ok(module) => {
-                            let eng = engine.get_or_insert_with(|| Engine::new(freq));
-                            eng.attach_scopes(cb_scopes.clone());
-                            eng.attach_secs(p_secs.clone());
-                            eng.attach_piano(cb_piano.clone());
-                            eng.attach_env(cb_env.clone());
-                            eng.load_module(module);
-                        }
-                        Err(err) => eprintln!("XM load error: {err}"),
-                    },
-                    Ok(Command::Play { mode, row }) => {
-                        recdbg("recv Play");
-                        if let Some(e) = engine.as_mut() {
-                            e.start_playing(mode, row);
-                        }
-                    }
-                    Ok(Command::Stop) => {
-                        recdbg("recv Stop");
-                        if let Some(e) = engine.as_mut() {
-                            e.stop_playing();
-                        }
-                    }
-                    Ok(Command::Seek { song_pos, row }) => {
-                        if let Some(e) = engine.as_mut() {
-                            e.set_song_pos(song_pos, row, true);
-                        }
-                    }
-                    Ok(Command::SetSongRow { row }) => {
-                        if let Some(e) = engine.as_mut() {
-                            e.module.song.row = row as i16;
-                        }
-                    }
-                    Ok(Command::StopVoices) => {
-                        if let Some(e) = engine.as_mut() {
-                            e.stop_voices();
-                        }
-                    }
-                    Ok(Command::Pause { on }) => {
-                        if let Some(e) = engine.as_mut() {
-                            e.device_paused = on;
-                        }
-                    }
-                    Ok(Command::ZapSong) => {
-                        if std::env::var_os("FT2_RECDBG").is_some() {
-                            eprintln!("[recdbg] ZapSong received");
-                        }
-                        if let Some(e) = engine.as_mut() {
-                            e.zap_song();
-                        }
-                    }
-                    Ok(Command::PlaySample {
-                        ch,
-                        ins,
-                        smp,
-                        note,
-                        offset,
-                        length,
-                    }) => {
-                        if let Some(e) = engine.as_mut() {
-                            e.play_sample(ch, ins, smp, note, offset, length);
-                        }
-                    }
-                    Ok(Command::MidiChans { vib, pitch }) => {
-                        if let Some(e) = engine.as_mut() {
-                            for k in 0..32 {
-                                if let Some(ch) = e.channels.get_mut(k) {
-                                    ch.midi_vib_depth = vib[k];
-                                    ch.midi_pitch = pitch[k];
-                                }
-                            }
-                        }
-                    }
-                    Ok(Command::SetMute { ch, off }) => {
-                        if let Some(e) = engine.as_mut() {
-                            if let Some(c) = e.channels.get_mut(ch as usize) {
-                                c.channel_off = off;
-                                if off {
-                                    // C setChannelMute: silence immediately
-                                    c.efx = 0;
-                                    c.efx_data = 0;
-                                    c.real_vol = 0;
-                                    c.out_vol = 0;
-                                    c.old_vol = 0;
-                                }
-                            }
-                        }
-                    }
-                    Ok(Command::SongEdits {
-                        orders,
-                        song_length,
-                        song_loop_start,
-                        bpm,
-                        speed,
-                        initial_speed,
-                        num_channels,
-                    }) => {
-                        if let Some(e) = engine.as_mut() {
-                            if let Ok(o) = orders.try_into() {
-                                e.module.song.orders = o;
-                            }
-                            e.module.song.song_length = song_length;
-                            e.module.song.song_loop_start = song_loop_start;
-                            if std::env::var_os("FT2_RECDBG").is_some() {
-                                eprintln!("[recdbg] recv SongEdits loop_start={song_loop_start} len={song_length}");
-                            }
-                            e.module.song.bpm = bpm;
-                            e.module.song.speed = speed;
-                            e.module.song.initial_speed = initial_speed;
-                            e.module.song.num_channels = num_channels;
-                            e.set_mixer_bpm(bpm);
-                        }
-                    }
-                    Ok(Command::PatternEdit { patt, num_rows, notes }) => {
-                        if let Some(e) = engine.as_mut() {
-                            let idx = patt as usize;
-                            if let Some(slot) = e.module.patterns.get_mut(idx) {
-                                // a freed slot (post-Zap) is re-allocated
-                                // zero-filled here, mirroring C's
-                                // allocatePattern on the replayer side
-                                match slot {
-                                    Some(p) => {
-                                        p.num_rows = num_rows as usize;
-                                        p.notes = notes;
-                                    }
-                                    None => {
-                                        *slot = Some(crate::data::Pattern {
-                                            num_rows: num_rows as usize,
-                                            notes,
-                                        });
-                                    }
-                                }
-                            }
-                            if idx < e.module.pattern_num_rows.len() {
-                                e.module.pattern_num_rows[idx] = num_rows;
-                            }
-                        }
-                    }
-                    Ok(Command::SyncInstr { idx, ins }) => {
-                        if let Some(e) = engine.as_mut() {
-                            if (idx as usize) < e.module.instruments.len() {
-                                e.module.instruments[idx as usize] = Some(*ins);
-                            }
-                        }
-                    }
-                    Ok(Command::Config {
-                        interp,
-                        amp,
-                        master_vol,
-                        bit_depth32,
-                        vol_ramp,
-                        precise_bpm,
-                    }) => {
-                        if let Some(e) = engine.as_mut() {
-                            e.set_interpolation(interp);
-                            // float device stream: C's float-scaling branch
-                            let _ = bit_depth32;
-                            e.set_audio_amp(amp, master_vol, true);
-                            e.set_volume_ramping(vol_ramp);
-                            e.precise_bpm = precise_bpm;
-                        }
-                    }
-                    Ok(Command::Edit { patt, row, ch, cell }) => {
-                        if std::env::var_os("FT2_RECDBG").is_some() {
-                            eprintln!("[recdbg] recv Edit patt={patt} row={row} ch={ch}");
-                        }
-                        if let Some(e) = engine.as_mut() {
-                            match e.module.patterns.get_mut(patt as usize) {
-                                Some(Some(p)) => {
-                                    let idx = (row as usize) * crate::consts::MAX_CHANNELS + ch as usize;
-                                    if idx < p.notes.len() {
-                                        p.notes[idx] = cell;
-                                        if std::env::var_os("FT2_RECDBG").is_some() {
-                                            eprintln!("[recdbg] engine edit patt={patt} row={row} ch={ch} note={}", cell.note);
-                                        }
-                                    } else if std::env::var_os("FT2_RECDBG").is_some() {
-                                        eprintln!("[recdbg] engine edit idx OOB patt={patt} idx={idx} len={}", p.notes.len());
-                                    }
-                                }
-                                Some(None) => {
-                                    if std::env::var_os("FT2_RECDBG").is_some() {
-                                        eprintln!("[recdbg] engine slot {patt} None");
-                                    }
-                                }
-                                None => {
-                                    if std::env::var_os("FT2_RECDBG").is_some() {
-                                        eprintln!("[recdbg] engine patterns OOB patt={patt} len={}", e.module.patterns.len());
-                                    }
-                                }
-                            }
-                        } else if std::env::var_os("FT2_RECDBG").is_some() {
-                            eprintln!("[recdbg] engine None at Edit");
-                        }
-                    }
-                    Ok(Command::PlayTone { ch, ins, note, vol }) => {
-                        if let Some(e) = engine.as_mut() {
-                            e.play_tone(ch, ins, note, vol);
-                        }
-                    }
-                    Ok(Command::ScopeAdvance { dt_ms }) => {
-                        if let Some(e) = engine.as_mut() {
-                            e.scope_advance_elapsed(dt_ms as f64 / 1000.0);
-                        }
-                    }
-                    Ok(Command::Quit) => {
-                        run_data.store(false, Ordering::Relaxed);
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        run_data.store(false, Ordering::Relaxed);
-                        break;
-                    }
-                }
-            }
-
-            // 2) render into the (interleaved) output buffer
-            let frames = data.len() / channels.max(1);
-            let mut played = false;
-
-            if let Some(e) = engine.as_mut() {
-                if scratch_l.len() < frames {
-                    scratch_l.resize(frames, 0.0);
-                    scratch_r.resize(frames, 0.0);
-                }
-                let mut pos = 0usize;
-                while pos < frames {
-                    let n = (frames - pos).min(CHUNK);
-                    e.render_stereo(&mut scratch_l[pos..pos + n], &mut scratch_r[pos..pos + n]);
-                    pos += n;
-                }
-                played = true;
-                fr.fetch_add(frames as u64, Ordering::Relaxed);
-                let (sp, pn, row) = e.position();
-                pos_c.store(((sp as u32) << 16) | ((pn as u32) << 8) | (row as u32), Ordering::Relaxed);
-                tick_c.store(e.module.song.tick as u32, Ordering::Relaxed);
-                speed_c.store(e.module.song.speed as u32, Ordering::Relaxed);
-            }
-            if let Some(e) = engine.as_ref() {
-                if e.song_playing != last_sp {
-                    recdbg(&format!("engine song_playing -> {}", e.song_playing));
-                    last_sp = e.song_playing;
-                }
-            }
-
-            // 3) map stereo scratch -> device channel layout
-            if played {
-                match channels {
-                    0 => {}
-                    1 => {
-                        for i in 0..frames {
-                            data[i] = (scratch_l[i] + scratch_r[i]) * 0.5;
-                        }
-                    }
-                    2 => {
-                        for i in 0..frames {
-                            data[2 * i] = scratch_l[i];
-                            data[2 * i + 1] = scratch_r[i];
-                        }
-                    }
-                    _ => {
-                        for s in data.iter_mut() {
-                            *s = 0.0;
-                        }
-                        for i in 0..frames {
-                            data[channels * i] = scratch_l[i];
-                            if channels > 1 {
-                                data[channels * i + 1] = scratch_r[i];
-                            }
-                        }
-                    }
-                }
-            } else {
-                for s in data.iter_mut() {
-                    *s = 0.0;
-                }
-            }
+            audio.drain_commands();
+            audio.render(data);
             if std::env::var_os("FT2_RECDBG").is_some() && t_cb.elapsed().as_millis() > 50 {
                 eprintln!("[recdbg] slow audio callback {}ms", t_cb.elapsed().as_millis());
             }
@@ -682,6 +409,320 @@ impl Player {
         self.running.load(Ordering::Relaxed)
     }
 }
+/// The audio thread's private state: everything the cpal callback owns.
+struct AudioThread {
+    cmd_rx: std::sync::mpsc::Receiver<Command>,
+    run_data: Arc<AtomicBool>,
+    engine: Option<Engine>,
+    freq: u32,
+    cb_scopes: crate::scope::SharedScopes,
+    p_secs: Arc<AtomicU32>,
+    cb_piano: crate::scope::SharedPiano,
+    cb_env: crate::scope::SharedEnv,
+    fr: Arc<AtomicU64>,
+    pos_c: Arc<AtomicU32>,
+    tick_c: Arc<AtomicU32>,
+    speed_c: Arc<AtomicU32>,
+    channels: usize,
+    scratch_l: Vec<f32>,
+    scratch_r: Vec<f32>,
+    last_sp: bool,
+}
+
+impl AudioThread {
+    /// 1) drain control commands until the channel is empty or disconnected
+    fn drain_commands(&mut self) {
+        loop {
+            match self.cmd_rx.try_recv() {
+                Ok(cmd) => self.handle_cmd(cmd),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.run_data.store(false, Ordering::Relaxed);
+                    break;
+                }
+            }
+        }
+    }
+
+    fn handle_cmd(&mut self, cmd: Command) {
+        match cmd {
+            Command::Load(bytes) => match load_module_auto(&bytes) {
+                Ok(module) => {
+                    let freq = self.freq;
+                    let eng = self.engine.get_or_insert_with(|| Engine::new(freq));
+                    eng.attach_scopes(self.cb_scopes.clone());
+                    eng.attach_secs(self.p_secs.clone());
+                    eng.attach_piano(self.cb_piano.clone());
+                    eng.attach_env(self.cb_env.clone());
+                    eng.load_module(module);
+                }
+                Err(err) => eprintln!("XM load error: {err}"),
+            },
+            Command::Play { mode, row } => {
+                recdbg("recv Play");
+                if let Some(e) = self.engine.as_mut() {
+                    e.start_playing(mode, row);
+                }
+            }
+            Command::Stop => {
+                recdbg("recv Stop");
+                if let Some(e) = self.engine.as_mut() {
+                    e.stop_playing();
+                }
+            }
+            Command::Seek { song_pos, row } => {
+                if let Some(e) = self.engine.as_mut() {
+                    e.set_song_pos(song_pos, row, true);
+                }
+            }
+            Command::SetSongRow { row } => {
+                if let Some(e) = self.engine.as_mut() {
+                    e.module.song.row = row as i16;
+                }
+            }
+            Command::StopVoices => {
+                if let Some(e) = self.engine.as_mut() {
+                    e.stop_voices();
+                }
+            }
+            Command::Pause { on } => {
+                if let Some(e) = self.engine.as_mut() {
+                    e.device_paused = on;
+                }
+            }
+            Command::ZapSong => {
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] ZapSong received");
+                }
+                if let Some(e) = self.engine.as_mut() {
+                    e.zap_song();
+                }
+            }
+            Command::PlaySample {
+                ch,
+                ins,
+                smp,
+                note,
+                offset,
+                length,
+            } => {
+                if let Some(e) = self.engine.as_mut() {
+                    e.play_sample(ch, ins, smp, note, offset, length);
+                }
+            }
+            Command::MidiChans { vib, pitch } => {
+                if let Some(e) = self.engine.as_mut() {
+                    for k in 0..32 {
+                        if let Some(ch) = e.channels.get_mut(k) {
+                            ch.midi_vib_depth = vib[k];
+                            ch.midi_pitch = pitch[k];
+                        }
+                    }
+                }
+            }
+            Command::SetMute { ch, off } => {
+                if let Some(e) = self.engine.as_mut() {
+                    if let Some(c) = e.channels.get_mut(ch as usize) {
+                        c.channel_off = off;
+                        if off {
+                            // C setChannelMute: silence immediately
+                            c.efx = 0;
+                            c.efx_data = 0;
+                            c.real_vol = 0;
+                            c.out_vol = 0;
+                            c.old_vol = 0;
+                        }
+                    }
+                }
+            }
+            Command::SongEdits {
+                orders,
+                song_length,
+                song_loop_start,
+                bpm,
+                speed,
+                initial_speed,
+                num_channels,
+            } => {
+                if let Some(e) = self.engine.as_mut() {
+                    if let Ok(o) = orders.try_into() {
+                        e.module.song.orders = o;
+                    }
+                    e.module.song.song_length = song_length;
+                    e.module.song.song_loop_start = song_loop_start;
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] recv SongEdits loop_start={song_loop_start} len={song_length}");
+                    }
+                    e.module.song.bpm = bpm;
+                    e.module.song.speed = speed;
+                    e.module.song.initial_speed = initial_speed;
+                    e.module.song.num_channels = num_channels;
+                    e.set_mixer_bpm(bpm);
+                }
+            }
+            Command::PatternEdit { patt, num_rows, notes } => {
+                if let Some(e) = self.engine.as_mut() {
+                    let idx = patt as usize;
+                    if let Some(slot) = e.module.patterns.get_mut(idx) {
+                        // a freed slot (post-Zap) is re-allocated
+                        // zero-filled here, mirroring C's
+                        // allocatePattern on the replayer side
+                        match slot {
+                            Some(p) => {
+                                p.num_rows = num_rows as usize;
+                                p.notes = notes;
+                            }
+                            None => {
+                                *slot = Some(crate::data::Pattern {
+                                    num_rows: num_rows as usize,
+                                    notes,
+                                });
+                            }
+                        }
+                    }
+                    if idx < e.module.pattern_num_rows.len() {
+                        e.module.pattern_num_rows[idx] = num_rows;
+                    }
+                }
+            }
+            Command::SyncInstr { idx, ins } => {
+                if let Some(e) = self.engine.as_mut() {
+                    if (idx as usize) < e.module.instruments.len() {
+                        e.module.instruments[idx as usize] = Some(*ins);
+                    }
+                }
+            }
+            Command::Config {
+                interp,
+                amp,
+                master_vol,
+                bit_depth32,
+                vol_ramp,
+                precise_bpm,
+            } => {
+                if let Some(e) = self.engine.as_mut() {
+                    e.set_interpolation(interp);
+                    // float device stream: C's float-scaling branch
+                    let _ = bit_depth32;
+                    e.set_audio_amp(amp, master_vol, true);
+                    e.set_volume_ramping(vol_ramp);
+                    e.precise_bpm = precise_bpm;
+                }
+            }
+            Command::Edit { patt, row, ch, cell } => {
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] recv Edit patt={patt} row={row} ch={ch}");
+                }
+                if let Some(e) = self.engine.as_mut() {
+                    match e.module.patterns.get_mut(patt as usize) {
+                        Some(Some(p)) => {
+                            let idx = (row as usize) * crate::consts::MAX_CHANNELS + ch as usize;
+                            if idx < p.notes.len() {
+                                p.notes[idx] = cell;
+                                if std::env::var_os("FT2_RECDBG").is_some() {
+                                    eprintln!("[recdbg] engine edit patt={patt} row={row} ch={ch} note={}", cell.note);
+                                }
+                            } else if std::env::var_os("FT2_RECDBG").is_some() {
+                                eprintln!("[recdbg] engine edit idx OOB patt={patt} idx={idx} len={}", p.notes.len());
+                            }
+                        }
+                        Some(None) => {
+                            if std::env::var_os("FT2_RECDBG").is_some() {
+                                eprintln!("[recdbg] engine slot {patt} None");
+                            }
+                        }
+                        None => {
+                            if std::env::var_os("FT2_RECDBG").is_some() {
+                                eprintln!("[recdbg] engine patterns OOB patt={patt} len={}", e.module.patterns.len());
+                            }
+                        }
+                    }
+                } else if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] engine None at Edit");
+                }
+            }
+            Command::PlayTone { ch, ins, note, vol } => {
+                if let Some(e) = self.engine.as_mut() {
+                    e.play_tone(ch, ins, note, vol);
+                }
+            }
+            Command::ScopeAdvance { dt_ms } => {
+                if let Some(e) = self.engine.as_mut() {
+                    e.scope_advance_elapsed(dt_ms as f64 / 1000.0);
+                }
+            }
+            Command::Quit => {
+                self.run_data.store(false, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// 2) render into the (interleaved) output buffer and 3) map the stereo
+    /// scratch onto the device channel layout
+    fn render(&mut self, data: &mut [f32]) {
+        let channels = self.channels;
+        let frames = data.len() / channels.max(1);
+        let mut played = false;
+
+        if let Some(e) = self.engine.as_mut() {
+            if self.scratch_l.len() < frames {
+                self.scratch_l.resize(frames, 0.0);
+                self.scratch_r.resize(frames, 0.0);
+            }
+            let mut pos = 0usize;
+            while pos < frames {
+                let n = (frames - pos).min(CHUNK);
+                e.render_stereo(&mut self.scratch_l[pos..pos + n], &mut self.scratch_r[pos..pos + n]);
+                pos += n;
+            }
+            played = true;
+            self.fr.fetch_add(frames as u64, Ordering::Relaxed);
+            let (sp, pn, row) = e.position();
+            self.pos_c.store(((sp as u32) << 16) | ((pn as u32) << 8) | (row as u32), Ordering::Relaxed);
+            self.tick_c.store(e.module.song.tick as u32, Ordering::Relaxed);
+            self.speed_c.store(e.module.song.speed as u32, Ordering::Relaxed);
+        }
+        if let Some(e) = self.engine.as_ref() {
+            if e.song_playing != self.last_sp {
+                recdbg(&format!("engine song_playing -> {}", e.song_playing));
+                self.last_sp = e.song_playing;
+            }
+        }
+
+        if played {
+            match channels {
+                0 => {}
+                1 => {
+                    for i in 0..frames {
+                        data[i] = (self.scratch_l[i] + self.scratch_r[i]) * 0.5;
+                    }
+                }
+                2 => {
+                    for i in 0..frames {
+                        data[2 * i] = self.scratch_l[i];
+                        data[2 * i + 1] = self.scratch_r[i];
+                    }
+                }
+                _ => {
+                    for s in data.iter_mut() {
+                        *s = 0.0;
+                    }
+                    for i in 0..frames {
+                        data[channels * i] = self.scratch_l[i];
+                        if channels > 1 {
+                            data[channels * i + 1] = self.scratch_r[i];
+                        }
+                    }
+                }
+            }
+        } else {
+            for s in data.iter_mut() {
+                *s = 0.0;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod edit_cmd_tests {
     use super::*;
