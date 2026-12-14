@@ -1051,38 +1051,6 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
             (175, 291, 107, 175, 107, 291, 107, 177, 283, 293, 13, 13)
         };
 
-    if chan_scroll {
-        // channel scrollbar framework + scrollbar (28,385,576,13)
-        draw_framework(v, 0, 383, 632, 17, true);
-        // C's framework leaves the inner top corners at DESKTOP, not DSKTOP1
-        v.px(1, 383, PAL_DESKTOP);
-        v.px(630, 383, PAL_DESKTOP);
-        let (sx, sy, sw, sh) = (28, 385, 576, 13);
-        v.fill_rect(sx, sy, sw, sh, PAL_BCKGRND);
-        let end = s.num_channels as u32;
-        let page = 8u32;
-        let size = (((sw as f64 / end as f64) * page as f64) + 0.5) as i32;
-        let mut thumb_w = size.clamp(1, sw as i32) as usize;
-        if thumb_w < 5 {
-            thumb_w = 5;
-        }
-        let thumb_x = if end > page {
-            let length = sw - thumb_w;
-            let span = end - page;
-            sx + ((length as f64 / span as f64) * s.chan_offset as f64 + 0.5) as usize
-        } else {
-            sx
-        };
-        v.fill_rect(thumb_x, sy + 1, thumb_w, sh - 2, PAL_PATTEXT);
-
-        // channel-scroll arrow buttons (ft2-clone PB_CHAN_SCROLL_LEFT/RIGHT,
-        // shown by drawPatternBorders when ui.pattChanScrollShown): the pixel
-        // blocks are transcribed from the C reference capture; the right
-        // button mirrors the left one.
-        blit_scroll_arrow_btn(v, 3, 385, false);
-        blit_scroll_arrow_btn_r(v, 604, 385);
-    }
-
     // C ft2_pattern_draw.c:80 gates the pattern framework on ptnFrmWrk
     if s.framework {
         if s.extended {
@@ -1138,6 +1106,41 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     // C draws the closing separator one past the last channel column
     v.v_line(xoffs - 1, frm_upper_y, frm_h, PAL_DESKTOP);
     v.v_line(xoffs - 1, box_yl as usize, box_hl as usize + 1, PAL_DESKTOP);
+
+    // C showScrollBar(SB_CHAN_SCROLL) runs last in drawPatternBorders
+    // (ft2_pattern_draw.c:163), after the per-column framework boxes; drawing
+    // it earlier let their black fills paint over the track and thumb
+    if chan_scroll {
+        // channel scrollbar framework + scrollbar (28,385,576,13)
+        draw_framework(v, 0, 383, 632, 17, true);
+        // C's framework leaves the inner top corners at DESKTOP, not DSKTOP1
+        v.px(1, 383, PAL_DESKTOP);
+        v.px(630, 383, PAL_DESKTOP);
+        let (sx, sy, sw, sh) = (28, 385, 576, 13);
+        v.fill_rect(sx, sy, sw, sh, PAL_BCKGRND);
+        let end = s.num_channels as u32;
+        let page = chans_vis as u32;
+        let size = (((sw as f64 / end as f64) * page as f64) + 0.5) as i32;
+        let mut thumb_w = size.clamp(1, sw as i32) as usize;
+        if thumb_w < 5 {
+            thumb_w = 5;
+        }
+        let thumb_x = if end > page {
+            let length = sw - thumb_w;
+            let span = end - page;
+            sx + ((length as f64 / span as f64) * s.chan_offset as f64 + 0.5) as usize
+        } else {
+            sx
+        };
+        v.fill_rect(thumb_x, sy + 1, thumb_w, sh - 2, PAL_PATTEXT);
+
+        // channel-scroll arrow buttons (ft2-clone PB_CHAN_SCROLL_LEFT/RIGHT,
+        // shown by drawPatternBorders when ui.pattChanScrollShown): the pixel
+        // blocks are transcribed from the C reference capture; the right
+        // button mirrors the left one.
+        blit_scroll_arrow_btn(v, 3, 385, false);
+        blit_scroll_arrow_btn_r(v, 604, 385);
+    }
 
     // channel numbering (drawn last in C)
 
