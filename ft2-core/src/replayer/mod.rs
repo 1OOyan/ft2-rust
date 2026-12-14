@@ -177,6 +177,21 @@ impl Engine {
         if std::env::var_os("FT2_RECDBG").is_some() {
             eprintln!("[recdbg] key_off ch={ch_idx}");
         }
+        {
+            let ch = &mut self.channels[ch_idx];
+            // user-requested deviation from ft2-clone: cut the voice on
+            // key-off outright. C calls resetVolumes right after keyOff,
+            // which restores outVol from oldVol, so a C note-off only cuts
+            // through envelope sustain release or instrument fadeout and
+            // plain instruments keep sounding; forcing the fadeout speed
+            // makes C's own fadeout-on-key-off path reach zero on the next
+            // tick for every instrument shape. The cut sits before the
+            // instrument lookup: a channel whose slot went missing (a
+            // pattern wrote instr 0 over a jam voice) must still go
+            // silent on key-off, else its voice rings forever.
+            ch.key_off = true;
+            ch.fadeout_speed = u16::MAX;
+        }
         let instr_num = self.channels[ch_idx].instr_num as usize;
         let ins = match self.module.instrument(instr_num) {
             Some(i) => i,
@@ -185,16 +200,6 @@ impl Engine {
 
         {
             let ch = &mut self.channels[ch_idx];
-            ch.key_off = true;
-            // user-requested deviation from ft2-clone: cut the voice on
-            // key-off outright. C calls resetVolumes right after keyOff,
-            // which restores outVol from oldVol, so a C note-off only cuts
-            // through envelope sustain release or instrument fadeout and
-            // plain instruments keep sounding; forcing the fadeout speed
-            // makes C's own fadeout-on-key-off path reach zero on the next
-            // tick for every instrument shape.
-            ch.fadeout_speed = u16::MAX;
-
             if ins.vol_env.enabled() {
                 let pos = ch.vol_env_pos as usize;
                 if pos < 12 {

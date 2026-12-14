@@ -127,6 +127,13 @@ impl Player {
     /// carries it, falling back to the device default the way C's
     /// lastWorkingAudioFreq fallback does when a rate will not open.
     pub fn new(desired_rate: u32) -> Result<Self, String> {
+        Self::new_buf(desired_rate, 1024)
+    }
+
+    /// Same as `new` but pins the cpal callback buffer to `buffer_samples`:
+    /// C's latency radios (RB_GROUP_CONFIG_SOUND_BUFF_SIZE) pick 512/1024/
+    /// 2048 through the specialFlags buffsize bits and setNewAudioSettings.
+    pub fn new_buf(desired_rate: u32, buffer_samples: u32) -> Result<Self, String> {
         let host = cpal::default_host();
         let device = host.default_output_device().ok_or_else(|| "no default output device found".to_string())?;
         let supported = device.default_output_config().map_err(|e| format!("default output config: {e}"))?;
@@ -144,10 +151,11 @@ impl Player {
         };
         let channels = supported.channels() as usize; // u16 -> usize
         let mut stream_config = supported.config();
-        // C setupAudio feeds SDL a fixed 1024-sample buffer (configAudioBufSize);
-        // PulseAudio's default config pre-buffers around two seconds, which
-        // delays every play/stop transition at the device, so pin C's size
-        stream_config.buffer_size = cpal::BufferSize::Fixed(1024);
+        // C setupAudio feeds SDL a fixed-size buffer (configAudioBufSize, the
+        // latency radio's 512/1024/2048); PulseAudio's default config
+        // pre-buffers around two seconds, which delays every play/stop
+        // transition at the device, so pin C's size instead of asking
+        stream_config.buffer_size = cpal::BufferSize::Fixed(buffer_samples);
         stream_config.sample_rate = freq; // cpal::SampleRate is a u32 alias
 
         let (cmd_tx, cmd_rx) = channel::<Command>();

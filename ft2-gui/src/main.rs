@@ -704,7 +704,7 @@ impl Ft2App {
         self.module_bytes = bytes.clone();
         // (Re)create the player if needed.
         if self.player.is_none() {
-            match Player::new(self.config_state.out_rate_hz()) {
+            match Player::new_buf(self.config_state.out_rate_hz(), self.config_state.buffer_samples()) {
                 Ok(p) => self.player = Some(p),
                 Err(e) => {
                     self.status = format!("audio playback unavailable: {e}");
@@ -1758,11 +1758,18 @@ impl Ft2App {
             }
             let st = &mut self.config_state;
             // audio page radios / checkboxes
+            let prev_lat = st.latency;
             for (i, r) in [(390, 2, 104), (390, 16, 104), (390, 30, 99)].iter().enumerate() {
                 if inrect(r.0, r.1, r.2, 12) {
                     st.latency = i as u8;
                     break;
                 }
+            }
+            if st.latency != prev_lat {
+                // C's latency radios end with setNewAudioSettings(): the
+                // device reopens at the new buffer size right away, queued
+                // for the top of the next frame like the rate radios
+                self.pending_audio_reinit = true;
             }
             if inrect(390, 59, 51, 12) {
                 st.bit_depth32 = false;
@@ -5858,7 +5865,7 @@ impl Ft2App {
         self.player = None;
         self.scopes = None;
         self.piano = None;
-        match Player::new(rate) {
+        match Player::new_buf(rate, self.config_state.buffer_samples()) {
             Ok(p) => {
                 if !bytes.is_empty() {
                     p.load(bytes);
@@ -6909,6 +6916,9 @@ impl Ft2App {
                 }
             }
             let c = if kch >= 0 { kch } else { c };
+            if std::env::var_os("FT2_RECDBG").is_some() {
+                eprintln!("[recdbg] jam release note={note} kch={kch} c={c} key_on={:?}", &self.key_on[..nch.min(8)]);
+            }
             if c < 0 {
                 return;
             }
@@ -7320,6 +7330,7 @@ impl eframe::App for Ft2App {
         // stall probe: a GUI frame longer than 50 ms delays click dispatch and
         // would show up as input lag on the FT2_RECDBG timeline
         let now_us = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
+        let t0 = std::time::Instant::now();
         // fullscreen request pumps over frames: this WM ignores winit's
         // fullscreen state, so the port maximizes instead (step 1 lifts the
         // parity pin the WM honors over the maximize request, step 2 asks)
@@ -9910,6 +9921,32 @@ impl eframe::App for Ft2App {
                 }
             }
         }
+        // FT2_PERF coarse phase probe: app-body time (everything inside ui())
+        // versus the gap the eframe/present side leaves between ui() calls
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static PERF_N: AtomicU64 = AtomicU64::new(0);
+            static PERF_APP_SUM: AtomicU64 = AtomicU64::new(0);
+            static PERF_GAP_SUM: AtomicU64 = AtomicU64::new(0);
+            static LAST_UI_END: AtomicU64 = AtomicU64::new(0);
+            let app_us = t0.elapsed().as_micros() as u64;
+            let end = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
+            let last = LAST_UI_END.swap(end, Ordering::Relaxed);
+            let n = PERF_N.fetch_add(1, Ordering::Relaxed);
+            PERF_APP_SUM.fetch_add(app_us, Ordering::Relaxed);
+            if last != 0 {
+                PERF_GAP_SUM.fetch_add(end.saturating_sub(last), Ordering::Relaxed);
+            }
+            if std::env::var_os("FT2_PERF").is_some() && n % 120 == 119 {
+                let cnt = n + 1;
+                eprintln!(
+                    "[perf] frames={} app={:.1}ms gap={:.1}ms",
+                    cnt,
+                    PERF_APP_SUM.load(Ordering::Relaxed) as f64 / cnt as f64 / 1000.0,
+                    PERF_GAP_SUM.load(Ordering::Relaxed) as f64 / cnt as f64 / 1000.0
+                );
+            }
+        }
     }
 }
 
@@ -11055,6 +11092,14 @@ mod btn_tests {
         let mut a = app();
         a.config_state.out_rate = 2;
         assert_eq!(a.config_state.out_rate_hz(), 96000);
+        // C's latency radios carry the buffsize bits: 512 / 1024 / 2048
+        let mut st = config::ConfigState::default();
+        assert_eq!(st.latency, 1);
+        assert_eq!(st.buffer_samples(), 1024);
+        st.latency = 0;
+        assert_eq!(st.buffer_samples(), 512);
+        st.latency = 2;
+        assert_eq!(st.buffer_samples(), 2048);
     }
 
     #[test]
@@ -11540,6 +11585,21 @@ mod btn_tests {
         let ep = a.patt_idx().unwrap();
         let p = m.patterns.get(ep).unwrap().as_ref().unwrap();
         assert_eq!(p.notes[5 * 32].note, 0);
+    }
+
+    #[test]
+    fn jam_chord_release_clears_every_held_channel() {
+        let mut a = app();
+        a.config_state.multi_jazz = true;
+        a.play_mode = 0;
+        a.note_entry(egui::Key::Z); // 49
+        a.note_entry(egui::Key::S); // 50
+        let nch = a.module.as_ref().unwrap().song.num_channels;
+        assert!(a.key_on[..nch].contains(&49), "first chord key never armed");
+        assert!(a.key_on[..nch].contains(&50), "second chord key never armed");
+        a.note_release(egui::Key::Z);
+        a.note_release(egui::Key::S);
+        assert!(a.key_on[..nch].iter().all(|&k| k == 0), "stuck jam voice left key_on set: {:?}", &a.key_on[..nch]);
     }
 
     #[test]

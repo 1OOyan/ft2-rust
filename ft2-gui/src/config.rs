@@ -769,6 +769,11 @@ impl ConfigState {
         [44100u32, 48000, 96000][(self.out_rate as usize) % 3]
     }
 
+    /// C's latency radio buffsize bits: smaller 512, medium 1024, bigger 2048
+    pub fn buffer_samples(&self) -> u32 {
+        [512u32, 1024, 2048][(self.latency as usize) % 3]
+    }
+
     /// UI preset index whose palTable slot is active (C checkRadioButton by
     /// cfg_StdPalNum)
     /// C cfg_Contrast for the selected entry (0 unless desktop/buttons)

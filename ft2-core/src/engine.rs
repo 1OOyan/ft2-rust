@@ -846,4 +846,59 @@ mod tests {
         assert!(peak1 > 0.0, "post-zap silent");
         assert!(peak2 > 0.0, "post-zap jam silent");
     }
+
+    /// Jam chords leave silence behind: two voices on two channels, both
+    /// keyed off, then the wire goes dead - and a channel whose instrument
+    /// slot went missing (a pattern wrote instr 0 over a jam voice) still
+    /// cuts on key-off instead of ringing forever.
+    #[test]
+    fn jam_chord_releases_leave_silence() {
+        use crate::data::{Instrument, Module, Sample, SamplePcm};
+        use std::sync::Arc;
+        let mut module = Module::new_empty();
+        module.song.song_length = 1;
+        module.song.orders[0] = 0;
+        module.pattern_num_rows[0] = 64;
+        let mut smp = Sample::new_empty();
+        smp.length = 320;
+        smp.volume = 64;
+        smp.panning = 128;
+        let mut pcm = SamplePcm::from_i8(&(0..320).map(|i| if i % 16 < 8 { 60 } else { -60 }).collect::<Vec<i8>>()[..]);
+        smp.left_edge_taps = crate::data::fix_sample_edges(&mut pcm, 320, 16, 64, 1);
+        smp.pcm = Some(Arc::new(pcm));
+        let mut ins = Instrument::new_empty();
+        ins.samples[0] = smp;
+        ins.note2sample_lut[39] = 0; // note 40 resolves to slot 0
+        module.instruments[1] = Some(ins);
+        let mut e = Engine::new(44100);
+        e.load_module(module);
+        e.set_reference_freq(44100, 44100);
+        let mut l = vec![0.0f32; 4410];
+        let mut r = vec![0.0f32; 4410];
+        // the chord: two keys held on two channels
+        e.play_tone(1, 1, 61, -1);
+        e.play_tone(2, 1, 66, -1);
+        e.render_stereo(&mut l, &mut r);
+        let peak = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(peak > 0.0, "chord rendered silent");
+        // both keys up
+        e.play_tone(1, 1, crate::consts::NOTE_OFF, -1);
+        e.play_tone(2, 1, crate::consts::NOTE_OFF, -1);
+        for _ in 0..4 {
+            e.render_stereo(&mut l, &mut r);
+        }
+        let tail = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
+        assert_eq!(tail, 0.0, "chord voices kept ringing after key-off");
+        // the stuck-note hole: a missing instrument slot must not protect
+        // the voice from its key-off
+        e.play_tone(3, 1, 64, -1);
+        e.render_stereo(&mut l, &mut r);
+        e.channels[3].instr_num = 0;
+        e.play_tone(3, 1, crate::consts::NOTE_OFF, -1);
+        for _ in 0..4 {
+            e.render_stereo(&mut l, &mut r);
+        }
+        let tail2 = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
+        assert_eq!(tail2, 0.0, "voice with a missing instrument slot kept ringing");
+    }
 }
