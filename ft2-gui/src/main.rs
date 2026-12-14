@@ -4042,6 +4042,16 @@ impl Ft2App {
             egui::Key::F12 => self.jump_key(3, shift, ctrl),
             // C F1..F8 modifier variants (ft2_keyboard.c:434..): transpose /
             // cut / copy / paste at track, pattern and block scope
+            egui::Key::F1 | egui::Key::F2 | egui::Key::F7 | egui::Key::F8 => self.keys_fn_transpose(k, shift, ctrl, alt),
+            egui::Key::F3 | egui::Key::F4 | egui::Key::F5 => self.keys_fn_edit(k, shift, ctrl, alt),
+            egui::Key::ArrowLeft | egui::Key::ArrowRight => self.keys_arrows(k, shift, ctrl, alt),
+            _ => self.keys_letters(k, shift, ctrl, alt),
+        }
+    }
+
+    /// C F1/F2/F7/F8 transpose variants (ft2_keyboard.c:434..)
+    fn keys_fn_transpose(&mut self, k: egui::Key, shift: bool, ctrl: bool, alt: bool) {
+        match k {
             egui::Key::F1 => {
                 if shift {
                     self.transpose_notes(0, -1, true);
@@ -4049,33 +4059,6 @@ impl Ft2App {
                     self.transpose_notes(1, -1, true);
                 } else if alt {
                     self.transpose_notes(3, -1, true);
-                }
-            }
-            egui::Key::F3 => {
-                if shift {
-                    self.cut_track();
-                } else if ctrl {
-                    self.cut_pattern();
-                } else if alt {
-                    self.cut_block();
-                }
-            }
-            egui::Key::F4 => {
-                if shift {
-                    self.copy_track();
-                } else if ctrl {
-                    self.copy_pattern();
-                } else if alt {
-                    self.copy_block();
-                }
-            }
-            egui::Key::F5 => {
-                if shift {
-                    self.paste_track();
-                } else if ctrl {
-                    self.paste_pattern();
-                } else if alt {
-                    self.paste_block();
                 }
             }
             egui::Key::F2 => {
@@ -4096,7 +4079,7 @@ impl Ft2App {
                     self.transpose_notes(3, -1, false);
                 }
             }
-            egui::Key::F8 => {
+            _ => {
                 if shift {
                     self.transpose_notes(0, 1, false);
                 } else if ctrl {
@@ -4105,36 +4088,77 @@ impl Ft2App {
                     self.transpose_notes(3, 1, false);
                 }
             }
-            egui::Key::ArrowLeft => {
+        }
+    }
+
+    /// C F3/F4/F5 cut/copy/paste at track, pattern and block scope
+    fn keys_fn_edit(&mut self, k: egui::Key, shift: bool, ctrl: bool, alt: bool) {
+        match k {
+            egui::Key::F3 => {
                 if shift {
-                    // C decSongPos (ft2_replayer.c:3282)
-                    if let Some(m) = self.module.as_ref() {
-                        if m.song.song_pos > 0 {
-                            let r = self.position.map_or(0, |(_, _, r)| r) as i16;
-                            self.seek(m.song.song_pos - 1, r);
-                        }
-                    }
+                    self.cut_track();
                 } else if ctrl {
-                    self.song_nudge(Some("edit_patt_down"));
+                    self.cut_pattern();
                 } else if alt {
-                    self.keyb_patt_mark_left();
+                    self.cut_block();
                 }
             }
-            egui::Key::ArrowRight => {
+            egui::Key::F4 => {
                 if shift {
-                    // C incSongPos (ft2_replayer.c:3298)
-                    if let Some(m) = self.module.as_ref() {
-                        if m.song.song_pos < (m.song.song_length as i16 - 1) {
-                            let r = self.position.map_or(0, |(_, _, r)| r) as i16;
-                            self.seek(m.song.song_pos + 1, r);
-                        }
-                    }
+                    self.copy_track();
                 } else if ctrl {
-                    self.song_nudge(Some("edit_patt_up"));
+                    self.copy_pattern();
                 } else if alt {
-                    self.keyb_patt_mark_right();
+                    self.copy_block();
                 }
             }
+            _ => {
+                if shift {
+                    self.paste_track();
+                } else if ctrl {
+                    self.paste_pattern();
+                } else if alt {
+                    self.paste_block();
+                }
+            }
+        }
+    }
+
+    /// C decSongPos/incSongPos (ft2_replayer.c:3282/3298) and the ctrl
+    /// edit-pattern arrows plus alt pattern-mark moves
+    fn keys_arrows(&mut self, k: egui::Key, shift: bool, ctrl: bool, alt: bool) {
+        if k == egui::Key::ArrowLeft {
+            if shift {
+                // C decSongPos (ft2_replayer.c:3282)
+                if let Some(m) = self.module.as_ref() {
+                    if m.song.song_pos > 0 {
+                        let r = self.position.map_or(0, |(_, _, r)| r) as i16;
+                        self.seek(m.song.song_pos - 1, r);
+                    }
+                }
+            } else if ctrl {
+                self.song_nudge(Some("edit_patt_down"));
+            } else if alt {
+                self.keyb_patt_mark_left();
+            }
+        } else if shift {
+            // C incSongPos (ft2_replayer.c:3298)
+            if let Some(m) = self.module.as_ref() {
+                if m.song.song_pos < (m.song.song_length as i16 - 1) {
+                    let r = self.position.map_or(0, |(_, _, r)| r) as i16;
+                    self.seek(m.song.song_pos + 1, r);
+                }
+            }
+        } else if ctrl {
+            self.song_nudge(Some("edit_patt_up"));
+        } else if alt {
+            self.keyb_patt_mark_right();
+        }
+    }
+
+    /// C letter/number shortcuts: screen toggles and channel jumps
+    fn keys_letters(&mut self, k: egui::Key, _shift: bool, ctrl: bool, alt: bool) {
+        match k {
             egui::Key::A => {
                 if ctrl {
                     self.adv_edit_shown = true;
@@ -4149,16 +4173,7 @@ impl Ft2App {
             }
             egui::Key::C => {
                 if alt {
-                    // C: mark the current track column (non-FT2 feature)
-                    let nrows = self
-                        .module
-                        .as_ref()
-                        .map(|m| {
-                            let ep = self.patt_idx().unwrap_or(0);
-                            m.patterns.get(ep).and_then(|o| o.as_ref()).map(|p| p.num_rows as i32).unwrap_or(64)
-                        })
-                        .unwrap_or(64);
-                    self.patt_mark = [self.cursor_ch as i32, self.cursor_ch as i32, 0, nrows];
+                    self.mark_track_column();
                 } else if ctrl {
                     self.config_shown = true;
                 }
@@ -4175,31 +4190,12 @@ impl Ft2App {
                 if alt {
                     self.jump_to_channel(2);
                 } else if ctrl {
-                    self.about_shown = false;
-                    self.config_shown = false;
-                    self.help_shown = false;
-                    self.nibbles_shown = false;
-                    self.se_ext_shown = true;
+                    self.ctrl_e_se_ext();
                 }
             }
             egui::Key::Z => {
                 if ctrl {
-                    // C ft2_keyboard.c SDLK_z+ctrl: togglePatternEditorExtended
-                    if self.extended {
-                        self.extended = false;
-                    } else {
-                        self.extended = true;
-                        self.help_shown = false;
-                        self.about_shown = false;
-                        self.trim_shown = false;
-                        self.wav_shown = false;
-                        self.nibbles_shown = false;
-                        self.transpose_shown = false;
-                        self.inst_ed_shown = false;
-                        self.samp_ed_shown = false;
-                        self.adv_edit_shown = false;
-                        self.disk_op_shown = false;
-                    }
+                    self.ctrl_z_toggle();
                 }
             }
             egui::Key::F => {
@@ -4238,11 +4234,7 @@ impl Ft2App {
             }
             egui::Key::M => {
                 if ctrl {
-                    self.about_shown = false;
-                    self.config_shown = false;
-                    self.help_shown = false;
-                    self.nibbles_shown = false;
-                    self.inst_ext_shown = true;
+                    self.ctrl_m_inst_ext();
                 }
             }
             egui::Key::N => {
@@ -4252,11 +4244,7 @@ impl Ft2App {
             }
             egui::Key::P => {
                 if ctrl {
-                    // C: back to the pattern editor from an editor screen
-                    self.samp_ed_shown = false;
-                    self.se_ext_shown = false;
-                    self.inst_ed_shown = false;
-                    self.inst_ext_shown = false;
+                    self.ctrl_p_back_pattern();
                 }
             }
             egui::Key::Q => {
@@ -4295,18 +4283,7 @@ impl Ft2App {
             }
             egui::Key::X => {
                 if ctrl {
-                    // C: hide every screen, back to top+bottom+pattern
-                    self.config_shown = false;
-                    self.disk_op_shown = false;
-                    self.help_shown = false;
-                    self.about_shown = false;
-                    self.nibbles_shown = false;
-                    self.transpose_shown = false;
-                    self.adv_edit_shown = false;
-                    self.inst_ext_shown = false;
-                    self.se_ext_shown = false;
-                    self.inst_ed_shown = false;
-                    self.samp_ed_shown = false;
+                    self.ctrl_x_hide_all();
                 }
             }
             egui::Key::Y => {
@@ -4314,20 +4291,93 @@ impl Ft2App {
                     self.jump_to_channel(5);
                 }
             }
-            k if matches!(k, egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4) => {
-                // C: config screen tab n-1 (tab 4 is MIDI-only in C)
-                if ctrl {
-                    let n = match k {
-                        egui::Key::Num1 => 0u8,
-                        egui::Key::Num2 => 1,
-                        egui::Key::Num3 => 2,
-                        _ => 3,
-                    };
-                    self.config_shown = true;
-                    self.config_state.screen = n;
-                }
-            }
+            k if matches!(k, egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4) => self.config_tab_jump(k, ctrl),
             _ => {}
+        }
+    }
+
+    /// C: mark the current track column (non-FT2 feature)
+    fn mark_track_column(&mut self) {
+        let nrows = self
+            .module
+            .as_ref()
+            .map(|m| {
+                let ep = self.patt_idx().unwrap_or(0);
+                m.patterns.get(ep).and_then(|o| o.as_ref()).map(|p| p.num_rows as i32).unwrap_or(64)
+            })
+            .unwrap_or(64);
+        self.patt_mark = [self.cursor_ch as i32, self.cursor_ch as i32, 0, nrows];
+    }
+
+    fn ctrl_e_se_ext(&mut self) {
+        self.about_shown = false;
+        self.config_shown = false;
+        self.help_shown = false;
+        self.nibbles_shown = false;
+        self.se_ext_shown = true;
+    }
+
+    fn ctrl_m_inst_ext(&mut self) {
+        self.about_shown = false;
+        self.config_shown = false;
+        self.help_shown = false;
+        self.nibbles_shown = false;
+        self.inst_ext_shown = true;
+    }
+
+    /// C: back to the pattern editor from an editor screen
+    fn ctrl_p_back_pattern(&mut self) {
+        self.samp_ed_shown = false;
+        self.se_ext_shown = false;
+        self.inst_ed_shown = false;
+        self.inst_ext_shown = false;
+    }
+
+    /// C: hide every screen, back to top+bottom+pattern
+    fn ctrl_x_hide_all(&mut self) {
+        self.config_shown = false;
+        self.disk_op_shown = false;
+        self.help_shown = false;
+        self.about_shown = false;
+        self.nibbles_shown = false;
+        self.transpose_shown = false;
+        self.adv_edit_shown = false;
+        self.inst_ext_shown = false;
+        self.se_ext_shown = false;
+        self.inst_ed_shown = false;
+        self.samp_ed_shown = false;
+    }
+
+    /// C ft2_keyboard.c SDLK_z+ctrl: togglePatternEditorExtended
+    fn ctrl_z_toggle(&mut self) {
+        if self.extended {
+            self.extended = false;
+        } else {
+            self.extended = true;
+            self.help_shown = false;
+            self.about_shown = false;
+            self.trim_shown = false;
+            self.wav_shown = false;
+            self.nibbles_shown = false;
+            self.transpose_shown = false;
+            self.inst_ed_shown = false;
+            self.samp_ed_shown = false;
+            self.adv_edit_shown = false;
+            self.disk_op_shown = false;
+        }
+    }
+
+    /// C: config screen tab n-1 (tab 4 is MIDI-only in C)
+    fn config_tab_jump(&mut self, k: egui::Key, ctrl: bool) {
+        if ctrl {
+            let n = match k {
+                egui::Key::Num1 => 0u8,
+                egui::Key::Num2 => 1,
+                egui::Key::Num3 => 2,
+                _ => 3,
+            };
+            self.config_shown = true;
+            self.config_state.screen = n;
         }
     }
 
