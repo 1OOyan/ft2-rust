@@ -5059,8 +5059,7 @@ impl Ft2App {
                 mark = None;
             }
             _ => {
-                if let Some(c) = key_to_char(k) {
-                    let c = if mods.shift && c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c };
+                if let Some(c) = key_to_char(k, mods.shift) {
                     if !mods.ctrl && !mods.alt {
                         if let Some((a, b)) = span() {
                             // typing over a mark replaces the marked span
@@ -5881,8 +5880,7 @@ impl Ft2App {
                 egui::Key::Escape => self.sfx_input = None,
                 egui::Key::Enter => self.sfx_input_confirm_text(),
                 _ => {
-                    if let Some(c) = key_to_char(k) {
-                        let c = if mods.shift && c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c };
+                    if let Some(c) = key_to_char(k, mods.shift) {
                         if let Some(inp) = self.sfx_input.as_mut() {
                             if inp.buf.len() < 64 {
                                 inp.buf.push(c);
@@ -8592,7 +8590,7 @@ impl eframe::App for Ft2App {
                             _ => None,
                         })
                     });
-                    if let Some(ch) = ck.and_then(key_to_char) {
+                    if let Some(ch) = ck.and_then(|k| key_to_char(k, false)) {
                         let msg = {
                             let st = &mut self.nibbles;
                             nibbles::cheat_feed(st, ch.to_ascii_uppercase() as u8)
@@ -11496,8 +11494,8 @@ fn write_wav_range(path: &std::path::Path, s: &ft2_core::data::Sample, range: Op
 
 /// US-layout mapping for C's inputBox text entry (letters, digits, space and
 /// the punctuation egui exposes as distinct keys)
-fn key_to_char(k: egui::Key) -> Option<char> {
-    Some(match k {
+fn key_to_char(k: egui::Key, shift: bool) -> Option<char> {
+    let c = match k {
         egui::Key::A => 'a',
         egui::Key::B => 'b',
         egui::Key::C => 'c',
@@ -11548,7 +11546,39 @@ fn key_to_char(k: egui::Key) -> Option<char> {
         egui::Key::Equals => '=',
         egui::Key::Plus => '+',
         _ => return None,
-    })
+    };
+    let mut c = c;
+    if shift {
+        // US shift layer: C gets these from SDL's text-input events
+        c = match k {
+            egui::Key::Num1 => '!',
+            egui::Key::Num2 => '@',
+            egui::Key::Num3 => '#',
+            egui::Key::Num4 => '$',
+            egui::Key::Num5 => '%',
+            egui::Key::Num6 => '^',
+            egui::Key::Num7 => '&',
+            egui::Key::Num8 => '*',
+            egui::Key::Num9 => '(',
+            egui::Key::Num0 => ')',
+            egui::Key::Minus => '_',
+            egui::Key::Equals => '+',
+            egui::Key::OpenBracket => '{',
+            egui::Key::CloseBracket => '}',
+            egui::Key::Backslash => '|',
+            egui::Key::Semicolon => ':',
+            egui::Key::Quote => '"',
+            egui::Key::Comma => '<',
+            egui::Key::Period => '>',
+            egui::Key::Slash => '?',
+            egui::Key::Backtick => '~',
+            _ => c,
+        };
+        if c.is_ascii_lowercase() {
+            c = c.to_ascii_uppercase();
+        }
+    }
+    Some(c)
 }
 
 /// C strcpy into sample_t.name (22 bytes, NUL padded)
@@ -12953,6 +12983,16 @@ mod btn_tests {
         assert!(te.offs > 0, "End must scroll the window to the tail");
         assert_eq!(cum(te.caret).saturating_sub(te.offs), render_w, "caret flush at the window end after End");
     }
+    #[test]
+    fn shift_layer_chars_reach_textboxes() {
+        use egui::Key;
+        assert_eq!(super::key_to_char(Key::Minus, false), Some('-'));
+        assert_eq!(super::key_to_char(Key::Minus, true), Some('_'));
+        assert_eq!(super::key_to_char(Key::Num1, true), Some('!'));
+        assert_eq!(super::key_to_char(Key::A, true), Some('A'));
+        assert_eq!(super::key_to_char(Key::Slash, true), Some('?'));
+    }
+
     #[test]
     fn commit_trims_trailing_spaces() {
         let mut a = app();
