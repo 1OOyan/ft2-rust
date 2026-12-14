@@ -30,6 +30,7 @@ pub const PAL_BUTTON2: u8 = 10;
 pub const PAL_BUTTON1: u8 = 11;
 pub const PAL_MOUSEPT: u8 = 12;
 pub const PAL_BOXSLCT: u8 = 18;
+pub const PAL_TEXTMRK: u8 = 17;
 
 pub fn color6_to_8(x: u8) -> u8 {
     ((((x as u32) * 255) + (63 / 2)) / 63) as u8

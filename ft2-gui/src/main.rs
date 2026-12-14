@@ -173,6 +173,10 @@ struct Ft2App {
     help_state: help::HelpState,
     /// rect of the button held by the mouse (C pushbutton pressed state)
     held_btn: Option<[u16; 4]>,
+    /// port-side clipboard mirror filled by Ctrl+C/X, pasted by Ctrl+V
+    /// (C reads the SDL system clipboard; the egui copy command keeps the
+    /// system clipboard in sync on copy)
+    clip: String,
     /// a sysreq button press consumed this frame (C okBox modal loop)
     sysreq_press_consumed: bool,
     /// position scrollbar drag bookkeeping: (grab bias, last mouse y)
@@ -447,6 +451,11 @@ struct TextEdit {
     /// window, stepped by TEXT_SCROLL_VALUE (30) so the caret stays inside
     /// the box while long names scroll
     offs: usize,
+    /// C markX1/markX2 in C's directed order (the drag anchor pair); the
+    /// normalized span is (min, max)
+    mark: Option<(usize, usize)>,
+    /// the character index the current drag started at (C markX1 origin)
+    anchor: usize,
 }
 
 /// C PROG_NAME_STR (ft2_header.h)
@@ -485,8 +494,36 @@ fn caret_from_x(buf: &str, x: usize) -> usize {
 }
 
 /// C drawTextBox/textOutBuf: draw buf's chars from the pixel window
-/// [offs, offs + render_w), clipped at the right edge
-pub(crate) fn box_text_scrolled(v: &mut crate::video::Video, text_x: usize, y: usize, buf: &str, offs: usize, render_w: usize, color: u8) {
+/// [offs, offs + render_w), clipped at the right edge; the marked span gets
+/// C's PAL_TEXTMRK band (ft2_textboxes.c:521) painted before the glyphs
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn box_text_scrolled(
+    v: &mut crate::video::Video,
+    text_x: usize,
+    y: usize,
+    buf: &str,
+    offs: usize,
+    render_w: usize,
+    color: u8,
+    h: usize,
+    mark: Option<(usize, usize)>,
+) {
+    if let Some((ma, mb)) = mark {
+        let chars: Vec<char> = buf.chars().collect();
+        let cum = |n: usize| -> usize {
+            chars
+                .iter()
+                .take(n)
+                .map(|c| crate::video::text_width(crate::video::Font::Font1, &c.to_string()))
+                .sum()
+        };
+        let (a, b) = (ma.min(mb), ma.max(mb));
+        let sx = cum(a).max(offs);
+        let ex = cum(b).min(offs + render_w);
+        if ex > sx {
+            v.fill_rect(text_x + (sx - offs), y, ex - sx, h, crate::video::PAL_TEXTMRK);
+        }
+    }
     let mut cx = 0usize;
     for ch in buf.chars() {
         let cw = crate::video::text_width(crate::video::Font::Font1, &ch.to_string());
@@ -626,6 +663,7 @@ impl Ft2App {
                 help::HelpState::new(&v)
             },
             held_btn: None,
+            clip: String::new(),
             sysreq_press_consumed: false,
             sysreq: None,
             sys_held: None,
@@ -4780,7 +4818,14 @@ impl Ft2App {
                 if lx >= x && lx < x + w && ly >= y && ly < y + h {
                     let buf = self.text_buf(0, i);
                     let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                    self.text_edit = Some(TextEdit { kind: 0, idx: i, caret, offs: 0 });
+                    self.text_edit = Some(TextEdit {
+                        kind: 0,
+                        idx: i,
+                        caret,
+                        offs: 0,
+                        mark: None,
+                        anchor: caret,
+                    });
                     return;
                 }
             }
@@ -4789,7 +4834,14 @@ impl Ft2App {
                 if lx >= x && lx < x + w && ly >= y && ly < y + h {
                     let buf = self.text_buf(1, i);
                     let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                    self.text_edit = Some(TextEdit { kind: 1, idx: i, caret, offs: 0 });
+                    self.text_edit = Some(TextEdit {
+                        kind: 1,
+                        idx: i,
+                        caret,
+                        offs: 0,
+                        mark: None,
+                        anchor: caret,
+                    });
                     return;
                 }
             }
@@ -4798,7 +4850,14 @@ impl Ft2App {
             if lx >= x && lx < x + w && ly >= y && ly < y + h {
                 let buf = self.text_buf(2, 0);
                 let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                self.text_edit = Some(TextEdit { kind: 2, idx: 0, caret, offs: 0 });
+                self.text_edit = Some(TextEdit {
+                    kind: 2,
+                    idx: 0,
+                    caret,
+                    offs: 0,
+                    mark: None,
+                    anchor: caret,
+                });
             } else if self.disk_op_state.is_some() && {
                 let (x, y, w, h, _, _) = self.text_rect(3, 0);
                 lx >= x && lx < x + w && ly >= y && ly < y + h
@@ -4808,7 +4867,14 @@ impl Ft2App {
                 let buf = self.text_buf(3, 0);
                 let (x, _y, _w, _h, tx, _) = self.text_rect(3, 0);
                 let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                self.text_edit = Some(TextEdit { kind: 3, idx: 0, caret, offs: 0 });
+                self.text_edit = Some(TextEdit {
+                    kind: 3,
+                    idx: 0,
+                    caret,
+                    offs: 0,
+                    mark: None,
+                    anchor: caret,
+                });
             } else if self.config_shown && self.config_state.screen == config::SCREEN_MISC {
                 // C TB_CONF_DEF_*_DIR activate on left click like the other
                 // non-rmb boxes
@@ -4817,7 +4883,14 @@ impl Ft2App {
                     if lx >= x && lx < x + w && ly >= y && ly < y + h {
                         let buf = self.text_buf(4, i);
                         let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                        self.text_edit = Some(TextEdit { kind: 4, idx: i, caret, offs: 0 });
+                        self.text_edit = Some(TextEdit {
+                            kind: 4,
+                            idx: i,
+                            caret,
+                            offs: 0,
+                            mark: None,
+                            anchor: caret,
+                        });
                         return;
                     }
                 }
@@ -4826,40 +4899,151 @@ impl Ft2App {
     }
 
     /// C handleTextEditControl + handleTextEditInputChar: the keys while a
-    /// text box is active; Enter/Escape end the edit, the rest edit in place
+    /// text box is active; Enter/Escape end the edit, the rest edit in place.
+    /// Carries C's mark mechanics: Ctrl+A marks all, shift+arrows extend,
+    /// plain arrows jump to the mark edges, Ctrl+C/X/V copy/cut/paste the
+    /// marked span, backspace/delete/type replace it
     fn text_edit_keys(&mut self, k: egui::Key, mods: egui::Modifiers) {
         let Some(te) = self.text_edit else { return };
-        let (kind, idx, mut caret, mut offs) = (te.kind, te.idx, te.caret, te.offs);
+        let (kind, idx, mut caret, mut offs, mut mark, mut anchor) = (te.kind, te.idx, te.caret, te.offs, te.mark, te.anchor);
         let maxc = self.text_rect(kind, idx).5;
         let mut chars: Vec<char> = self.text_buf(kind, idx).chars().collect();
         let mut changed = false;
+        let span = || mark.map(|(a, b)| (a.min(b), a.max(b)));
         match k {
             egui::Key::Enter | egui::Key::Escape => {
                 self.text_edit = None;
                 return;
             }
-            egui::Key::Backspace => {
-                changed = true;
-                text_delete(&mut chars, &mut caret);
+            egui::Key::A if mods.ctrl => {
+                // C SDLK_a (ft2_textboxes.c:829): Ctrl+A marks the whole text
+                mark = Some((0, chars.len()));
+                caret = chars.len();
             }
-            egui::Key::Delete => {
-                // C SDLK_DELETE (ft2_textboxes.c:1045): drop the char under
-                // the caret, the caret itself stays put
-                changed = true;
-                if caret < chars.len() {
-                    chars.remove(caret);
+            egui::Key::C if mods.ctrl => {
+                if let Some((a, b)) = span() {
+                    self.clip = chars[a..b].iter().collect();
+                }
+                return;
+            }
+            egui::Key::X if mods.ctrl => {
+                if let Some((a, b)) = span() {
+                    self.clip = chars[a..b].iter().collect();
+                    chars.drain(a..b);
+                    caret = a;
+                    mark = None;
+                    changed = true;
+                } else {
+                    return;
                 }
             }
-            egui::Key::ArrowLeft => caret = caret.saturating_sub(1),
-            egui::Key::ArrowRight => caret = (caret + 1).min(chars.len()),
-            egui::Key::Home => caret = 0,
-            egui::Key::End => caret = chars.len(),
+            egui::Key::V if mods.ctrl => {
+                // C pasteText: insert at the caret, clamp to maxChars, the
+                // cursor walks over the pasted run
+                let ins: Vec<char> = self.clip.chars().collect();
+                let take = ins.len().min(maxc.saturating_sub(chars.len()));
+                for (j, c) in ins.iter().take(take).enumerate() {
+                    chars.insert(caret + j, *c);
+                }
+                caret += take;
+                mark = None;
+                if take == 0 {
+                    return;
+                }
+                changed = true;
+            }
+            egui::Key::Backspace => {
+                if let Some((a, b)) = span() {
+                    // C deleteMarkedText: backspace erases the whole mark
+                    chars.drain(a..b);
+                    caret = a;
+                    mark = None;
+                } else {
+                    text_delete(&mut chars, &mut caret);
+                }
+                changed = true;
+            }
+            egui::Key::Delete => {
+                if let Some((a, b)) = span() {
+                    chars.drain(a..b);
+                    caret = a;
+                    mark = None;
+                } else if caret < chars.len() {
+                    // C SDLK_DELETE (ft2_textboxes.c:1045): drop the char
+                    // under the caret, the caret itself stays put
+                    chars.remove(caret);
+                }
+                changed = true;
+            }
+            egui::Key::ArrowLeft => {
+                if mods.shift {
+                    // C SDLK_LEFT shift branch: extend/shrink the mark left
+                    if let Some((a, b)) = mark {
+                        if a > 0 {
+                            mark = Some((a - 1, b));
+                            caret = a - 1;
+                        }
+                    } else if caret > 0 {
+                        let old = caret;
+                        caret -= 1;
+                        mark = Some((old, caret));
+                        anchor = caret;
+                    } else {
+                        return;
+                    }
+                } else if let Some((a, _)) = span() {
+                    // C setCursorToMarkStart on a plain arrow with a mark
+                    caret = a;
+                    mark = None;
+                } else {
+                    caret = caret.saturating_sub(1);
+                }
+            }
+            egui::Key::ArrowRight => {
+                if mods.shift {
+                    if let Some((a, b)) = mark {
+                        if b < chars.len() {
+                            mark = Some((a, b + 1));
+                            caret = b + 1;
+                        }
+                    } else if caret < chars.len() {
+                        let old = caret;
+                        caret += 1;
+                        mark = Some((old, caret));
+                        anchor = caret;
+                    } else {
+                        return;
+                    }
+                } else if let Some((_, b)) = span() {
+                    // C setCursorToMarkEnd
+                    caret = b;
+                    mark = None;
+                } else {
+                    caret = (caret + 1).min(chars.len());
+                }
+            }
+            egui::Key::Home => {
+                caret = 0;
+                mark = None;
+            }
+            egui::Key::End => {
+                caret = chars.len();
+                mark = None;
+            }
             _ => {
                 if let Some(c) = key_to_char(k) {
                     let c = if mods.shift && c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c };
                     if !mods.ctrl && !mods.alt {
+                        if let Some((a, b)) = span() {
+                            // typing over a mark replaces the marked span
+                            chars.drain(a..b);
+                            chars.insert(a, c);
+                            caret = a + 1;
+                            mark = None;
+                        } else {
+                            text_insert(&mut chars, &mut caret, c, maxc);
+                        }
                         changed = true;
-                        text_insert(&mut chars, &mut caret, c, maxc);
                     } else {
                         return;
                     }
@@ -4900,7 +5084,35 @@ impl Ft2App {
         // new end (C clamps bufOffset the same way)
         offs = offs.min(total.saturating_sub(w));
         self.text_set(kind, idx, &chars.into_iter().collect::<String>());
-        self.text_edit = Some(TextEdit { kind, idx, caret, offs });
+        self.text_edit = Some(TextEdit {
+            kind,
+            idx,
+            caret,
+            offs,
+            mark,
+            anchor,
+        });
+    }
+
+    /// C testTextBoxes drag branch: while the button is held inside the box
+    /// the mark extends from the press caret to the current char
+    fn text_drag(&mut self, lx: usize, ly: usize) {
+        let Some(te) = self.text_edit else { return };
+        let (x, y, w, h, tx, _) = self.text_rect(te.kind, te.idx);
+        if !(lx >= x && lx < x + w && ly >= y && ly < y + h) {
+            return;
+        }
+        let buf = self.text_buf(te.kind, te.idx);
+        let cur = caret_from_x(&buf, lx.saturating_sub(x + tx));
+        let mark = if cur == te.anchor { None } else { Some((te.anchor, cur)) };
+        self.text_edit = Some(TextEdit {
+            kind: te.kind,
+            idx: te.idx,
+            caret: cur,
+            offs: te.offs,
+            mark,
+            anchor: te.anchor,
+        });
     }
 
     /// Show the next deferred MOD-save warning box
@@ -7934,8 +8146,10 @@ impl eframe::App for Ft2App {
                     let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
                         .saturating_sub(te.offs)
                         .min(x + w - tx);
-                    self.video
-                        .fill_rect(cx, y + usize::from(te.kind == 2 || te.kind == 3), 1, 8, crate::video::PAL_FORGRND);
+                    if te.mark.is_none() {
+                        self.video
+                            .fill_rect(cx, y + usize::from(te.kind == 2 || te.kind == 3), 1, 8, crate::video::PAL_FORGRND);
+                    }
                 }
             }
             if self.samp_ed_shown {
@@ -8034,7 +8248,12 @@ impl eframe::App for Ft2App {
                         st.held = self.dp_held;
                     }
                     if let Some(st) = &self.disk_op_state {
-                        diskop::draw_diskop(&mut self.video, st, self.text_edit.map_or(0, |t| if t.kind == 3 { t.offs } else { 0 }));
+                        diskop::draw_diskop(
+                            &mut self.video,
+                            st,
+                            self.text_edit.map_or(0, |t| if t.kind == 3 { t.offs } else { 0 }),
+                            self.text_edit.and_then(|t| if t.kind == 3 { t.mark } else { None }),
+                        );
                     }
                     if let Some(te) = self.text_edit {
                         if te.kind == 3 {
@@ -8044,13 +8263,20 @@ impl eframe::App for Ft2App {
                             let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
                                 .saturating_sub(te.offs)
                                 .min(x + w - tx);
-                            self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
+                            if te.mark.is_none() {
+                                self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
+                            }
                         }
                     }
                 }
                 if self.config_shown {
                     self.config_state.held = self.cfg_held;
-                    config::draw_config(&mut self.video, &self.config_state, self.text_edit.filter(|t| t.kind == 4).map(|t| (t.idx, t.offs)));
+                    config::draw_config(
+                        &mut self.video,
+                        &self.config_state,
+                        self.text_edit.filter(|t| t.kind == 4).map(|t| (t.idx, t.offs)),
+                        self.text_edit.and_then(|t| if t.kind == 4 { t.mark } else { None }),
+                    );
                     if let Some(te) = self.text_edit {
                         if te.kind == 4 {
                             let (x, y, w, _h, tx, _m) = self.text_rect(4, te.idx);
@@ -8059,7 +8285,9 @@ impl eframe::App for Ft2App {
                             let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix))
                                 .saturating_sub(te.offs)
                                 .min(x + w - tx);
-                            self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
+                            if te.mark.is_none() {
+                                self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
+                            }
                         }
                     }
                 }
@@ -8594,6 +8822,11 @@ impl eframe::App for Ft2App {
             let pressed_r = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
             if (pressed || pressed_r) && !self.sysreq.is_some() {
                 self.text_click(lx, ly, pressed_r);
+            }
+            // C testTextBoxes drag: holding inside the box extends the mark
+            let held_primary = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+            if held_primary && self.text_edit.is_some() {
+                self.text_drag(lx, ly);
             }
             // C okBox is modal: the dialog consumes the click, everything
             // else behind it is swallowed
@@ -11594,6 +11827,7 @@ mod btn_tests {
                 help::HelpState::new(&v)
             },
             held_btn: None,
+            clip: String::new(),
             sysreq_press_consumed: false,
             sysreq: None,
             sys_held: None,
@@ -11940,6 +12174,8 @@ mod btn_tests {
             idx: 0,
             caret: 0,
             offs: 0,
+            mark: None,
+            anchor: 0,
         });
         a.text_edit_keys(egui::Key::A, egui::Modifiers::default());
         assert_eq!(a.text_buf(4, 0), "a");
@@ -12439,6 +12675,8 @@ mod btn_tests {
             idx: 0,
             caret: 0,
             offs: 0,
+            mark: None,
+            anchor: 0,
         });
         for _ in 0..36 {
             a.text_edit_keys(egui::Key::ArrowRight, egui::Modifiers::default());
@@ -12464,6 +12702,8 @@ mod btn_tests {
             idx: 0,
             caret: 0,
             offs: 0,
+            mark: None,
+            anchor: 0,
         });
         a.text_edit_keys(egui::Key::End, egui::Modifiers::default());
         let te = a.text_edit.unwrap();
@@ -12484,6 +12724,8 @@ mod btn_tests {
             idx: 0,
             caret: 3,
             offs: 0,
+            mark: None,
+            anchor: 0,
         });
         a.text_edit_keys(egui::Key::Backspace, egui::Modifiers::default());
         assert_eq!(a.text_buf(4, 0), "ab");
@@ -12499,10 +12741,83 @@ mod btn_tests {
             idx: 0,
             caret: 1,
             offs: 0,
+            mark: None,
+            anchor: 0,
         });
         a.text_edit_keys(egui::Key::Delete, egui::Modifiers::default());
         assert_eq!(a.text_buf(4, 0), "ac");
         assert_eq!(a.text_edit.unwrap().caret, 1);
+    }
+
+    #[test]
+    fn textbox_mark_mechanics_match_c() {
+        let mut a = app();
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        a.text_set(4, 0, "abcdef");
+        a.text_edit = Some(TextEdit {
+            kind: 4,
+            idx: 0,
+            caret: 0,
+            offs: 0,
+            mark: None,
+            anchor: 0,
+        });
+        // C SDLK_a: Ctrl+A marks the whole text, caret jumps to the end
+        a.text_edit_keys(egui::Key::A, ctrl);
+        let te = a.text_edit.unwrap();
+        assert_eq!(te.mark, Some((0, 6)));
+        assert_eq!(te.caret, 6);
+        // Ctrl+C fills the clipboard mirror with the marked span
+        a.text_edit_keys(egui::Key::C, ctrl);
+        assert_eq!(a.clip, "abcdef");
+        // backspace over a mark erases the whole span (C deleteMarkedText)
+        a.text_edit_keys(egui::Key::Backspace, egui::Modifiers::default());
+        assert_eq!(a.text_buf(4, 0), "");
+        // Ctrl+V pastes the clipboard at the caret
+        a.text_edit_keys(egui::Key::V, ctrl);
+        assert_eq!(a.text_buf(4, 0), "abcdef");
+        assert_eq!(a.text_edit.unwrap().caret, 6);
+        // shift+right extends the mark one char at a time from the caret
+        a.text_set(4, 0, "abcdef");
+        a.text_edit = Some(TextEdit {
+            kind: 4,
+            idx: 0,
+            caret: 2,
+            offs: 0,
+            mark: None,
+            anchor: 2,
+        });
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        a.text_edit_keys(egui::Key::ArrowRight, shift);
+        a.text_edit_keys(egui::Key::ArrowRight, shift);
+        let te = a.text_edit.unwrap();
+        assert_eq!(te.mark, Some((2, 4)));
+        // a plain arrow with a mark jumps to the mark edge and clears it
+        a.text_edit_keys(egui::Key::ArrowLeft, egui::Modifiers::default());
+        let te = a.text_edit.unwrap();
+        assert_eq!(te.caret, 2);
+        assert_eq!(te.mark, None);
+        // drag: the mark grows from the anchor to the dragged char
+        a.text_edit = Some(TextEdit {
+            kind: 4,
+            idx: 0,
+            caret: 0,
+            offs: 0,
+            mark: None,
+            anchor: 0,
+        });
+        let (x, y, _w, _h, tx, _) = a.text_rect(4, 0);
+        let cw = crate::video::text_width(crate::video::Font::Font1, "a");
+        a.text_drag(x + tx + 2 * cw + 1, y + 1);
+        let te = a.text_edit.unwrap();
+        assert_eq!(te.mark, Some((0, 2)));
+        assert_eq!(te.caret, 2);
     }
 
     #[test]
@@ -12526,6 +12841,8 @@ mod btn_tests {
             idx: 0,
             caret: 0,
             offs: 0,
+            mark: None,
+            anchor: 0,
         });
         a.text_edit_keys(egui::Key::C, shift);
         let buf = a.text_buf(4, 0);
@@ -13286,6 +13603,8 @@ mod btn_tests {
             idx: 0,
             caret: 0,
             offs: 0,
+            mark: None,
+            anchor: 0,
         });
         a.text_set(2, 0, "Hi");
         assert_eq!(cstr(&a.module.as_ref().unwrap().song.name), "Hi");
