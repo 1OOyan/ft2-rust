@@ -783,68 +783,19 @@ impl Engine {
     }
 
     fn set_env_pos(&mut self, ch_idx: usize, param: u8, env: &crate::data::Envelope, is_vol: bool) {
-        let mut env_update = true;
-        let mut point: i32 = 0;
-        let mut tick = param as i32;
+        let ch = &mut self.channels[ch_idx];
+        write_env_tick(ch, is_vol, (param as u16).wrapping_sub(1));
 
-        if is_vol {
-            self.channels[ch_idx].vol_env_tick = (param as u16).wrapping_sub(1);
-        } else {
-            self.channels[ch_idx].pan_env_tick = (param as u16).wrapping_sub(1);
-        }
+        let (mut point, _tick, env_update, interp) = env_search(env, param as i32);
 
-        if env.length > 1 {
-            point = 1;
-            for _ in 0..(env.length as i32 - 1) {
-                let pt = point as usize;
-                if pt < 12 && tick < env.points[pt].0 as i32 {
-                    point -= 1;
-                    let ptm = point as usize;
-                    tick -= env.points[ptm].0 as i32;
-                    if tick == 0 {
-                        env_update = false;
-                        break;
-                    }
-                    let x0 = env.points[ptm].0;
-                    let x1 = env.points[pt + 1].0;
-                    let x_diff = x1.wrapping_sub(x0);
-                    if x_diff <= 0 {
-                        env_update = true;
-                        break;
-                    }
-                    let y0 = env.points[ptm].1;
-                    let y1 = env.points[pt + 1].1;
-                    let y_diff = (y1 as i8).wrapping_sub(y0 as i8);
-                    let delta = (y_diff as i16).wrapping_mul(256) / x_diff;
-                    let value = ((y0 as i8) as i16).wrapping_mul(256) + delta.wrapping_mul((tick - 1) as i16);
-                    if is_vol {
-                        self.channels[ch_idx].vol_env_delta = delta;
-                        self.channels[ch_idx].vol_env_value = value;
-                    } else {
-                        self.channels[ch_idx].pan_env_delta = delta;
-                        self.channels[ch_idx].pan_env_value = value;
-                    }
-                    point += 1;
-                    env_update = false;
-                    break;
-                }
-                point += 1;
-            }
-            if env_update {
-                point -= 1;
-            }
+        if let Some((delta, value)) = interp {
+            write_env(ch, is_vol, delta, value);
         }
 
         if env_update {
             let pt = point.clamp(0, 11) as usize;
             let value = ((env.points[pt].1 as i8) as i16 as i32) << 8;
-            if is_vol {
-                self.channels[ch_idx].vol_env_delta = 0;
-                self.channels[ch_idx].vol_env_value = value as i16;
-            } else {
-                self.channels[ch_idx].pan_env_delta = 0;
-                self.channels[ch_idx].pan_env_value = value as i16;
-            }
+            write_env(ch, is_vol, 0, value as i16);
         }
 
         if point >= env.length as i32 {
@@ -854,11 +805,7 @@ impl Engine {
             }
         }
 
-        if is_vol {
-            self.channels[ch_idx].vol_env_pos = point as u8;
-        } else {
-            self.channels[ch_idx].pan_env_pos = point as u8;
-        }
+        write_env_pos(ch, is_vol, point as u8);
     }
 
     // ==================================================================
@@ -977,4 +924,74 @@ impl Engine {
             _ => {}
         }
     }
+}
+
+/// Exy set-env-pos tick rewind (C: tick = param - 1).
+fn write_env_tick(ch: &mut crate::data::Channel, is_vol: bool, tick: u16) {
+    if is_vol {
+        ch.vol_env_tick = tick;
+    } else {
+        ch.pan_env_tick = tick;
+    }
+}
+
+fn write_env(ch: &mut crate::data::Channel, is_vol: bool, delta: i16, value: i16) {
+    if is_vol {
+        ch.vol_env_delta = delta;
+        ch.vol_env_value = value;
+    } else {
+        ch.pan_env_delta = delta;
+        ch.pan_env_value = value;
+    }
+}
+
+fn write_env_pos(ch: &mut crate::data::Channel, is_vol: bool, pos: u8) {
+    if is_vol {
+        ch.vol_env_pos = pos;
+    } else {
+        ch.pan_env_pos = pos;
+    }
+}
+
+/// C Exy point search: walk points until the tick lands inside one; returns
+/// (point, remaining tick, env_update, interpolated delta/value on a hit).
+fn env_search(env: &crate::data::Envelope, start_tick: i32) -> (i32, i32, bool, Option<(i16, i16)>) {
+    let mut point: i32 = 0;
+    let mut tick = start_tick;
+    let mut env_update = true;
+
+    if env.length > 1 {
+        point = 1;
+        for _ in 0..(env.length as i32 - 1) {
+            let pt = point as usize;
+            if pt < 12 && tick < env.points[pt].0 as i32 {
+                point -= 1;
+                let ptm = point as usize;
+                tick -= env.points[ptm].0 as i32;
+                if tick == 0 {
+                    return (point, tick, false, None);
+                }
+                let x0 = env.points[ptm].0;
+                let x1 = env.points[pt + 1].0;
+                let x_diff = x1.wrapping_sub(x0);
+                if x_diff <= 0 {
+                    env_update = true;
+                    break;
+                }
+                let y0 = env.points[ptm].1;
+                let y1 = env.points[pt + 1].1;
+                let y_diff = (y1 as i8).wrapping_sub(y0 as i8);
+                let delta = (y_diff as i16).wrapping_mul(256) / x_diff;
+                let value = ((y0 as i8) as i16).wrapping_mul(256) + delta.wrapping_mul((tick - 1) as i16);
+                point += 1;
+                return (point, tick, false, Some((delta, value)));
+            }
+            point += 1;
+        }
+        if env_update {
+            point -= 1;
+        }
+    }
+
+    (point, tick, env_update, None)
 }
