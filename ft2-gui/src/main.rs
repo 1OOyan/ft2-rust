@@ -4045,7 +4045,31 @@ impl Ft2App {
             egui::Key::F1 | egui::Key::F2 | egui::Key::F7 | egui::Key::F8 => self.keys_fn_transpose(k, shift, ctrl, alt),
             egui::Key::F3 | egui::Key::F4 | egui::Key::F5 => self.keys_fn_edit(k, shift, ctrl, alt),
             egui::Key::ArrowLeft | egui::Key::ArrowRight => self.keys_arrows(k, shift, ctrl, alt),
-            _ => self.keys_letters(k, shift, ctrl, alt),
+            egui::Key::A
+            | egui::Key::B
+            | egui::Key::C
+            | egui::Key::D
+            | egui::Key::E
+            | egui::Key::F
+            | egui::Key::G
+            | egui::Key::H
+            | egui::Key::I
+            | egui::Key::J
+            | egui::Key::K
+            | egui::Key::Z => self.keys_letters(k, ctrl, alt),
+            egui::Key::M
+            | egui::Key::N
+            | egui::Key::P
+            | egui::Key::Q
+            | egui::Key::R
+            | egui::Key::S
+            | egui::Key::T
+            | egui::Key::U
+            | egui::Key::W
+            | egui::Key::X
+            | egui::Key::Y => self.keys_letters2(k, ctrl, alt),
+            k if matches!(k, egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4) => self.config_tab_jump(k, ctrl),
+            _ => {}
         }
     }
 
@@ -4157,7 +4181,7 @@ impl Ft2App {
     }
 
     /// C letter/number shortcuts: screen toggles and channel jumps
-    fn keys_letters(&mut self, k: egui::Key, _shift: bool, ctrl: bool, alt: bool) {
+    fn keys_letters(&mut self, k: egui::Key, ctrl: bool, alt: bool) {
         match k {
             egui::Key::A => {
                 if ctrl {
@@ -4232,6 +4256,12 @@ impl Ft2App {
                     self.jump_to_channel(15);
                 }
             }
+            _ => {}
+        }
+    }
+
+    fn keys_letters2(&mut self, k: egui::Key, ctrl: bool, alt: bool) {
+        match k {
             egui::Key::M => {
                 if ctrl {
                     self.ctrl_m_inst_ext();
@@ -4291,7 +4321,6 @@ impl Ft2App {
                     self.jump_to_channel(5);
                 }
             }
-            k if matches!(k, egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4) => self.config_tab_jump(k, ctrl),
             _ => {}
         }
     }
