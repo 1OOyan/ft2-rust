@@ -2255,8 +2255,9 @@ impl Ft2App {
                         match i {
                             0 => st.vsync = !st.vsync,
                             1 => {
-                                st.fullscreen = !st.fullscreen;
-                                self.fullscreen = st.fullscreen;
+                                let want = !st.fullscreen;
+                                st.fullscreen = want;
+                                self.fullscreen = want;
                                 self.fs_pending = true;
                             }
                             2 => st.stretched = !st.stretched,
@@ -7890,17 +7891,28 @@ enum FsCmd {
 }
 
 impl Ft2App {
-    /// Alt+Enter: flips the live fullscreen state and starts the pump, but
-    /// only while the pump is idle - a request mid-flight would interleave
-    /// contradictory window commands (the flaky half-toggle the user hit)
-    fn fs_request(&mut self) {
+    /// Alt+Enter and the config checkbox share one entry point: the flag is
+    /// the config field (the checkbox draws it), the pump reads the mirror,
+    /// and a request mid-pump queues instead of being dropped
+    fn fs_set_want(&mut self, want: bool) {
+        self.config_state.fullscreen = want;
+        self.fullscreen = want;
         if self.fs_step == 0 && self.fs_wait == 0 && !self.fs_pending {
-            self.fullscreen = !self.fullscreen;
             self.fs_step = 1;
             self.fs_settle = 60;
             self.fs_check = 0;
             self.fs_retries = 0;
+            if std::env::var_os("FT2_RECDBG").is_some() {
+                eprintln!("[recdbg] fs_request -> fullscreen={} step=1", self.fullscreen);
+            }
+        } else {
+            self.fs_pending = true;
         }
+    }
+
+    /// Alt+Enter: flips the live fullscreen state and starts the pump
+    fn fs_request(&mut self) {
+        self.fs_set_want(!self.fullscreen);
     }
 
     /// One pump frame. Step 1 lifts the parity pin and drops the WM
@@ -7918,6 +7930,9 @@ impl Ft2App {
             self.fs_pending = false;
             self.fs_step = 1;
             self.fs_settle = 60;
+            if std::env::var_os("FT2_RECDBG").is_some() {
+                eprintln!("[recdbg] fs_pending consumed step=1 fullscreen={}", self.fullscreen);
+            }
         }
         match self.fs_step {
             1 if self.fs_wait == 0 => {
@@ -7933,10 +7948,16 @@ impl Ft2App {
                     cmds.push(FsCmd::Fullscreen(false));
                     self.fs_step = 2;
                     self.fs_wait = 10;
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] fs exit step1: release fullscreen, step=2 wait=10");
+                    }
                     return (cmds, buttons);
                 }
                 self.fs_step = 2;
-                self.fs_wait = 30;
+                self.fs_wait = 10;
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] fs enter step1: pin+decorations off, step=2 wait=10");
+                }
             }
             2 if self.fs_wait == 0 && self.fs_check == 0 => {
                 if self.fullscreen {
@@ -7946,14 +7967,31 @@ impl Ft2App {
                     // is still mapping, the window would otherwise stay bare;
                     // step stays 2 so the watchdog arms can run
                     self.fs_check = 1;
-                    self.fs_wait = 60;
+                    self.fs_wait = 30;
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] fs enter step2: request sent, check=1 wait=30");
+                    }
                 } else {
-                    cmds.push(FsCmd::Resizable(false));
+                    // the size hint only lands while the window is resizable:
+                    // unpin here, restore the size and the decorations, then
+                    // re-pin on step 3 once the WM settled the release
+                    cmds.push(FsCmd::Resizable(true));
                     cmds.push(FsCmd::Decorations(true));
                     cmds.push(FsCmd::InnerSize(632.0 * f, 400.0 * f));
                     buttons = true;
                     self.fs_check = 0;
-                    self.fs_step = 0;
+                    self.fs_step = 3;
+                    self.fs_wait = 10;
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] fs exit step2: unpin+size+decorations, step=3 wait=10");
+                    }
+                }
+            }
+            3 if self.fs_wait == 0 => {
+                cmds.push(FsCmd::Resizable(false));
+                self.fs_step = 0;
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] fs exit step3: re-pinned, pump idle");
                 }
             }
             2 if self.fs_wait == 0 => {
@@ -7963,18 +8001,27 @@ impl Ft2App {
                 if ok {
                     self.fs_check = 0;
                     self.fs_step = 0;
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] fs watchdog: accepted, pump idle");
+                    }
                 } else if self.fs_retries == 0 {
                     self.fs_retries = 1;
                     cmds.push(FsCmd::Fullscreen(true));
-                    self.fs_wait = 120;
+                    self.fs_wait = 60;
                 } else {
                     // still not fullscreen: fall back to a decorated windowed
-                    // state so the user never stares at a bare window
+                    // state so the user never stares at a bare window; the
+                    // config field follows the mirror or the checkbox lies
+                    cmds.push(FsCmd::Fullscreen(false));
                     cmds.push(FsCmd::Decorations(true));
                     self.fullscreen = false;
+                    self.config_state.fullscreen = false;
                     self.fs_step = 0;
                     self.fs_check = 0;
                     self.fs_retries = 0;
+                    if std::env::var_os("FT2_RECDBG").is_some() {
+                        eprintln!("[recdbg] fs watchdog: bail, decorated windowed fallback");
+                    }
                 }
             }
             _ => {}
@@ -7984,6 +8031,12 @@ impl Ft2App {
         }
         if self.fs_settle > 0 {
             self.fs_settle -= 1;
+        }
+        if std::env::var_os("FT2_RECDBG").is_some() && self.fs_check == 1 && self.fs_step == 2 {
+            eprintln!(
+                "[recdbg] fs chk step={} wait={} inner={:?} mon={:?}",
+                self.fs_step, self.fs_wait, self.fs_inner, self.fs_mon
+            );
         }
         (cmds, buttons)
     }
@@ -8803,10 +8856,8 @@ impl eframe::App for Ft2App {
         }
 
         let panel = egui::CentralPanel::default().frame(egui::Frame::NONE);
+        let avail = ui.available_size();
         let panel_resp = panel.show(ui, |ui| {
-            // the panel's own available rect is the window interior in both
-            // windowed and fullscreen modes, which content_rect is not
-            let avail = ui.available_size();
             // during the pump's transition window the WM reshapes the window
             // in stages (decorations off, then the maximize jump); filling the
             // changing interior each frame would stretch the framebuffer to a
@@ -8823,6 +8874,10 @@ impl eframe::App for Ft2App {
         });
         self.panel_min = Some(panel_resp.inner.rect.min);
         self.panel_size = panel_resp.inner.rect.size();
+        // the watchdog compares the real window interior: the pinned image
+        // rect above stays at the design size mid-pump and would never see
+        // the WM's fullscreen
+        self.fs_inner = avail;
 
         // pattern-editor clicks and cursor keys (C cursorLeft/Right etc.)
         {
@@ -15637,9 +15692,9 @@ mod btn_tests {
         let mut a = app();
         a.fs_request();
         assert!(a.fullscreen && a.fs_step == 1 && a.fs_settle == 60);
-        // a second press mid-pump is dropped
-        a.fs_request();
-        assert!(a.fullscreen && a.fs_step == 1);
+        // a press mid-pump queues instead of interleaving commands
+        a.fs_set_want(true);
+        assert!(a.fullscreen && a.fs_step == 1 && a.fs_pending);
         let (cmds, buttons) = a.fs_tick(2.0);
         assert_eq!(
             cmds,
@@ -15649,8 +15704,8 @@ mod btn_tests {
         assert!(!buttons);
         assert_eq!(a.fs_step, 2);
         // the settle window passes before the fullscreen request (the wait
-        // counter decrements on the step-1 frame itself, so thirty-one more
-        // frames carry it to zero)
+        // counter decrements on the step-1 frame itself, so ten more frames
+        // carry it to zero)
         let mut fired = false;
         for _ in 0..40 {
             let (c, _) = a.fs_tick(2.0);
@@ -15677,7 +15732,7 @@ mod btn_tests {
         let mut saw_buttons = false;
         let mut first: Vec<FsCmd> = Vec::new();
         let mut last: Vec<FsCmd> = Vec::new();
-        for _ in 0..20 {
+        for _ in 0..30 {
             let (c, b) = a.fs_tick(2.0);
             if b {
                 saw_buttons = true;
@@ -15691,7 +15746,18 @@ mod btn_tests {
         }
         assert_eq!(first, vec![FsCmd::Fullscreen(false)], "the WM state releases first");
         assert!(saw_buttons, "the titlebar button request resends when decorations return");
-        assert_eq!(last, vec![FsCmd::Resizable(false), FsCmd::Decorations(true), FsCmd::InnerSize(1264.0, 800.0)]);
+        assert_eq!(last, vec![FsCmd::Resizable(false)], "the re-pin closes the exit pump");
+    }
+
+    #[test]
+    fn fullscreen_flag_stays_in_sync_between_key_and_checkbox() {
+        let mut a = app();
+        a.config_state.fullscreen = false;
+        a.fs_request();
+        assert!(a.fullscreen && a.config_state.fullscreen, "Alt+Enter flips the config field the checkbox draws");
+        // mid-pump request queues and still syncs the field
+        a.fs_request();
+        assert!(!a.fullscreen && !a.config_state.fullscreen && a.fs_pending);
     }
 
     #[test]
