@@ -49,43 +49,53 @@ impl Engine {
             if status & CS_TRIGGER_VOICE != 0 {
                 let pos = self.channels[i].smp_start_pos;
                 self.voice_trigger(i, pos);
-                // C handleScopesFromChQueue (ft2_scopes.c:497): mirror the
-                // last (instr, smp) per channel and track the editor's
-                // sample-playback channel for the Smp. Ed. position line
-                if let Ok(mut sc) = self.scopes.lock() {
-                    if i < sc.ch.len() {
-                        let instr_num = self.channels[i].instr_num;
-                        let smp_num = self.channels[i].smp_num;
-                        let empty = self.module.instrument(instr_num as usize).is_none();
-                        if empty {
-                            sc.ch[i].active = false;
-                            sc.ch[i].last_instr = 255;
-                            sc.ch[i].last_smp = 255;
-                        } else {
-                            sc.ch[i].last_instr = instr_num;
-                            sc.ch[i].last_smp = smp_num;
-                            if instr_num == 130 || (instr_num == sc.gui_cur_instr && smp_num == sc.gui_cur_smp) {
-                                sc.cur_smp_channel = i as u8;
-                            }
-                        }
-                    }
-                }
+                self.voice_trigger_scope_mirror(i);
             }
 
             // scope state mirrors (C updateScopeState): volume from the
             // channel final volume, deltas from the channel period
             if status & CS_UPDATE_VOL != 0 || status & CF_UPDATE_PERIOD != 0 {
-                if let Ok(mut sc) = self.scopes.lock() {
-                    if i < sc.ch.len() {
-                        if status & CS_UPDATE_VOL != 0 {
-                            sc.ch[i].volume = (self.channels[i].f_final_vol * 32768.0 + 0.5) as u32;
-                        }
-                        if status & CF_UPDATE_PERIOD != 0 {
-                            let ft2 = self.period2ft2_delta(self.channels[i].final_period as u32) as f64;
-                            sc.ch[i].delta = (ft2 * self.d_scope_delta_mul + 0.5) as i64;
-                            sc.ch[i].draw_delta = (ft2 * self.d_scope_draw_delta_mul + 0.5) as i64;
-                        }
+                self.voice_scope_state_mirror(i, status);
+            }
+        }
+    }
+
+    /// C handleScopesFromChQueue (ft2_scopes.c:497): mirror the last
+    /// (instr, smp) per channel and track the editor's sample-playback
+    /// channel for the Smp. Ed. position line
+    fn voice_trigger_scope_mirror(&mut self, i: usize) {
+        if let Ok(mut sc) = self.scopes.lock() {
+            if i < sc.ch.len() {
+                let instr_num = self.channels[i].instr_num;
+                let smp_num = self.channels[i].smp_num;
+                let empty = self.module.instrument(instr_num as usize).is_none();
+                if empty {
+                    sc.ch[i].active = false;
+                    sc.ch[i].last_instr = 255;
+                    sc.ch[i].last_smp = 255;
+                } else {
+                    sc.ch[i].last_instr = instr_num;
+                    sc.ch[i].last_smp = smp_num;
+                    if instr_num == 130 || (instr_num == sc.gui_cur_instr && smp_num == sc.gui_cur_smp) {
+                        sc.cur_smp_channel = i as u8;
                     }
+                }
+            }
+        }
+    }
+
+    /// C updateScopeState: volume from the channel final volume, deltas
+    /// from the channel period
+    fn voice_scope_state_mirror(&mut self, i: usize, status: u8) {
+        if let Ok(mut sc) = self.scopes.lock() {
+            if i < sc.ch.len() {
+                if status & CS_UPDATE_VOL != 0 {
+                    sc.ch[i].volume = (self.channels[i].f_final_vol * 32768.0 + 0.5) as u32;
+                }
+                if status & CF_UPDATE_PERIOD != 0 {
+                    let ft2 = self.period2ft2_delta(self.channels[i].final_period as u32) as f64;
+                    sc.ch[i].delta = (ft2 * self.d_scope_delta_mul + 0.5) as i64;
+                    sc.ch[i].draw_delta = (ft2 * self.d_scope_draw_delta_mul + 0.5) as i64;
                 }
             }
         }
