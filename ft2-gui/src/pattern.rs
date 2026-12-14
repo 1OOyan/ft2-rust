@@ -679,227 +679,30 @@ fn ie_ext_widgets(v: &mut Video, s: &PatternState) {
 pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
     // ---- scopes (drawScopes / drawScopeFramework) ----
     if s.transpose {
-        // transpose screen (C drawTranspose / showTranspose): scopes hidden,
-        // six framework boxes + labels + the 32 transpose buttons instead
-        draw_framework(v, 0, 92, 53, 16, true);
-        draw_framework(v, 53, 92, 119, 16, true);
-        draw_framework(v, 172, 92, 119, 16, true);
-        draw_framework(v, 0, 108, 53, 65, true);
-        draw_framework(v, 53, 108, 119, 65, true);
-        draw_framework(v, 172, 108, 119, 65, true);
-        shadow_text(v, 4, 95, "Transp.");
-        shadow_text(v, 58, 95, "Current instrument");
-        shadow_text(v, 188, 95, "All instruments");
-        shadow_text(v, 4, 114, "Track");
-        shadow_text(v, 4, 129, "Pattern");
-        shadow_text(v, 4, 144, "Song");
-        shadow_text(v, 4, 159, "Block");
-        for b in &crate::framework::TRANSP_BUTTONS {
-            crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(s.held_btn, b));
-        }
+        scopes_transpose(v, s);
         return;
     }
     if s.adv_edit {
-        // C drawAdvEdit: six framework boxes + labels replace the scopes
-        draw_framework(v, 0, 92, 110, 17, true);
-        draw_framework(v, 0, 109, 110, 64, true);
-        draw_framework(v, 110, 92, 124, 81, true);
-        draw_framework(v, 234, 92, 19, 81, true);
-        draw_framework(v, 253, 92, 19, 81, true);
-        draw_framework(v, 272, 92, 19, 81, true);
-        shadow_text(v, 4, 96, "Instr. remap:");
-        shadow_text(v, 4, 113, "Old number");
-        shadow_text(v, 4, 126, "New number");
-        v.hex_out_bg(92, 113, PAL_FORGRND, PAL_DESKTOP, s.adv_src_instr as u32, 2);
-        v.hex_out_bg(92, 126, PAL_FORGRND, PAL_DESKTOP, s.adv_cur_instr as u32, 2);
-        shadow_text(v, 129, 96, "Masking enable");
-        shadow_text(v, 114, 109, "Note");
-        shadow_text(v, 114, 122, "Instrument number");
-        shadow_text(v, 114, 135, "Volume column");
-        shadow_text(v, 114, 148, "Effect digit 1");
-        shadow_text(v, 114, 161, "Effect digit 2,3");
-        shadow_text(v, 239, 95, "C");
-        shadow_text(v, 258, 95, "P");
-        shadow_text(v, 277, 95, "T");
-        // C showPushButton(PB_REMAP_*) + setAdvEditCheckBoxes
-        for b in [
-            crate::framework::PushButton {
-                x: 3,
-                y: 138,
-                w: 51,
-                h: 16,
-                cap1: "Track",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 55,
-                y: 138,
-                w: 52,
-                h: 16,
-                cap1: "Pattern",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 3,
-                y: 155,
-                w: 51,
-                h: 16,
-                cap1: "Song",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 55,
-                y: 155,
-                w: 52,
-                h: 16,
-                cap1: "Block",
-                cap2: None,
-            },
-        ] {
-            crate::framework::draw_push_button(v, &b, false);
-        }
-        blit_checkbox(v, 113, 94, s.adv_mask_enable);
-        for row in 0..5 {
-            let y = 107 + row * 13;
-            blit_checkbox(v, 237, y, s.adv_copy_mask[row]);
-            blit_checkbox(v, 256, y, s.adv_paste_mask[row]);
-            blit_checkbox(v, 275, y, s.adv_transp_mask[row]);
-        }
+        scopes_adv_edit(v, s);
         return;
     }
     if s.inst_ext {
-        // C drawInstEditorExt: three framework boxes + labels
-        draw_framework(v, 0, 92, 291, 17, true);
-        draw_framework(v, 0, 109, 291, 19, true);
-        draw_framework(v, 0, 128, 291, 45, true);
-        shadow_text(v, 4, 96, "Instrument Editor Extension:");
-        shadow_text(v, 20, 114, "Instrument MIDI enable");
-        shadow_text(v, 189, 114, "Mute computer");
-        shadow_text(v, 4, 132, "MIDI transmit channel");
-        shadow_text(v, 4, 146, "MIDI program");
-        shadow_text(v, 4, 160, "Bender range (halftones)");
-        // C showCheckBox / showScrollBar / showPushButton of the extension
-        ie_ext_widgets(v, s);
+        scopes_inst_ext(v, s);
         return;
     }
     if s.se_ext {
-        // C drawSampleEditorExt: three framework boxes + labels + 12 buttons
-        draw_framework(v, 0, 92, 158, 44, true);
-        draw_framework(v, 0, 136, 158, 37, true);
-        draw_framework(v, 158, 92, 133, 81, true);
-        shadow_text(v, 4, 96, "Rng.:");
-        shadow_text(v, 91, 95, "-");
-        shadow_text(v, 4, 110, "Range size");
-        shadow_text(v, 4, 124, "Copy buf. size");
-        shadow_text(v, 162, 96, "Src.instr.");
-        shadow_text(v, 245, 96, "smp.");
-        shadow_text(v, 162, 109, "Dest.instr.");
-        shadow_text(v, 245, 109, "smp.");
-        for b in [
-            crate::framework::PushButton {
-                x: 3,
-                y: 138,
-                w: 52,
-                h: 16,
-                cap1: "Clr. c.bf",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 56,
-                y: 138,
-                w: 49,
-                h: 16,
-                cap1: "Sign",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 106,
-                y: 138,
-                w: 49,
-                h: 16,
-                cap1: "Echo",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 3,
-                y: 155,
-                w: 52,
-                h: 16,
-                cap1: "Backw.",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 56,
-                y: 155,
-                w: 49,
-                h: 16,
-                cap1: "B. swap",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 106,
-                y: 155,
-                w: 49,
-                h: 16,
-                cap1: "Fix DC",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 161,
-                y: 121,
-                w: 60,
-                h: 16,
-                cap1: "Copy ins.",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 222,
-                y: 121,
-                w: 66,
-                h: 16,
-                cap1: "Copy smp.",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 161,
-                y: 138,
-                w: 60,
-                h: 16,
-                cap1: "Xchg ins.",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 222,
-                y: 138,
-                w: 66,
-                h: 16,
-                cap1: "Xchg smp.",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 161,
-                y: 155,
-                w: 60,
-                h: 16,
-                cap1: "Resample",
-                cap2: None,
-            },
-            crate::framework::PushButton {
-                x: 222,
-                y: 155,
-                w: 66,
-                h: 16,
-                cap1: "Mix smp.",
-                cap2: None,
-            },
-        ] {
-            crate::framework::draw_push_button(v, &b, false);
-        }
+        scopes_se_ext(v, s);
         return;
     }
     if s.about {
         return;
     }
+    draw_scope_grid(v, s);
+}
+
+/// C's 16-scope grid: two rows of per-chansPerRow scopes with per-scope
+/// framework, mute cross, wave and rec glyph.
+fn draw_scope_grid(v: &mut Video, s: &mut PatternState) {
     draw_framework(v, 0, 92, 291, 81, true);
     // C's drawScopes/testScopesMouseDown use song.numChannels directly (not
     // the clamped visible-channel count), so >16-channel modules get 11
@@ -919,27 +722,7 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
             // per-scope sunken framework (ft2_scopes.c:159)
             draw_framework(v, (xoffs - 1) as u16, fy as u16, (len + 2) as u16, 38, false);
             if s.muted.get(i).copied().unwrap_or(false) {
-                // muted channel: black box + cross graphic (C redrawScope:170);
-                // the cross comes from the per-chansPerRow variant sheet so it
-                // squashes with the scope window; the number draws on top.
-                v.fill_rect(xoffs, yoff, len, SCOPE_HEIGHT, PAL_BCKGRND);
-                let lookup = (chans_per_row - 1).min(15);
-                let cw = crate::gfxdata::SCOPE_MUTE_WIDTHS[lookup] as usize;
-                let chh = crate::gfxdata::SCOPE_MUTE_HEIGHTS[lookup] as usize;
-                let off = crate::gfxdata::SCOPE_MUTE_OFFS[lookup];
-                let cx = xoffs as i32 + ((len as i32 - cw as i32) >> 1);
-                for r in 0..chh {
-                    for c in 0..cw {
-                        let px = cx + c as i32;
-                        if !(0..632).contains(&px) {
-                            continue; // C blitFastClipX clips at screen edges
-                        }
-                        let idx = crate::gfxdata::SCOPE_MUTE_PIXELS[off + r * crate::gfxdata::SCOPE_MUTE_W + c];
-                        if idx != 127 {
-                            v.px(px as usize, yoff + 6 + r, idx);
-                        }
-                    }
-                }
+                draw_scope_muted(v, xoffs, yoff, len, chans_per_row);
                 draw_scope_number(v, xoffs, yoff, i as u8);
                 xoffs += len + 3;
                 continue;
@@ -947,65 +730,322 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
             // scope window: active scopes plot the raw PCM window (C's
             // unlined draw routines), inactive ones a flat PATTEXT line
             v.fill_rect(xoffs, yoff, len, SCOPE_HEIGHT, PAL_BCKGRND);
-            let mut drew_wave = false;
-            if let Some(sc) = s.scopes.as_deref_mut() {
-                if let Some(chs) = sc.ch.get_mut(i) {
-                    if s.lined {
-                        // C linedScopeDraw* : interpolated samples joined by
-                        // scopeLine segments instead of one pixel per column
-                        let segs = ft2_core::scope::draw_points_lined(chs, len, s.interp);
-                        if !segs.is_empty() {
-                            // center the window on its own mean (deviation from C)
-                            let mut series = Vec::with_capacity(segs.len() + 1);
-                            series.push(segs[0].1);
-                            for seg in &segs {
-                                series.push(seg.2);
-                            }
-                            let mean = ft2_core::scope::window_mean(&series);
-                            for (x, o1, o2) in segs {
-                                for (px, py) in ft2_core::scope::scope_line_pixels(x, o1 - mean, o2 - mean) {
-                                    let y = liney as i32 + py;
-                                    if px >= 0 && y >= yoff as i32 && y < (yoff + SCOPE_HEIGHT) as i32 {
-                                        v.px((xoffs as i32 + px) as usize, y as usize, PAL_PATTEXT);
-                                    }
-                                }
-                            }
-                            drew_wave = true;
-                        }
-                    } else {
-                        let pts = ft2_core::scope::draw_points(chs, len);
-                        if !pts.is_empty() {
-                            // center the window on its own mean (deviation from C)
-                            let mean = ft2_core::scope::window_mean(&pts);
-                            for (x, dy) in pts.iter().enumerate() {
-                                let y = liney as i32 + (dy - mean);
-                                if y >= yoff as i32 && y < (yoff + SCOPE_HEIGHT) as i32 {
-                                    v.px(xoffs + x, y as usize, PAL_PATTEXT);
-                                }
-                            }
-                            drew_wave = true;
-                        }
-                    }
-                }
-            }
+            let drew_wave = draw_scope_wave(v, s, i, xoffs, yoff, len, liney);
             if !drew_wave {
                 v.h_line(xoffs, liney, len, PAL_PATTEXT);
             }
             draw_scope_number(v, xoffs, yoff, i as u8);
-            // rec. symbol: C blits bmp.scopeRec only for channels armed in
-            // config.multiRecChn; the captured config arms channels 1-4
-            // (STATE probe: multiRec=1111...). Glyph transcribed at (4,126).
-            if s.rec.get(i).copied().unwrap_or(false) {
-                for (r, row_str) in SCROLL_REC_BYTES.iter().take(4).enumerate() {
-                    for (c, &bit) in row_str.as_bytes().iter().take(13).enumerate() {
-                        if bit == b'1' {
-                            v.fill_rect(xoffs + 1 + c, yoff + 31 + r, 1, 1, PAL_MOUSEPT);
-                        }
-                    }
-                }
-            }
+            draw_scope_rec(v, xoffs, yoff, i, s);
             xoffs += len + 3;
         }
+    }
+}
+
+/// Muted channel: black box + cross graphic (C redrawScope:170); the cross
+/// comes from the per-chansPerRow variant sheet so it squashes with the
+/// scope window; the number draws on top.
+fn draw_scope_muted(v: &mut Video, xoffs: usize, yoff: usize, len: usize, chans_per_row: usize) {
+    v.fill_rect(xoffs, yoff, len, SCOPE_HEIGHT, PAL_BCKGRND);
+    let lookup = (chans_per_row - 1).min(15);
+    let cw = crate::gfxdata::SCOPE_MUTE_WIDTHS[lookup] as usize;
+    let chh = crate::gfxdata::SCOPE_MUTE_HEIGHTS[lookup] as usize;
+    let off = crate::gfxdata::SCOPE_MUTE_OFFS[lookup];
+    let cx = xoffs as i32 + ((len as i32 - cw as i32) >> 1);
+    for r in 0..chh {
+        for c in 0..cw {
+            let px = cx + c as i32;
+            if !(0..632).contains(&px) {
+                continue; // C blitFastClipX clips at screen edges
+            }
+            let idx = crate::gfxdata::SCOPE_MUTE_PIXELS[off + r * crate::gfxdata::SCOPE_MUTE_W + c];
+            if idx != 127 {
+                v.px(px as usize, yoff + 6 + r, idx);
+            }
+        }
+    }
+}
+
+/// The scope wave: lined segments or the raw point window, mean-centered.
+fn draw_scope_wave(v: &mut Video, s: &mut PatternState, i: usize, xoffs: usize, yoff: usize, len: usize, liney: usize) -> bool {
+    let mut drew_wave = false;
+    if let Some(sc) = s.scopes.as_deref_mut() {
+        if let Some(chs) = sc.ch.get_mut(i) {
+            if s.lined {
+                // C linedScopeDraw* : interpolated samples joined by
+                // scopeLine segments instead of one pixel per column
+                let segs = ft2_core::scope::draw_points_lined(chs, len, s.interp);
+                if !segs.is_empty() {
+                    // center the window on its own mean (deviation from C)
+                    let mut series = Vec::with_capacity(segs.len() + 1);
+                    series.push(segs[0].1);
+                    for seg in &segs {
+                        series.push(seg.2);
+                    }
+                    let mean = ft2_core::scope::window_mean(&series);
+                    for (x, o1, o2) in segs {
+                        for (px, py) in ft2_core::scope::scope_line_pixels(x, o1 - mean, o2 - mean) {
+                            let y = liney as i32 + py;
+                            if px >= 0 && y >= yoff as i32 && y < (yoff + SCOPE_HEIGHT) as i32 {
+                                v.px((xoffs as i32 + px) as usize, y as usize, PAL_PATTEXT);
+                            }
+                        }
+                    }
+                    drew_wave = true;
+                }
+            } else {
+                let pts = ft2_core::scope::draw_points(chs, len);
+                if !pts.is_empty() {
+                    // center the window on its own mean (deviation from C)
+                    let mean = ft2_core::scope::window_mean(&pts);
+                    for (x, dy) in pts.iter().enumerate() {
+                        let y = liney as i32 + (dy - mean);
+                        if y >= yoff as i32 && y < (yoff + SCOPE_HEIGHT) as i32 {
+                            v.px(xoffs + x, y as usize, PAL_PATTEXT);
+                        }
+                    }
+                    drew_wave = true;
+                }
+            }
+        }
+    }
+    drew_wave
+}
+
+/// rec. symbol: C blits bmp.scopeRec only for channels armed in
+/// config.multiRecChn; the captured config arms channels 1-4 (STATE probe:
+/// multiRec=1111...). Glyph transcribed at (4,126).
+fn draw_scope_rec(v: &mut Video, xoffs: usize, yoff: usize, i: usize, s: &PatternState) {
+    if s.rec.get(i).copied().unwrap_or(false) {
+        for (r, row_str) in SCROLL_REC_BYTES.iter().take(4).enumerate() {
+            for (c, &bit) in row_str.as_bytes().iter().take(13).enumerate() {
+                if bit == b'1' {
+                    v.fill_rect(xoffs + 1 + c, yoff + 31 + r, 1, 1, PAL_MOUSEPT);
+                }
+            }
+        }
+    }
+}
+
+/// transpose screen (C drawTranspose / showTranspose): scopes hidden,
+/// six framework boxes + labels + the 32 transpose buttons instead
+fn scopes_transpose(v: &mut Video, s: &mut PatternState) {
+    draw_framework(v, 0, 92, 53, 16, true);
+    draw_framework(v, 53, 92, 119, 16, true);
+    draw_framework(v, 172, 92, 119, 16, true);
+    draw_framework(v, 0, 108, 53, 65, true);
+    draw_framework(v, 53, 108, 119, 65, true);
+    draw_framework(v, 172, 108, 119, 65, true);
+    shadow_text(v, 4, 95, "Transp.");
+    shadow_text(v, 58, 95, "Current instrument");
+    shadow_text(v, 188, 95, "All instruments");
+    shadow_text(v, 4, 114, "Track");
+    shadow_text(v, 4, 129, "Pattern");
+    shadow_text(v, 4, 144, "Song");
+    shadow_text(v, 4, 159, "Block");
+    for b in &crate::framework::TRANSP_BUTTONS {
+        crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(s.held_btn, b));
+    }
+}
+
+const ADV_REMAP_BUTTONS: [crate::framework::PushButton; 4] = [
+    crate::framework::PushButton {
+        x: 3,
+        y: 138,
+        w: 51,
+        h: 16,
+        cap1: "Track",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 55,
+        y: 138,
+        w: 52,
+        h: 16,
+        cap1: "Pattern",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 3,
+        y: 155,
+        w: 51,
+        h: 16,
+        cap1: "Song",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 55,
+        y: 155,
+        w: 52,
+        h: 16,
+        cap1: "Block",
+        cap2: None,
+    },
+];
+
+/// C drawAdvEdit: six framework boxes + labels replace the scopes
+fn scopes_adv_edit(v: &mut Video, s: &mut PatternState) {
+    draw_framework(v, 0, 92, 110, 17, true);
+    draw_framework(v, 0, 109, 110, 64, true);
+    draw_framework(v, 110, 92, 124, 81, true);
+    draw_framework(v, 234, 92, 19, 81, true);
+    draw_framework(v, 253, 92, 19, 81, true);
+    draw_framework(v, 272, 92, 19, 81, true);
+    shadow_text(v, 4, 96, "Instr. remap:");
+    shadow_text(v, 4, 113, "Old number");
+    shadow_text(v, 4, 126, "New number");
+    v.hex_out_bg(92, 113, PAL_FORGRND, PAL_DESKTOP, s.adv_src_instr as u32, 2);
+    v.hex_out_bg(92, 126, PAL_FORGRND, PAL_DESKTOP, s.adv_cur_instr as u32, 2);
+    shadow_text(v, 129, 96, "Masking enable");
+    shadow_text(v, 114, 109, "Note");
+    shadow_text(v, 114, 122, "Instrument number");
+    shadow_text(v, 114, 135, "Volume column");
+    shadow_text(v, 114, 148, "Effect digit 1");
+    shadow_text(v, 114, 161, "Effect digit 2,3");
+    shadow_text(v, 239, 95, "C");
+    shadow_text(v, 258, 95, "P");
+    shadow_text(v, 277, 95, "T");
+    // C showPushButton(PB_REMAP_*) + setAdvEditCheckBoxes
+    for b in &ADV_REMAP_BUTTONS {
+        crate::framework::draw_push_button(v, b, false);
+    }
+    blit_checkbox(v, 113, 94, s.adv_mask_enable);
+    for row in 0..5 {
+        let y = 107 + row * 13;
+        blit_checkbox(v, 237, y, s.adv_copy_mask[row]);
+        blit_checkbox(v, 256, y, s.adv_paste_mask[row]);
+        blit_checkbox(v, 275, y, s.adv_transp_mask[row]);
+    }
+}
+
+/// C drawInstEditorExt: three framework boxes + labels
+fn scopes_inst_ext(v: &mut Video, s: &mut PatternState) {
+    draw_framework(v, 0, 92, 291, 17, true);
+    draw_framework(v, 0, 109, 291, 19, true);
+    draw_framework(v, 0, 128, 291, 45, true);
+    shadow_text(v, 4, 96, "Instrument Editor Extension:");
+    shadow_text(v, 20, 114, "Instrument MIDI enable");
+    shadow_text(v, 189, 114, "Mute computer");
+    shadow_text(v, 4, 132, "MIDI transmit channel");
+    shadow_text(v, 4, 146, "MIDI program");
+    shadow_text(v, 4, 160, "Bender range (halftones)");
+    // C showCheckBox / showScrollBar / showPushButton of the extension
+    ie_ext_widgets(v, s);
+}
+
+const SE_EXT_BUTTONS: [crate::framework::PushButton; 12] = [
+    crate::framework::PushButton {
+        x: 3,
+        y: 138,
+        w: 52,
+        h: 16,
+        cap1: "Clr. c.bf",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 56,
+        y: 138,
+        w: 49,
+        h: 16,
+        cap1: "Sign",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 106,
+        y: 138,
+        w: 49,
+        h: 16,
+        cap1: "Echo",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 3,
+        y: 155,
+        w: 52,
+        h: 16,
+        cap1: "Backw.",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 56,
+        y: 155,
+        w: 49,
+        h: 16,
+        cap1: "B. swap",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 106,
+        y: 155,
+        w: 49,
+        h: 16,
+        cap1: "Fix DC",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 161,
+        y: 121,
+        w: 60,
+        h: 16,
+        cap1: "Copy ins.",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 222,
+        y: 121,
+        w: 66,
+        h: 16,
+        cap1: "Copy smp.",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 161,
+        y: 138,
+        w: 60,
+        h: 16,
+        cap1: "Xchg ins.",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 222,
+        y: 138,
+        w: 66,
+        h: 16,
+        cap1: "Xchg smp.",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 161,
+        y: 155,
+        w: 60,
+        h: 16,
+        cap1: "Resample",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 222,
+        y: 155,
+        w: 66,
+        h: 16,
+        cap1: "Mix smp.",
+        cap2: None,
+    },
+];
+
+/// C drawSampleEditorExt: three framework boxes + labels + 12 buttons
+fn scopes_se_ext(v: &mut Video, _s: &mut PatternState) {
+    draw_framework(v, 0, 92, 158, 44, true);
+    draw_framework(v, 0, 136, 158, 37, true);
+    draw_framework(v, 158, 92, 133, 81, true);
+    shadow_text(v, 4, 96, "Rng.:");
+    shadow_text(v, 91, 95, "-");
+    shadow_text(v, 4, 110, "Range size");
+    shadow_text(v, 4, 124, "Copy buf. size");
+    shadow_text(v, 162, 96, "Src.instr.");
+    shadow_text(v, 245, 96, "smp.");
+    shadow_text(v, 162, 109, "Dest.instr.");
+    shadow_text(v, 245, 109, "smp.");
+    for b in &SE_EXT_BUTTONS {
+        crate::framework::draw_push_button(v, b, false);
     }
 }
 
