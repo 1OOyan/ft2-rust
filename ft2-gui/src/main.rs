@@ -1816,7 +1816,7 @@ impl Ft2App {
     }
 
     /// Config screen input (C testConfigScreen widget tables).
-    fn config_input(&mut self, ui: &egui::Ui, lx: usize, ly: usize, pressed: bool, released: bool) {
+    fn config_input(&mut self, held_primary: bool, lx: usize, ly: usize, pressed: bool, released: bool) {
         let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         // C palette-edit guards, precomputed before the config_state borrow
         let pal_guard = config::pal_edit_guard(&self.config_state);
@@ -1847,138 +1847,133 @@ impl Ft2App {
             }
             let st = &mut self.config_state;
             // audio page radios / checkboxes
-            let prev_lat = st.latency;
-            for (i, r) in [(390, 2, 104), (390, 16, 104), (390, 30, 99)].iter().enumerate() {
-                if inrect(r.0, r.1, r.2, 12) {
-                    st.latency = i as u8;
-                    break;
+            if st.screen == config::SCREEN_AUDIO {
+                let prev_lat = st.latency;
+                for (i, r) in [(390, 2, 104), (390, 16, 104), (390, 30, 99)].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, 12) {
+                        st.latency = i as u8;
+                        break;
+                    }
+                }
+                if st.latency != prev_lat {
+                    // C's latency radios end with setNewAudioSettings(): the
+                    // device reopens at the new buffer size right away, queued
+                    // for the top of the next frame like the rate radios
+                    self.pending_audio_reinit = true;
+                }
+                if inrect(390, 59, 51, 12) {
+                    st.bit_depth32 = false;
+                }
+                if inrect(453, 59, 51, 12) {
+                    st.bit_depth32 = true;
+                }
+                for i in 0..6u8 {
+                    if inrect(390, 75 + i as i32 * 14, 100, 12) {
+                        st.interp = i;
+                        break;
+                    }
+                }
+                let prev_rate = st.out_rate;
+                for (i, r) in [(523, 16, 65), (523, 30, 65), (523, 44, 65)].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, 12) {
+                        st.out_rate = i as u8;
+                        break;
+                    }
+                }
+                if st.out_rate != prev_rate {
+                    // C rbConfigAudio*kHz ends with setNewAudioSettings(): the
+                    // device reopens at the new rate the moment the radio lands.
+                    // The st borrow owns config_state for the rest of this block,
+                    // so the reinit queues for the top of the next frame instead
+                    self.pending_audio_reinit = true;
+                }
+                for (i, r) in [(180, 156, 60), (251, 156, 60), (322, 156, 60)].iter().enumerate() {
+                    if inrect(r.0, r.1, r.2, 12) {
+                        st.input_rate = i as u8;
+                        break;
+                    }
+                }
+                if inrect(523, 74, 49, 12) {
+                    st.freq_slides = 0;
+                }
+                if inrect(523, 88, 107, 12) {
+                    st.freq_slides = 1;
+                }
+                if inrect(3, 91, 77, 12) {
+                    st.autosave = !st.autosave;
+                }
+                if inrect(389, 158, 121, 12) {
+                    st.precise_bpm = !st.precise_bpm;
+                }
+                if inrect(522, 158, 106, 12) {
+                    st.vol_ramp = !st.vol_ramp;
+                }
+                // audio device list arrows + rescan + row selects
+                if inrect(365, 16, 18, 13) {
+                    st.dev_out_scroll = (st.dev_out_scroll - 1).max(0);
+                }
+                if inrect(365, 72, 18, 13) {
+                    let max = (st.dev_out.len().saturating_sub(6)) as i32;
+                    st.dev_out_scroll = (st.dev_out_scroll + 1).min(max);
+                }
+                if inrect(365, 103, 18, 13) {
+                    st.dev_in_scroll = (st.dev_in_scroll - 1).max(0);
+                }
+                if inrect(365, 137, 18, 13) {
+                    let max = (st.dev_in.len().saturating_sub(4)) as i32;
+                    st.dev_in_scroll = (st.dev_in_scroll + 1).min(max);
+                }
+                if inrect(326, 2, 57, 13) {
+                    let (o, i2, m) = config::enumerate_devices();
+                    st.dev_out = o;
+                    st.dev_in = i2;
+                    st.midi_devs = m;
+                    st.dev_out_scroll = 0;
+                    st.dev_in_scroll = 0;
+                }
+                if (114..361).contains(&lx) && (18..84).contains(&ly) {
+                    let row = (ly - 18) / 11;
+                    let e = st.dev_out_scroll + row as i32;
+                    if (0..st.dev_out.len() as i32).contains(&e) {
+                        st.dev_out_sel = e;
+                    }
+                }
+                if (114..361).contains(&lx) && (105..149).contains(&ly) {
+                    let row = (ly - 105) / 11;
+                    let e = st.dev_in_scroll + row as i32;
+                    if (0..st.dev_in.len() as i32).contains(&e) {
+                        st.dev_in_sel = e;
+                    }
+                }
+                // amp / master vol arrows (C configAmpUp/Down, configMasterVolUp/Down)
+                if inrect(522, 117, 21, 13) {
+                    st.amp = st.amp.saturating_sub(1);
+                }
+                if inrect(608, 117, 21, 13) {
+                    st.amp = (st.amp + 1).min(31);
+                }
+                if inrect(522, 143, 21, 13) {
+                    st.master_vol = st.master_vol.saturating_sub(8);
+                }
+                if inrect(608, 143, 21, 13) {
+                    st.master_vol = (st.master_vol + 8).min(256);
+                }
+                // C scrollbars: press grabs the thumb/track, drag follows the
+                // mouse until release (handleScrollBarsWhileMouseDown)
+                if inrect(365, 29, 18, 43) {
+                    self.cfg_sb = Some(0);
+                }
+                if inrect(365, 116, 18, 21) {
+                    self.cfg_sb = Some(1);
+                }
+                if inrect(543, 117, 65, 13) {
+                    self.cfg_sb = Some(2);
+                }
+                if inrect(543, 143, 65, 13) {
+                    self.cfg_sb = Some(3);
                 }
             }
-            if st.latency != prev_lat {
-                // C's latency radios end with setNewAudioSettings(): the
-                // device reopens at the new buffer size right away, queued
-                // for the top of the next frame like the rate radios
-                self.pending_audio_reinit = true;
-            }
-            if inrect(390, 59, 51, 12) {
-                st.bit_depth32 = false;
-            }
-            if inrect(453, 59, 51, 12) {
-                st.bit_depth32 = true;
-            }
-            for i in 0..6u8 {
-                if inrect(390, 75 + i as i32 * 14, 100, 12) {
-                    st.interp = i;
-                    break;
-                }
-            }
-            let prev_rate = st.out_rate;
-            for (i, r) in [(523, 16, 65), (523, 30, 65), (523, 44, 65)].iter().enumerate() {
-                if inrect(r.0, r.1, r.2, 12) {
-                    st.out_rate = i as u8;
-                    break;
-                }
-            }
-            if st.out_rate != prev_rate {
-                // C rbConfigAudio*kHz ends with setNewAudioSettings(): the
-                // device reopens at the new rate the moment the radio lands.
-                // The st borrow owns config_state for the rest of this block,
-                // so the reinit queues for the top of the next frame instead
-                self.pending_audio_reinit = true;
-            }
-            for (i, r) in [(180, 156, 60), (251, 156, 60), (322, 156, 60)].iter().enumerate() {
-                if inrect(r.0, r.1, r.2, 12) {
-                    st.input_rate = i as u8;
-                    break;
-                }
-            }
-            if inrect(523, 74, 49, 12) {
-                st.freq_slides = 0;
-            }
-            if inrect(523, 88, 107, 12) {
-                st.freq_slides = 1;
-            }
-            if inrect(3, 91, 77, 12) {
-                st.autosave = !st.autosave;
-            }
-            if inrect(389, 158, 121, 12) {
-                st.precise_bpm = !st.precise_bpm;
-            }
-            if inrect(522, 158, 106, 12) {
-                st.vol_ramp = !st.vol_ramp;
-            }
-            // input rate radios
-            for (i, r) in [(180, 156, 60), (251, 156, 60), (322, 156, 60)].iter().enumerate() {
-                if inrect(r.0, r.1, r.2, 12) {
-                    st.input_rate = i as u8;
-                    break;
-                }
-            }
-            // audio device list arrows + rescan + row selects
-            if inrect(365, 16, 18, 13) {
-                st.dev_out_scroll = (st.dev_out_scroll - 1).max(0);
-            }
-            if inrect(365, 72, 18, 13) {
-                let max = (st.dev_out.len().saturating_sub(6)) as i32;
-                st.dev_out_scroll = (st.dev_out_scroll + 1).min(max);
-            }
-            if inrect(365, 103, 18, 13) {
-                st.dev_in_scroll = (st.dev_in_scroll - 1).max(0);
-            }
-            if inrect(365, 137, 18, 13) {
-                let max = (st.dev_in.len().saturating_sub(4)) as i32;
-                st.dev_in_scroll = (st.dev_in_scroll + 1).min(max);
-            }
-            if inrect(326, 2, 57, 13) {
-                let (o, i2, m) = config::enumerate_devices();
-                st.dev_out = o;
-                st.dev_in = i2;
-                st.midi_devs = m;
-                st.dev_out_scroll = 0;
-                st.dev_in_scroll = 0;
-            }
-            if (114..361).contains(&lx) && (18..84).contains(&ly) {
-                let row = (ly - 18) / 11;
-                let e = st.dev_out_scroll + row as i32;
-                if (0..st.dev_out.len() as i32).contains(&e) {
-                    st.dev_out_sel = e;
-                }
-            }
-            if (114..361).contains(&lx) && (105..149).contains(&ly) {
-                let row = (ly - 105) / 11;
-                let e = st.dev_in_scroll + row as i32;
-                if (0..st.dev_in.len() as i32).contains(&e) {
-                    st.dev_in_sel = e;
-                }
-            }
-            // amp / master vol arrows (C configAmpUp/Down, configMasterVolUp/Down)
-            if inrect(522, 117, 21, 13) {
-                st.amp = st.amp.saturating_sub(1);
-            }
-            if inrect(608, 117, 21, 13) {
-                st.amp = (st.amp + 1).min(31);
-            }
-            if inrect(522, 143, 21, 13) {
-                st.master_vol = st.master_vol.saturating_sub(8);
-            }
-            if inrect(608, 143, 21, 13) {
-                st.master_vol = (st.master_vol + 8).min(256);
-            }
-            // C scrollbars: press grabs the thumb/track, drag follows the
-            // mouse until release (handleScrollBarsWhileMouseDown)
-            if inrect(365, 29, 18, 43) {
-                self.cfg_sb = Some(0);
-            }
-            if inrect(365, 116, 18, 21) {
-                self.cfg_sb = Some(1);
-            }
-            if inrect(543, 117, 65, 13) {
-                self.cfg_sb = Some(2);
-            }
-            if inrect(543, 143, 65, 13) {
-                self.cfg_sb = Some(3);
-            }
-            if config::PRESET_PAL[st.pal_preset_idx()] == 11 {
+            if st.screen == config::SCREEN_LAYOUT && config::PRESET_PAL[st.pal_preset_idx()] == 11 {
                 if inrect(536, 15, 70, 13) {
                     self.cfg_sb = Some(4);
                 }
@@ -1993,34 +1988,44 @@ impl Ft2App {
                 }
             }
             // held feedback for the audio/midi page buttons
-            for r in [
-                [326u16, 2, 57, 13],
-                [365, 16, 18, 13],
-                [365, 72, 18, 13],
-                [365, 103, 18, 13],
-                [365, 137, 18, 13],
-                [522, 117, 21, 13],
-                [608, 117, 21, 13],
-                [522, 143, 21, 13],
-                [608, 143, 21, 13],
-                [483, 2, 18, 13],
-                [483, 158, 18, 13],
-            ] {
-                if inrect(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32) {
-                    self.cfg_held = Some(r);
-                    break;
+            if st.screen == config::SCREEN_AUDIO {
+                for r in [
+                    [326u16, 2, 57, 13],
+                    [365, 16, 18, 13],
+                    [365, 72, 18, 13],
+                    [365, 103, 18, 13],
+                    [365, 137, 18, 13],
+                    [522, 117, 21, 13],
+                    [608, 117, 21, 13],
+                    [522, 143, 21, 13],
+                    [608, 143, 21, 13],
+                ] {
+                    if inrect(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32) {
+                        self.cfg_held = Some(r);
+                        break;
+                    }
+                }
+            }
+            if st.screen == config::SCREEN_MIDI {
+                for r in [[483u16, 2, 18, 13], [483, 158, 18, 13]] {
+                    if inrect(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32) {
+                        self.cfg_held = Some(r);
+                        break;
+                    }
                 }
             }
             // MIDI input page list arrows
-            if inrect(483, 2, 18, 13) {
-                st.midi_scroll = (st.midi_scroll - 1).max(0);
-            }
-            if inrect(483, 158, 18, 13) {
-                let max = (st.midi_devs.len().saturating_sub(15)) as i32;
-                st.midi_scroll = (st.midi_scroll + 1).min(max);
-            }
-            if inrect(483, 15, 18, 143) {
-                self.cfg_sb = Some(8);
+            if st.screen == config::SCREEN_MIDI {
+                if inrect(483, 2, 18, 13) {
+                    st.midi_scroll = (st.midi_scroll - 1).max(0);
+                }
+                if inrect(483, 158, 18, 13) {
+                    let max = (st.midi_devs.len().saturating_sub(15)) as i32;
+                    st.midi_scroll = (st.midi_scroll + 1).min(max);
+                }
+                if inrect(483, 15, 18, 143) {
+                    self.cfg_sb = Some(8);
+                }
             }
             // Layout page widgets (C ft2_checkboxes.c / ft2_radiobuttons.c)
             if st.screen == config::SCREEN_LAYOUT {
@@ -2311,7 +2316,6 @@ impl Ft2App {
         }
         // drag the grabbed config scrollbar (C handleScrollBarsWhileMouseDown:
         // the thumb follows the mouse only while the button is held)
-        let held_primary = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
         let st = &mut self.config_state;
         if held_primary {
             if let Some(id) = self.cfg_sb {
@@ -9137,7 +9141,7 @@ impl eframe::App for Ft2App {
                 eprintln!("[recdbg] press lx={lx} ly={ly} swallowed={swallowed}");
             }
             if cfg_swallowed {
-                self.config_input(ui, lx, ly, pressed, released_primary);
+                self.config_input(released_primary, lx, ly, pressed, released_primary);
             }
             // (swallowed defined above with the nibbles term)
             // C scrollbars/drag gates: only a held primary button drives them
@@ -13240,6 +13244,31 @@ mod btn_tests {
         // and flush against the window end, not cw pixels early on top of
         // the last char: that early park is what read as a growing gap
         assert_eq!(cum.saturating_sub(te.offs), render_w, "caret column flush at the window end (buffer tail clamp)");
+    }
+
+    #[test]
+    fn config_page_gates_stop_cross_page_clicks() {
+        let mut a = app();
+        a.config_shown = true;
+        // the "Dark mode" preset row on the layout page overlaps the audio
+        // page's amp scrollbar rect: on layout the click must only pick the
+        // theme, never move the amp/master dials
+        a.config_state.screen = config::SCREEN_LAYOUT;
+        let (amp0, mv0) = (a.config_state.amp, a.config_state.master_vol);
+        a.config_input(true, 543, 120, true, false);
+        a.config_input(true, 543, 120, false, true);
+        assert_eq!(a.config_state.amp, amp0, "layout page click must not grab the audio amp bar");
+        assert_eq!(a.config_state.master_vol, mv0);
+        // the same click on the audio page still drives the amp bar
+        a.config_state.screen = config::SCREEN_AUDIO;
+        a.config_input(true, 543, 120, true, false);
+        a.config_input(true, 543, 120, false, true);
+        assert_eq!(a.config_state.amp, 1, "audio page click at the thumb left edge pins amp to 1");
+        // and the theme preset still selects on the layout page
+        a.config_state.screen = config::SCREEN_LAYOUT;
+        a.config_input(true, 520, 122, true, false);
+        a.config_input(true, 520, 122, false, true);
+        assert_eq!(a.config_state.active_pal, config::PRESET_PAL[5]);
     }
 
     #[test]
