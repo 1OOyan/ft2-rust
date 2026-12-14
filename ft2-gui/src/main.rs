@@ -8879,13 +8879,15 @@ impl eframe::App for Ft2App {
         let avail = ui.available_size();
         let panel_resp = panel.show(ui, |ui| {
             // during the pump's transition window the WM reshapes the window
-            // in stages (decorations off, then the maximize jump); filling the
-            // changing interior each frame would stretch the framebuffer to a
-            // different size on every stage and flicker, so the frame holds
-            // the fixed design size from the panel origin until the pump
-            // completes and the single resize lands
-            let size = if self.fs_step != 0 || self.fs_wait > 0 {
-                egui::vec2(632.0 * f, 400.0 * f)
+            // in stages (decorations off, then the fullscreen jump); filling
+            // the changing interior every frame would stretch the framebuffer
+            // on every stage, so the frame holds the fixed design size while
+            // the interior still measures design - and the moment the WM's
+            // resize actually lands (interior measures differently) the paint
+            // follows in the same frame, no two-step window-then-content gap
+            let design = egui::vec2(632.0 * f, 400.0 * f);
+            let size = if (self.fs_step != 0 || self.fs_wait > 0) && (avail.x - design.x).abs() < 1.0 && (avail.y - design.y).abs() < 1.0 {
+                design
             } else {
                 avail
             };
