@@ -4251,11 +4251,7 @@ impl Ft2App {
                     self.jump_to_channel(14);
                 }
             }
-            egui::Key::K => {
-                if alt {
-                    self.jump_to_channel(15);
-                }
-            }
+            egui::Key::K if alt => self.jump_to_channel(15),
             _ => {}
         }
     }
@@ -4316,11 +4312,7 @@ impl Ft2App {
                     self.ctrl_x_hide_all();
                 }
             }
-            egui::Key::Y => {
-                if alt {
-                    self.jump_to_channel(5);
-                }
-            }
+            egui::Key::Y if alt => self.jump_to_channel(5),
             _ => {}
         }
     }
@@ -5161,7 +5153,7 @@ impl Ft2App {
     }
 
     /// Cursor movement keys; true when the key ended the edit.
-    fn te_cursor(&mut self, k: egui::Key, mods: egui::Modifiers, st: &mut TeBox) -> bool {
+    fn te_cursor(&self, k: egui::Key, mods: egui::Modifiers, st: &mut TeBox) -> bool {
         let span = || st.mark.map(|(a, b)| (a.min(b), a.max(b)));
         match k {
             egui::Key::ArrowLeft => {
@@ -5218,7 +5210,7 @@ impl Ft2App {
     }
 
     /// Deletion and row-edge keys; true when the key ended the edit.
-    fn te_edit2(&mut self, k: egui::Key, st: &mut TeBox) -> bool {
+    fn te_edit2(&self, k: egui::Key, st: &mut TeBox) -> bool {
         let span = || st.mark.map(|(a, b)| (a.min(b), a.max(b)));
         match k {
             egui::Key::Backspace => {
@@ -5261,7 +5253,7 @@ impl Ft2App {
     }
 
     /// Printable input: typing over a mark replaces the marked span.
-    fn te_type(&mut self, k: egui::Key, mods: egui::Modifiers, st: &mut TeBox, maxc: usize) {
+    fn te_type(&self, k: egui::Key, mods: egui::Modifiers, st: &mut TeBox, maxc: usize) {
         if let Some(c) = key_to_char(k, mods.shift) {
             if !mods.ctrl && !mods.alt {
                 if let Some((a, b)) = st.mark.map(|(a, b)| (a.min(b), a.max(b))) {
@@ -7628,7 +7620,7 @@ impl Ft2App {
         if mark_x1 < 0 || mark_y1 < 0 || mark_x2 < 0 || mark_y2 < 0 {
             return None;
         }
-        let Some(m) = self.module.as_ref() else { return None };
+        let m = self.module.as_ref()?;
         let patt = m.song.song_pos.max(0) as usize % m.song.orders.len();
         Some((mark_x1, mark_x2, mark_y1, mark_y2, m.song.orders[patt] as usize))
     }
@@ -10971,10 +10963,10 @@ impl Ft2App {
         }
     }
 
-    fn sysreq_wav_render(&mut self, st: &Box<crate::wav::WavState>, path: &std::path::Path, choice: u8) {
+    fn sysreq_wav_render(&mut self, st: &crate::wav::WavState, path: &std::path::Path, choice: u8) {
         if choice == 1 {
             let saved = self.wav_state.clone();
-            self.wav_state = (**st).clone();
+            self.wav_state = (*st).clone();
             self.wav_write(path.to_path_buf());
             self.wav_state = saved;
         }

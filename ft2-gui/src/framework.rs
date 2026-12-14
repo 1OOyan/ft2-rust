@@ -677,8 +677,14 @@ fn chrome_name_list(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>, kind
     v.fill_rect(424, base_y, 15, list_h, PAL_BCKGRND);
     v.fill_rect(446, base_y, name_col_w, list_h, PAL_BCKGRND);
     let (sel, cur) = if kind == 0 { (s.src_instr, s.cur_instr) } else { (s.src_smp, s.cur_smp) };
-    list_row_bar(v, off, rows, sel, base_y, y_max, 424, 15, delta);
-    list_row_bar(v, off, rows, cur, base_y, y_max, 446, name_col_w, delta);
+    for (sv, hx, hw) in [(sel, 424usize, 15usize), (cur, 446, name_col_w)] {
+        if (off..=off + rows as u16).contains(&sv) {
+            let y = base_y + ((sv - off - delta) * 11) as usize;
+            if (base_y..=y_max).contains(&y) {
+                v.fill_rect(hx, y, hw, 10, PAL_BUTTONS);
+            }
+        }
+    }
     let names: &[&str] = if kind == 0 { &s.instr_names } else { &s.sample_names };
     for (i, name) in names.iter().take(rows).enumerate() {
         v.hex_out_fg(424, base_y + i * 11, PAL_FORGRND, (off + delta + i as u16) as u32, 2);
@@ -689,15 +695,6 @@ fn chrome_name_list(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>, kind
         let l = crate::box_text_scrolled(v, 447, base_y + i * 11, name, offs, name_w, PAL_FORGRND, 10, mark);
         if matches!(s.name_edit, Some((k, j, _, _)) if k == kind && j == i) {
             *cc = Some(l);
-        }
-    }
-}
-
-fn list_row_bar(v: &mut Video, off: u16, span: usize, sel: u16, base_y: usize, y_max: usize, x: usize, w: usize, delta: u16) {
-    if (off..=off + span as u16).contains(&sel) {
-        let y = base_y + ((sel - off - delta) * 11) as usize;
-        if (base_y..=y_max).contains(&y) {
-            v.fill_rect(x, y, w, 10, PAL_BUTTONS);
         }
     }
 }

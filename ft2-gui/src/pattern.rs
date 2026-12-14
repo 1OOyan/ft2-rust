@@ -271,31 +271,20 @@ fn font4_glyph(v: &mut Video, x: usize, y: usize, cell: usize, w: usize, color: 
 /// and effect, with C's per-tier offsets, alt-layout markers and the
 /// no-volume-column font/layout variants (ft2_pattern_draw.c)
 #[allow(clippy::too_many_arguments)]
-fn draw_cell(
-    v: &mut Video,
-    x: usize,
-    y: usize,
-    c: &ft2_core::data::PatternNote,
-    color: u8,
-    chans: usize,
-    zeroes: bool,
-    alt: bool,
-    acc: bool,
-    show_vol: bool,
-    font: u8,
-) {
-    let fb = (font as usize) * FONT4_FRAME;
-    let fb5 = (4 + font as usize) * FONT4_FRAME;
-    cell_note(v, x, y, c, color, alt, acc, fb);
-    cell_instr(v, x, y, c, color, alt, zeroes, show_vol, chans, fb, fb5);
+fn draw_cell(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, ctx: &CellCtx) {
+    let CellCtx { show_vol, .. } = *ctx;
+    cell_note(v, x, y, c, ctx);
+    cell_instr(v, x, y, c, ctx);
     if show_vol {
-        cell_vol(v, x, y, c, color, alt, chans, fb);
+        cell_vol(v, x, y, c, ctx);
     }
-    cell_efx(v, x, y, c, color, alt, show_vol, chans, fb, fb5);
+    cell_efx(v, x, y, c, ctx);
 }
 
 /// note column (C showNoteNum)
-fn cell_note(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, color: u8, alt: bool, acc: bool, fb: usize) {
+fn cell_note(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, ctx: &CellCtx) {
+    let CellCtx { color, alt, acc, font, .. } = *ctx;
+    let fb = (font as usize) * FONT4_FRAME;
     let nx = x + 3;
     if c.note == 0 || c.note > 97 {
         if alt {
@@ -323,19 +312,18 @@ fn cell_note(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote,
 }
 
 /// instrument (C showInstrNum / showInstrNumNoVolColumn)
-fn cell_instr(
-    v: &mut Video,
-    x: usize,
-    y: usize,
-    c: &ft2_core::data::PatternNote,
-    color: u8,
-    alt: bool,
-    zeroes: bool,
-    show_vol: bool,
-    chans: usize,
-    fb: usize,
-    fb5: usize,
-) {
+fn cell_instr(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, ctx: &CellCtx) {
+    let CellCtx {
+        color,
+        alt,
+        zeroes,
+        show_vol,
+        chans,
+        font,
+        ..
+    } = *ctx;
+    let fb = (font as usize) * FONT4_FRAME;
+    let fb5 = (4 + font as usize) * FONT4_FRAME;
     let (ifont4, ioff, isx, isd, ipitch) = cell_instr_tier(x, chans, show_vol);
     let iwide = if !show_vol && chans <= 4 { 16 } else { 8 };
     if alt && c.instr == 0 {
@@ -397,7 +385,9 @@ fn cell_instr_tier(x: usize, chans: usize, show_vol: bool) -> (bool, usize, usiz
 }
 
 /// volume column (C showVolEfx)
-fn cell_vol(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, color: u8, alt: bool, chans: usize, fb: usize) {
+fn cell_vol(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, ctx: &CellCtx) {
+    let CellCtx { color, alt, chans, font, .. } = *ctx;
+    let fb = (font as usize) * FONT4_FRAME;
     let (vfont4, voff, vzchar, vsx, vsd) = if chans <= 4 {
         (true, x + 91, 39u8, 4u8, 8u8)
     } else if chans <= 6 {
@@ -423,7 +413,17 @@ fn cell_vol(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, 
 }
 
 /// effect + data (C showEfx / showEfxNoVolColumn)
-fn cell_efx(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, color: u8, alt: bool, show_vol: bool, chans: usize, fb: usize, fb5: usize) {
+fn cell_efx(v: &mut Video, x: usize, y: usize, c: &ft2_core::data::PatternNote, ctx: &CellCtx) {
+    let CellCtx {
+        color,
+        alt,
+        show_vol,
+        chans,
+        font,
+        ..
+    } = *ctx;
+    let fb = (font as usize) * FONT4_FRAME;
+    let fb5 = (4 + font as usize) * FONT4_FRAME;
     let (efont4, eoff, epitch, esx, esd) = if show_vol {
         if chans <= 4 {
             (true, x + 115, 8usize, 4usize, 8usize)
@@ -1082,6 +1082,36 @@ fn scopes_se_ext(v: &mut Video, _s: &mut PatternState) {
     }
 }
 
+/// Shared per-cell draw context (keeps the C cell-column helpers under the
+/// argument cap).
+#[derive(Clone, Copy)]
+struct CellCtx {
+    color: u8,
+    chans: usize,
+    zeroes: bool,
+    alt: bool,
+    acc: bool,
+    show_vol: bool,
+    font: u8,
+}
+
+/// one pattCoordTable/pattCoord2Table row of C coordinates
+/// (frm = C coords - 1, boxes = C y/h verbatim).
+struct PattCoord {
+    frm_upper_y: usize,
+    frm_lower_y: usize,
+    frm_h: usize,
+    box_yu: usize,
+    box_hu: usize,
+    box_yl: usize,
+    box_hl: usize,
+    rows_text_upper: i32,
+    mid_text_y: i32,
+    lower_text_y: i32,
+    num_upper: i32,
+    num_lower: i32,
+}
+
 /// Scopes region + pattern structure + cell content.
 pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     if std::env::var_os("FT2_NOPATTERN").is_some() {
@@ -1097,8 +1127,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     // the extended editor caps shown channels at maxVisible, so it never
     // scrolls (C's ext capture has no bottom bar on a 14-channel song)
     let chan_scroll = !s.extended && s.num_channels > s.max_chans_gate as usize;
-    let (frm_upper_y, frm_lower_y, frm_h, box_yu, box_hu, box_yl, box_hl, rows_text_upper, mid_text_y, lower_text_y, num_upper, num_lower) =
-        patt_coords(s, chan_scroll);
+    let co = patt_coords(s, chan_scroll);
 
     // channel columns: C ft2_pattern_draw.c clamps ui.numChannelsShown to
     // ui.maxVisibleChannels, so an 8-channel song never draws 10 columns
@@ -1106,73 +1135,151 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     let chan_width = (CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize) + 2;
     let step = chan_width + 1; // patternChannelWidth
 
-    pattern_borders(v, s, chan_scroll, chans_vis, step, frm_upper_y, frm_lower_y, frm_h, box_yu, box_hu, box_yl, box_hl);
+    pattern_borders(v, s, chan_scroll, chans_vis, step, &co);
 
     pattern_chan_scrollbar(v, s, chans_vis);
 
     // row numbers + cell content, C's exact textY progression
     let curr = s.curr_row as i32;
-    pattern_rows(
-        v,
-        s,
-        chans_vis,
-        step,
-        chan_scroll,
-        frm_upper_y,
-        num_upper,
-        num_lower,
-        rows_text_upper,
-        mid_text_y,
-        lower_text_y,
-        curr,
-    );
+    pattern_rows(v, s, chans_vis, step, chan_scroll, &co, curr);
 
     // cursor block (C writeCursor, ft2_pattern_draw.c:180)
-    pattern_cursor(v, s, frm_lower_y - 9, chans_vis, step);
+    pattern_cursor(v, s, co.frm_lower_y - 9, chans_vis, step);
 }
 
 /// pattCoordTable[stretch][chanScroll][ext] + pattCoord2Table row-number
 /// boxes, verbatim from C (frm = C coords - 1).
-fn patt_coords(s: &PatternState, chan_scroll: bool) -> (usize, usize, usize, usize, usize, usize, usize, i32, i32, i32, i32, i32) {
+fn patt_coords(s: &PatternState, chan_scroll: bool) -> PattCoord {
     if s.extended && chan_scroll && s.stretch {
         // pattCoordTable[1][1][1] - 1 / pattCoord2Table[1][1][1]
-        (70, 237, 158, 70, 158, 237, 148, 75, 229, 240, 14, 13)
+        PattCoord {
+            frm_upper_y: 70,
+            frm_lower_y: 237,
+            frm_h: 158,
+            box_yu: 70,
+            box_hu: 158,
+            box_yl: 237,
+            box_hl: 148,
+            rows_text_upper: 75,
+            mid_text_y: 229,
+            lower_text_y: 240,
+            num_upper: 14,
+            num_lower: 13,
+        }
     } else if s.extended && chan_scroll {
         // pattCoordTable[0][1][1] - 1 / pattCoord2Table[1][0][1]
-        (70, 235, 156, 70, 156, 235, 149, 73, 227, 237, 19, 18)
+        PattCoord {
+            frm_upper_y: 70,
+            frm_lower_y: 235,
+            frm_h: 156,
+            box_yu: 70,
+            box_hu: 156,
+            box_yl: 235,
+            box_hl: 149,
+            rows_text_upper: 73,
+            mid_text_y: 227,
+            lower_text_y: 237,
+            num_upper: 19,
+            num_lower: 18,
+        }
     } else if s.extended && s.stretch {
         // pattCoordTable[1][0][1] - 1 / pattCoord2Table[1][1][0]
-        (70, 239, 160, 70, 160, 239, 159, 77, 231, 242, 14, 14)
+        PattCoord {
+            frm_upper_y: 70,
+            frm_lower_y: 239,
+            frm_h: 160,
+            box_yu: 70,
+            box_hu: 160,
+            box_yl: 239,
+            box_hl: 159,
+            rows_text_upper: 77,
+            mid_text_y: 231,
+            lower_text_y: 242,
+            num_upper: 14,
+            num_lower: 14,
+        }
     } else if s.extended {
         // pattCoordTable[0][0][1] - 1 / pattCoord2Table[1][0][0]
-        (70, 235, 156, 70, 156, 235, 163, 73, 227, 237, 19, 20)
+        PattCoord {
+            frm_upper_y: 70,
+            frm_lower_y: 235,
+            frm_h: 156,
+            box_yu: 70,
+            box_hu: 156,
+            box_yl: 235,
+            box_hl: 163,
+            rows_text_upper: 73,
+            mid_text_y: 227,
+            lower_text_y: 237,
+            num_upper: 19,
+            num_lower: 20,
+        }
     } else if chan_scroll && s.stretch {
-        (175, 284, 100, 175, 100, 284, 100, 177, 276, 286, 9, 9)
+        PattCoord {
+            frm_upper_y: 175,
+            frm_lower_y: 284,
+            frm_h: 100,
+            box_yu: 175,
+            box_hu: 100,
+            box_yl: 284,
+            box_hl: 100,
+            rows_text_upper: 177,
+            mid_text_y: 276,
+            lower_text_y: 286,
+            num_upper: 9,
+            num_lower: 9,
+        }
     } else if chan_scroll {
-        (175, 284, 100, 175, 101, 285, 113, 177, 276, 286, 12, 12)
+        PattCoord {
+            frm_upper_y: 175,
+            frm_lower_y: 284,
+            frm_h: 100,
+            box_yu: 175,
+            box_hu: 101,
+            box_yl: 285,
+            box_hl: 113,
+            rows_text_upper: 177,
+            mid_text_y: 276,
+            lower_text_y: 286,
+            num_upper: 12,
+            num_lower: 12,
+        }
     } else if s.stretch {
-        (176, 285, 100, 175, 100, 284, 100, 178, 277, 288, 9, 10)
+        PattCoord {
+            frm_upper_y: 176,
+            frm_lower_y: 285,
+            frm_h: 100,
+            box_yu: 175,
+            box_hu: 100,
+            box_yl: 284,
+            box_hl: 100,
+            rows_text_upper: 178,
+            mid_text_y: 277,
+            lower_text_y: 288,
+            num_upper: 9,
+            num_lower: 10,
+        }
     } else {
-        (175, 291, 107, 175, 107, 291, 107, 177, 283, 293, 13, 13)
+        PattCoord {
+            frm_upper_y: 175,
+            frm_lower_y: 291,
+            frm_h: 107,
+            box_yu: 175,
+            box_hu: 107,
+            box_yl: 291,
+            box_hl: 107,
+            rows_text_upper: 177,
+            mid_text_y: 283,
+            lower_text_y: 293,
+            num_upper: 13,
+            num_lower: 13,
+        }
     }
 }
 
 /// pattern borders, current-row band, row number boxes and the per-column
 /// framework (C drawPatternBorders).
-fn pattern_borders(
-    v: &mut Video,
-    s: &PatternState,
-    chan_scroll: bool,
-    chans_vis: usize,
-    step: usize,
-    frm_upper_y: usize,
-    frm_lower_y: usize,
-    frm_h: usize,
-    box_yu: usize,
-    box_hu: usize,
-    box_yl: usize,
-    box_hl: usize,
-) {
+fn pattern_borders(v: &mut Video, s: &PatternState, chan_scroll: bool, chans_vis: usize, step: usize, co: &PattCoord) {
     // C ft2_pattern_draw.c:80 gates the pattern framework on ptnFrmWrk
     if s.framework {
         if s.extended {
@@ -1200,36 +1307,36 @@ fn pattern_borders(
 
     // current-row band
     // C fills the current-row band at lowerRowsY - 9 (284/291), height 9.
-    let band_y = frm_lower_y - 9;
+    let band_y = co.frm_lower_y - 9;
     v.fill_rect(2, band_y, 628, 9, PAL_DESKTOP);
 
-    pattern_row_boxes(v, box_yu, box_hu, box_yl, box_hl);
+    pattern_row_boxes(v, co.box_yu, co.box_hu, co.box_yl, co.box_hl);
 
     let mut xoffs = 28usize;
     for _ in 0..chans_vis {
-        v.v_line(xoffs - 1, frm_upper_y, frm_h, PAL_DESKTOP);
-        v.v_line(xoffs - 1, box_yl as usize, box_hl as usize + 1, PAL_DESKTOP);
+        v.v_line(xoffs - 1, co.frm_upper_y, co.frm_h, PAL_DESKTOP);
+        v.v_line(xoffs - 1, co.box_yl, co.box_hl + 1, PAL_DESKTOP);
         draw_framework(
             v,
             xoffs as u16,
-            frm_upper_y as u16,
+            co.frm_upper_y as u16,
             CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize as u16,
-            box_hu as u16,
+            co.box_hu as u16,
             false,
         );
         draw_framework(
             v,
             xoffs as u16,
-            box_yl as u16,
+            co.box_yl as u16,
             CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize as u16,
-            box_hl as u16,
+            co.box_hl as u16,
             false,
         );
         xoffs += step;
     }
     // C draws the closing separator one past the last channel column
-    v.v_line(xoffs - 1, frm_upper_y, frm_h, PAL_DESKTOP);
-    v.v_line(xoffs - 1, box_yl as usize, box_hl as usize + 1, PAL_DESKTOP);
+    v.v_line(xoffs - 1, co.frm_upper_y, co.frm_h, PAL_DESKTOP);
+    v.v_line(xoffs - 1, co.box_yl, co.box_hl + 1, PAL_DESKTOP);
 }
 
 /// row number boxes: C ft2_pattern_draw.c:123-126 draws them from
@@ -1285,32 +1392,19 @@ fn chan_scroll_visible(s: &PatternState) -> bool {
 }
 
 /// row numbers + cell content, C's exact textY progression
-fn pattern_rows(
-    v: &mut Video,
-    s: &mut PatternState,
-    chans_vis: usize,
-    step: usize,
-    chan_scroll: bool,
-    frm_upper_y: usize,
-    num_upper: i32,
-    num_lower: i32,
-    rows_text_upper: i32,
-    mid_text_y: i32,
-    lower_text_y: i32,
-    curr: i32,
-) {
+fn pattern_rows(v: &mut Video, s: &mut PatternState, chans_vis: usize, step: usize, chan_scroll: bool, co: &PattCoord, curr: i32) {
     // C drawPatternEditor draws the mark block after writeCursor and before
     // the channel numbers (which therefore land on top of the mark).
     if s.mark[2] != s.mark[3] {
-        write_pattern_block_mark(v, &s.mark, curr, chan_scroll, s.chan_offset, step, num_upper, num_lower);
+        write_pattern_block_mark(v, &s.mark, curr, chan_scroll, s.chan_offset, step, co.num_upper, co.num_lower);
     }
     if s.chan_nums {
-        draw_channel_numbering(v, frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
+        draw_channel_numbering(v, co.frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
     }
-    let mut row = curr - num_upper;
+    let mut row = curr - co.num_upper;
     let row_height = if s.stretch { 11 } else { 8 };
-    let mut text_y = rows_text_upper;
-    for _ in 0..(num_upper + 1 + num_lower) {
+    let mut text_y = co.rows_text_upper;
+    for _ in 0..(co.num_upper + 1 + co.num_lower) {
         if row >= 0 && (row as usize) < s.num_rows {
             let color = if row == curr { PAL_FORGRND } else { PAL_PATTEXT };
             draw_row_nums(v, text_y as usize, row as u8, row == curr, s.line_colors);
@@ -1320,19 +1414,16 @@ fn pattern_rows(
                 // emptyPattern, so empty cells still show their marker dots
                 let zero = ft2_core::data::PatternNote::default();
                 let cell = s.notes.get(idx).unwrap_or(&zero);
-                draw_cell(
-                    v,
-                    29 + j * step,
-                    text_y as usize,
-                    cell,
+                let ctx = CellCtx {
                     color,
-                    (s.max_chans as usize).clamp(4, 12),
-                    s.show_zeroes,
-                    s.alt_layout,
-                    s.acc,
-                    s.show_vol,
-                    s.font,
-                );
+                    chans: (s.max_chans as usize).clamp(4, 12),
+                    zeroes: s.show_zeroes,
+                    alt: s.alt_layout,
+                    acc: s.acc,
+                    show_vol: s.show_vol,
+                    font: s.font,
+                };
+                draw_cell(v, 29 + j * step, text_y as usize, cell, &ctx);
             }
         }
         row += 1;
@@ -1340,9 +1431,9 @@ fn pattern_rows(
             break;
         }
         if row == curr {
-            text_y = mid_text_y;
+            text_y = co.mid_text_y;
         } else if row == curr + 1 {
-            text_y = lower_text_y;
+            text_y = co.lower_text_y;
         } else {
             text_y += row_height;
         }
