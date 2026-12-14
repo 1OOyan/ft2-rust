@@ -137,64 +137,15 @@ impl Player {
         let host = cpal::default_host();
         let device = host.default_output_device().ok_or_else(|| "no default output device found".to_string())?;
         let supported = device.default_output_config().map_err(|e| format!("default output config: {e}"))?;
-
-        let freq = match device.supported_output_configs() {
-            Ok(configs) => {
-                let mut configs = configs;
-                if configs.any(|c| (c.min_sample_rate()..=c.max_sample_rate()).contains(&desired_rate)) {
-                    desired_rate
-                } else {
-                    supported.sample_rate()
-                }
-            }
-            Err(_) => desired_rate,
-        };
-        let channels = supported.channels() as usize; // u16 -> usize
-        let mut stream_config = supported.config();
-        // C setupAudio feeds SDL a fixed-size buffer (configAudioBufSize, the
-        // latency radio's 512/1024/2048); PulseAudio's default config
-        // pre-buffers around two seconds, which delays every play/stop
-        // transition at the device, so pin C's size instead of asking
-        stream_config.buffer_size = cpal::BufferSize::Fixed(buffer_samples);
-        stream_config.sample_rate = freq; // cpal::SampleRate is a u32 alias
+        let (stream_config, freq, channels) = Self::cpal_stream_config(&device, &supported, desired_rate, buffer_samples);
 
         let (cmd_tx, cmd_rx) = channel::<Command>();
-        let frames_rendered = Arc::new(AtomicU64::new(0));
-        let running = Arc::new(AtomicBool::new(true));
-        let pos = Arc::new(AtomicU32::new(0));
-        let tick = Arc::new(AtomicU32::new(0));
-        let speed = Arc::new(AtomicU32::new(0));
+        let shared = shared_audio_state();
 
-        let scopes: crate::scope::SharedScopes = std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8)));
-        let secs = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-        let piano: crate::scope::SharedPiano = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let env: crate::scope::SharedEnv = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-
-        let run_err = running.clone();
-        let error_callback = move |e: cpal::Error| {
-            eprintln!("audio stream error: {e}");
-            run_err.store(false, Ordering::Relaxed);
-        };
+        let error_callback = audio_error_callback(shared.running.clone());
 
         // State owned by the audio thread (moved into the callback).
-        let mut audio = AudioThread {
-            cmd_rx,
-            run_data: running.clone(),
-            engine: None,
-            freq,
-            cb_scopes: scopes.clone(),
-            p_secs: secs.clone(),
-            cb_piano: piano.clone(),
-            cb_env: env.clone(),
-            fr: frames_rendered.clone(),
-            pos_c: pos.clone(),
-            tick_c: tick.clone(),
-            speed_c: speed.clone(),
-            channels,
-            scratch_l: Vec::new(),
-            scratch_r: Vec::new(),
-            last_sp: false,
-        };
+        let mut audio = audio_thread(&shared, cmd_rx, channels, freq);
         let data_callback = move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| {
             // stall probe: an audio callback longer than 50 ms starves the
             // device buffer and shows up as start/stop lag on the wire
@@ -215,16 +166,45 @@ impl Player {
         Ok(Self {
             stream,
             cmd_tx,
-            frames_rendered,
-            running,
-            pos,
-            tick,
-            speed,
-            scopes,
-            secs,
-            env,
-            piano,
+            frames_rendered: shared.frames,
+            running: shared.running,
+            pos: shared.pos,
+            tick: shared.tick,
+            speed: shared.speed,
+            scopes: shared.scopes,
+            secs: shared.secs,
+            env: shared.env,
+            piano: shared.piano,
         })
+    }
+
+    /// C setupAudio's device probe: prefer the requested rate when the device
+    /// supports it; C setupAudio feeds SDL a fixed-size buffer (configAudioBufSize,
+    /// the latency radio's 512/1024/2048); PulseAudio's default config
+    /// pre-buffers around two seconds, which delays every play/stop
+    /// transition at the device, so pin C's size instead of asking
+    fn cpal_stream_config(
+        device: &cpal::Device,
+        supported: &cpal::SupportedStreamConfig,
+        desired_rate: u32,
+        buffer_samples: u32,
+    ) -> (cpal::StreamConfig, u32, usize) {
+        let freq = match device.supported_output_configs() {
+            Ok(configs) => {
+                let mut configs = configs;
+                if configs.any(|c| (c.min_sample_rate()..=c.max_sample_rate()).contains(&desired_rate)) {
+                    desired_rate
+                } else {
+                    supported.sample_rate()
+                }
+            }
+            Err(_) => desired_rate,
+        };
+        let channels = supported.channels() as usize; // u16 -> usize
+        let mut stream_config = supported.config();
+        stream_config.buffer_size = cpal::BufferSize::Fixed(buffer_samples);
+        stream_config.sample_rate = freq; // cpal::SampleRate is a u32 alias
+        (stream_config, freq, channels)
     }
 
     pub fn load(&self, xm_bytes: Vec<u8>) {
@@ -720,6 +700,62 @@ impl AudioThread {
                 *s = 0.0;
             }
         }
+    }
+}
+
+/// The state shared between the GUI thread and the audio callback.
+struct SharedAudioState {
+    running: Arc<AtomicBool>,
+    frames: Arc<AtomicU64>,
+    pos: Arc<AtomicU32>,
+    tick: Arc<AtomicU32>,
+    speed: Arc<AtomicU32>,
+    scopes: crate::scope::SharedScopes,
+    secs: Arc<std::sync::atomic::AtomicU32>,
+    piano: crate::scope::SharedPiano,
+    env: crate::scope::SharedEnv,
+}
+
+fn shared_audio_state() -> SharedAudioState {
+    SharedAudioState {
+        running: Arc::new(AtomicBool::new(true)),
+        frames: Arc::new(AtomicU64::new(0)),
+        pos: Arc::new(AtomicU32::new(0)),
+        tick: Arc::new(AtomicU32::new(0)),
+        speed: Arc::new(AtomicU32::new(0)),
+        scopes: std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8))),
+        secs: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
+        piano: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        env: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+    }
+}
+
+/// State owned by the audio thread (moved into the callback).
+fn audio_thread(shared: &SharedAudioState, cmd_rx: std::sync::mpsc::Receiver<Command>, channels: usize, freq: u32) -> AudioThread {
+    AudioThread {
+        cmd_rx,
+        run_data: shared.running.clone(),
+        engine: None,
+        freq,
+        cb_scopes: shared.scopes.clone(),
+        p_secs: shared.secs.clone(),
+        cb_piano: shared.piano.clone(),
+        cb_env: shared.env.clone(),
+        fr: shared.frames.clone(),
+        pos_c: shared.pos.clone(),
+        tick_c: shared.tick.clone(),
+        speed_c: shared.speed.clone(),
+        channels,
+        scratch_l: Vec::new(),
+        scratch_r: Vec::new(),
+        last_sp: false,
+    }
+}
+
+fn audio_error_callback(run_err: Arc<AtomicBool>) -> impl Fn(cpal::Error) {
+    move |e: cpal::Error| {
+        eprintln!("audio stream error: {e}");
+        run_err.store(false, Ordering::Relaxed);
     }
 }
 
