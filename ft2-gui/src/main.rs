@@ -519,7 +519,7 @@ impl Ft2App {
             chan_offset: 0,
             cur_octave: 4,
             cursor_slot: 0,
-            edit_mode: false,
+            edit_mode: true,
             editor_pattern: None,
             edit_row_skip: 1,
             cur_instr: 1,
@@ -597,7 +597,7 @@ impl Ft2App {
             dragging_smp_sb: false,
             patt_mark: [0; 4],
             ptn_jump_pos: [0; 4],
-            play_mode: 0,
+            play_mode: 1,
             logo_type: 0,
             badge_type: 0,
             help_shown: std::env::var_os("FT2_HELP").is_some(),
@@ -10814,7 +10814,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             instr_bank_offset: 0,
             sample_bank_offset: 0,
             held_btn: None,
-            play_mode: 0,
+            play_mode: 1,
         }
     } else {
         ChromeState {
@@ -10844,7 +10844,7 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             instr_bank_offset: 0,
             sample_bank_offset: 0,
             held_btn: None,
-            play_mode: 0,
+            play_mode: 1,
         }
     };
     if std::env::var("FT2_DUMP_EXT").is_ok() {

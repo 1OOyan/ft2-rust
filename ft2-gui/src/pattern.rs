@@ -1090,12 +1090,12 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
             v.v_line(631, 173, 226, PAL_DSKTOP2);
             v.v_line(1, 174, 225, PAL_DESKTOP);
             v.v_line(630, 174, 225, PAL_DESKTOP);
-        }
-        v.h_line(0, 173, 631, PAL_DSKTOP1);
-        v.h_line(1, 174, 630, PAL_DESKTOP);
-        if !chan_scroll {
-            v.h_line(1, 398, 630, PAL_DESKTOP);
-            v.h_line(0, 399, 632, PAL_DSKTOP2);
+            v.h_line(0, 173, 631, PAL_DSKTOP1);
+            v.h_line(1, 174, 630, PAL_DESKTOP);
+            if !chan_scroll {
+                v.h_line(1, 398, 630, PAL_DESKTOP);
+                v.h_line(0, 399, 632, PAL_DSKTOP2);
+            }
         }
     }
 
@@ -1110,8 +1110,9 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     draw_framework(v, 2, frm_lower_y as u16, 25, frm_h as u16, false);
     draw_framework(v, 604, frm_lower_y as u16, 26, frm_h as u16, false);
 
-    // channel columns: pattern editor shows min(numChannels, 8) columns
-    let chans_vis = chans;
+    // channel columns: C ft2_pattern_draw.c clamps ui.numChannelsShown to
+    // ui.maxVisibleChannels, so an 8-channel song never draws 10 columns
+    let chans_vis = chans.min(s.num_channels);
     let chan_width = (CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize) + 2;
     let step = chan_width + 1; // patternChannelWidth
     let mut xoffs = 28usize;

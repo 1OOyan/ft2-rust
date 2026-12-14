@@ -236,6 +236,8 @@ pub struct ChromeState<'a> {
 /// C `drawFramework` (src/ft2_gui.c:922).
 pub fn draw_framework(v: &mut Video, x: u16, y: u16, w: u16, h: u16, type1: bool) {
     let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+    // C's call sites pass heights that assume the port's inclusive-edge
+    // convention, so the box lines land on y+h-1 / x+w-1
     let (w, h) = (w - 1, h - 1);
     if type1 {
         v.h_line(x, y, w, PAL_DSKTOP1);
@@ -688,13 +690,39 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     draw_framework(v, 0, 53, 632, 15, true);
     v.text_out_shadow(Font::Font1, 4, 56, PAL_FORGRND, PAL_DSKTOP2, "Global volume");
     v.text_out_fixed(Font::Font1, 87, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.global_vol));
+    // C ft2_video.c:1060: the extended editor moves the mode text to y=56
+    // with a 443px centering area
+    {
+        let clr_x = 101 + (443 - 76) / 2;
+        v.fill_rect(clr_x, 56, 76, 11, PAL_DESKTOP);
+        let str = match s.play_mode {
+            3 => Some("> Play ptn. <"),
+            1 => Some("> Editing <"),
+            4 => Some("> Rec. sng. <"),
+            5 => Some("> Rec. ptn. <"),
+            _ => None,
+        };
+        if let Some(t) = str {
+            let x = 101 + (443 - crate::video::text_width(Font::Font1, t) as i32) / 2;
+            v.text_out(Font::Font1, x as usize, 56, PAL_FORGRND, t);
+        }
+    }
     v.text_out_shadow(Font::Font1, 545, 56, PAL_FORGRND, PAL_DSKTOP2, "Time");
     v.char_out_shadow(Font::Font1, 591, 56, PAL_FORGRND, PAL_DSKTOP2, b':');
     v.char_out_shadow(Font::Font1, 611, 56, PAL_FORGRND, PAL_DSKTOP2, b':');
     v.text_out_fixed(Font::Font1, 576, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_h as u16));
     v.text_out_fixed(Font::Font1, 596, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_m as u16));
     v.text_out_fixed(Font::Font1, 616, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_s as u16));
-    // instrument switcher: C clears 388/511 x 116 x 43, marks the src
+    // instrument switcher: C showInstrumentSwitcher frames the list pair
+    // with four type-1 strips and clears the two 120px boxes before
+    // updateInstrumentSwitcher paints highlights, indices and names
+    draw_framework(v, 386, 0, 246, 3, true);
+    draw_framework(v, 506, 3, 3, 47, true);
+    draw_framework(v, 386, 50, 246, 3, true);
+    draw_framework(v, 629, 3, 3, 47, true);
+    v.fill_rect(386, 3, 120, 47, PAL_BCKGRND);
+    v.fill_rect(509, 3, 120, 47, PAL_BCKGRND);
+    // C clears 388/511 x 116 x 43, marks the src
     // instrument with a 15px box over its index and the dst name box with
     // 98px, indices at 388/511 and names in the repositioned textboxes
     v.fill_rect(388, 5, 116, 43, PAL_BCKGRND);
