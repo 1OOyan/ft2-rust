@@ -163,8 +163,46 @@ pub const PATT_DOWN_EXT: PushButton = pb(284, 37, 18, 13, "\x02");
 pub const PTN_LEN_UP_EXT: PushButton = pb(348, 37, 18, 13, "\x01");
 pub const PTN_LEN_DOWN_EXT: PushButton = pb(365, 37, 18, 13, "\x02");
 pub const EXIT_EXT_PATT: PushButton = pb(115, 35, 46, 16, "Exit");
+/// Every button the extended chrome draws with a pressed frame: the pos-ed
+/// arrows, swap, pattern arrows, pattern length, exit and the eight bank
+/// buttons. The held-state scan walks this list in extended mode so each of
+/// them animates on press like the normal chrome's do.
+pub static EXT_CHROME_BUTTONS: [&PushButton; 32] = [
+    &POSED_POS_UP,
+    &POSED_POS_DOWN_EXT,
+    &POSED_INS,
+    &POSED_PATT_UP_EXT,
+    &POSED_PATT_DOWN_EXT,
+    &POSED_DEL_EXT,
+    &POSED_LEN_UP_EXT,
+    &POSED_LEN_DOWN_EXT,
+    &POSED_REP_UP_EXT,
+    &POSED_REP_DOWN_EXT,
+    &SWAP_BANK_EXT,
+    &PATT_UP_EXT,
+    &PATT_DOWN_EXT,
+    &PTN_LEN_UP_EXT,
+    &PTN_LEN_DOWN_EXT,
+    &EXIT_EXT_PATT,
+    &BANK_BUTTONS_EXT[0],
+    &BANK_BUTTONS_EXT[1],
+    &BANK_BUTTONS_EXT[2],
+    &BANK_BUTTONS_EXT[3],
+    &BANK_BUTTONS_EXT[4],
+    &BANK_BUTTONS_EXT[5],
+    &BANK_BUTTONS_EXT[6],
+    &BANK_BUTTONS_EXT[7],
+    &BANK_BUTTONS_EXT[8],
+    &BANK_BUTTONS_EXT[9],
+    &BANK_BUTTONS_EXT[10],
+    &BANK_BUTTONS_EXT[11],
+    &BANK_BUTTONS_EXT[12],
+    &BANK_BUTTONS_EXT[13],
+    &BANK_BUTTONS_EXT[14],
+    &BANK_BUTTONS_EXT[15],
+];
 /// C iSwitchExtX/Y/W: bank buttons in two rows of four across the top
-pub static BANK_BUTTONS_EXT: [PushButton; 8] = [
+pub static BANK_BUTTONS_EXT: [PushButton; 16] = [
     pb(221, 2, 40, 16, "01-08"),
     pb(262, 2, 40, 16, "09-10"),
     pb(303, 2, 40, 16, "11-18"),
@@ -173,6 +211,14 @@ pub static BANK_BUTTONS_EXT: [PushButton; 8] = [
     pb(262, 19, 40, 16, "29-30"),
     pb(303, 19, 40, 16, "31-38"),
     pb(344, 19, 39, 16, "39-40"),
+    pb(221, 2, 40, 16, "41-48"),
+    pb(262, 2, 40, 16, "49-50"),
+    pb(303, 2, 40, 16, "51-58"),
+    pb(344, 2, 39, 16, "59-60"),
+    pb(221, 19, 40, 16, "61-68"),
+    pb(262, 19, 40, 16, "69-70"),
+    pb(303, 19, 40, 16, "71-78"),
+    pb(344, 19, 39, 16, "79-80"),
 ];
 
 /// Instrument bank buttons (01-08 .. 79-80), two columns of eight.

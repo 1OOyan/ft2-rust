@@ -4318,7 +4318,7 @@ impl Ft2App {
         // swapped set (pbSetInstrBank9..16) sits +40 above the first
         const BANK_OFFSETS: [u8; 16] = [0, 8, 10, 18, 20, 28, 30, 38, 40, 48, 50, 58, 60, 68, 70, 78];
         if self.extended {
-            for (i, b) in framework::BANK_BUTTONS_EXT.iter().enumerate() {
+            for (i, b) in framework::BANK_BUTTONS_EXT[start..start + 8].iter().enumerate() {
                 if lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize {
                     self.instr_bank_offset = BANK_OFFSETS[start + i];
                 }
@@ -8935,9 +8935,10 @@ impl eframe::App for Ft2App {
             // C pushbutton pressed state: remember the held button's rect so
             // the draw passes pressed=true, clear on release
             if pressed && !swallowed {
-                self.held_btn = framework::ALL_BUTTONS
+                let held_list: &[&framework::PushButton] = if self.extended { &framework::EXT_CHROME_BUTTONS } else { &framework::ALL_BUTTONS };
+                self.held_btn = held_list
                     .iter()
-                    .find(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize)
+                    .find(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
                     .map(|b| [b.x, b.y, b.w, b.h]);
             }
             // release always clears pressed feedback: C clears it regardless
@@ -10153,9 +10154,13 @@ impl eframe::App for Ft2App {
                     ("shrink", &framework::SHRINK_PATT),
                 ]
                 .iter()
+                // skip the ids the extended chrome does not draw BEFORE the
+                // rect scan: logo (112,0,154,32) and stop (359,36,59,16) sit
+                // on top of the extended len/rep arrows and ptn_len_down, and
+                // dropping them after find starved those arrows entirely
+                .filter(|(id, _)| !self.extended || EXT_CLICKABLE.contains(id))
                 .find(|(_, b)| lx >= b.x as usize && lx < b.x as usize + b.w as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
-                .map(|(id, _)| *id)
-                .filter(|id| !self.extended || EXT_CLICKABLE.contains(id));
+                .map(|(id, _)| *id);
                 match hit {
                     Some("rec_sng") | Some("rec_patt") => {
                         if let Some(p) = self.player.as_ref() {
