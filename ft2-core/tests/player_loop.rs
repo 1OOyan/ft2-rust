@@ -52,7 +52,7 @@ fn seen_positions(p: &Player, timeout_ms: u64) -> Vec<u16> {
 
 #[test]
 fn player_wraps_at_the_loop_start_like_c() {
-    let Ok(p) = Player::new() else {
+    let Ok(p) = Player::new(48000) else {
         eprintln!("no audio device, skipping");
         return;
     };

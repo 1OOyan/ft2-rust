@@ -182,7 +182,7 @@ impl Default for ConfigState {
             master_vol: 256,
             interp: 1,
             bit_depth32: true,
-            out_rate: 0,
+            out_rate: 1, // C DEFAULT_AUDIO_FREQ 48000
             input_rate: 1,
             freq_slides: 1,
             latency: 1,
@@ -350,7 +350,8 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
         v.text_out_shadow(Font::Font1, 405, lat_y[i] + 1, PAL_FORGRND, PAL_DESKTOP, l);
     }
 
-    // bit depth radios
+    // bit depth radios, under C's group label at (390,47)
+    v.text_out_shadow(Font::Font1, 390, 47, PAL_FORGRND, PAL_DESKTOP, "Audio bit depth:");
     blit_radio(v, 390, 59, !st.bit_depth32);
     v.text_out_shadow(Font::Font1, 405, 60, PAL_FORGRND, PAL_DESKTOP, "16-bit");
     blit_radio(v, 453, 59, st.bit_depth32);
@@ -372,14 +373,16 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
     blit_checkbox(v, 389, 158, st.precise_bpm);
     v.text_out_shadow(Font::Font1, 389 + 16, 160, PAL_FORGRND, PAL_DESKTOP, "More precise BPM");
 
-    // output rate radios
+    // output rate radios, under C's group label at (523,3)
+    v.text_out_shadow(Font::Font1, 523, 3, PAL_FORGRND, PAL_DESKTOP, "Audio output rate:");
     let rates = ["44100Hz", "48000Hz", "96000Hz"];
     for (i, l) in rates.iter().enumerate() {
         blit_radio(v, 523, 16 + i * 14, st.out_rate as usize == i);
         v.text_out_shadow(Font::Font1, 538, 17 + i * 14, PAL_FORGRND, PAL_DESKTOP, l);
     }
 
-    // frequency slides radios
+    // frequency slides radios, under C's group label at (523,61)
+    v.text_out_shadow(Font::Font1, 523, 61, PAL_FORGRND, PAL_DESKTOP, "Frequency slides:");
     blit_radio(v, 523, 74, st.freq_slides == 0);
     v.text_out_shadow(Font::Font1, 538, 75, PAL_FORGRND, PAL_DESKTOP, "Amiga");
     blit_radio(v, 523, 88, st.freq_slides == 1);
@@ -761,6 +764,11 @@ pub fn pal_apply_shades(st: &mut ConfigState) {
 }
 
 impl ConfigState {
+    /// C config.audioFreq's three legal values in radio order
+    pub fn out_rate_hz(&self) -> u32 {
+        [44100u32, 48000, 96000][(self.out_rate as usize) % 3]
+    }
+
     /// UI preset index whose palTable slot is active (C checkRadioButton by
     /// cfg_StdPalNum)
     /// C cfg_Contrast for the selected entry (0 unless desktop/buttons)

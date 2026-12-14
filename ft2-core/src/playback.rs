@@ -121,19 +121,34 @@ pub struct Player {
 }
 
 impl Player {
-    /// Open the default output device and start a (paused-until-play) stream.
-    pub fn new() -> Result<Self, String> {
+    /// Open the default output device and start a (paused-until-play) stream
+    /// at the configured rate: C's setNewAudioSettings opens SDL at
+    /// config.audioFreq, and the port keeps the request when the device range
+    /// carries it, falling back to the device default the way C's
+    /// lastWorkingAudioFreq fallback does when a rate will not open.
+    pub fn new(desired_rate: u32) -> Result<Self, String> {
         let host = cpal::default_host();
         let device = host.default_output_device().ok_or_else(|| "no default output device found".to_string())?;
         let supported = device.default_output_config().map_err(|e| format!("default output config: {e}"))?;
 
-        let freq = supported.sample_rate(); // u32
+        let freq = match device.supported_output_configs() {
+            Ok(configs) => {
+                let mut configs = configs;
+                if configs.any(|c| (c.min_sample_rate()..=c.max_sample_rate()).contains(&desired_rate)) {
+                    desired_rate
+                } else {
+                    supported.sample_rate()
+                }
+            }
+            Err(_) => desired_rate,
+        };
         let channels = supported.channels() as usize; // u16 -> usize
         let mut stream_config = supported.config();
         // C setupAudio feeds SDL a fixed 1024-sample buffer (configAudioBufSize);
         // PulseAudio's default config pre-buffers around two seconds, which
         // delays every play/stop transition at the device, so pin C's size
         stream_config.buffer_size = cpal::BufferSize::Fixed(1024);
+        stream_config.sample_rate = freq; // cpal::SampleRate is a u32 alias
 
         let (cmd_tx, cmd_rx) = channel::<Command>();
         let frames_rendered = Arc::new(AtomicU64::new(0));
@@ -665,7 +680,7 @@ mod edit_cmd_tests {
 
     #[test]
     fn edit_command_reaches_the_engine_handler() {
-        let Ok(player) = Player::new() else {
+        let Ok(player) = Player::new(48000) else {
             eprintln!("[recdbg] no audio device, skipping");
             return;
         };

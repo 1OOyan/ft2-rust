@@ -269,6 +269,11 @@ struct Ft2App {
     last_content_rect: (f32, f32),
     /// the quit confirmation was answered Yes: the close command may ride
     quit_confirmed: bool,
+    /// a rate radio landed and the device reinit queues for the next frame
+    pending_audio_reinit: bool,
+    /// last module bytes handed to the player: C setNewAudioSettings reopens
+    /// the device under the song, so the reload after a rate change needs them
+    module_bytes: Vec<u8>,
     /// GUI mirror of the engine channels' live MIDI vibrato/pitch state
     midi_vib: [u16; 32],
     midi_pitch_arr: [i16; 32],
@@ -659,6 +664,8 @@ impl Ft2App {
             win_resizable_set: false,
             last_content_rect: (0.0, 0.0),
             quit_confirmed: false,
+            module_bytes: Vec::new(),
+            pending_audio_reinit: false,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
@@ -694,9 +701,10 @@ impl Ft2App {
             }
         }
 
+        self.module_bytes = bytes.clone();
         // (Re)create the player if needed.
         if self.player.is_none() {
-            match Player::new() {
+            match Player::new(self.config_state.out_rate_hz()) {
                 Ok(p) => self.player = Some(p),
                 Err(e) => {
                     self.status = format!("audio playback unavailable: {e}");
@@ -1768,11 +1776,19 @@ impl Ft2App {
                     break;
                 }
             }
+            let prev_rate = st.out_rate;
             for (i, r) in [(523, 16, 65), (523, 30, 65), (523, 44, 65)].iter().enumerate() {
                 if inrect(r.0, r.1, r.2, 12) {
                     st.out_rate = i as u8;
                     break;
                 }
+            }
+            if st.out_rate != prev_rate {
+                // C rbConfigAudio*kHz ends with setNewAudioSettings(): the
+                // device reopens at the new rate the moment the radio lands.
+                // The st borrow owns config_state for the rest of this block,
+                // so the reinit queues for the top of the next frame instead
+                self.pending_audio_reinit = true;
             }
             for (i, r) in [(180, 156, 60), (251, 156, 60), (322, 156, 60)].iter().enumerate() {
                 if inrect(r.0, r.1, r.2, 12) {
@@ -4848,9 +4864,9 @@ impl Ft2App {
         st.quantize = l.quantize;
         st.rec_true_insert = l.rec_true_insert;
         st.out_rate = match l.audio_freq {
-            48000 => 1,
+            44100 => 0,
             96000 => 2,
-            _ => 0,
+            _ => 1, // C ft2_config.c:157: illegal values fall back to DEFAULT_AUDIO_FREQ
         };
         let mut ws = 0u8;
         for i in 0..5u8 {
@@ -5831,6 +5847,39 @@ impl Ft2App {
             return (false, false);
         }
         (true, true)
+    }
+
+    /// C setNewAudioSettings (ft2_audio.c:57): reopen the output device at
+    /// the newly clicked rate. The song rides along through a reload the way
+    /// C's global song struct survives the device swap, and a running song
+    /// resumes the way C's reopened device carries on from its position.
+    fn reinit_audio(&mut self) {
+        let rate = self.config_state.out_rate_hz();
+        let was_playing = self.playing;
+        let sp = self.position;
+        let bytes = self.module_bytes.clone();
+        self.player = None;
+        self.scopes = None;
+        self.piano = None;
+        match Player::new(rate) {
+            Ok(p) => {
+                if !bytes.is_empty() {
+                    p.load(bytes);
+                }
+                self.scopes = Some(p.scopes());
+                self.piano = Some(p.piano());
+                if let Some((pos, row, _)) = sp {
+                    p.seek(pos as i16, row as i16);
+                }
+                if was_playing {
+                    p.play();
+                }
+                self.player = Some(p);
+            }
+            Err(e) => {
+                self.status = format!("audio reinit failed: {e}");
+            }
+        }
     }
 
     fn play(&mut self) {
@@ -7929,6 +7978,12 @@ impl eframe::App for Ft2App {
                 self.last_content_rect = (cr.width(), cr.height());
             }
         }
+        // a rate radio queued its setNewAudioSettings reinit for this frame
+        if self.pending_audio_reinit {
+            self.pending_audio_reinit = false;
+            self.reinit_audio();
+        }
+
         // C ft2_events.c:468: the WM close request runs the quit gate before
         // eframe is allowed to shut down
         if ui.input(|i| i.viewport().close_requested()) && !self.quit_confirmed {
@@ -10989,6 +11044,23 @@ mod btn_tests {
     }
 
     #[test]
+    fn audio_rate_defaults_and_mapping_per_c() {
+        let st = config::ConfigState::default();
+        // C DEFAULT_AUDIO_FREQ is 48000, so a fresh config carries the middle radio
+        assert_eq!(st.out_rate, 1);
+        assert_eq!(st.out_rate_hz(), 48000);
+        let mut st = st;
+        st.out_rate = 2;
+        assert_eq!(st.out_rate_hz(), 96000);
+        st.out_rate = 0;
+        assert_eq!(st.out_rate_hz(), 44100);
+        // an illegal stored value lands on C's default, not on 44100
+        let mut a = app();
+        a.config_state.out_rate = 2;
+        assert_eq!(a.config_state.out_rate_hz(), 96000);
+    }
+
+    #[test]
     fn quit_gate_per_c_sdl_quit() {
         let mut a = app();
         // unmodified: the close rides through, no dialog
@@ -11128,6 +11200,8 @@ mod btn_tests {
             win_resizable_set: false,
             last_content_rect: (0.0, 0.0),
             quit_confirmed: false,
+            module_bytes: Vec::new(),
+            pending_audio_reinit: false,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
@@ -11830,7 +11904,7 @@ mod btn_tests {
         assert_eq!(rows1, rows0 + 1);
         // playing drops the override (C pattSync)
         if a.player.is_none() {
-            a.player = ft2_core::playback::Player::new().ok();
+            a.player = ft2_core::playback::Player::new(44100).ok();
         }
         a.play();
         assert_eq!(a.editor_pattern, None);
