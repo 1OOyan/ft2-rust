@@ -293,112 +293,61 @@ fn s3m_samples(data: &[u8], sample_offsets: &[u32], num_samples: usize, ffi: u16
             continue;
         }
         let mut sr = Reader::new(&data[off..off + SMP_HDR_SIZE]);
-        let smp_type = sr.read_u8()?; // 1 = sample, 2 = AdLib
-        if smp_type == 2 {
-            continue; // AdLib instruments unsupported (warning only in C)
-        }
-        if smp_type != 1 {
+        let Some(info) = s3m_read_smp_info(&mut sr)? else {
             continue;
-        }
-        sr.skip(12); // junk1
-        let offset_h = sr.read_u8()? as u32;
-        let offset_l = sr.read_u16()? as u32;
-        let mut length = sr.read_i32()?;
-        let loop_start = sr.read_i32()?;
-        let loop_end = sr.read_i32()?;
-        let volume = sr.read_u8()?;
-        sr.skip(1); // junk2
-        let pack_flag = sr.read_u8()?;
-        let flags = sr.read_u8()?;
-        let mut mid_c_freq = sr.read_i32()?;
-        sr.skip(4); // junk3
-        sr.skip(2); // junk4
-        sr.skip(6); // junk5
-        let smp_name: [u8; 22] = {
-            let n = sr.read_bytes(28)?;
-            let mut a = [0u8; 22];
-            a.copy_from_slice(&n[..22]);
-            a
         };
-
-        let offset_in_file = ((offset_h << 16) | offset_l) << 4;
-        if offset_in_file >= data.len() as u32 {
+        if info.offset_in_file >= data.len() as u32 {
             continue;
         }
-        if (flags & (255 - 1 - 2 - 4)) != 0 || pack_flag != 0 {
+        if (info.flags & (255 - 1 - 2 - 4)) != 0 || info.pack_flag != 0 {
             return Err(LoadError::Corrupt);
         }
-        if offset_in_file == 0 || length <= 0 {
+        if info.offset_in_file == 0 || info.length <= 0 {
             continue;
         }
-
         let ins_idx = i + 1;
         if ins_idx > MAX_INST {
             continue;
         }
 
+        let mut mid_c_freq = info.mid_c_freq;
         if mid_c_freq > 65535 {
             mid_c_freq = 65535; // ST3 (and OpenMPT) does this
         }
         // fix "miracle man.s3m" and other broken S3Ms
-        let off_us = offset_in_file as usize;
+        let off_us = info.offset_in_file as usize;
+        let mut length = info.length;
         if off_us + length as usize > data.len() {
             length = (data.len() - off_us) as i32;
         }
-
-        let has_loop = flags & 1 != 0;
-        let stereo = flags & 2 != 0;
-        let sample_16bit = flags & 4 != 0;
-
-        if stereo {
+        if info.stereo() {
             length <<= 1;
         }
 
-        let data_off = off_us;
         let raw_len = length as usize;
-        let raw = if data_off + raw_len > data.len() {
-            &data[data_off..]
+        let raw = if off_us + raw_len > data.len() {
+            &data[off_us..]
         } else {
-            &data[data_off..data_off + raw_len]
+            &data[off_us..off_us + raw_len]
         };
 
-        let pcm: SamplePcm = if sample_16bit {
-            if ffi == 2 {
-                SamplePcm::from_i16(&conv16_bit_raw(raw, stereo))
-            } else if stereo {
-                SamplePcm::from_i16(&downmix_stereo_i16(raw))
-            } else {
-                let vals: Vec<i16> = raw.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
-                SamplePcm::from_i16(&vals)
-            }
-        } else if ffi == 2 {
-            SamplePcm::from_i8(&conv8_bit_raw(raw, stereo))
-        } else if stereo {
-            SamplePcm::from_i8(&downmix_stereo_i8(raw))
-        } else {
-            SamplePcm::from_i8(&raw.iter().map(|&b| b as i8).collect::<Vec<i8>>())
-        };
+        let pcm = s3m_smp_pcm(raw, info.stereo(), info.sample_16bit(), ffi);
+        let (loop_start_v, mut loop_length) = s3m_smp_loop(length, info.loop_start, info.loop_end);
 
-        let mut loop_length = loop_end - loop_start;
-        let mut loop_start_v = loop_start;
-        if loop_length <= 1 || loop_start_v + loop_length > length || loop_length == 0 {
-            loop_start_v = 0;
-            loop_length = 0;
-        }
         let mut smp_flags = 0u8;
-        if has_loop && loop_length > 0 {
+        if info.has_loop() && loop_length > 0 {
             smp_flags |= LOOP_FORWARD;
         }
-        if sample_16bit {
+        if info.sample_16bit() {
             smp_flags |= SAMPLE_16BIT;
         }
 
         let mut ins = Instrument::new_empty();
-        ins.name.copy_from_slice(&smp_name);
+        ins.name.copy_from_slice(&info.name);
         let s = &mut ins.samples[0];
-        s.name.copy_from_slice(&smp_name);
+        s.name.copy_from_slice(&info.name);
         s.length = (pcm.logical_len()) as i32;
-        s.volume = volume;
+        s.volume = info.volume;
         s.loop_start = loop_start_v;
         s.loop_length = loop_length;
         s.flags = smp_flags;
@@ -413,6 +362,105 @@ fn s3m_samples(data: &[u8], sample_offsets: &[u32], num_samples: usize, ffi: u16
     }
 
     Ok(())
+}
+
+/// The S3M sample header fields the loader needs.
+struct S3mSmpInfo {
+    name: [u8; 22],
+    offset_in_file: u32,
+    length: i32,
+    loop_start: i32,
+    loop_end: i32,
+    volume: u8,
+    pack_flag: u8,
+    flags: u8,
+    mid_c_freq: i32,
+}
+
+impl S3mSmpInfo {
+    fn has_loop(&self) -> bool {
+        self.flags & 1 != 0
+    }
+    fn stereo(&self) -> bool {
+        self.flags & 2 != 0
+    }
+    fn sample_16bit(&self) -> bool {
+        self.flags & 4 != 0
+    }
+}
+
+/// Read one S3M sample header; None for AdLib (type 2) and non-sample (not 1)
+/// types, which C skips with a warning only.
+fn s3m_read_smp_info(sr: &mut Reader) -> Result<Option<S3mSmpInfo>> {
+    let smp_type = sr.read_u8()?; // 1 = sample, 2 = AdLib
+    if smp_type == 2 || smp_type != 1 {
+        return Ok(None);
+    }
+
+    sr.skip(12); // junk1
+    let offset_h = sr.read_u8()? as u32;
+    let offset_l = sr.read_u16()? as u32;
+    let length = sr.read_i32()?;
+    let loop_start = sr.read_i32()?;
+    let loop_end = sr.read_i32()?;
+    let volume = sr.read_u8()?;
+    sr.skip(1); // junk2
+    let pack_flag = sr.read_u8()?;
+    let flags = sr.read_u8()?;
+    let mid_c_freq = sr.read_i32()?;
+    sr.skip(4); // junk3
+    sr.skip(2); // junk4
+    sr.skip(6); // junk5
+    let name: [u8; 22] = {
+        let n = sr.read_bytes(28)?;
+        let mut a = [0u8; 22];
+        a.copy_from_slice(&n[..22]);
+        a
+    };
+
+    let offset_in_file = ((offset_h << 16) | offset_l) << 4;
+    Ok(Some(S3mSmpInfo {
+        name,
+        offset_in_file,
+        length,
+        loop_start,
+        loop_end,
+        volume,
+        pack_flag,
+        flags,
+        mid_c_freq,
+    }))
+}
+
+/// Raw S3M bytes -> SamplePcm (8/16-bit, mono/stereo, FFI downmix).
+fn s3m_smp_pcm(raw: &[u8], stereo: bool, sample_16bit: bool, ffi: u16) -> SamplePcm {
+    if sample_16bit {
+        if ffi == 2 {
+            SamplePcm::from_i16(&conv16_bit_raw(raw, stereo))
+        } else if stereo {
+            SamplePcm::from_i16(&downmix_stereo_i16(raw))
+        } else {
+            let vals: Vec<i16> = raw.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+            SamplePcm::from_i16(&vals)
+        }
+    } else if ffi == 2 {
+        SamplePcm::from_i8(&conv8_bit_raw(raw, stereo))
+    } else if stereo {
+        SamplePcm::from_i8(&downmix_stereo_i8(raw))
+    } else {
+        SamplePcm::from_i8(&raw.iter().map(|&b| b as i8).collect::<Vec<i8>>())
+    }
+}
+
+/// C's loop fixup: an unusable loop is dropped.
+fn s3m_smp_loop(length: i32, loop_start: i32, loop_end: i32) -> (i32, i32) {
+    let mut loop_length = loop_end - loop_start;
+    let mut loop_start_v = loop_start;
+    if loop_length <= 1 || loop_start_v + loop_length > length || loop_length == 0 {
+        loop_start_v = 0;
+        loop_length = 0;
+    }
+    (loop_start_v, loop_length)
 }
 
 /// S3M header fields after the fixed-size walk and validation.
