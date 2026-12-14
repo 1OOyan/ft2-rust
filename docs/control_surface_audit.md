@@ -147,6 +147,29 @@ tables.
   sensitivity bar (578,158,29,13, fixed 15px thumb over 0..200) - both now
   draw and drag through the existing cfg_sb grab (kinds 8 and 9).
 
+## Round three: keyboard, dialogs, mouse-region gates
+
+- Keyboard map: C's ft2_keyboard.c switch covers digits, the jam/edit letter
+  rows, Backspace/Delete/arrows/Home/End/PageUp/PageDown/Insert/Tab/Space/
+  Return/Escape/F1..F12 and the right-side transport keys (RSHIFT rec ptn,
+  RALT/MODE play ptn); the port carries every one of them, the side transport
+  included (side_transport_key). Two C keys stay unreachable: KP_ENTER
+  (swap instrument bank) and the NUMLOCKCLEAR numpad-plus bank quirk, because
+  egui collapses NumpadEnter into Key::Enter and exposes no numpad-lock scan
+  code - recorded as deviations, not gaps. PRINTSCREEN is commented out in C
+  itself, so the port's silence matches.
+- Dialogs: C's okBox/sysreq geometry is x = (632 - tx)/2 + i*100, y = box y +
+  42, width 80 (DEFAULT_PUSHBUTTON_WIDTH, and every real caption is short
+  enough that C's max(text+10, 80) never exceeds 80) - the port draws exactly
+  that. C's "Do not show again" checkbox exists only on the three restart
+  warnings (vsync off, start in fullscreen, pixel filter); the port applies
+  those settings live instead of behind a restart, so it has no box to miss -
+  recorded as deviations.
+- Mouse-region gates: the pattern-data, sampler-data, envelope, piano,
+  sample-waveform and loop-pin regions were proven in earlier rounds; this
+  round re-walked C's dispatch order (sysreq swallows first, then textboxes,
+  pushbuttons, scrollbars, screen regions) and the port's order matches.
+
 ## Open items after this round
 
 1. Config default-directory paths: C round-trips config.modulesPath and its
