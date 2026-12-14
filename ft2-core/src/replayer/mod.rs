@@ -1057,22 +1057,7 @@ impl Engine {
             self.module.song.pos_jump_flag = false;
 
             if self.play_mode != PLAYMODE_PATT && self.play_mode != PLAYMODE_RECPATT {
-                if self.bxx_overflow {
-                    if std::env::var_os("FT2_RECDBG").is_some() {
-                        eprintln!("[recdbg] bxx overflow advance: song_pos 0 (was {})", self.module.song.song_pos);
-                    }
-                    self.module.song.song_pos = 0;
-                    self.bxx_overflow = false;
-                } else {
-                    self.module.song.song_pos += 1;
-                    if self.module.song.song_pos >= self.module.song.song_length as i16 {
-                        self.wav_reached_end = true;
-                        if std::env::var_os("FT2_RECDBG").is_some() {
-                            eprintln!("[recdbg] song end wrap to loop_start={}", self.module.song.song_loop_start);
-                        }
-                        self.module.song.song_pos = self.module.song.song_loop_start as i16;
-                    }
-                }
+                self.advance_song_pos();
 
                 let pos = (self.module.song.song_pos as usize) & 0xFF;
                 self.module.song.patt_num = self.module.song.orders[pos] as i16;
@@ -1083,6 +1068,27 @@ impl Engine {
             // FT2 pattern-loop bug: clamp row to 0 if it overflowed the pattern
             if self.module.song.row >= self.module.song.curr_num_rows {
                 self.module.song.row = 0;
+            }
+        }
+    }
+
+    /// Song-pos advance at pattern end: bxx overflow wraps to 0, the song
+    /// end wraps to loop_start (with the WAV end flag).
+    fn advance_song_pos(&mut self) {
+        if self.bxx_overflow {
+            if std::env::var_os("FT2_RECDBG").is_some() {
+                eprintln!("[recdbg] bxx overflow advance: song_pos 0 (was {})", self.module.song.song_pos);
+            }
+            self.module.song.song_pos = 0;
+            self.bxx_overflow = false;
+        } else {
+            self.module.song.song_pos += 1;
+            if self.module.song.song_pos >= self.module.song.song_length as i16 {
+                self.wav_reached_end = true;
+                if std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("[recdbg] song end wrap to loop_start={}", self.module.song.song_loop_start);
+                }
+                self.module.song.song_pos = self.module.song.song_loop_start as i16;
             }
         }
     }
