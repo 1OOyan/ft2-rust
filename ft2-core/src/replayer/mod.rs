@@ -452,32 +452,45 @@ impl Engine {
         };
 
         // --- fadeout on key off ---
-        {
-            let ch = &mut self.channels[ch_idx];
-            if ch.key_off {
-                if (ch.fadeout_speed as u32) > (ch.fadeout_vol as u32) {
-                    ch.fadeout_vol = 0;
-                    ch.fadeout_speed = 0;
-                } else {
-                    ch.fadeout_vol = ch.fadeout_vol.wrapping_sub(ch.fadeout_speed);
-                }
-                ch.status |= CS_UPDATE_VOL;
-            }
-        }
+        self.channel_fadeout(ch_idx);
 
         let mute = self.channels[ch_idx].mute;
         let global_volume = self.module.song.global_volume;
 
         // --- volume ---
+        self.channel_volume(ch_idx, &vol_env, global_volume, mute);
+
+        // --- panning envelope ---
+        self.channels[ch_idx].final_pan = self.channel_pan(ch_idx, &pan_env);
+
+        // --- auto vibrato ---
+        self.channel_auto_vib(ch_idx, auto_vib_depth, auto_vib_rate, auto_vib_type);
+    }
+
+    /// Fadeout on key off: C's wrap-subtract with the speed-over-volume stop.
+    fn channel_fadeout(&mut self, ch_idx: usize) {
+        let ch = &mut self.channels[ch_idx];
+        if ch.key_off {
+            if (ch.fadeout_speed as u32) > (ch.fadeout_vol as u32) {
+                ch.fadeout_vol = 0;
+                ch.fadeout_speed = 0;
+            } else {
+                ch.fadeout_vol = ch.fadeout_vol.wrapping_sub(ch.fadeout_speed);
+            }
+            ch.status |= CS_UPDATE_VOL;
+        }
+    }
+
+    /// volume = globalVol * outVol * fadeoutVol * envVal
+    fn channel_volume(&mut self, ch_idx: usize, vol_env: &Envelope, global_volume: u16, mute: bool) {
         if !mute {
             let mut env_val: i32 = 0;
             let use_env = vol_env.enabled();
 
             if use_env {
-                env_val = self.vol_env_step(ch_idx, &vol_env);
+                env_val = self.vol_env_step(ch_idx, vol_env);
             }
 
-            // volume = globalVol * outVol * fadeoutVol * envVal
             let vol = (global_volume as i32) * (self.channels[ch_idx].out_vol as i32) * (self.channels[ch_idx].fadeout_vol as i32);
             let mut f_vol = (vol as f32) * (1.0 / (64.0 * 64.0 * 32768.0));
             if use_env {
@@ -496,10 +509,13 @@ impl Engine {
         } else {
             self.channels[ch_idx].f_final_vol = 0.0;
         }
+    }
 
-        // --- panning envelope ---
-        let final_pan = if pan_env.enabled() {
-            let mut env_val = self.pan_env_step(ch_idx, &pan_env);
+    /// Panning envelope: C's mirrored pan_mul, center-offset env value and
+    /// int8 add.
+    fn channel_pan(&mut self, ch_idx: usize, pan_env: &Envelope) -> u8 {
+        if pan_env.enabled() {
+            let mut env_val = self.pan_env_step(ch_idx, pan_env);
             let ch = &self.channels[ch_idx];
             let out_pan = ch.out_pan;
 
@@ -517,30 +533,16 @@ impl Engine {
             fp
         } else {
             self.channels[ch_idx].out_pan
-        };
-        self.channels[ch_idx].final_pan = final_pan;
+        }
+    }
 
-        // --- auto vibrato ---
+    /// Auto vibrato sweep/amplitude, position, shape table and the int16
+    /// period addition with C's unsigned 32000 gate.
+    fn channel_auto_vib(&mut self, ch_idx: usize, auto_vib_depth: u8, auto_vib_rate: u8, auto_vib_type: u8) {
         let midi_vib_depth = self.channels[ch_idx].midi_vib_depth;
 
         if midi_vib_depth > 0 || auto_vib_depth > 0 {
-            let mut auto_vib_amp;
-            {
-                let ch = &mut self.channels[ch_idx];
-                if ch.auto_vib_sweep > 0 {
-                    auto_vib_amp = ch.auto_vib_sweep;
-                    if !ch.key_off {
-                        auto_vib_amp = auto_vib_amp.wrapping_add(ch.auto_vib_amp);
-                        if (auto_vib_amp >> 8) > auto_vib_depth as u16 {
-                            auto_vib_amp = (auto_vib_depth as u16) << 8;
-                            ch.auto_vib_sweep = 0;
-                        }
-                        ch.auto_vib_amp = auto_vib_amp;
-                    }
-                } else {
-                    auto_vib_amp = ch.auto_vib_amp;
-                }
-            }
+            let mut auto_vib_amp = self.auto_vib_amp(ch_idx, auto_vib_depth);
 
             auto_vib_amp = auto_vib_amp.wrapping_add(midi_vib_depth);
             {
@@ -549,25 +551,7 @@ impl Engine {
             }
 
             let auto_vib_pos = self.channels[ch_idx].auto_vib_pos;
-            let auto_vib_val: i16 = match auto_vib_type {
-                1 => {
-                    // square
-                    if auto_vib_pos > 127 {
-                        64
-                    } else {
-                        -64
-                    }
-                }
-                2 => {
-                    // ramp up
-                    ((((auto_vib_pos as i32 >> 1) + 64) & 127) - 64) as i16
-                }
-                3 => {
-                    // ramp down
-                    (((-(auto_vib_pos as i32 >> 1) + 64) & 127) - 64) as i16
-                }
-                _ => crate::tables::AUTOVIB_SINE_TAB[auto_vib_pos as usize] as i16,
-            };
+            let auto_vib_val = self.autovib_wave(auto_vib_pos, auto_vib_type);
 
             // C computes the addition as int16_t arithmetic: the amplitude is
             // cast through int16_t (amps above 32767, i.e. depth > 128, become
@@ -587,6 +571,51 @@ impl Engine {
         } else {
             let ch = &mut self.channels[ch_idx];
             ch.final_period = ch.out_period;
+        }
+    }
+
+    /// Auto-vib sweep ramp while the key is on, clamped to the depth.
+    fn auto_vib_amp(&mut self, ch_idx: usize, auto_vib_depth: u8) -> u16 {
+        let mut auto_vib_amp;
+        {
+            let ch = &mut self.channels[ch_idx];
+            if ch.auto_vib_sweep > 0 {
+                auto_vib_amp = ch.auto_vib_sweep;
+                if !ch.key_off {
+                    auto_vib_amp = auto_vib_amp.wrapping_add(ch.auto_vib_amp);
+                    if (auto_vib_amp >> 8) > auto_vib_depth as u16 {
+                        auto_vib_amp = (auto_vib_depth as u16) << 8;
+                        ch.auto_vib_sweep = 0;
+                    }
+                    ch.auto_vib_amp = auto_vib_amp;
+                }
+            } else {
+                auto_vib_amp = ch.auto_vib_amp;
+            }
+        }
+        auto_vib_amp
+    }
+
+    /// The auto-vib wave shape: square, ramp up, ramp down or sine table.
+    fn autovib_wave(&self, auto_vib_pos: u8, auto_vib_type: u8) -> i16 {
+        match auto_vib_type {
+            1 => {
+                // square
+                if auto_vib_pos > 127 {
+                    64
+                } else {
+                    -64
+                }
+            }
+            2 => {
+                // ramp up
+                ((((auto_vib_pos as i32 >> 1) + 64) & 127) - 64) as i16
+            }
+            3 => {
+                // ramp down
+                (((-(auto_vib_pos as i32 >> 1) + 64) & 127) - 64) as i16
+            }
+            _ => crate::tables::AUTOVIB_SINE_TAB[auto_vib_pos as usize] as i16,
         }
     }
 
