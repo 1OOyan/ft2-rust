@@ -31,6 +31,10 @@ on:
 
 permissions:
   contents: write
+  # the publish wait step polls the caches API with the job token, which needs
+  # this scope to list entries (measured 2026-12-14: without it the poll saw
+  # zero entries while the cache list plainly carried both keys)
+  actions: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -186,8 +190,13 @@ jobs:
         # wait for both keys to appear instead of racing the commit
         run: |
           for i in $(seq 1 36); do
-            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
-              --jq ".actions_cache_entries[] | select(.key == \"ft2-rel-pkg-$GITHUB_RUN_ID\" or .key == \"ft2-rel-msi-$GITHUB_RUN_ID\") | .key" | sort -u | wc -l)
+            if ! gh api "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
+              --jq ".actions_cache_entries[] | select(.key == \"ft2-rel-pkg-$GITHUB_RUN_ID\" or .key == \"ft2-rel-msi-$GITHUB_RUN_ID\") | .key" > /tmp/ft2_caches.txt 2>/dev/null; then
+              echo "caches API unavailable; falling back to a fixed wait"
+              sleep 90
+              exit 0
+            fi
+            found=$(sort -u /tmp/ft2_caches.txt | wc -l)
             if [ "$found" -ge 2 ]; then
               echo "both cache entries committed"
               exit 0
