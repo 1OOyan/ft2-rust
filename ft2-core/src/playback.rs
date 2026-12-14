@@ -450,34 +450,21 @@ impl AudioThread {
                 precise_bpm,
             } => self.cmd_config(interp, amp, master_vol, bit_depth32, vol_ramp, precise_bpm),
             Command::Edit { patt, row, ch, cell } => self.cmd_edit(patt, row, ch, cell),
-            other => self.cmd_engine_simple(other),
-        }
-    }
-
-    fn cmd_load(&mut self, bytes: Vec<u8>) {
-        match load_module_auto(&bytes) {
-            Ok(module) => {
-                let freq = self.freq;
-                let eng = self.engine.get_or_insert_with(|| Engine::new(freq));
-                eng.attach_scopes(self.cb_scopes.clone());
-                eng.attach_secs(self.p_secs.clone());
-                eng.attach_piano(self.cb_piano.clone());
-                eng.attach_env(self.cb_env.clone());
-                eng.load_module(module);
+            _ => {
+                if matches!(
+                    cmd,
+                    Command::Stop | Command::Seek { .. } | Command::SetSongRow { .. } | Command::StopVoices | Command::Pause { .. } | Command::ZapSong
+                ) {
+                    self.cmd_transport(cmd);
+                } else {
+                    self.cmd_engine_simple(cmd);
+                }
             }
-            Err(err) => eprintln!("XM load error: {err}"),
         }
     }
 
-    fn cmd_play(&mut self, mode: i8, row: i16) {
-        recdbg("recv Play");
-        if let Some(e) = self.engine.as_mut() {
-            e.start_playing(mode, row);
-        }
-    }
-
-    /// The engine-forwarding commands.
-    fn cmd_engine_simple(&mut self, cmd: Command) {
+    /// Transport commands: stop, seek, song row, voice kill, pause, zap.
+    fn cmd_transport(&mut self, cmd: Command) {
         match cmd {
             Command::Stop => {
                 recdbg("recv Stop");
@@ -513,6 +500,35 @@ impl AudioThread {
                     e.zap_song();
                 }
             }
+            _ => {}
+        }
+    }
+
+    fn cmd_load(&mut self, bytes: Vec<u8>) {
+        match load_module_auto(&bytes) {
+            Ok(module) => {
+                let freq = self.freq;
+                let eng = self.engine.get_or_insert_with(|| Engine::new(freq));
+                eng.attach_scopes(self.cb_scopes.clone());
+                eng.attach_secs(self.p_secs.clone());
+                eng.attach_piano(self.cb_piano.clone());
+                eng.attach_env(self.cb_env.clone());
+                eng.load_module(module);
+            }
+            Err(err) => eprintln!("XM load error: {err}"),
+        }
+    }
+
+    fn cmd_play(&mut self, mode: i8, row: i16) {
+        recdbg("recv Play");
+        if let Some(e) = self.engine.as_mut() {
+            e.start_playing(mode, row);
+        }
+    }
+
+    /// Voice/scope commands: sample preview, jam tone, scope advance, quit.
+    fn cmd_engine_simple(&mut self, cmd: Command) {
+        match cmd {
             Command::PlaySample {
                 ch,
                 ins,
