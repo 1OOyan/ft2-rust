@@ -11435,109 +11435,14 @@ impl Ft2App {
 /// With a module path, the chrome readouts show that module's real data so
 /// pixel diffs against the C reference are pure layout/graphics.
 fn dump_video(path: &str, module_path: Option<&str>) {
-    use framework::ChromeState;
     use video::Video;
     let mut v = Video::new();
-
-    let cstr = |b: &[u8]| -> String {
-        let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-        String::from_utf8_lossy(&b[..end]).into_owned()
-    };
-
-    let module_owned = module_path.map(|mp| {
-        let data = std::fs::read(mp).unwrap_or_default();
-        match load_module_auto(&data) {
-            Ok(m) => m,
-            Err(e) => panic!("{mp}: {e:?}"),
-        }
-    });
+    let module_owned = dump_module(module_path);
     let orders = [0u8; 64];
     let state = if let Some(module) = &module_owned {
-        let song = &module.song;
-        let dump_pos: usize = std::env::var("FT2_DUMP_POS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-        let edit_pattern = song.orders[dump_pos % song.song_length as usize] as usize;
-        let mut instr_names: [&str; 8] = [""; 8];
-        for (i, slot) in module.instruments.iter().take(9).skip(1).enumerate() {
-            if let Some(ins) = slot {
-                instr_names[i] = Box::leak(cstr(&ins.name).into_boxed_str());
-            }
-        }
-        let mut sample_names: [&str; 5] = [""; 5];
-        if let Some(ins) = module.instruments.get(1).and_then(|o| o.as_ref()) {
-            for (i, smp) in ins.samples.iter().take(5).enumerate() {
-                sample_names[i] = Box::leak(cstr(&smp.name).into_boxed_str());
-            }
-        }
-        let song_name: &str = Box::leak(cstr(&song.name).into_boxed_str());
-        let orders: &[u8] = &song.orders[..song.song_length as usize];
-        // capture state: playback ran for a short time before the stop, so the
-        // song position (and thus the edited pattern) is not necessarily 0
-        let song_pos: u16 = std::env::var("FT2_DUMP_POS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
-            .min(song.song_length.saturating_sub(1));
-        ChromeState {
-            name_edit: None,
-            instr_bank_swapped: false,
-            song_pos,
-            song_length: song.song_length,
-            loop_start: song.song_loop_start,
-            orders,
-            bpm: song.bpm,
-            speed: song.speed,
-            logo_type: 0,
-            badge_type: 0,
-            row_skip: 1,
-            edit_pattern: edit_pattern as u16,
-            patt_len: module.pattern_num_rows[edit_pattern] as u16,
-            global_vol: song.global_volume,
-            time_h: 0,
-            time_m: 0,
-            time_s: 0,
-            song_name,
-            instr_names,
-            sample_names,
-            src_instr: 1,
-            cur_instr: 1,
-            src_smp: 0,
-            cur_smp: 0,
-            instr_bank_offset: 0,
-            sample_bank_offset: 0,
-            held_btn: None,
-            play_mode: 1,
-        }
+        dump_chrome_state_mod(module)
     } else {
-        ChromeState {
-            name_edit: None,
-            instr_bank_swapped: false,
-            logo_type: 0,
-            badge_type: 0,
-            song_pos: 8,
-            song_length: 20,
-            loop_start: 0,
-            orders: &orders,
-            bpm: 131,
-            speed: 7,
-            row_skip: 1,
-            edit_pattern: 5,
-            patt_len: 64,
-            global_vol: 64,
-            time_h: 0,
-            time_m: 0,
-            time_s: 0,
-            song_name: "Crisp",
-            instr_names: ["Bass"; 8],
-            sample_names: [""; 5],
-            src_instr: 1,
-            cur_instr: 1,
-            src_smp: 0,
-            cur_smp: 0,
-            instr_bank_offset: 0,
-            sample_bank_offset: 0,
-            held_btn: None,
-            play_mode: 1,
-        }
+        dump_chrome_state_default(&orders)
     };
     if std::env::var("FT2_DUMP_EXT").is_ok() {
         framework::draw_main_chrome_ext(&mut v, &state);
@@ -11545,10 +11450,131 @@ fn dump_video(path: &str, module_path: Option<&str>) {
         let mut dump_cc: Option<usize> = None;
         framework::draw_main_chrome(&mut v, &state, &mut dump_cc);
     }
+    let dump_muted = [false; 32];
+    let mut dump_rec = [false; 32];
+    dump_rec[0] = true;
+    dump_rec[1] = true;
+    dump_rec[2] = true;
+    dump_rec[3] = true;
+    pattern::draw_pattern_region(&mut v, &mut dump_pattern_state(&module_owned, &dump_muted, &dump_rec));
+    let rgb = v.to_rgb();
+    let mut out = format!("P6\n{} {}\n255\n", video::SCREEN_W, video::SCREEN_H).into_bytes();
+    out.extend_from_slice(&rgb);
+    match std::fs::write(path, out) {
+        Ok(()) => eprintln!("wrote {path}"),
+        Err(e) => eprintln!("write ppm: {e}"),
+    }
+}
+
+fn dump_env_usize(key: &str) -> usize {
+    std::env::var(key).ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+fn dump_cstr(b: &[u8]) -> String {
+    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    String::from_utf8_lossy(&b[..end]).into_owned()
+}
+
+fn dump_module(module_path: Option<&str>) -> Option<ft2_core::data::Module> {
+    let module_path = module_path?;
+    let data = std::fs::read(module_path).unwrap_or_default();
+    match load_module_auto(&data) {
+        Ok(m) => Some(m),
+        Err(e) => panic!("{module_path}: {e:?}"),
+    }
+}
+
+fn dump_chrome_state_mod(module: &ft2_core::data::Module) -> framework::ChromeState<'_> {
+    let song = &module.song;
+    let dump_pos: usize = dump_env_usize("FT2_DUMP_POS");
+    let edit_pattern = song.orders[dump_pos % song.song_length as usize] as usize;
+    let mut instr_names: [&str; 8] = [""; 8];
+    for (i, slot) in module.instruments.iter().take(9).skip(1).enumerate() {
+        if let Some(ins) = slot {
+            instr_names[i] = Box::leak(dump_cstr(&ins.name).into_boxed_str());
+        }
+    }
+    let mut sample_names: [&str; 5] = [""; 5];
+    if let Some(ins) = module.instruments.get(1).and_then(|o| o.as_ref()) {
+        for (i, smp) in ins.samples.iter().take(5).enumerate() {
+            sample_names[i] = Box::leak(dump_cstr(&smp.name).into_boxed_str());
+        }
+    }
+    let song_name: &str = Box::leak(dump_cstr(&song.name).into_boxed_str());
+    let orders: &[u8] = &song.orders[..song.song_length as usize];
+    // capture state: playback ran for a short time before the stop, so the
+    // song position (and thus the edited pattern) is not necessarily 0
+    let song_pos: u16 = (dump_env_usize("FT2_DUMP_POS") as u16).min(song.song_length.saturating_sub(1));
+    framework::ChromeState {
+        name_edit: None,
+        instr_bank_swapped: false,
+        song_pos,
+        song_length: song.song_length,
+        loop_start: song.song_loop_start,
+        orders,
+        bpm: song.bpm,
+        speed: song.speed,
+        logo_type: 0,
+        badge_type: 0,
+        row_skip: 1,
+        edit_pattern: edit_pattern as u16,
+        patt_len: module.pattern_num_rows[edit_pattern] as u16,
+        global_vol: song.global_volume,
+        time_h: 0,
+        time_m: 0,
+        time_s: 0,
+        song_name,
+        instr_names,
+        sample_names,
+        src_instr: 1,
+        cur_instr: 1,
+        src_smp: 0,
+        cur_smp: 0,
+        instr_bank_offset: 0,
+        sample_bank_offset: 0,
+        held_btn: None,
+        play_mode: 1,
+    }
+}
+
+fn dump_chrome_state_default(orders: &[u8]) -> framework::ChromeState<'_> {
+    framework::ChromeState {
+        name_edit: None,
+        instr_bank_swapped: false,
+        logo_type: 0,
+        badge_type: 0,
+        song_pos: 8,
+        song_length: 20,
+        loop_start: 0,
+        orders,
+        bpm: 131,
+        speed: 7,
+        row_skip: 1,
+        edit_pattern: 5,
+        patt_len: 64,
+        global_vol: 64,
+        time_h: 0,
+        time_m: 0,
+        time_s: 0,
+        song_name: "Crisp",
+        instr_names: ["Bass"; 8],
+        sample_names: [""; 5],
+        src_instr: 1,
+        cur_instr: 1,
+        src_smp: 0,
+        cur_smp: 0,
+        instr_bank_offset: 0,
+        sample_bank_offset: 0,
+        held_btn: None,
+        play_mode: 1,
+    }
+}
+
+fn dump_pattern_state<'a>(module_owned: &'a Option<ft2_core::data::Module>, muted: &'a [bool], rec: &'a [bool]) -> pattern::PatternState<'a> {
     let (notes, num_rows) = module_owned
         .as_ref()
         .map(|m| {
-            let dump_pos: usize = std::env::var("FT2_DUMP_POS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+            let dump_pos: usize = dump_env_usize("FT2_DUMP_POS");
             let patt = m.song.orders[dump_pos % m.song.song_length as usize] as usize;
             match m.patterns.get(patt) {
                 Some(Some(p)) => (&p.notes[..], p.num_rows),
@@ -11556,69 +11582,52 @@ fn dump_video(path: &str, module_path: Option<&str>) {
             }
         })
         .unwrap_or((&[][..], 64));
-    let dump_muted = [false; 32];
-    let mut dump_rec = [false; 32];
-    dump_rec[0] = true;
-    dump_rec[1] = true;
-    dump_rec[2] = true;
-    dump_rec[3] = true;
-    pattern::draw_pattern_region(
-        &mut v,
-        &mut pattern::PatternState {
-            help: false,
-            extended: std::env::var("FT2_DUMP_EXT").is_ok(),
-            framework: true,
-            lined: false,
-            interp: 1,
-            num_channels: module_owned.as_ref().map(|m| m.song.num_channels).unwrap_or(8),
-            // matches the C reference capture state: argv load auto-plays and
-            // the capture was stopped with the pattern cursor at row 2
-            curr_row: std::env::var("FT2_DUMP_ROW").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
-            notes,
-            num_rows,
-            muted: &dump_muted,
-            rec: &dump_rec,
-            cursor_ch: std::env::var("FT2_DUMP_CURSOR").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
-            cursor_slot: 0,
-            chan_offset: 0,
-            stretch: false,
-            show_zeroes: false,
-            alt_layout: true,
-            acc: false,
-            show_vol: true,
-            font: 0,
-            line_colors: true,
-            chan_nums: true,
-            max_chans: 8,
-            max_chans_gate: 8,
-            mark: [0; 4],
-            held_btn: None,
-            scopes: None,
-            transpose: false,
-            adv_edit: false,
-            inst_ext: false,
-            ie_midi_on: false,
-            ie_mute: false,
-            ie_ch: 0,
-            ie_prg: 0,
-            ie_bend: 0,
-            se_ext: false,
-            adv_src_instr: 1,
-            adv_cur_instr: 1,
-            adv_mask_enable: false,
-            adv_copy_mask: [false; 5],
-            adv_paste_mask: [false; 5],
-            adv_transp_mask: [false; 5],
-            about: false,
-        },
-    );
-
-    let rgb = v.to_rgb();
-    let mut out = format!("P6\n{} {}\n255\n", video::SCREEN_W, video::SCREEN_H).into_bytes();
-    out.extend_from_slice(&rgb);
-    match std::fs::write(path, out) {
-        Ok(()) => eprintln!("wrote {path}"),
-        Err(e) => eprintln!("write ppm: {e}"),
+    pattern::PatternState {
+        help: false,
+        extended: std::env::var("FT2_DUMP_EXT").is_ok(),
+        framework: true,
+        lined: false,
+        interp: 1,
+        num_channels: module_owned.as_ref().map(|m| m.song.num_channels).unwrap_or(8),
+        // matches the C reference capture state: argv load auto-plays and
+        // the capture was stopped with the pattern cursor at row 2
+        curr_row: dump_env_usize("FT2_DUMP_ROW") as u16,
+        notes,
+        num_rows,
+        muted,
+        rec,
+        cursor_ch: dump_env_usize("FT2_DUMP_CURSOR"),
+        cursor_slot: 0,
+        chan_offset: 0,
+        stretch: false,
+        show_zeroes: false,
+        alt_layout: true,
+        acc: false,
+        show_vol: true,
+        font: 0,
+        line_colors: true,
+        chan_nums: true,
+        max_chans: 8,
+        max_chans_gate: 8,
+        mark: [0; 4],
+        held_btn: None,
+        scopes: None,
+        transpose: false,
+        adv_edit: false,
+        inst_ext: false,
+        ie_midi_on: false,
+        ie_mute: false,
+        ie_ch: 0,
+        ie_prg: 0,
+        ie_bend: 0,
+        se_ext: false,
+        adv_src_instr: 1,
+        adv_cur_instr: 1,
+        adv_mask_enable: false,
+        adv_copy_mask: [false; 5],
+        adv_paste_mask: [false; 5],
+        adv_transp_mask: [false; 5],
+        about: false,
     }
 }
 
