@@ -10828,11 +10828,7 @@ impl Ft2App {
 
     fn run_sysreq_action(&mut self, action: &SysAction, choice: u8) {
         match action {
-            SysAction::Sample => match choice {
-                1 => self.start_sampling(false),
-                2 => self.start_sampling(true),
-                _ => {}
-            },
+            SysAction::Sample => self.sysreq_sample(choice),
             SysAction::DiskOpDelete(idx) => {
                 if choice == 1 {
                     self.diskop_delete(*idx);
@@ -10860,8 +10856,7 @@ impl Ft2App {
             }
             SysAction::DiskOpSave(item, path, name) => {
                 if choice == 1 {
-                    let (item, path, name) = (*item, path.clone(), name.clone());
-                    self.diskop_write(item, path, name);
+                    self.diskop_write(*item, path.clone(), name.clone());
                 }
             }
             SysAction::TrimRun => {
@@ -10869,34 +10864,7 @@ impl Ft2App {
                     self.trim_run_now();
                 }
             }
-            SysAction::NibblesOver => {
-                // C: name prompts for each player whose score beats rank 9
-                let two = self.nibbles.num_players == 1;
-                let p1 = self.nibbles.p1_score;
-                let p2 = self.nibbles.p2_score;
-                if p1 > self.high_scores[9].score {
-                    self.sfx_input = Some(smpfx::SfxInput {
-                        prompt: "Player 1 - Enter your name:",
-                        buf: "Unknown".to_string(),
-                        action: 12,
-                        min: 0,
-                        max: 0,
-                        even: false,
-                        text: true,
-                    });
-                    let _ = (p2, two);
-                } else if two && p2 > self.high_scores[9].score {
-                    self.sfx_input = Some(smpfx::SfxInput {
-                        prompt: "Player 2 - Enter your name:",
-                        buf: "Unknown".to_string(),
-                        action: 13,
-                        min: 0,
-                        max: 0,
-                        even: false,
-                        text: true,
-                    });
-                }
-            }
+            SysAction::NibblesOver => self.sysreq_nibbles_over(),
             SysAction::NibblesDied => {
                 // C shows the death message first, then the GAME OVER box
                 self.open_sysreq(vec!["OK"], SysAction::NibblesOver, "Nibbles message", self.nib_died_msg);
@@ -10909,71 +10877,117 @@ impl Ft2App {
                     self.nibbles_shown = false;
                 }
             }
-            SysAction::CfgReset => {
-                if choice == 1 {
-                    let scr = self.config_state.screen;
-                    self.config_state = crate::config::ConfigState::default();
-                    self.config_state.screen = scr;
-                    self.high_scores = nibbles::default_scores();
-                    if let Some(l) = config_io::load_config_plain(&config_io::DEFAULT_CFG) {
-                        self.config_apply_loaded(&l);
-                        self.config_state.screen = scr;
-                    }
-                    self.config_save();
-                }
-            }
-            SysAction::WavRender(st, path) => {
-                if choice == 1 {
-                    let saved = self.wav_state.clone();
-                    self.wav_state = (**st).clone();
-                    let path = path.clone();
-                    self.wav_write(path);
-                    self.wav_state = saved;
-                }
-            }
-            SysAction::ExtOp(op) => {
-                if choice == 1 {
-                    if let Some(len) = self.module.as_ref().and_then(|m| {
-                        m.instruments
-                            .get(self.cur_instr as usize)
-                            .and_then(|o| o.as_ref())
-                            .and_then(|i| i.samples.get(self.cur_smp as usize))
-                            .map(|s| s.length.max(0))
-                    }) {
-                        self.samp_ext_apply(*op, len);
-                    }
-                }
-            }
-            SysAction::SaveRange(path, r1, r2) => {
-                if choice == 1 {
-                    let res = self.module.as_ref().and_then(|m| {
-                        m.instruments
-                            .get(self.cur_instr as usize)
-                            .and_then(|o| o.as_ref())
-                            .and_then(|i| i.samples.get(self.cur_smp as usize))
-                            .map(|s| write_wav_range(path, s, Some((*r1, *r2))))
-                    });
-                    if matches!(res, Some(Err(_))) {
-                        self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during saving! Is the file in use?");
-                    }
-                }
-            }
-            SysAction::Zap => {
-                if choice == 1 {
-                    self.zap_song();
-                    self.zap_instrs();
-                } else if choice == 2 {
-                    self.zap_song();
-                } else if choice == 3 {
-                    self.zap_instrs();
-                }
-            }
+            SysAction::CfgReset => self.sysreq_cfg_reset(choice),
+            SysAction::WavRender(st, path) => self.sysreq_wav_render(st, path, choice),
+            SysAction::ExtOp(op) => self.sysreq_ext_op(*op, choice),
+            SysAction::SaveRange(path, r1, r2) => self.sysreq_save_range(path, *r1, *r2, choice),
+            SysAction::Zap => self.sysreq_zap(choice),
             SysAction::Shrink => {
                 if choice == 1 {
                     self.shrink_pattern();
                 }
             }
             SysAction::None => {}
+        }
+    }
+
+    fn sysreq_sample(&mut self, choice: u8) {
+        match choice {
+            1 => self.start_sampling(false),
+            2 => self.start_sampling(true),
+            _ => {}
+        }
+    }
+
+    /// C: name prompts for each player whose score beats rank 9
+    fn sysreq_nibbles_over(&mut self) {
+        let two = self.nibbles.num_players == 1;
+        let p1 = self.nibbles.p1_score;
+        let p2 = self.nibbles.p2_score;
+        if p1 > self.high_scores[9].score {
+            self.sfx_input = Some(smpfx::SfxInput {
+                prompt: "Player 1 - Enter your name:",
+                buf: "Unknown".to_string(),
+                action: 12,
+                min: 0,
+                max: 0,
+                even: false,
+                text: true,
+            });
+            let _ = (p2, two);
+        } else if two && p2 > self.high_scores[9].score {
+            self.sfx_input = Some(smpfx::SfxInput {
+                prompt: "Player 2 - Enter your name:",
+                buf: "Unknown".to_string(),
+                action: 13,
+                min: 0,
+                max: 0,
+                even: false,
+                text: true,
+            });
+        }
+    }
+
+    fn sysreq_cfg_reset(&mut self, choice: u8) {
+        if choice == 1 {
+            let scr = self.config_state.screen;
+            self.config_state = crate::config::ConfigState::default();
+            self.config_state.screen = scr;
+            self.high_scores = nibbles::default_scores();
+            if let Some(l) = config_io::load_config_plain(&config_io::DEFAULT_CFG) {
+                self.config_apply_loaded(&l);
+                self.config_state.screen = scr;
+            }
+            self.config_save();
+        }
+    }
+
+    fn sysreq_wav_render(&mut self, st: &Box<crate::wav::WavState>, path: &std::path::Path, choice: u8) {
+        if choice == 1 {
+            let saved = self.wav_state.clone();
+            self.wav_state = (**st).clone();
+            self.wav_write(path.to_path_buf());
+            self.wav_state = saved;
+        }
+    }
+
+    fn sysreq_ext_op(&mut self, op: u8, choice: u8) {
+        if choice == 1 {
+            if let Some(len) = self.module.as_ref().and_then(|m| {
+                m.instruments
+                    .get(self.cur_instr as usize)
+                    .and_then(|o| o.as_ref())
+                    .and_then(|i| i.samples.get(self.cur_smp as usize))
+                    .map(|s| s.length.max(0))
+            }) {
+                self.samp_ext_apply(op, len);
+            }
+        }
+    }
+
+    fn sysreq_save_range(&mut self, path: &std::path::Path, r1: i32, r2: i32, choice: u8) {
+        if choice == 1 {
+            let res = self.module.as_ref().and_then(|m| {
+                m.instruments
+                    .get(self.cur_instr as usize)
+                    .and_then(|o| o.as_ref())
+                    .and_then(|i| i.samples.get(self.cur_smp as usize))
+                    .map(|s| write_wav_range(path, s, Some((r1, r2))))
+            });
+            if matches!(res, Some(Err(_))) {
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during saving! Is the file in use?");
+            }
+        }
+    }
+
+    fn sysreq_zap(&mut self, choice: u8) {
+        if choice == 1 {
+            self.zap_song();
+            self.zap_instrs();
+        } else if choice == 2 {
+            self.zap_song();
+        } else if choice == 3 {
+            self.zap_instrs();
         }
     }
 
