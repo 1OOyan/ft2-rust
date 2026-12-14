@@ -57,7 +57,8 @@ pub struct ConfigState {
     pub chan_nums: bool,
     pub show_vol_col: bool,
     pub alt_pattern: bool,
-    /// C config.maxVisibleChannels: 4/6/8/12
+    /// C config.ptnMaxChannels: the radio index 0..3 (4/6/8/12 radio);
+    /// the visible count is 2 + ((idx + 1) * 2) per C's formula
     pub max_chans: u8,
     /// C config.ptnFont: 0 capitals, 1 lower, 2 future, 3 bold
     pub font: u8,
@@ -197,7 +198,7 @@ impl Default for ConfigState {
             chan_nums: true,
             show_vol_col: true,
             alt_pattern: true,
-            max_chans: 8,
+            max_chans: 2,
             font: 0,
             scope: 0,
             mouse: 0,
@@ -582,10 +583,10 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
         (178, 159, st.mouse_busy == 1),
         (305, 145, st.scope == 0),
         (346, 145, st.scope == 1),
-        (257, 42, st.max_chans == 4),
-        (257, 56, st.max_chans == 6),
-        (257, 70, st.max_chans == 8),
-        (257, 84, st.max_chans == 12),
+        (257, 42, st.max_chans == 0),
+        (257, 56, st.max_chans == 1),
+        (257, 70, st.max_chans == 2),
+        (257, 84, st.max_chans == 3),
         (257, 114, st.font == 0),
         (323, 114, st.font == 1),
         (257, 129, st.font == 2),
@@ -765,6 +766,11 @@ pub fn pal_apply_shades(st: &mut ConfigState) {
 
 impl ConfigState {
     /// C config.audioFreq's three legal values in radio order
+    /// C's formula: ui.maxVisibleChannels = 2 + ((ptnMaxChannels + 1) * 2)
+    pub fn max_chans_visible(&self) -> u8 {
+        2 + ((self.max_chans + 1) * 2)
+    }
+
     pub fn out_rate_hz(&self) -> u32 {
         [44100u32, 48000, 96000][(self.out_rate as usize) % 3]
     }

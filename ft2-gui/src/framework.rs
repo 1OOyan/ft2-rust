@@ -694,26 +694,41 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     v.text_out_fixed(Font::Font1, 576, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_h as u16));
     v.text_out_fixed(Font::Font1, 596, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_m as u16));
     v.text_out_fixed(Font::Font1, 616, 56, PAL_FORGRND, PAL_DESKTOP, &dec2(s.time_s as u16));
-    // instrument switcher: names in two columns, bank buttons in two rows
-    v.fill_rect(406, 5, 99, 88, PAL_BCKGRND);
-    v.fill_rect(529, 5, 99, 44, PAL_BCKGRND);
+    // instrument switcher: C clears 388/511 x 116 x 43, marks the src
+    // instrument with a 15px box over its index and the dst name box with
+    // 98px, indices at 388/511 and names in the repositioned textboxes
+    v.fill_rect(388, 5, 116, 43, PAL_BCKGRND);
+    v.fill_rect(511, 5, 116, 43, PAL_BCKGRND);
     let ioff = s.instr_bank_offset;
     if (ioff..=ioff + 8).contains(&s.src_instr) {
-        let y = 5 + ((s.src_instr - ioff - 1) * 11) as usize;
+        let y = 5 + ((s.src_instr - ioff - 1) * 11) as i32;
         if (5..=82).contains(&y) {
-            v.fill_rect(406, y, 99, 10, PAL_BUTTONS);
+            if y <= 47 {
+                v.fill_rect(388, y as usize, 15, 10, PAL_BUTTONS);
+            } else {
+                v.fill_rect(511, (y - 44) as usize, 15, 10, PAL_BUTTONS);
+            }
         }
     }
     if (ioff..=ioff + 8).contains(&s.cur_instr) {
-        let y = 5 + ((s.cur_instr - ioff - 1) * 11) as usize;
-        if (5..=44).contains(&y) {
-            v.fill_rect(529, y, 99, 10, PAL_BUTTONS);
+        let y = 5 + ((s.cur_instr - ioff - 1) * 11) as i32;
+        if (5..=82).contains(&y) {
+            if y <= 47 {
+                v.fill_rect(406, y as usize, 98, 10, PAL_BUTTONS);
+            } else {
+                v.fill_rect(529, (y - 44) as usize, 98, 10, PAL_BUTTONS);
+            }
         }
     }
-    for (i, name) in s.instr_names.iter().take(8).enumerate() {
-        let (x, y) = if i < 4 { (406, 5 + i * 11) } else { (529, 5 + (i - 4) * 11) };
-        v.hex_out_fg(x, y, PAL_FORGRND, (1 + ioff + i as u16) as u32, 2);
-        v.text_out(Font::Font1, x + 14, y, PAL_FORGRND, name);
+    for (i, name) in s.instr_names.iter().take(4).enumerate() {
+        let y = 5 + i * 11;
+        v.hex_out_fg(388, y, PAL_FORGRND, (1 + ioff + i as u16) as u32, 2);
+        v.text_out(Font::Font1, 407, y, PAL_FORGRND, name);
+    }
+    for (i, name) in s.instr_names.iter().skip(4).take(4).enumerate() {
+        let y = 5 + i * 11;
+        v.hex_out_fg(511, y, PAL_FORGRND, (5 + ioff + i as u16) as u32, 2);
+        v.text_out(Font::Font1, 530, y, PAL_FORGRND, name);
     }
     let bstart = if s.instr_bank_swapped { 8 } else { 0 };
     for b in BANK_BUTTONS_EXT[bstart..bstart + 8].iter() {

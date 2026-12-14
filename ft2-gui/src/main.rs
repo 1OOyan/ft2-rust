@@ -1988,7 +1988,7 @@ impl Ft2App {
                 }
                 for (i, r) in [(257, 42, 78, 11), (257, 56, 78, 11), (257, 70, 78, 11), (257, 84, 85, 11)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
-                        st.max_chans = [4, 6, 8, 12][i];
+                        st.max_chans = i as u8;
                         break;
                     }
                 }
@@ -4970,7 +4970,7 @@ impl Ft2App {
         st.mouse = l.mouse_type.clamp(0, 3) as u8;
         st.mouse_busy = l.mouse_anim_type.clamp(0, 1) as u8;
         st.amp = l.boost_level.clamp(1, 31) as u8;
-        st.max_chans = l.max_chans.clamp(4, 12) as u8;
+        st.max_chans = l.max_chans.clamp(0, 3) as u8;
         st.file_warn = l.overwrite_warning != 0;
         st.input_rate = l.audio_input_freq.min(2);
         st.midi_chn = l.midi_chn.clamp(1, 16) as u8;
@@ -6029,6 +6029,9 @@ impl Ft2App {
     /// C ft2_keyboard.c:403 SDL_SPACE: from idle enter edit mode;
     /// from any playing/rec mode stopPlaying back to idle.
     fn space_key(&mut self) {
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!("[recdbg] space_key mode={}", self.play_mode);
+        }
         if self.play_mode as i8 == ft2_core::consts::PLAYMODE_IDLE {
             self.play_mode = ft2_core::consts::PLAYMODE_EDIT as u8;
             self.edit_mode = true;
@@ -7782,7 +7785,7 @@ impl eframe::App for Ft2App {
             font: self.config_state.font,
             line_colors: self.config_state.line_colors,
             chan_nums: self.config_state.chan_nums,
-            max_chans: self.config_state.max_chans,
+            max_chans: self.config_state.max_chans_visible(),
             mark: self.patt_mark,
             held_btn: self.held_btn,
             scopes: scope_snap.as_mut(),
@@ -8096,6 +8099,23 @@ impl eframe::App for Ft2App {
         }
         self.draw_mouse_cursor();
         let rgb = self.video.to_rgb();
+        // egui's scaled-image pass blends texel neighbours at colour edges
+        // (+-1 on every boundary pixel vs C), so the 2x duplication happens
+        // here instead: the texture carries the stretched frame and is
+        // displayed at 1:1, leaving no filtering path to smear
+        let mut rgb2 = vec![0u8; 1264 * 800 * 3];
+        for y in 0..video::SCREEN_H {
+            let src = &rgb[y * video::SCREEN_W * 3..(y + 1) * video::SCREEN_W * 3];
+            let d0 = (y * 2) * 1264 * 3;
+            let d1 = d0 + 1264 * 3;
+            for x in 0..video::SCREEN_W {
+                let s = &src[x * 3..x * 3 + 3];
+                rgb2[d0 + x * 6..d0 + x * 6 + 3].copy_from_slice(s);
+                rgb2[d0 + x * 6 + 3..d0 + x * 6 + 6].copy_from_slice(s);
+                rgb2[d1 + x * 6..d1 + x * 6 + 3].copy_from_slice(s);
+                rgb2[d1 + x * 6 + 3..d1 + x * 6 + 6].copy_from_slice(s);
+            }
+        }
         // C ft2_video.c:886 SDL_RENDER_SCALE_QUALITY best/nearest from the
         // PIXEL_FILTER window flag
         let filter = if self.config_state.pixel_filter {
@@ -8108,9 +8128,7 @@ impl eframe::App for Ft2App {
             minification: filter,
             ..Default::default()
         };
-        let tex = ui
-            .ctx()
-            .load_texture("ft2_frame", egui::ColorImage::from_rgb([video::SCREEN_W, video::SCREEN_H], &rgb), tex_opts);
+        let tex = ui.ctx().load_texture("ft2_frame", egui::ColorImage::from_rgb([1264, 800], &rgb2), tex_opts);
 
         // resize audit trace: the panel interior egui believes in, next to
         // the fixed design size, whenever either moves
@@ -10950,7 +10968,7 @@ fn main() -> eframe::Result<()> {
                     linear_periods: true,
                     instruments: vec![None],
                     patterns: Vec::new(),
-                    pattern_num_rows: [0; ft2_core::consts::MAX_PATTERNS],
+                    pattern_num_rows: [64; ft2_core::consts::MAX_PATTERNS],
                 });
             }
             Ok(Box::new(app))
@@ -12855,7 +12873,7 @@ mod btn_tests {
         a.config_state.interp = 3;
         a.config_state.patt_stretch = true;
         a.config_state.hex_lines = false;
-        a.config_state.max_chans = 12;
+        a.config_state.max_chans = 3;
         a.config_state.rec_quant = false;
         a.config_state.quantize = 4;
         a.config_state.rec_true_insert = true;
@@ -12887,7 +12905,7 @@ mod btn_tests {
         assert_eq!(l.interp, 3);
         assert_eq!(l.ptn_stretch, 1);
         assert_eq!(l.ptn_hex, 0);
-        assert_eq!(l.max_chans, 12);
+        assert_eq!(l.max_chans, 3);
         assert_eq!(l.std_pal, 3);
         assert!(!l.rec_quant);
         assert_eq!(l.quantize, 4);

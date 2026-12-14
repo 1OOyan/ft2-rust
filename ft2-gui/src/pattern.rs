@@ -1017,8 +1017,10 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     let chans = (s.max_chans as usize).clamp(4, 12);
 
     // ---- pattern borders ----
-    // Channel scroll shown when more channels than fit (ft2_pattern_ed.c:2723).
-    let chan_scroll = s.num_channels > 8;
+    // C: ui.pattChanScrollShown = numChannelsShown > maxVisibleChannels;
+    // the extended editor caps shown channels at maxVisible, so it never
+    // scrolls (C's ext capture has no bottom bar on a 14-channel song)
+    let chan_scroll = !s.extended && s.num_channels > s.max_chans as usize;
     let (frm_upper_y, frm_lower_y, frm_h, rows_text_upper, mid_text_y, lower_text_y, num_upper, num_lower) =
         // pattCoordTable[stretch][chanScroll][0]: frm = C coords - 1,
         // frm_h = (lowerRowsY - upperRowsY) - 9 (the row band)
@@ -1146,14 +1148,15 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
             draw_row_nums(v, text_y as usize, row as u8, row == curr, s.line_colors);
             for j in 0..chans_vis {
                 let idx = row as usize * 32 + s.chan_offset + j;
-                if idx >= s.notes.len() {
-                    break;
-                }
+                // C draws missing patterns from its static zeroed
+                // emptyPattern, so empty cells still show their marker dots
+                let zero = ft2_core::data::PatternNote::default();
+                let cell = s.notes.get(idx).unwrap_or(&zero);
                 draw_cell(
                     v,
                     29 + j * step,
                     text_y as usize,
-                    &s.notes[idx],
+                    cell,
                     color,
                     chans,
                     s.show_zeroes,
