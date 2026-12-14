@@ -114,6 +114,10 @@ pub struct Channel {
 impl Channel {
     /// A fresh channel in the state `resetChannels()` produces: zeroed, then
     /// pan centered, status = CS_UPDATE_VOL, instrument 0.
+    // A flat zero-init literal mirroring the C channel struct field-for-field
+    // (C resetChannels memsets and then centers the pans); splitting it would
+    // hide the field list that parity checks compare against.
+    #[allow(clippy::too_many_lines)]
     pub fn new() -> Self {
         Self {
             dont_render_this_channel: false,
