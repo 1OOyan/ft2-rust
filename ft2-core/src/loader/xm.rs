@@ -42,65 +42,105 @@ pub fn load_xm(data: &[u8]) -> Result<Module> {
         data_skip: vec![0; 256],
     };
 
-    // --- header (336 bytes) ---
-    let id = ctx.r.read_bytes(17)?;
-    if id != XM_ID {
-        return Err(LoadError::Corrupt);
-    }
-    let name = read_name::<20>(&mut ctx.r, 20)?;
-    let _x1a = ctx.r.read_u8()?; // 0x1A terminator
-    let _prog_name = read_name::<20>(&mut ctx.r, 20)?;
-    let version = ctx.r.read_u16()?;
-    let header_size = ctx.r.read_i32()?;
-    let num_orders = ctx.r.read_u16()?;
-    let song_loop_start = ctx.r.read_u16()?;
-    let num_channels = ctx.r.read_u16()?;
-    let num_patterns = ctx.r.read_u16()?;
-    let num_instr = ctx.r.read_u16()?;
-    let flags = ctx.r.read_u16()?;
-    let speed = ctx.r.read_u16()?;
-    let bpm = ctx.r.read_u16()?;
-    let orders = ctx.r.read_bytes(256)?;
-    debug_assert_eq!(ctx.r.pos(), 336);
-
-    // --- validations (match ft2-clone) ---
-    if !(0x0102..=0x0104).contains(&version) {
-        return Err(LoadError::UnsupportedVersion(version));
-    }
-    if num_orders > MAX_ORDERS as u16 {
-        return Err(LoadError::TooManyOrders);
-    }
-    if num_patterns > MAX_PATTERNS as u16 {
-        return Err(LoadError::TooManyPatterns);
-    }
-    if num_channels == 0 || num_instr > 256 {
-        return Err(LoadError::Corrupt);
-    }
+    let h = read_xm_song_header(&mut ctx.r)?;
+    validate_xm_song_header(&h)?;
 
     // skip extra header data: seek to 60 + header_size (absolute).
-    let data_start = (60i64 + header_size as i64).max(0) as usize;
+    let data_start = (60i64 + h.header_size as i64).max(0) as usize;
     if data.len() != 336 && data_start > data.len() {
         return Err(LoadError::Empty);
     }
     ctx.r.set_pos(data_start);
 
-    // --- song header fields ---
-    ctx.module.song.name = name;
-    ctx.module.song.song_loop_start = song_loop_start;
-    ctx.module.song.bpm = bpm;
-    ctx.module.song.speed = speed;
-    ctx.module.song.initial_speed = speed;
-    ctx.module.song.global_volume = 64;
-    ctx.module.linear_periods = flags & 1 != 0;
+    xm_song_fields(&mut ctx, &h);
+    xm_instruments_and_patterns(&mut ctx, h.version, h.num_patterns as usize, h.num_instr as usize)?;
+    xm_sanitize_and_init(&mut ctx, h.num_instr as usize);
 
-    // order list: copy, strip trailing 0xFF padding, clamp to 255.
-    let mut song_length = num_orders as usize;
-    if song_length == 0 {
-        song_length = 1;
-    } else {
-        let n = song_length.min(256);
-        ctx.module.song.orders[..n].copy_from_slice(&orders[..n]);
+    Ok(ctx.module)
+}
+
+/// The 336-byte XM song header, read verbatim.
+struct XmSongHeader {
+    name: [u8; 20],
+    version: u16,
+    header_size: i32,
+    num_orders: u16,
+    song_loop_start: u16,
+    num_channels: u16,
+    num_patterns: u16,
+    num_instr: u16,
+    flags: u16,
+    speed: u16,
+    bpm: u16,
+    orders: Vec<u8>,
+}
+
+fn read_xm_song_header(r: &mut Reader) -> Result<XmSongHeader> {
+    let id = r.read_bytes(17)?;
+    if id != XM_ID {
+        return Err(LoadError::Corrupt);
     }
+    let name = read_name::<20>(r, 20)?;
+    let _x1a = r.read_u8()?; // 0x1A terminator
+    let _prog_name = read_name::<20>(r, 20)?;
+    let h = XmSongHeader {
+        name,
+        version: r.read_u16()?,
+        header_size: r.read_i32()?,
+        num_orders: r.read_u16()?,
+        song_loop_start: r.read_u16()?,
+        num_channels: r.read_u16()?,
+        num_patterns: r.read_u16()?,
+        num_instr: r.read_u16()?,
+        flags: r.read_u16()?,
+        speed: r.read_u16()?,
+        bpm: r.read_u16()?,
+        orders: r.read_bytes(256)?.to_vec(),
+    };
+    debug_assert_eq!(r.pos(), 336);
+    Ok(h)
+}
+
+fn validate_xm_song_header(h: &XmSongHeader) -> Result<()> {
+    if !(0x0102..=0x0104).contains(&h.version) {
+        return Err(LoadError::UnsupportedVersion(h.version));
+    }
+    if h.num_orders > MAX_ORDERS as u16 {
+        return Err(LoadError::TooManyOrders);
+    }
+    if h.num_patterns > MAX_PATTERNS as u16 {
+        return Err(LoadError::TooManyPatterns);
+    }
+    if h.num_channels == 0 || h.num_instr > 256 {
+        return Err(LoadError::Corrupt);
+    }
+    Ok(())
+}
+
+/// Song-level fields plus the order list: copy, strip the trailing 0xFF
+/// padding, clamp to 255.
+fn xm_song_fields(ctx: &mut Ctx, h: &XmSongHeader) {
+    ctx.module.song.name = h.name;
+    ctx.module.song.song_loop_start = h.song_loop_start;
+    ctx.module.song.bpm = h.bpm;
+    ctx.module.song.speed = h.speed;
+    ctx.module.song.initial_speed = h.speed;
+    ctx.module.song.global_volume = 64;
+    ctx.module.linear_periods = h.flags & 1 != 0;
+    ctx.module.song.num_channels = (h.num_channels as usize).min(MAX_CHANNELS);
+    let song_length = xm_order_list(ctx, &h.orders, h.num_orders);
+    ctx.module.song.song_length = song_length as u16;
+}
+
+fn xm_order_list(ctx: &mut Ctx, orders: &[u8], declared: u16) -> usize {
+    let mut song_length = declared as usize;
+    if song_length == 0 {
+        return 1;
+    }
+    let n = song_length.min(256);
+    ctx.module.song.orders[..n].copy_from_slice(&orders[..n]);
+    // C trims the trailing 0xFF padding over song.orders, whose tail past the
+    // declared count stays zero, so a short declared list is never trimmed
     let mut i = 255i32;
     while i >= 0 {
         if ctx.module.song.orders[i as usize] != 0xFF {
@@ -111,44 +151,35 @@ pub fn load_xm(data: &[u8]) -> Result<Module> {
         }
         i -= 1;
     }
-    if song_length > 255 {
-        song_length = 255;
-    }
-    ctx.module.song.song_length = song_length as u16;
+    song_length.min(255)
+}
 
-    let num_channels_c = (num_channels as usize).min(MAX_CHANNELS);
-    ctx.module.song.num_channels = num_channels_c;
-
-    let num_instr = num_instr as usize;
-    let num_patterns = num_patterns as usize;
-
-    // --- load patterns / instruments per version ---
-    //
-    // A truncated file can run out of data partway through the instrument
-    // section (it declares more instruments than the file actually holds).
-    // Keep the instruments that are present and stop at EOF instead of
-    // rejecting the whole module — ft2-clone and libxmp load the valid
-    // prefix. Genuine (non-EOF) errors still propagate.
+/// Patterns and instruments in the order each XM version demands. A truncated
+/// file can run out of data partway through the instrument section (it declares
+/// more instruments than the file actually holds): keep the instruments that
+/// are present and stop at EOF instead of rejecting the whole module — ft2-clone
+/// and libxmp load the valid prefix. Genuine (non-EOF) errors still propagate.
+fn xm_instruments_and_patterns(ctx: &mut Ctx, version: u16, num_patterns: usize, num_instr: usize) -> Result<()> {
     if version < 0x0104 {
         for i in 0..num_instr {
-            match load_instr_header(&mut ctx, i) {
+            match load_instr_header(ctx, i) {
                 Ok(()) => {}
                 Err(LoadError::UnexpectedEof) => break,
                 Err(e) => return Err(e),
             }
         }
-        load_patterns(&mut ctx, num_patterns, version, num_channels_c)?;
+        load_patterns(ctx, num_patterns, version, ctx.module.song.num_channels)?;
         for i in 0..num_instr {
-            match load_instr_sample(&mut ctx, i) {
+            match load_instr_sample(ctx, i) {
                 Ok(()) => {}
                 Err(LoadError::UnexpectedEof) => break,
                 Err(e) => return Err(e),
             }
         }
     } else {
-        load_patterns(&mut ctx, num_patterns, version, num_channels_c)?;
+        load_patterns(ctx, num_patterns, version, ctx.module.song.num_channels)?;
         for i in 0..num_instr {
-            let res = load_instr_header(&mut ctx, i).and_then(|()| load_instr_sample(&mut ctx, i));
+            let res = load_instr_header(ctx, i).and_then(|()| load_instr_sample(ctx, i));
             match res {
                 Ok(()) => {}
                 Err(LoadError::UnexpectedEof) => break,
@@ -156,8 +187,12 @@ pub fn load_xm(data: &[u8]) -> Result<Module> {
             }
         }
     }
+    Ok(())
+}
 
-    // --- sanitation (clamp to FT2 limits) ---
+/// Clamp instruments to FT2 limits, seed the song position and run the same
+/// sanitize pass ft2_module_loader.c applies after every load.
+fn xm_sanitize_and_init(ctx: &mut Ctx, num_instr: usize) {
     for i in 0..num_instr.min(MAX_INST) {
         if let Some(ins) = ctx.module.instruments.get_mut(1 + i).and_then(|o| o.as_mut()) {
             if ins.samples.len() > MAX_SMP_PER_INST {
@@ -171,11 +206,7 @@ pub fn load_xm(data: &[u8]) -> Result<Module> {
     ctx.module.song.curr_num_rows = ctx.module.pattern_num_rows[(ctx.module.song.patt_num as usize) & 0xFF] as i16;
     ctx.module.song.tick = 1;
 
-    // ft2_module_loader.c runs sanitizeInstrument + sanitizeSample over every
-    // loaded instrument/sample; mirror it so editor-range clamps apply.
     crate::loader::sanitize::sanitize_module(&mut ctx.module);
-
-    Ok(ctx.module)
 }
 
 fn read_name<const N: usize>(r: &mut Reader, src_len: usize) -> Result<[u8; N]> {
