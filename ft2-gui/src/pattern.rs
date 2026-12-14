@@ -1088,37 +1088,86 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     // C: the editor columns and the scope row follow ui.numChannelsShown
     let chans = (s.max_chans as usize).clamp(4, 12);
 
-    // ---- pattern borders ----
     // C: ui.pattChanScrollShown = numChannelsShown > maxVisibleChannels;
     // the extended editor caps shown channels at maxVisible, so it never
     // scrolls (C's ext capture has no bottom bar on a 14-channel song)
     let chan_scroll = !s.extended && s.num_channels > s.max_chans_gate as usize;
     let (frm_upper_y, frm_lower_y, frm_h, box_yu, box_hu, box_yl, box_hl, rows_text_upper, mid_text_y, lower_text_y, num_upper, num_lower) =
-        // pattCoordTable[stretch][chanScroll][0]: frm = C coords - 1,
-        // frm_h = (lowerRowsY - upperRowsY) - 9 (the row band);
-        // box_* = pattCoord2Table row-number box (y, h) verbatim from C
-        if s.extended && chan_scroll && s.stretch {
-            // pattCoordTable[1][1][1] - 1 / pattCoord2Table[1][1][1]
-            (70, 237, 158, 70, 158, 237, 148, 75, 229, 240, 14, 13)
-        } else if s.extended && chan_scroll {
-            // pattCoordTable[0][1][1] - 1 / pattCoord2Table[1][0][1]
-            (70, 235, 156, 70, 156, 235, 149, 73, 227, 237, 19, 18)
-        } else if s.extended && s.stretch {
-            // pattCoordTable[1][0][1] - 1 / pattCoord2Table[1][1][0]
-            (70, 239, 160, 70, 160, 239, 159, 77, 231, 242, 14, 14)
-        } else if s.extended {
-            // pattCoordTable[0][0][1] - 1 / pattCoord2Table[1][0][0]
-            (70, 235, 156, 70, 156, 235, 163, 73, 227, 237, 19, 20)
-        } else if chan_scroll && s.stretch {
-            (175, 284, 100, 175, 100, 284, 100, 177, 276, 286, 9, 9)
-        } else if chan_scroll {
-            (175, 284, 100, 175, 101, 285, 113, 177, 276, 286, 12, 12)
-        } else if s.stretch {
-            (176, 285, 100, 175, 100, 284, 100, 178, 277, 288, 9, 10)
-        } else {
-            (175, 291, 107, 175, 107, 291, 107, 177, 283, 293, 13, 13)
-        };
+        patt_coords(s, chan_scroll);
 
+    // channel columns: C ft2_pattern_draw.c clamps ui.numChannelsShown to
+    // ui.maxVisibleChannels, so an 8-channel song never draws 10 columns
+    let chans_vis = chans.min(s.num_channels).min(s.max_chans_gate as usize);
+    let chan_width = (CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize) + 2;
+    let step = chan_width + 1; // patternChannelWidth
+
+    pattern_borders(v, s, chan_scroll, chans_vis, step, frm_upper_y, frm_lower_y, frm_h, box_yu, box_hu, box_yl, box_hl);
+
+    pattern_chan_scrollbar(v, s, chans_vis);
+
+    // row numbers + cell content, C's exact textY progression
+    let curr = s.curr_row as i32;
+    pattern_rows(
+        v,
+        s,
+        chans_vis,
+        step,
+        chan_scroll,
+        frm_upper_y,
+        num_upper,
+        num_lower,
+        rows_text_upper,
+        mid_text_y,
+        lower_text_y,
+        curr,
+    );
+
+    // cursor block (C writeCursor, ft2_pattern_draw.c:180)
+    pattern_cursor(v, s, frm_lower_y - 9, chans_vis, step);
+}
+
+/// pattCoordTable[stretch][chanScroll][ext] + pattCoord2Table row-number
+/// boxes, verbatim from C (frm = C coords - 1).
+fn patt_coords(s: &PatternState, chan_scroll: bool) -> (usize, usize, usize, usize, usize, usize, usize, i32, i32, i32, i32, i32) {
+    if s.extended && chan_scroll && s.stretch {
+        // pattCoordTable[1][1][1] - 1 / pattCoord2Table[1][1][1]
+        (70, 237, 158, 70, 158, 237, 148, 75, 229, 240, 14, 13)
+    } else if s.extended && chan_scroll {
+        // pattCoordTable[0][1][1] - 1 / pattCoord2Table[1][0][1]
+        (70, 235, 156, 70, 156, 235, 149, 73, 227, 237, 19, 18)
+    } else if s.extended && s.stretch {
+        // pattCoordTable[1][0][1] - 1 / pattCoord2Table[1][1][0]
+        (70, 239, 160, 70, 160, 239, 159, 77, 231, 242, 14, 14)
+    } else if s.extended {
+        // pattCoordTable[0][0][1] - 1 / pattCoord2Table[1][0][0]
+        (70, 235, 156, 70, 156, 235, 163, 73, 227, 237, 19, 20)
+    } else if chan_scroll && s.stretch {
+        (175, 284, 100, 175, 100, 284, 100, 177, 276, 286, 9, 9)
+    } else if chan_scroll {
+        (175, 284, 100, 175, 101, 285, 113, 177, 276, 286, 12, 12)
+    } else if s.stretch {
+        (176, 285, 100, 175, 100, 284, 100, 178, 277, 288, 9, 10)
+    } else {
+        (175, 291, 107, 175, 107, 291, 107, 177, 283, 293, 13, 13)
+    }
+}
+
+/// pattern borders, current-row band, row number boxes and the per-column
+/// framework (C drawPatternBorders).
+fn pattern_borders(
+    v: &mut Video,
+    s: &PatternState,
+    chan_scroll: bool,
+    chans_vis: usize,
+    step: usize,
+    frm_upper_y: usize,
+    frm_lower_y: usize,
+    frm_h: usize,
+    box_yu: usize,
+    box_hu: usize,
+    box_yl: usize,
+    box_hl: usize,
+) {
     // C ft2_pattern_draw.c:80 gates the pattern framework on ptnFrmWrk
     if s.framework {
         if s.extended {
@@ -1149,7 +1198,6 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     let band_y = frm_lower_y - 9;
     v.fill_rect(2, band_y, 628, 9, PAL_DESKTOP);
 
-    // row number boxes
     // row number boxes: C ft2_pattern_draw.c:123-126 draws them from
     // pattCoord2Table with the box's own y/h; the +1 on w/h compensates
     // draw_framework's inclusive-edge convention so C's edges land exact
@@ -1158,63 +1206,90 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     draw_framework(v, 2, box_yl as u16, 25, box_hl as u16, false);
     draw_framework(v, 604, box_yl as u16, 26, box_hl as u16, false);
 
-    // channel columns: C ft2_pattern_draw.c clamps ui.numChannelsShown to
-    // ui.maxVisibleChannels, so an 8-channel song never draws 10 columns
-    let chans_vis = chans.min(s.num_channels).min(s.max_chans_gate as usize);
-    let chan_width = (CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize) + 2;
-    let step = chan_width + 1; // patternChannelWidth
     let mut xoffs = 28usize;
     for _ in 0..chans_vis {
         v.v_line(xoffs - 1, frm_upper_y, frm_h, PAL_DESKTOP);
         v.v_line(xoffs - 1, box_yl as usize, box_hl as usize + 1, PAL_DESKTOP);
-        draw_framework(v, xoffs as u16, frm_upper_y as u16, chan_width as u16, box_hu as u16, false);
-        draw_framework(v, xoffs as u16, box_yl as u16, chan_width as u16, box_hl as u16, false);
+        draw_framework(
+            v,
+            xoffs as u16,
+            frm_upper_y as u16,
+            CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize as u16,
+            box_hu as u16,
+            false,
+        );
+        draw_framework(
+            v,
+            xoffs as u16,
+            box_yl as u16,
+            CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize as u16,
+            box_hl as u16,
+            false,
+        );
         xoffs += step;
     }
     // C draws the closing separator one past the last channel column
     v.v_line(xoffs - 1, frm_upper_y, frm_h, PAL_DESKTOP);
     v.v_line(xoffs - 1, box_yl as usize, box_hl as usize + 1, PAL_DESKTOP);
+}
 
-    // C showScrollBar(SB_CHAN_SCROLL) runs last in drawPatternBorders
-    // (ft2_pattern_draw.c:163), after the per-column framework boxes; drawing
-    // it earlier let their black fills paint over the track and thumb
-    if chan_scroll {
-        // channel scrollbar framework + scrollbar (28,385,576,13)
-        draw_framework(v, 0, 383, 632, 17, true);
-        // C's framework leaves the inner top corners at DESKTOP, not DSKTOP1
-        v.px(1, 383, PAL_DESKTOP);
-        v.px(630, 383, PAL_DESKTOP);
-        let (sx, sy, sw, sh) = (28, 385, 576, 13);
-        v.fill_rect(sx, sy, sw, sh, PAL_BCKGRND);
-        let end = s.num_channels as u32;
-        let page = chans_vis as u32;
-        let size = (((sw as f64 / end as f64) * page as f64) + 0.5) as i32;
-        let mut thumb_w = size.clamp(1, sw as i32) as usize;
-        if thumb_w < 5 {
-            thumb_w = 5;
-        }
-        let thumb_x = if end > page {
-            let length = sw - thumb_w;
-            let span = end - page;
-            sx + ((length as f64 / span as f64) * s.chan_offset as f64 + 0.5) as usize
-        } else {
-            sx
-        };
-        v.fill_rect(thumb_x, sy + 1, thumb_w, sh - 2, PAL_PATTEXT);
-
-        // channel-scroll arrow buttons (ft2-clone PB_CHAN_SCROLL_LEFT/RIGHT,
-        // shown by drawPatternBorders when ui.pattChanScrollShown): the pixel
-        // blocks are transcribed from the C reference capture; the right
-        // button mirrors the left one.
-        blit_scroll_arrow_btn(v, 3, 385, false);
-        blit_scroll_arrow_btn_r(v, 604, 385);
+/// C showScrollBar(SB_CHAN_SCROLL) runs last in drawPatternBorders
+/// (ft2_pattern_draw.c:163), after the per-column framework boxes; drawing
+/// it earlier let their black fills paint over the track and thumb
+fn pattern_chan_scrollbar(v: &mut Video, s: &PatternState, chans_vis: usize) {
+    if !(chan_scroll_visible(s)) {
+        return;
     }
+    // channel scrollbar framework + scrollbar (28,385,576,13)
+    draw_framework(v, 0, 383, 632, 17, true);
+    // C's framework leaves the inner top corners at DESKTOP, not DSKTOP1
+    v.px(1, 383, PAL_DESKTOP);
+    v.px(630, 383, PAL_DESKTOP);
+    let (sx, sy, sw, sh) = (28, 385, 576, 13);
+    v.fill_rect(sx, sy, sw, sh, PAL_BCKGRND);
+    let end = s.num_channels as u32;
+    let page = chans_vis as u32;
+    let size = (((sw as f64 / end as f64) * page as f64) + 0.5) as i32;
+    let mut thumb_w = size.clamp(1, sw as i32) as usize;
+    if thumb_w < 5 {
+        thumb_w = 5;
+    }
+    let thumb_x = if end > page {
+        let length = sw - thumb_w;
+        let span = end - page;
+        sx + ((length as f64 / span as f64) * s.chan_offset as f64 + 0.5) as usize
+    } else {
+        sx
+    };
+    v.fill_rect(thumb_x, sy + 1, thumb_w, sh - 2, PAL_PATTEXT);
 
-    // channel numbering (drawn last in C)
+    // channel-scroll arrow buttons (ft2-clone PB_CHAN_SCROLL_LEFT/RIGHT,
+    // shown by drawPatternBorders when ui.pattChanScrollShown): the pixel
+    // blocks are transcribed from the C reference capture; the right
+    // button mirrors the left one.
+    blit_scroll_arrow_btn(v, 3, 385, false);
+    blit_scroll_arrow_btn_r(v, 604, 385);
+}
 
-    // row numbers + cell content, C's exact textY progression
-    let curr = s.curr_row as i32;
+fn chan_scroll_visible(s: &PatternState) -> bool {
+    !s.extended && s.num_channels > s.max_chans_gate as usize
+}
 
+/// row numbers + cell content, C's exact textY progression
+fn pattern_rows(
+    v: &mut Video,
+    s: &mut PatternState,
+    chans_vis: usize,
+    step: usize,
+    chan_scroll: bool,
+    frm_upper_y: usize,
+    num_upper: i32,
+    num_lower: i32,
+    rows_text_upper: i32,
+    mid_text_y: i32,
+    lower_text_y: i32,
+    curr: i32,
+) {
     // C drawPatternEditor draws the mark block after writeCursor and before
     // the channel numbers (which therefore land on top of the mark).
     if s.mark[2] != s.mark[3] {
@@ -1242,7 +1317,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
                     text_y as usize,
                     cell,
                     color,
-                    chans,
+                    (s.max_chans as usize).clamp(4, 12),
                     s.show_zeroes,
                     s.alt_layout,
                     s.acc,
@@ -1263,11 +1338,13 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
             text_y += row_height;
         }
     }
+}
 
-    // cursor block (C writeCursor, ft2_pattern_draw.c:180): inverts the
-    // palette (idx ^ 4) over a 9-row box whose x/width come from
-    // pattCursorXTab/WTab indexed by (vol column, columns visible, object)
-    // and whose column offset is (cursor.ch - channelOffset)*chanWidth.
+/// cursor block (C writeCursor, ft2_pattern_draw.c:180): inverts the
+/// palette (idx ^ 4) over a 9-row box whose x/width come from
+/// pattCursorXTab/WTab indexed by (vol column, columns visible, object)
+/// and whose column offset is (cursor.ch - channelOffset)*chanWidth.
+fn pattern_cursor(v: &mut Video, s: &PatternState, band_y: usize, chans_vis: usize, step: usize) {
     let cx_vis = s.cursor_ch.saturating_sub(s.chan_offset);
     if cx_vis < chans_vis {
         // columnModeTab[8-1] = 2 ("8 columns visible"); vol column shown
