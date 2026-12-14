@@ -87,7 +87,9 @@ jobs:
           head -c 200 /tmp/ft2_tag.json; echo
           rid=$(sed -n 's/.*"id": \([0-9]*\).*/\1/p' /tmp/ft2_tag.json | head -1)
           if [ -z "$rid" ]; then
-            notes=$(git tag -l --format='%(contents)' "$TAG" | head -40 | tr '\n' ' ' | sed 's/"/\\"/g')
+            # keep the tag message's line structure: escape per line and join
+            # with literal \n so the JSON body carries real newlines
+            notes=$(git tag -l --format='%(contents)' "$TAG" | head -40 | awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s\\n", $0 }')
             [ -n "$notes" ] || notes="FT2 clone $TAG"
             rid=$(curl -s -o /tmp/ft2_post.json -w "%{http_code}" -X POST "${hdr[@]}" "$api" -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":\"$notes\"}")
             echo "POST create: $rid"
@@ -229,7 +231,9 @@ jobs:
           head -c 200 /tmp/ft2_tag.json; echo
           rid=$(sed -n 's/.*"id": \([0-9]*\).*/\1/p' /tmp/ft2_tag.json | head -1)
           if [ -z "$rid" ]; then
-            notes=$(git tag -l --format='%(contents)' "$TAG" | head -40 | tr '\n' ' ' | sed 's/"/\\"/g')
+            # keep the tag message's line structure: escape per line and join
+            # with literal \n so the JSON body carries real newlines
+            notes=$(git tag -l --format='%(contents)' "$TAG" | head -40 | awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s\\n", $0 }')
             [ -n "$notes" ] || notes="FT2 clone $TAG"
             rid=$(curl -s -o /tmp/ft2_post.json -w "%{http_code}" -X POST "${hdr[@]}" "$api" -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":\"$notes\"}")
             echo "POST create: $rid"
