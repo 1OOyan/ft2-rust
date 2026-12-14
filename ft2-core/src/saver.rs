@@ -306,6 +306,25 @@ fn real_used_samples(ins: Option<&crate::data::Instrument>) -> usize {
 /// C saveMOD (ft2_module_saver.c:285): returns the file bytes, C's deferred
 /// warning boxes and a fatal error message (None when the save proceeds)
 pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>) {
+    let (song_length, num_patterns, mut warnings) = mod_song_limits(m);
+    warnings.extend(mod_sample_len_warnings(m));
+    warnings.extend(mod_xm_feature_warnings(m));
+    let (pwarn, perr) = mod_pattern_warnings(m, num_patterns);
+    warnings.extend(pwarn);
+    if perr.is_some() {
+        return (Vec::new(), warnings, perr);
+    }
+
+    let mut f: Vec<u8> = Vec::new();
+    mod_header(m, &mut f, song_length, num_patterns);
+    mod_pattern_data(m, &mut f, num_patterns);
+    mod_sample_data(m, &mut f);
+    (f, warnings, None)
+}
+
+/// C's song-level limits: song length cap, referenced-pattern count cap and
+/// the instrument-count warning.
+fn mod_song_limits(m: &Module) -> (u16, usize, Vec<&'static str>) {
     let mut warnings: Vec<&'static str> = Vec::new();
 
     let mut song_length = m.song.song_length;
@@ -334,6 +353,12 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
         }
     }
 
+    (song_length, num_patterns, warnings)
+}
+
+/// C's MOD sample-length warnings (>131070 too long, >65534 unsupported).
+fn mod_sample_len_warnings(m: &Module) -> Vec<&'static str> {
+    let mut warnings: Vec<&'static str> = Vec::new();
     let mut test = false;
     let mut test2 = false;
     for i in 1..=31 {
@@ -352,8 +377,12 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
     } else if test2 {
         warnings.push("Warning: Song has sample lengths above 65534! Not all MOD players support this.");
     }
+    warnings
+}
 
-    test = false;
+/// C's XM-features-in-MOD warning scan over the first 31 instruments.
+fn mod_xm_feature_warnings(m: &Module) -> Vec<&'static str> {
+    let mut test = false;
     for i in 1..=31 {
         if let Some(ins) = m.instrument(i) {
             let j = real_used_samples(Some(ins));
@@ -380,9 +409,16 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
         }
     }
     if test {
-        warnings.push("Warning: Song is using XM instrument features!");
+        vec!["Warning: Song is using XM instrument features!"]
+    } else {
+        Vec::new()
     }
+}
 
+/// C's pattern scan: the sub-64-row hard error plus the four pattern
+/// warnings.
+fn mod_pattern_warnings(m: &Module, num_patterns: usize) -> (Vec<&'static str>, Option<&'static str>) {
+    let mut warnings: Vec<&'static str> = Vec::new();
     let mut too_long = false;
     let mut too_many_instr = false;
     let mut incompat_efx = false;
@@ -391,7 +427,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
         let Some(p) = m.pattern(i) else { continue };
         let rows = m.pattern_num_rows[i].max(0) as usize;
         if rows < 64 {
-            return (Vec::new(), warnings, Some("Error: Pattern lengths can't be below 64! Module wasn't saved."));
+            return (warnings, Some("Error: Pattern lengths can't be below 64! Module wasn't saved."));
         }
         if rows > 64 {
             too_long = true;
@@ -423,9 +459,12 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
     if note_underflow {
         warnings.push("Warning: Patterns have notes below A-0!");
     }
+    (warnings, None)
+}
 
-    let mut f: Vec<u8> = Vec::new();
-    // ---- header ----
+/// The 1084-byte MOD header: name, 31 instrument slots, song fields, orders
+/// and the 4-byte ID.
+fn mod_header(m: &Module, f: &mut Vec<u8>, song_length: u16, num_patterns: usize) {
     let name = m.song.name.iter().take(20).position(|&c| c == 0).unwrap_or(20);
     f.extend_from_slice(&m.song.name[..name]);
     f.extend(std::iter::repeat_n(0u8, 20 - name));
@@ -438,32 +477,7 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
             f.extend_from_slice(&n[..nl]);
         }
         f.extend(std::iter::repeat_n(0u8, 22 - nl));
-        let (length, finetune, volume, loop_start, loop_length) = if let (Some(ins), Some(s)) = (ins, ins.and_then(|i| i.samples.first())) {
-            let _ = ins;
-            let len = (s.length >> 1).min(u16::MAX as i32) as u16;
-            let loop_type = crate::consts::get_loop_type(s.flags);
-            let ls0 = s.loop_start >> 1;
-            let ll0 = s.loop_length >> 1;
-            let (ls, ll) = if loop_type == crate::consts::LOOP_DISABLED {
-                (0i32, 1)
-            } else {
-                let ll1 = if ll0 == 0 { 1 } else { ll0 };
-                if ls0 + ll1 > len as i32 {
-                    (0, 1)
-                } else {
-                    (ls0, ll1)
-                }
-            };
-            (
-                len,
-                (s.finetune as u8) >> 4, // C FINETUNE_XM2MOD
-                s.volume,
-                ls as u16,
-                ll as u16,
-            )
-        } else {
-            (0, 0, 0, 0, 0)
-        };
+        let (length, finetune, volume, loop_start, loop_length) = mod_instr_fields(ins);
         f.extend_from_slice(&length.to_be_bytes());
         f.push(finetune);
         f.push(volume);
@@ -487,8 +501,42 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
         MOD_IDS[(m.song.num_channels - 1).min(31)]
     };
     f.extend_from_slice(id.as_bytes());
+}
 
-    // ---- pattern data ----
+/// One instrument slot's MOD fields: 16-bit halved length, C's
+/// FINETUNE_XM2MOD high nibble, loop fixup for disabled loops.
+fn mod_instr_fields(ins: Option<&crate::data::Instrument>) -> (u16, u8, u8, u16, u16) {
+    if let (Some(ins), Some(s)) = (ins, ins.and_then(|i| i.samples.first())) {
+        let _ = ins;
+        let len = (s.length >> 1).min(u16::MAX as i32) as u16;
+        let loop_type = crate::consts::get_loop_type(s.flags);
+        let ls0 = s.loop_start >> 1;
+        let ll0 = s.loop_length >> 1;
+        let (ls, ll) = if loop_type == crate::consts::LOOP_DISABLED {
+            (0i32, 1)
+        } else {
+            let ll1 = if ll0 == 0 { 1 } else { ll0 };
+            if ls0 + ll1 > len as i32 {
+                (0, 1)
+            } else {
+                (ls0, ll1)
+            }
+        };
+        (
+            len,
+            (s.finetune as u8) >> 4, // C FINETUNE_XM2MOD
+            s.volume,
+            ls as u16,
+            ll as u16,
+        )
+    } else {
+        (0, 0, 0, 0, 0)
+    }
+}
+
+/// The 4-byte-per-cell pattern body: NOTE_OFF becomes no note, sub-A-0
+/// notes clamp, high instruments lose the sample nibble.
+fn mod_pattern_data(m: &Module, f: &mut Vec<u8>, num_patterns: usize) {
     let chans = m.song.num_channels;
     for i in 0..num_patterns {
         for row in 0..64 {
@@ -527,8 +575,11 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
             }
         }
     }
+}
 
-    // ---- sample data (first sample of each of the 31 instruments) ----
+/// Sample data: first sample of each of the 31 instruments, big-endian
+/// high bytes of the 16-bit form (8-bit samples pushed raw).
+fn mod_sample_data(m: &Module, f: &mut Vec<u8>) {
     for i in 1..=31 {
         let Some(ins) = m.instrument(i) else { continue };
         if real_used_samples(Some(ins)) == 0 {
@@ -556,8 +607,6 @@ pub fn save_mod(m: &Module) -> (Vec<u8>, Vec<&'static str>, Option<&'static str>
             }
         }
     }
-
-    (f, warnings, None)
 }
 
 /// Convenience for the GUI: save through a file, C's error path included
