@@ -227,8 +227,51 @@ fn i32_at(buf: &[u8; INSTR_HEADER_SIZE], off: usize) -> i32 {
 
 /// Read one instrument header + its sample headers.
 fn load_instr_header(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
-    let r = &mut ctx.r;
+    let hdr = read_xm_instr_header(&mut ctx.r)?;
 
+    let num_samples = u16_at(&hdr, 27) as i16;
+    if !(0..=32).contains(&num_samples) {
+        return Err(LoadError::Corrupt);
+    }
+    if num_samples == 0 {
+        // no instrument allocated, no sample headers/data
+        return Ok(());
+    }
+
+    let is_fake = ins_num >= MAX_INST;
+    let num_samples_us = num_samples as usize;
+    let kept = num_samples_us.min(MAX_SMP_PER_INST);
+
+    if is_fake {
+        // Consume sample headers + extra headers, recording data lengths so the
+        // sample-data stage can skip them. Nothing is stored.
+        let extra = num_samples_us.saturating_sub(MAX_SMP_PER_INST);
+        ctx.data_skip[ins_num] = xm_skip_sample_headers(&mut ctx.r, kept + extra)?;
+        return Ok(());
+    }
+
+    // real instrument
+    let mut ins = xm_instrument_fields(&hdr);
+
+    // read the sample headers we keep (first min(numSamples,16))
+    for j in 0..kept {
+        let sh = read_smp_header(&mut ctx.r)?;
+        if let Some(s) = ins.samples.get_mut(j) {
+            apply_smp_header(s, &sh);
+        }
+    }
+
+    // instruments with >16 samples: read+skip extra headers, recording their
+    // data lengths for the sample-data skip.
+    ctx.data_skip[ins_num] = xm_skip_sample_headers(&mut ctx.r, num_samples_us.saturating_sub(MAX_SMP_PER_INST))?;
+
+    ctx.module.instruments[1 + ins_num] = Some(ins);
+    Ok(())
+}
+
+/// The declared-size peek, the zero-filled header read and the FT2-bugfix skip
+/// of extra instrument-header data when instrSize > 263.
+fn read_xm_instr_header(r: &mut Reader) -> Result<[u8; INSTR_HEADER_SIZE]> {
     // peek the declared size, then re-read it as part of the header
     let read_size_peek = r.read_u32()?;
     r.set_pos(r.pos() - 4);
@@ -243,48 +286,26 @@ fn load_instr_header(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
     hdr[..n.len()].copy_from_slice(n);
 
     let instr_size = i32_at(&hdr, 0);
-    let num_samples = u16_at(&hdr, 27) as i16;
-
     // FT2 bugfix: skip extra instrument-header data if instrSize > 263.
     if instr_size > INSTR_HEADER_SIZE as i32 {
         r.skip((instr_size - INSTR_HEADER_SIZE as i32) as usize);
     }
+    Ok(hdr)
+}
 
-    if !(0..=32).contains(&num_samples) {
-        return Err(LoadError::Corrupt);
+/// Consume `count` sample headers, returning the summed sample-data lengths.
+fn xm_skip_sample_headers(r: &mut Reader, count: usize) -> Result<usize> {
+    let mut total = 0usize;
+    for _ in 0..count {
+        let len = r.read_u32()?; // length field
+        r.skip(SMP_HEADER_SIZE - 4);
+        total += len as usize;
     }
+    Ok(total)
+}
 
-    let is_fake = ins_num >= MAX_INST;
-
-    if num_samples == 0 {
-        // no instrument allocated, no sample headers/data
-        return Ok(());
-    }
-
-    let sample_headers_to_read = (num_samples as usize).min(MAX_SMP_PER_INST);
-    let num_samples_us = num_samples as usize;
-
-    if is_fake {
-        // Consume sample headers + extra headers, recording data lengths so the
-        // sample-data stage can skip them. Nothing is stored.
-        let mut total_skip = 0usize;
-        for _ in 0..sample_headers_to_read {
-            let len = r.read_u32()?; // length field
-            r.skip(SMP_HEADER_SIZE - 4);
-            total_skip += len as usize;
-        }
-        if num_samples_us > MAX_SMP_PER_INST {
-            for _ in 0..(num_samples_us - MAX_SMP_PER_INST) {
-                let len = r.read_u32()?;
-                r.skip(SMP_HEADER_SIZE - 4);
-                total_skip += len as usize;
-            }
-        }
-        ctx.data_skip[ins_num] = total_skip;
-        return Ok(());
-    }
-
-    // real instrument
+/// The instrument fields of an XM header buffer, copied verbatim.
+fn xm_instrument_fields(hdr: &[u8; INSTR_HEADER_SIZE]) -> Instrument {
     let mut ins = Instrument::new_empty();
     ins.name = {
         let mut name = [0u8; 22];
@@ -293,7 +314,7 @@ fn load_instr_header(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
     };
     ins.note2sample_lut.copy_from_slice(&hdr[33..129]);
     ins.vol_env = Envelope {
-        points: read_env_points_buf(&hdr, 129),
+        points: read_env_points_buf(hdr, 129),
         length: hdr[225],
         sustain: hdr[227],
         loop_start: hdr[228],
@@ -301,7 +322,7 @@ fn load_instr_header(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
         flags: hdr[233],
     };
     ins.pan_env = Envelope {
-        points: read_env_points_buf(&hdr, 177),
+        points: read_env_points_buf(hdr, 177),
         length: hdr[226],
         sustain: hdr[230],
         loop_start: hdr[231],
@@ -312,35 +333,13 @@ fn load_instr_header(ctx: &mut Ctx, ins_num: usize) -> Result<()> {
     ins.auto_vib.sweep = hdr[236];
     ins.auto_vib.depth = hdr[237];
     ins.auto_vib.rate = hdr[238];
-    ins.fadeout = u16_at(&hdr, 239);
+    ins.fadeout = u16_at(hdr, 239);
     ins.midi_on = hdr[241] == 1;
     ins.midi_channel = hdr[242];
-    ins.midi_program = u16_at(&hdr, 243) as i16;
-    ins.midi_bend = u16_at(&hdr, 245) as i16;
+    ins.midi_program = u16_at(hdr, 243) as i16;
+    ins.midi_bend = u16_at(hdr, 245) as i16;
     ins.mute = hdr[247] == 1; // correct logic, don't change this!
-
-    // read the sample headers we keep (first min(numSamples,16))
-    for j in 0..sample_headers_to_read {
-        let sh = read_smp_header(r)?;
-        if let Some(s) = ins.samples.get_mut(j) {
-            apply_smp_header(s, &sh);
-        }
-    }
-
-    // instruments with >16 samples: read+skip extra headers, recording their
-    // data lengths for the sample-data skip.
-    let mut extra_data_skip = 0usize;
-    if num_samples_us > MAX_SMP_PER_INST {
-        for _ in 0..(num_samples_us - MAX_SMP_PER_INST) {
-            let len = r.read_u32()?;
-            r.skip(SMP_HEADER_SIZE - 4);
-            extra_data_skip += len as usize;
-        }
-    }
-    ctx.data_skip[ins_num] = extra_data_skip;
-
-    ctx.module.instruments[1 + ins_num] = Some(ins);
-    Ok(())
+    ins
 }
 
 fn read_env_points_buf(hdr: &[u8; INSTR_HEADER_SIZE], off: usize) -> [(i16, i16); 12] {

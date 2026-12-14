@@ -72,12 +72,75 @@ pub fn load_iff(bytes: &[u8]) -> Result<SmpOut, &'static str> {
         return Err("Error loading sample: The sample is not supported or is invalid!");
     }
     let sample16 = &bytes[8..12] == b"16SV";
-    let mut vhdr: usize = 0;
-    let mut vhdr_len: usize = 0;
-    let mut body: usize = 0;
-    let mut body_len: usize = 0;
-    let mut name: usize = 0;
-    let mut name_len: usize = 0;
+    let (vhdr, vhdr_len, name, name_len, mut body, mut body_len) = iff_scan_blocks(bytes);
+    if vhdr == 0 || vhdr_len < 20 || body == 0 {
+        return Err("Error loading sample: The sample is not supported or is invalid!");
+    }
+    if body_len == 0 {
+        body_len = bytes.len() - body;
+    }
+    if body + body_len > bytes.len() {
+        body_len = bytes.len() - body;
+    }
+
+    let (loop_start, loop_length, sample_rate) = iff_vhdr_fields(bytes, vhdr)?;
+
+    let mut length = body_len as i32;
+    let mut ls = loop_start;
+    let mut ll = loop_length;
+    if sample16 {
+        length >>= 1;
+        ls >>= 1;
+        ll >>= 1;
+    }
+    if length > MAX_SAMPLE_LEN {
+        length = MAX_SAMPLE_LEN;
+    }
+
+    let mut s = iff_sample_body(bytes, body, length, ls, ll, sample16, sample_rate)?;
+    let name_set = name != 0 && name_len > 0;
+    if name_set {
+        let nl = name_len.min(22);
+        s.name[..nl].copy_from_slice(&bytes[name..name + nl]);
+    }
+    Ok(SmpOut {
+        sample: s,
+        name_set,
+        stereo: false,
+    })
+}
+
+/// Field setup, 8/16-bit PCM unpack and C4 period for one IFF body.
+fn iff_sample_body(bytes: &[u8], body: usize, length: i32, ls: i32, ll: i32, sample16: bool, sample_rate: i32) -> Result<Sample, &'static str> {
+    let mut s = Sample::new_empty();
+    s.length = length;
+    s.loop_start = ls;
+    s.loop_length = ll;
+    if ll > 0 {
+        s.flags |= crate::consts::LOOP_FORWARD;
+    }
+    if sample16 {
+        s.flags |= crate::consts::SAMPLE_16BIT;
+    }
+    s.volume = 64;
+    s.panning = 128;
+    let nbytes = (length << sample16 as i32).max(0) as usize;
+    if body + nbytes > bytes.len() {
+        return Err("General I/O error during loading! Is the file in use?");
+    }
+    s.pcm = Some(std::sync::Arc::new(iff_pcm(bytes, body, length, sample16)));
+    set_sample_c4_hz(&mut s, sample_rate);
+    Ok(s)
+}
+
+/// Walk the IFF chunk list: return the VHDR/NAME/BODY positions and sizes.
+fn iff_scan_blocks(bytes: &[u8]) -> (usize, usize, usize, usize, usize, usize) {
+    let mut vhdr = 0usize;
+    let mut vhdr_len = 0usize;
+    let mut body = 0usize;
+    let mut body_len = 0usize;
+    let mut name = 0usize;
+    let mut name_len = 0usize;
     let mut pos = 12usize;
     while pos + 8 <= bytes.len() && (pos as i32) < bytes.len() as i32 - 12 {
         let block = u32be(bytes, pos);
@@ -100,68 +163,29 @@ pub fn load_iff(bytes: &[u8]) -> Result<SmpOut, &'static str> {
         }
         pos += size + (size & 1);
     }
-    if vhdr == 0 || vhdr_len < 20 || body == 0 {
-        return Err("Error loading sample: The sample is not supported or is invalid!");
-    }
-    if body_len == 0 {
-        body_len = bytes.len() - body;
-    }
-    if body + body_len > bytes.len() {
-        body_len = bytes.len() - body;
-    }
+    (vhdr, vhdr_len, name, name_len, body, body_len)
+}
+
+fn iff_vhdr_fields(bytes: &[u8], vhdr: usize) -> Result<(i32, i32, i32), &'static str> {
     let loop_start = u32be(bytes, vhdr) as i32;
     let loop_length = u32be(bytes, vhdr + 4) as i32;
     let sample_rate = u16be(bytes, vhdr + 16) as i32;
     if bytes.get(vhdr + 18).copied().unwrap_or(0) != 0 {
         return Err("Error loading sample: The sample is not supported!");
     }
-    let mut length = body_len as i32;
-    let mut ls = loop_start;
-    let mut ll = loop_length;
+    Ok((loop_start, loop_length, sample_rate))
+}
+
+fn iff_pcm(bytes: &[u8], body: usize, length: i32, sample16: bool) -> SamplePcm {
     if sample16 {
-        length >>= 1;
-        ls >>= 1;
-        ll >>= 1;
-    }
-    if length > MAX_SAMPLE_LEN {
-        length = MAX_SAMPLE_LEN;
-    }
-    let mut s = Sample::new_empty();
-    s.length = length;
-    s.loop_start = ls;
-    s.loop_length = ll;
-    if ll > 0 {
-        s.flags |= crate::consts::LOOP_FORWARD;
-    }
-    if sample16 {
-        s.flags |= crate::consts::SAMPLE_16BIT;
-    }
-    s.volume = 64;
-    s.panning = 128;
-    let nbytes = (length << sample16 as i32).max(0) as usize;
-    if body + nbytes > bytes.len() {
-        return Err("General I/O error during loading! Is the file in use?");
-    }
-    s.pcm = Some(std::sync::Arc::new(if sample16 {
         let mut v = Vec::with_capacity(length as usize);
         for i in 0..length as usize {
             v.push(u16le(bytes, body + i * 2) as i16);
         }
         SamplePcm::I16(v)
     } else {
-        SamplePcm::I8(bytes[body..body + nbytes].iter().map(|&v| v as i8).collect())
-    }));
-    set_sample_c4_hz(&mut s, sample_rate);
-    let name_set = name != 0 && name_len > 0;
-    if name_set {
-        let nl = name_len.min(22);
-        s.name[..nl].copy_from_slice(&bytes[name..name + nl]);
+        SamplePcm::I8(bytes[body..body + length.max(0) as usize].iter().map(|&v| v as i8).collect())
     }
-    Ok(SmpOut {
-        sample: s,
-        name_set,
-        stereo: false,
-    })
 }
 
 /// C's compressed loaders (miniflac/minimp3/minivorbis) all end in signed
