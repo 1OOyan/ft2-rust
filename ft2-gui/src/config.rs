@@ -289,7 +289,7 @@ const B_EXIT: PushButton = PushButton {
 };
 
 /// C drawConfigScreen: left panel + the selected page.
-pub fn draw_config(v: &mut Video, st: &ConfigState) {
+pub fn draw_config(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usize)>) {
     draw_framework(v, 0, 0, 110, 173, true);
 
     v.text_out_shadow(Font::Font1, 4, 4, PAL_FORGRND, PAL_DESKTOP, "Configuration:");
@@ -316,7 +316,7 @@ pub fn draw_config(v: &mut Video, st: &ConfigState) {
 
     match st.screen {
         SCREEN_LAYOUT => draw_layout_page(v, st),
-        SCREEN_MISC => draw_misc_page(v, st),
+        SCREEN_MISC => draw_misc_page(v, st, dir_edit),
         SCREEN_MIDI => draw_midi_page(v, st),
         _ => draw_audio_page(v, st),
     }
@@ -822,7 +822,7 @@ fn draw_hscroll_fixed(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos
 }
 
 /// C showConfigScreen CONFIG_SCREEN_MISCELLANEOUS branch.
-fn draw_misc_page(v: &mut Video, st: &ConfigState) {
+fn draw_misc_page(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usize)>) {
     draw_framework(v, 110, 0, 99, 43, true);
     draw_framework(v, 209, 0, 199, 55, true);
     draw_framework(v, 408, 0, 224, 91, true);
@@ -928,7 +928,8 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState) {
         // C draws a recessed FRAMEWORK_TYPE2 box at (485,15+i*15,145,14)
         // around each default-directory textbox
         crate::framework::draw_framework(v, 485, (15 + i * 15) as u16, 145, 14, false);
-        v.text_out(Font::Font1, 488, 17 + i * 15, PAL_FORGRND, d);
+        let o = dir_edit.filter(|(di, _)| *di == i).map(|(_, o)| o).unwrap_or(0);
+        crate::box_text_scrolled(v, 488, 17 + i * 15, d, o, 143, PAL_FORGRND);
     }
     // nudge arrows
     for (x, y, cap) in [

@@ -205,7 +205,7 @@ impl DiskOpState {
 }
 
 /// C drawDiskOpScreen + diskOp_DrawDirectory + diskOp_DrawFilelist.
-pub fn draw_diskop(v: &mut Video, st: &DiskOpState) {
+pub fn draw_diskop(v: &mut Video, st: &DiskOpState, filename_offs: usize) {
     draw_framework(v, 0, 0, 67, 86, true);
     draw_framework(v, 67, 0, 64, 142, true);
     draw_framework(v, 131, 0, 37, 142, true);
@@ -268,7 +268,7 @@ pub fn draw_diskop(v: &mut Video, st: &DiskOpState) {
 
     // filename textbox + label
     v.text_out_shadow(Font::Font1, 4, 159, PAL_FORGRND, PAL_DESKTOP, "File:");
-    v.text_out(Font::Font1, 33, 159, PAL_FORGRND, &st.filename);
+    crate::box_text_scrolled(v, 33, 159, &st.filename, filename_offs, 134, PAL_FORGRND);
 
     // current path (C displayCurrPath)
     v.fill_rect(4, 145, 162, 10, PAL_DESKTOP);

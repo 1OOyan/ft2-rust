@@ -443,6 +443,10 @@ struct TextEdit {
     kind: u8, // 0 instrument, 1 sample, 2 song
     idx: usize,
     caret: usize,
+    /// C textBox_t bufOffset in pixels: the left edge of the visible
+    /// window, stepped by TEXT_SCROLL_VALUE (30) so the caret stays inside
+    /// the box while long names scroll
+    offs: usize,
 }
 
 /// C PROG_NAME_STR (ft2_header.h)
@@ -478,6 +482,22 @@ fn caret_from_x(buf: &str, x: usize) -> usize {
         tx += cw;
     }
     buf.chars().count()
+}
+
+/// C drawTextBox/textOutBuf: draw buf's chars from the pixel window
+/// [offs, offs + render_w), clipped at the right edge
+pub(crate) fn box_text_scrolled(v: &mut crate::video::Video, text_x: usize, y: usize, buf: &str, offs: usize, render_w: usize, color: u8) {
+    let mut cx = 0usize;
+    for ch in buf.chars() {
+        let cw = crate::video::text_width(crate::video::Font::Font1, &ch.to_string());
+        if cx >= offs && cx < offs + render_w {
+            v.text_out(crate::video::Font::Font1, text_x + (cx - offs), y, color, &ch.to_string());
+        }
+        cx += cw;
+        if cx >= offs + render_w {
+            break;
+        }
+    }
 }
 
 /// C handleScrollBars fixed-thumb horizontal mapping: pos =
@@ -4760,7 +4780,7 @@ impl Ft2App {
                 if lx >= x && lx < x + w && ly >= y && ly < y + h {
                     let buf = self.text_buf(0, i);
                     let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                    self.text_edit = Some(TextEdit { kind: 0, idx: i, caret });
+                    self.text_edit = Some(TextEdit { kind: 0, idx: i, caret, offs: 0 });
                     return;
                 }
             }
@@ -4769,7 +4789,7 @@ impl Ft2App {
                 if lx >= x && lx < x + w && ly >= y && ly < y + h {
                     let buf = self.text_buf(1, i);
                     let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                    self.text_edit = Some(TextEdit { kind: 1, idx: i, caret });
+                    self.text_edit = Some(TextEdit { kind: 1, idx: i, caret, offs: 0 });
                     return;
                 }
             }
@@ -4778,7 +4798,7 @@ impl Ft2App {
             if lx >= x && lx < x + w && ly >= y && ly < y + h {
                 let buf = self.text_buf(2, 0);
                 let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                self.text_edit = Some(TextEdit { kind: 2, idx: 0, caret });
+                self.text_edit = Some(TextEdit { kind: 2, idx: 0, caret, offs: 0 });
             } else if self.disk_op_state.is_some() && {
                 let (x, y, w, h, _, _) = self.text_rect(3, 0);
                 lx >= x && lx < x + w && ly >= y && ly < y + h
@@ -4788,7 +4808,7 @@ impl Ft2App {
                 let buf = self.text_buf(3, 0);
                 let (x, _y, _w, _h, tx, _) = self.text_rect(3, 0);
                 let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                self.text_edit = Some(TextEdit { kind: 3, idx: 0, caret });
+                self.text_edit = Some(TextEdit { kind: 3, idx: 0, caret, offs: 0 });
             } else if self.config_shown && self.config_state.screen == config::SCREEN_MISC {
                 // C TB_CONF_DEF_*_DIR activate on left click like the other
                 // non-rmb boxes
@@ -4797,7 +4817,7 @@ impl Ft2App {
                     if lx >= x && lx < x + w && ly >= y && ly < y + h {
                         let buf = self.text_buf(4, i);
                         let caret = caret_from_x(&buf, lx.saturating_sub(x + tx));
-                        self.text_edit = Some(TextEdit { kind: 4, idx: i, caret });
+                        self.text_edit = Some(TextEdit { kind: 4, idx: i, caret, offs: 0 });
                         return;
                     }
                 }
@@ -4809,7 +4829,7 @@ impl Ft2App {
     /// text box is active; Enter/Escape end the edit, the rest edit in place
     fn text_edit_keys(&mut self, k: egui::Key, mods: egui::Modifiers) {
         let Some(te) = self.text_edit else { return };
-        let (kind, idx, mut caret) = (te.kind, te.idx, te.caret);
+        let (kind, idx, mut caret, mut offs) = (te.kind, te.idx, te.caret, te.offs);
         let maxc = self.text_rect(kind, idx).5;
         let mut chars: Vec<char> = self.text_buf(kind, idx).chars().collect();
         let mut changed = false;
@@ -4841,8 +4861,40 @@ impl Ft2App {
         if changed && kind <= 2 {
             self.song_modified = true;
         }
+        // C moveTextCursorLeft/Right and handleTextEditInputChar step the
+        // scroll window by TEXT_SCROLL_VALUE (30px) so the caret stays in
+        // the render window while the name scrolls
+        let w = self.text_rect(kind, idx).2;
+        let cum = |n: usize| -> usize {
+            chars
+                .iter()
+                .take(n)
+                .map(|c| crate::video::text_width(crate::video::Font::Font1, &c.to_string()))
+                .sum()
+        };
+        let cx = cum(caret);
+        let total = cum(chars.len());
+        match k {
+            egui::Key::ArrowLeft => {
+                if cx + 1 < offs {
+                    offs = offs.saturating_sub(30);
+                }
+            }
+            egui::Key::ArrowRight => {
+                if cx >= offs + w {
+                    offs = (offs + 30).min(total.saturating_sub(w));
+                }
+            }
+            _ => {
+                if cx + 1 < offs {
+                    offs = offs.saturating_sub(30);
+                } else if cx >= offs + w {
+                    offs = (offs + 30).min(total.saturating_sub(w));
+                }
+            }
+        }
         self.text_set(kind, idx, &chars.into_iter().collect::<String>());
-        self.text_edit = Some(TextEdit { kind, idx, caret });
+        self.text_edit = Some(TextEdit { kind, idx, caret, offs });
     }
 
     /// Show the next deferred MOD-save warning box
@@ -7869,7 +7921,7 @@ impl eframe::App for Ft2App {
                     let (x, y, _w, _h, tx, _m) = self.text_rect(te.kind, te.idx);
                     let buf = self.text_buf(te.kind, te.idx);
                     let prefix: String = buf.chars().take(te.caret).collect();
-                    let cx = x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix);
+                    let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix)).saturating_sub(te.offs);
                     self.video
                         .fill_rect(cx, y + usize::from(te.kind == 2 || te.kind == 3), 1, 8, crate::video::PAL_FORGRND);
                 }
@@ -7970,27 +8022,27 @@ impl eframe::App for Ft2App {
                         st.held = self.dp_held;
                     }
                     if let Some(st) = &self.disk_op_state {
-                        diskop::draw_diskop(&mut self.video, st);
+                        diskop::draw_diskop(&mut self.video, st, self.text_edit.map_or(0, |t| if t.kind == 3 { t.offs } else { 0 }));
                     }
                     if let Some(te) = self.text_edit {
                         if te.kind == 3 {
                             let (x, y, _w, _h, tx, _m) = self.text_rect(3, 0);
                             let buf = self.text_buf(3, 0);
                             let prefix: String = buf.chars().take(te.caret).collect();
-                            let cx = x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix);
+                            let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix)).saturating_sub(te.offs);
                             self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
                         }
                     }
                 }
                 if self.config_shown {
                     self.config_state.held = self.cfg_held;
-                    config::draw_config(&mut self.video, &self.config_state);
+                    config::draw_config(&mut self.video, &self.config_state, self.text_edit.filter(|t| t.kind == 4).map(|t| (t.idx, t.offs)));
                     if let Some(te) = self.text_edit {
                         if te.kind == 4 {
                             let (x, y, _w, _h, tx, _m) = self.text_rect(4, te.idx);
                             let buf = self.text_buf(4, te.idx);
                             let prefix: String = buf.chars().take(te.caret).collect();
-                            let cx = x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix);
+                            let cx = (x + tx + crate::video::text_width(crate::video::Font::Font1, &prefix)).saturating_sub(te.offs);
                             self.video.fill_rect(cx, y + 1, 1, 8, crate::video::PAL_FORGRND);
                         }
                     }
@@ -11844,7 +11896,12 @@ mod btn_tests {
         assert_eq!(a.text_buf(4, 2), "/tmp/xmtest");
         // an edit here is not a song modification
         a.config_state.screen = config::SCREEN_MISC;
-        a.text_edit = Some(TextEdit { kind: 4, idx: 0, caret: 0 });
+        a.text_edit = Some(TextEdit {
+            kind: 4,
+            idx: 0,
+            caret: 0,
+            offs: 0,
+        });
         a.text_edit_keys(egui::Key::A, egui::Modifiers::default());
         assert_eq!(a.text_buf(4, 0), "a");
         assert!(!a.song_modified);
@@ -12334,6 +12391,32 @@ mod btn_tests {
     }
 
     #[test]
+    fn long_text_scrolls_with_arrow_keys_like_c() {
+        let mut a = app();
+        let long = "a".repeat(40);
+        a.text_set(4, 0, &long);
+        a.text_edit = Some(TextEdit {
+            kind: 4,
+            idx: 0,
+            caret: 0,
+            offs: 0,
+        });
+        for _ in 0..36 {
+            a.text_edit_keys(egui::Key::ArrowRight, egui::Modifiers::default());
+        }
+        let te = a.text_edit.unwrap();
+        assert!(te.offs > 0, "caret past the window must scroll: offs={}", te.offs);
+        // and left walks back down to the start
+        for _ in 0..80 {
+            if a.text_edit.unwrap().offs == 0 {
+                break;
+            }
+            a.text_edit_keys(egui::Key::ArrowLeft, egui::Modifiers::default());
+        }
+        assert_eq!(a.text_edit.unwrap().offs, 0);
+    }
+
+    #[test]
     fn shift_types_uppercase_in_text_paths() {
         let mut a = app();
         let dir = std::env::temp_dir().join(format!("ft2_shift_test_{}", std::process::id()));
@@ -12349,7 +12432,12 @@ mod btn_tests {
         a.sfx_input_key(egui::Key::B, egui::Modifiers::default());
         assert_eq!(a.sfx_input.as_ref().unwrap().buf, "Ab");
         // the config/diskop textbox path shares the rule
-        a.text_edit = Some(TextEdit { kind: 4, idx: 0, caret: 0 });
+        a.text_edit = Some(TextEdit {
+            kind: 4,
+            idx: 0,
+            caret: 0,
+            offs: 0,
+        });
         a.text_edit_keys(egui::Key::C, shift);
         let buf = a.text_buf(4, 0);
         assert!(buf.contains('C'), "shift+C must land uppercase: {buf}");
@@ -13104,7 +13192,12 @@ mod btn_tests {
         assert_eq!(a.text_rect(2, 0), (424, 158, 160, 12, 2, 20));
         // song-name edit round-trips into the module
         let mut a = app();
-        a.text_edit = Some(TextEdit { kind: 2, idx: 0, caret: 0 });
+        a.text_edit = Some(TextEdit {
+            kind: 2,
+            idx: 0,
+            caret: 0,
+            offs: 0,
+        });
         a.text_set(2, 0, "Hi");
         assert_eq!(cstr(&a.module.as_ref().unwrap().song.name), "Hi");
     }
