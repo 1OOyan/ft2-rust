@@ -210,72 +210,83 @@ pub fn fix_sample_edges(pcm: &mut SamplePcm, length: i32, loop_start: i32, loop_
     }
 
     let mut taps = vec![0i32; MAX_TAPS * 2];
-
     if loop_type == LOOP_FORWARD {
-        // Left edge: wrapped tap window around loopStart.
-        for i in (-(MAX_LEFT_TAPS as i32))..(MAX_TAPS as i32) {
-            let pos = ls + my_mod(i, ll);
-            taps[(MAX_LEFT_TAPS as i32 + i) as usize] = pcm_read(pcm, pos);
-        }
-        // Right edge: overwrite data past loopEnd with wrapped loop data.
-        let mut pos = ls;
-        for i in 0..MAX_RIGHT_TAPS {
-            let v = pcm_read(pcm, pos);
-            pcm_write(pcm, le + (i as i32), v);
-            pos += 1;
-            if pos >= le {
-                pos -= ll;
-            }
-        }
+        fix_edges_forward(pcm, ls, ll, le, &mut taps);
     } else {
-        // Ping-pong. Left edge (positive taps): simulate the bounce from loopStart.
-        let mut pos = ls;
-        let mut backwards = false;
-        for i in 0..MAX_TAPS {
-            if backwards {
-                if pos < ls {
-                    pos = ls;
-                    backwards = false;
-                }
-            } else if pos >= le {
-                pos = le - 1;
-                backwards = true;
-            }
-            taps[MAX_LEFT_TAPS + i] = pcm_read(pcm, pos);
-            if backwards {
-                pos -= 1;
-            } else {
-                pos += 1;
-            }
-        }
-        // Left edge (negative taps): mirror the positive taps around the center.
-        for i in 0..MAX_LEFT_TAPS {
-            taps[(MAX_LEFT_TAPS - 1) - i] = taps[MAX_LEFT_TAPS + 1 + i];
-        }
-        // Right edge: simulate the bounce (starting backwards at loopEnd-1).
-        let mut pos = le - 1;
-        let mut backwards = true;
-        for i in 0..MAX_RIGHT_TAPS {
-            if backwards {
-                if pos < ls {
-                    pos = ls;
-                    backwards = false;
-                }
-            } else if pos >= le {
-                pos = le - 1;
-                backwards = true;
-            }
-            let v = pcm_read(pcm, pos);
-            pcm_write(pcm, le + (i as i32), v);
-            if backwards {
-                pos -= 1;
-            } else {
-                pos += 1;
-            }
-        }
+        fix_edges_pingpong(pcm, ls, le, &mut taps);
     }
 
     taps
+}
+
+/// Forward loop: wrapped tap window around loopStart, then data past
+/// loopEnd overwritten with wrapped loop data.
+fn fix_edges_forward(pcm: &mut SamplePcm, ls: i32, ll: i32, le: i32, taps: &mut [i32]) {
+    // Left edge: wrapped tap window around loopStart.
+    for i in (-(MAX_LEFT_TAPS as i32))..(MAX_TAPS as i32) {
+        let pos = ls + my_mod(i, ll);
+        taps[(MAX_LEFT_TAPS as i32 + i) as usize] = pcm_read(pcm, pos);
+    }
+    // Right edge: overwrite data past loopEnd with wrapped loop data.
+    let mut pos = ls;
+    for i in 0..MAX_RIGHT_TAPS {
+        let v = pcm_read(pcm, pos);
+        pcm_write(pcm, le + (i as i32), v);
+        pos += 1;
+        if pos >= le {
+            pos -= ll;
+        }
+    }
+}
+
+/// Ping-pong loop: bounce simulation for the positive taps, mirror for the
+/// negative taps, bounce again for the right edge.
+fn fix_edges_pingpong(pcm: &mut SamplePcm, ls: i32, le: i32, taps: &mut [i32]) {
+    // Left edge (positive taps): simulate the bounce from loopStart.
+    let mut pos = ls;
+    let mut backwards = false;
+    for i in 0..MAX_TAPS {
+        if backwards {
+            if pos < ls {
+                pos = ls;
+                backwards = false;
+            }
+        } else if pos >= le {
+            pos = le - 1;
+            backwards = true;
+        }
+        taps[MAX_LEFT_TAPS + i] = pcm_read(pcm, pos);
+        if backwards {
+            pos -= 1;
+        } else {
+            pos += 1;
+        }
+    }
+    // Left edge (negative taps): mirror the positive taps around the center.
+    for i in 0..MAX_LEFT_TAPS {
+        taps[(MAX_LEFT_TAPS - 1) - i] = taps[MAX_LEFT_TAPS + 1 + i];
+    }
+    // Right edge: simulate the bounce (starting backwards at loopEnd-1).
+    let mut pos = le - 1;
+    let mut backwards = true;
+    for i in 0..MAX_RIGHT_TAPS {
+        if backwards {
+            if pos < ls {
+                pos = ls;
+                backwards = false;
+            }
+        } else if pos >= le {
+            pos = le - 1;
+            backwards = true;
+        }
+        let v = pcm_read(pcm, pos);
+        pcm_write(pcm, le + (i as i32), v);
+        if backwards {
+            pos -= 1;
+        } else {
+            pos += 1;
+        }
+    }
 }
 
 /// ft2-clone `myMod`: modulo returning a non-negative result for negative `a`.
