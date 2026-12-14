@@ -167,8 +167,25 @@ fn xi_load_sample(bytes: &[u8], pos: usize) -> Result<(Sample, usize, bool), &'s
     if pos + 40 > bytes.len() {
         return Err("General I/O error during loading! Is the file in use?");
     }
+    let (mut s, length) = xi_sample_header(bytes, pos);
+    pos += 40;
+
+    if length <= 0 {
+        s.length = 0;
+        s.loop_start = 0;
+        s.loop_length = 0;
+        s.flags = 0;
+        return Ok((s, pos, false));
+    }
+
+    let (pos, warn) = xi_sample_body(bytes, pos, &mut s, length)?;
+    Ok((s, pos, warn))
+}
+
+/// The 40-byte XI sample header (C `xi_smp_t`).
+fn xi_sample_header(bytes: &[u8], pos: usize) -> (Sample, i32) {
     let mut s = Sample::new_empty();
-    let mut length = r32(bytes, pos);
+    let length = r32(bytes, pos);
     s.loop_start = r32(bytes, pos + 4);
     s.loop_length = r32(bytes, pos + 8);
     s.volume = bytes[pos + 12];
@@ -179,18 +196,17 @@ fn xi_load_sample(bytes: &[u8], pos: usize) -> Result<(Sample, usize, bool), &'s
     let nl = bytes[pos + 17].min(22) as usize;
     s.name[..nl].copy_from_slice(&bytes[pos + 18..pos + 18 + nl]);
     fix_string(&mut s.name, 21);
-    pos += 40;
+    (s, length)
+}
 
+/// Delta-decoded body: unit conversion, bounds gate, surplus skip, decode,
+/// PCM build and C's stereo-mono halving. Returns the new offset and whether
+/// stereo was mixed down.
+fn xi_sample_body(bytes: &[u8], pos: usize, s: &mut Sample, length: i32) -> Result<(usize, bool), &'static str> {
     let sample16 = s.flags & crate::consts::SAMPLE_16BIT != 0;
     let stereo = s.flags & crate::consts::SAMPLE_STEREO != 0;
-    if length <= 0 {
-        s.length = 0;
-        s.loop_start = 0;
-        s.loop_length = 0;
-        s.flags = 0;
-        return Ok((s, pos, false));
-    }
     let length_in_file = length;
+    let mut length = length;
     if sample16 {
         length >>= 1;
         s.loop_start >>= 1;
@@ -204,7 +220,7 @@ fn xi_load_sample(bytes: &[u8], pos: usize) -> Result<(Sample, usize, bool), &'s
         return Err("General I/O error during loading! Is the file in use?");
     }
     let data = &bytes[pos..pos + bytes_in_file as usize];
-    pos += bytes_in_file as usize;
+    let mut pos = pos + bytes_in_file as usize;
     if bytes_in_file < length_in_file {
         pos += (length_in_file - bytes_in_file) as usize;
     }
@@ -225,7 +241,7 @@ fn xi_load_sample(bytes: &[u8], pos: usize) -> Result<(Sample, usize, bool), &'s
         s.loop_length >>= 1;
         warn = true;
     }
-    Ok((s, pos, warn))
+    Ok((pos, warn))
 }
 
 /// C loadDone tail: clamp, sanitize, fix edges.
