@@ -1,6 +1,6 @@
 //! Config screen pixel port of ft2-clone's ft2_config.c showConfigScreen
 //! (left panel + Audio page this increment; Layout page chrome; the device
-//! lists, amp/master-vol arrows and their scrollbars are not ported yet).
+//! lists, amp/master-vol arrows and every scrollbar bar C's table carries).
 
 use crate::framework::{draw_framework, draw_push_button, PushButton};
 use crate::gfxdata::{CHECKBOX_GFX_H, CHECKBOX_GFX_PIXELS, CHECKBOX_GFX_W, RADIOBUTTON_GFX_H, RADIOBUTTON_GFX_PIXELS, RADIOBUTTON_GFX_W};
@@ -904,6 +904,7 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState) {
     v.fill_rect(571, 123, 20, 8, PAL_DESKTOP);
     v.text_out_fixed(Font::Font1, 571, 123, PAL_FORGRND, PAL_DESKTOP, &format!("{:+03}", st.midi_transp));
     v.text_out_fixed(Font::Font1, 525, 160, PAL_FORGRND, PAL_DESKTOP, &format!("{}", st.midi_sens));
+    draw_hscroll_fixed(v, 578, 158, 29, 13, st.midi_sens as i32, 0, 200);
     // default directory textboxes
     let dirs = [&st.def_mods, &st.def_instrs, &st.def_samps, &st.def_patts, &st.def_tracks];
     for (i, d) in dirs.iter().enumerate() {
@@ -953,6 +954,7 @@ fn draw_midi_page(v: &mut Video, st: &ConfigState) {
             }
         }
     }
+    crate::framework::draw_scrollbar_v(v, 483, 15, 18, 143, 15, st.midi_devs.len().max(1) as u32, st.midi_scroll.max(0) as u32);
     for (x, y, cap) in [(483, 2, "\x01"), (483, 158, "\x02")] {
         let held = match st.held {
             Some([hx, hy, hw, hh]) => hx == x && hy == y && hw == 18 && hh == 13,

@@ -1930,6 +1930,9 @@ impl Ft2App {
                 let max = (st.midi_devs.len().saturating_sub(15)) as i32;
                 st.midi_scroll = (st.midi_scroll + 1).min(max);
             }
+            if inrect(483, 15, 18, 143) {
+                self.cfg_sb = Some(8);
+            }
             // Layout page widgets (C ft2_checkboxes.c / ft2_radiobuttons.c)
             if st.screen == config::SCREEN_LAYOUT {
                 if inrect(237, 108, 13, 12) {
@@ -2182,6 +2185,9 @@ impl Ft2App {
                 if inrect(607, 158, 22, 13) {
                     st.midi_sens = (st.midi_sens + 10).min(200);
                 }
+                if inrect(578, 158, 29, 13) {
+                    self.cfg_sb = Some(9);
+                }
             }
             // buttons
             let btns: [(&str, [u16; 4]); 4] = [
@@ -2273,6 +2279,28 @@ impl Ft2App {
                                 st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] = v;
                                 config::pal_apply_shades(st);
                             }
+                        }
+                    }
+                    8 => {
+                        // C sbMidiInputSetPos: dynamic thumb, page 15
+                        let end = st.midi_devs.len() as i32;
+                        let page = 15i32;
+                        if end > page {
+                            let thumb = (((143.0 / end as f32) * page as f32).round() as i32).max(5);
+                            let span = 143 - thumb;
+                            if span > 0 {
+                                let pos = ((ly as i32 - 15 - thumb / 2) * (end - page)) / span;
+                                st.midi_scroll = pos.clamp(0, end - page);
+                            }
+                        }
+                    }
+                    9 => {
+                        // C sbMIDISens: fixed 15px thumb over 0..200
+                        let thumb = 15;
+                        let span = 29 - thumb;
+                        if span > 0 {
+                            let v = (((lx as i32 - 578 - thumb / 2) * 200) / span).clamp(0, 200);
+                            st.midi_sens = v as u16;
                         }
                     }
                     7 => {

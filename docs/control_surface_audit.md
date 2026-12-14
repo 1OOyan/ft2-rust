@@ -124,6 +124,29 @@ read in the same shell block as the clicks; resolve the window by `_NET_WM_PID`
 11. Config default-directory boxes lacked C's recessed frames, sat 1px off,
     and had no input path at all.
 
+## Round two: surfaces beyond the four tables
+
+Round two walked the surfaces the TC inventory cannot carry: every scrollbar
+bar in C's `scrollBars[]` table, the wav renderer widgets, the sampler and
+instrument-editor radio groups, and rect-set diffs of the two big button
+tables.
+
+- Rect-set diffs (C inventory vs port constants): sample editor 27/27 and
+  instrument editor 47/47 buttons match exactly; help's six subject radios,
+  the sampler loop/depth radios (357,351..385 / 431,368..383) and the
+  instrument waveform radios (442..532,279) all match.
+- Wav renderer: Export/Exit, the six arrow pairs, the bit-depth radios
+  (130,95)/(195,95) and the individual-tracks checkbox (62,157) all match C's
+  tables and click arms.
+- Scrollbar bars: pos editor, sample list, channel bar, help, sample data,
+  the seven instrument-editor bars (544 column), the three inst-ext MIDI bars
+  (195 column), the palette RGB/contrast bars (536 column), the audio device
+  list bars (365 column), the amp/master-vol bars (543 column) and the diskop
+  list bar all carry C's rect and thumb model. Two were missing entirely:
+  the MIDI input list bar (483,15,18,143, dynamic thumb page 15) and the MIDI
+  sensitivity bar (578,158,29,13, fixed 15px thumb over 0..200) - both now
+  draw and drag through the existing cfg_sb grab (kinds 8 and 9).
+
 ## Open items after this round
 
 1. Config default-directory paths: C round-trips config.modulesPath and its
@@ -135,6 +158,9 @@ read in the same shell block as the clicks; resolve the window by `_NET_WM_PID`
    pixel-verified against a C ext capture in an earlier round; C's own table
    keeps the banks in the 590 column in both layouts, so if a future C
    capture disagrees, the ext rects are the suspect.
+3. The keyboard map (ft2_keyboard.c) and the dialog layouts (okBox/sysreq
+   button rows, inputBox) have not been diffed against the port yet; round
+   three takes those two surfaces plus the mouse-region gates in ft2_mouse.c.
 
 ## Queue order for future rounds
 
