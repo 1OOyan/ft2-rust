@@ -104,6 +104,15 @@ ft2_gui.c:1257 `showBottomScreen`).
     rows) and the switcher wheel stayed live under the config band,
     nibbles, disk op, the panel overlays and the dialog where the
     switcher is not drawn - both now gate on the swallow flag.
+11. Seventh pass: the editors and the transpose modal could double-fire.
+    C's showInstEditor hides the sample editor (and its ext panel) and
+    showSampleEditor hides the instrument editor; the port's open sites
+    left the other editor up, and both editors' top-band widget rows
+    overlap the transpose modal's box, so one click could hit the
+    transpose handler and an editor widget row. The open sites now clear
+    the sibling editor and its ext panel, the IE and SE click blocks gate
+    on !transpose_shown, and the ext-editor blocks swallow lx/ly after
+    acting like the rest of the overlay family.
 
 Pre-existing stricter-than-C gates (pat_keys excluding help/about,
 text_click under sysreq) were kept: the audit's direction is that

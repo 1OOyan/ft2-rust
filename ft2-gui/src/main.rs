@@ -4275,6 +4275,8 @@ impl Ft2App {
                 if alt {
                     self.jump_to_channel(7);
                 } else if ctrl {
+                    self.samp_ed_shown = false;
+                    self.se_ext_shown = false;
                     self.inst_ed_shown = true;
                 }
             }
@@ -4320,6 +4322,8 @@ impl Ft2App {
                 if alt {
                     self.jump_to_channel(9);
                 } else if ctrl {
+                    self.inst_ed_shown = false;
+                    self.inst_ext_shown = false;
                     self.samp_ed_shown = true;
                 }
             }
@@ -9641,6 +9645,8 @@ impl eframe::App for Ft2App {
                         }
                     }
                 }
+                lx = usize::MAX;
+                ly = usize::MAX;
             }
             // C about screen Exit (PB 4,153,59,16 showAboutScreen toggles
             // the screen off): the button was drawn but never clicked
@@ -9714,7 +9720,7 @@ impl eframe::App for Ft2App {
                 self.dragging_pos = false;
             }
             // sample editor interactions (C showSampleEditor mouse handlers)
-            if self.samp_ed_shown && !self.help_shown && !self.about_shown {
+            if self.samp_ed_shown && !self.help_shown && !self.about_shown && !self.transpose_shown {
                 if self.smpfx_shown {
                     self.sfx_click(lx, ly, pressed);
                 } else if self.vol_box_shown {
@@ -10019,8 +10025,11 @@ impl eframe::App for Ft2App {
             }
             // instrument editor: envelope point selection/drag and the env
             // pushbutton/checkbox/radio clicks (C testInstrVolEnvMouseDown,
+            // C's instrument editor owns the whole screen once up: the
+            // transpose modal overlays its top band, so the two blocks must
+            // never both take a click
             // testInstrPanEnvMouseDown and the showInstEditor widgets)
-            if self.inst_ed_shown {
+            if self.inst_ed_shown && !self.transpose_shown {
                 let released = ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
                 let right_released = ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
                 let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
@@ -10679,6 +10688,7 @@ impl eframe::App for Ft2App {
                             // this the draw branch kept showing the sample
                             // editor and the toggle looked dead
                             self.samp_ed_shown = false;
+                            self.se_ext_shown = false;
                             self.hide_top_left();
                             self.inst_ed_shown = true;
                         }
