@@ -214,6 +214,11 @@ struct Ft2App {
     tool_sb: Option<(u8, i32)>,
     sfx_state: smpfx::SfxState,
     sfx_input: Option<smpfx::SfxInput>,
+    /// C askForScaleFade dialog state for the scale-fade volume family
+    scale_fade: Option<smpfx::SfxInput>,
+    /// C dVolScaleFK1/FK2 (ft2_edit.c:25), init 1.0
+    vol_scale_fk1: f64,
+    vol_scale_fk2: f64,
     vol_start: f64,
     vol_end: f64,
     vol_drag: Option<(u8, i32)>,
@@ -631,6 +636,9 @@ impl Ft2App {
             selected: None,
             video: video::Video::new(),
             muted: [false; 32],
+            vol_scale_fk1: 1.0,
+            vol_scale_fk2: 1.0,
+            scale_fade: None,
             cursor_ch: 0,
             cursor_row: 0,
             chan_offset: 0,
@@ -1005,6 +1013,269 @@ impl Ft2App {
             let _ = m;
         }
         self.samp_sync();
+    }
+
+    /// C getNoteVolume (ft2_edit.c:1780): volume-column byte, then the Cxx
+    /// effect, then the instrument's sample-0 volume; later sources win
+    fn get_note_volume(p: &ft2_core::data::PatternNote, m: &ft2_core::data::Module) -> i8 {
+        let vv = if (0x10..=0x50).contains(&p.vol) { (p.vol - 0x10) as i8 } else { -1 };
+        let ev = if p.efx == 0x0C { (p.efx_data as i8).min(64) } else { -1 };
+        let nv = match m.instruments.get(p.instr as usize).and_then(|o| o.as_ref()) {
+            Some(ins) => ins.samples.first().map(|s| s.volume as i8).unwrap_or(-1),
+            None => -1,
+        };
+        if ev >= 0 {
+            return ev;
+        }
+        if vv >= 0 {
+            return vv;
+        }
+        if nv >= 0 {
+            return nv;
+        }
+        -1
+    }
+
+    /// C scaleNote (ft2_edit.c:1825): scale the decoded volume, round,
+    /// clamp 0..64, encode back
+    fn scale_note(&mut self, patt: usize, ch: usize, row: usize, d_scale: f64) {
+        if ch >= 32 {
+            return;
+        }
+        let idx = row * 32 + ch;
+        let (vol, raw) = {
+            let Some(m) = self.module.as_ref() else { return };
+            let Some(Some(p)) = m.patterns.get(patt) else { return };
+            if row >= p.num_rows {
+                return;
+            }
+            let Some(c) = p.notes.get(idx) else { return };
+            (Self::get_note_volume(c, m), c.vol as i8)
+        };
+        if vol < 0 {
+            return;
+        }
+        let nv = (((vol as f64) * d_scale + 0.5) as i32).clamp(0, 64) as i8;
+        let Some(m) = self.module.as_mut() else { return };
+        let Some(Some(p)) = m.patterns.get_mut(patt) else { return };
+        let Some(c) = p.notes.get_mut(idx) else { return };
+        // C setNoteVolume early-out compares the raw byte to the decode
+        if raw != vol {
+            if c.efx == 0x0C {
+                c.efx_data = nv as u8;
+            } else {
+                c.vol = 0x10 + nv as u8;
+            }
+        }
+    }
+
+    /// The edit pattern the C operations work on: editor.editPattern, which
+    /// the port keeps as editor_pattern with the song pattern as fallback
+    fn edit_pattern_nr(&self) -> usize {
+        self.editor_pattern
+            .map(|p| p as usize)
+            .or_else(|| self.position.map(|(p, _, _)| p as usize))
+            .unwrap_or(0)
+    }
+
+    /// C editmode gate shared by the macro and scale-fade operations
+    fn macro_editmode_ok(&self) -> bool {
+        let pat_shown = !self.samp_ed_shown && !self.inst_ed_shown;
+        let pm = self.play_mode as i8;
+        (pat_shown && pm == ft2_core::consts::PLAYMODE_EDIT) || pm == ft2_core::consts::PLAYMODE_RECSONG || pm == ft2_core::consts::PLAYMODE_RECPATT
+    }
+
+    /// C writeToMacroSlot (ft2_edit.c:644): the cursor cell's vol column or
+    /// effect into config.volMacro / comMacro
+    fn write_to_macro_slot(&mut self, slot: u8) {
+        if !self.macro_editmode_ok() {
+            return;
+        }
+        let (vol, efx, data) = match self.module.as_ref() {
+            Some(m) => {
+                let ep = self.edit_pattern_nr();
+                match m.patterns.get(ep) {
+                    Some(Some(p)) => {
+                        let row = self.cursor_row as usize;
+                        let ch = self.cursor_ch;
+                        match p.notes.get(row * 32 + ch) {
+                            Some(c) => (c.vol, c.efx, c.efx_data),
+                            None => return,
+                        }
+                    }
+                    _ => return,
+                }
+            }
+            None => return,
+        };
+        let st = &mut self.config_state;
+        if self.cursor_slot == 3 || self.cursor_slot == 4 {
+            st.vol_macro[slot as usize] = vol as u16;
+        } else {
+            st.com_macro[slot as usize] = ((efx as u16) << 8) | data as u16;
+        }
+    }
+
+    /// C writeFromMacroSlot (ft2_edit.c:667): the stored slot back into the
+    /// cursor cell, illegal effects zeroed, then the edit-row skip advance
+    fn write_from_macro_slot(&mut self, slot: u8) {
+        if !self.macro_editmode_ok() {
+            return;
+        }
+        let (vol, com) = {
+            let st = &self.config_state;
+            (st.vol_macro[slot as usize], st.com_macro[slot as usize])
+        };
+        let ep = self.edit_pattern_nr();
+        let nrows = {
+            let Some(m) = self.module.as_mut() else { return };
+            let Some(Some(p)) = m.patterns.get_mut(ep) else { return };
+            let nrows = p.num_rows;
+            let row = self.cursor_row as usize;
+            let ch = self.cursor_ch;
+            let Some(cell) = p.notes.get_mut(row * 32 + ch) else { return };
+            if self.cursor_slot == 3 || self.cursor_slot == 4 {
+                cell.vol = vol as u8;
+            } else {
+                let efx = (com >> 8) as u8;
+                if efx > 35 {
+                    cell.efx = 0;
+                    cell.efx_data = 0;
+                } else {
+                    cell.efx = efx;
+                    cell.efx_data = (com & 0xFF) as u8;
+                }
+            }
+            nrows
+        };
+        let pm = self.play_mode as i8;
+        let row = self.cursor_row as usize;
+        if pm == ft2_core::consts::PLAYMODE_EDIT && nrows >= 1 {
+            self.cursor_row = ((row + self.edit_row_skip) % nrows) as u16;
+        }
+        self.sync_pattern_to_engine(ep);
+    }
+
+    fn open_scale_fade(&mut self, scope: u8) {
+        let prompt = match scope {
+            0 => "Volume scale-fade track (start-, end scale):",
+            1 => "Volume scale-fade pattern (start-, end scale):",
+            _ => "Volume scale-fade block (start-, end scale):",
+        };
+        self.scale_fade = Some(smpfx::SfxInput {
+            prompt,
+            buf: format!("{:.2},{:.2}", self.vol_scale_fk1, self.vol_scale_fk2),
+            action: 30 + scope,
+            min: 0,
+            max: 0,
+            even: false,
+            text: true,
+        });
+    }
+
+    /// C askForScaleFade (ft2_edit.c:1845): comma pair of floats, both at
+    /// least three chars long, then the scope loop
+    fn scale_fade_key(&mut self, k: egui::Key, mods: egui::Modifiers) {
+        match k {
+            egui::Key::Backspace => {
+                if let Some(inp) = self.scale_fade.as_mut() {
+                    inp.buf.pop();
+                }
+            }
+            egui::Key::Escape => self.scale_fade = None,
+            egui::Key::Enter => {
+                let scope = self.scale_fade.as_ref().map(|i| i.action - 30).unwrap_or(0);
+                let Some(inp) = self.scale_fade.take() else { return };
+                let buf = inp.buf;
+                if buf.len() < 6 {
+                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Invalid constant expressions.");
+                    return;
+                }
+                let mut it = buf.split(',');
+                let (a, b) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+                if a.trim().len() < 3 || b.trim().len() < 3 {
+                    self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Invalid constant expressions.");
+                    return;
+                }
+                match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+                    (Ok(f1), Ok(f2)) => {
+                        self.vol_scale_fk1 = f1;
+                        self.vol_scale_fk2 = f2;
+                        self.scale_fade_apply(scope);
+                    }
+                    _ => self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Invalid constant expressions."),
+                }
+            }
+            _ => {
+                if let Some(c) = key_to_char(k, mods.shift) {
+                    if let Some(inp) = self.scale_fade.as_mut() {
+                        if inp.buf.len() < 32 {
+                            inp.buf.push(c);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// C scaleFadeVolumeTrack/Pattern/Block (ft2_edit.c:1875-1964): linear
+    /// ramp from fk1 to fk2 across the scope, scaleNote per cell
+    fn scale_fade_apply(&mut self, scope: u8) {
+        if !self.macro_editmode_ok() {
+            return;
+        }
+        let ep = self.edit_pattern_nr();
+        let nrows = match self.module.as_ref().and_then(|m| m.patterns.get(ep).and_then(|p| p.as_ref())) {
+            Some(p) => p.num_rows,
+            None => return,
+        };
+        let (r1, r2, c1, c2) = match scope {
+            2 => {
+                let (mx1, mx2, my1, my2) = (
+                    self.patt_mark[0] as usize,
+                    self.patt_mark[1] as usize,
+                    self.patt_mark[2] as usize,
+                    self.patt_mark[3] as usize,
+                );
+                if my1 >= my2 {
+                    return;
+                }
+                (my1, my2, mx1, mx2)
+            }
+            0 => (0usize, nrows, self.cursor_ch, self.cursor_ch),
+            _ => (0usize, nrows, 0usize, 31usize),
+        };
+        let delta = if r2 > r1 {
+            (self.vol_scale_fk2 - self.vol_scale_fk1) / (r2 - r1) as f64
+        } else {
+            0.0
+        };
+        let mut dvol = self.vol_scale_fk1;
+        for row in r1..r2 {
+            for ch in c1..=c2.min(31) {
+                self.scale_note(ep, ch, row, dvol);
+            }
+            dvol += delta;
+        }
+        self.sync_pattern_to_engine(ep);
+    }
+
+    /// C showRange (ft2_sample_ed.c:1473): zoom the view onto the marked
+    /// sample range, or the empty-range box
+    fn show_range(&mut self) {
+        let Some(s) = self.samp_cur() else { return };
+        if s.pcm.is_none() {
+            return;
+        }
+        let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
+        if rx1 < rx2 {
+            self.samp_ed_state.view_size = (rx2 - rx1).max(2);
+            self.samp_ed_state.update_view_size_pub();
+            self.samp_ed_state.scr_pos = rx1;
+            self.samp_ed_state.update_scr_pos_pub();
+        } else {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Cannot show empty range!");
+        }
     }
 
     /// C sampPaste (ft2_sample_ed.c:2096): no mark overwrites the whole
@@ -4169,6 +4440,26 @@ impl Ft2App {
             // cut / copy / paste at track, pattern and block scope
             egui::Key::F1 | egui::Key::F2 | egui::Key::F7 | egui::Key::F8 => self.keys_fn_transpose(k, shift, ctrl, alt),
             egui::Key::F3 | egui::Key::F4 | egui::Key::F5 => self.keys_fn_edit(k, shift, ctrl, alt),
+            egui::Key::V => {
+                // C ft2_keyboard.c:1108-1142: SE turns the modifiers into a
+                // paste, otherwise the scale-fade family at track/pattern/
+                // block scope
+                if alt {
+                    if self.samp_ed_shown {
+                        self.samp_paste();
+                    } else if !self.inst_ed_shown {
+                        self.open_scale_fade(2);
+                    }
+                } else if ctrl {
+                    if self.samp_ed_shown {
+                        self.samp_paste();
+                    } else if !self.inst_ed_shown {
+                        self.open_scale_fade(1);
+                    }
+                } else if shift && !self.samp_ed_shown && !self.inst_ed_shown {
+                    self.open_scale_fade(0);
+                }
+            }
             egui::Key::ArrowLeft | egui::Key::ArrowRight => self.keys_arrows(k, shift, ctrl, alt),
             egui::Key::A
             | egui::Key::B
@@ -4193,7 +4484,44 @@ impl Ft2App {
             | egui::Key::W
             | egui::Key::X
             | egui::Key::Y => self.keys_letters2(k, ctrl, alt),
-            k if matches!(k, egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4) => self.config_tab_jump(k, ctrl),
+            k if matches!(
+                k,
+                egui::Key::Num0
+                    | egui::Key::Num1
+                    | egui::Key::Num2
+                    | egui::Key::Num3
+                    | egui::Key::Num4
+                    | egui::Key::Num5
+                    | egui::Key::Num6
+                    | egui::Key::Num7
+                    | egui::Key::Num8
+                    | egui::Key::Num9
+            ) =>
+            {
+                // C ft2_keyboard.c:1224-1396: alt reads a macro slot,
+                // alt+shift writes one; ctrl on 1-4 opens the config page
+                let slot = match k {
+                    egui::Key::Num0 => 9u8,
+                    egui::Key::Num1 => 0,
+                    egui::Key::Num2 => 1,
+                    egui::Key::Num3 => 2,
+                    egui::Key::Num4 => 3,
+                    egui::Key::Num5 => 4,
+                    egui::Key::Num6 => 5,
+                    egui::Key::Num7 => 6,
+                    egui::Key::Num8 => 7,
+                    _ => 8,
+                };
+                if alt {
+                    if shift {
+                        self.write_to_macro_slot(slot);
+                    } else {
+                        self.write_from_macro_slot(slot);
+                    }
+                } else if ctrl && matches!(k, egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4) {
+                    self.config_tab_jump(k, ctrl);
+                }
+            }
             _ => {}
         }
     }
@@ -4475,8 +4803,14 @@ impl Ft2App {
                 }
             }
             egui::Key::S => {
+                // C ft2_keyboard.c:1064-1080: under the SE alt shows the
+                // marked range instead of jumping
                 if alt {
-                    self.jump_to_channel(9);
+                    if self.samp_ed_shown {
+                        self.show_range();
+                    } else {
+                        self.jump_to_channel(9);
+                    }
                 } else if ctrl {
                     self.inst_ed_shown = false;
                     self.inst_ext_shown = false;
@@ -9060,6 +9394,9 @@ impl eframe::App for Ft2App {
             }
         }
 
+        if let Some(inp) = self.scale_fade.as_ref() {
+            smpfx::draw_sfx_input(&mut self.video, inp);
+        }
         // C drawWavRenderer paints over the scope band region
         if self.wav_shown {
             wav::draw_wav(&mut self.video, &self.wav_state, self.held_btn);
@@ -11354,6 +11691,8 @@ impl eframe::App for Ft2App {
                 } else if self.sampler.is_some() {
                     // C ft2_events.c:405: any key stops the recording
                     self.stop_sampling();
+                } else if self.scale_fade.is_some() {
+                    self.scale_fade_key(k, mods);
                 } else if self.sfx_input.is_some() {
                     self.sfx_input_key(k, mods);
                 } else if right(egui::Key::ControlRight, pk) {
@@ -12979,6 +13318,9 @@ mod btn_tests {
             selected: None,
             video: video::Video::new(),
             muted: [false; 32],
+            vol_scale_fk1: 1.0,
+            vol_scale_fk2: 1.0,
+            scale_fade: None,
             rec: [false; 32],
             key_on: [0; 32],
             pal_err_flag: false,
@@ -14271,6 +14613,63 @@ mod btn_tests {
         a.config_shown = true;
         a.keys_letters2(egui::Key::X, true, false);
         assert!(!a.samp_ed_shown && !a.inst_ed_shown && !a.config_shown);
+    }
+
+    #[test]
+    fn macro_slots_scale_fade_and_show_range_match_c() {
+        let mut a = app();
+        // C's editmode gate: the macros move only in edit or record play
+        // mode (ft2_edit.c:649/675); the fixture starts idle
+        a.play_mode = ft2_core::consts::PLAYMODE_EDIT as u8;
+        // C writeToMacroSlot / writeFromMacroSlot round-trip (ft2_edit.c:644/667)
+        a.cursor_slot = 3;
+        a.cursor_row = 0;
+        a.cursor_ch = 0;
+        {
+            let m = a.module.as_mut().unwrap();
+            m.patterns[0].as_mut().unwrap().notes[0].vol = 0x20;
+        }
+        a.write_to_macro_slot(2);
+        assert_eq!(a.config_state.vol_macro[2], 0x20);
+        {
+            let m = a.module.as_mut().unwrap();
+            m.patterns[0].as_mut().unwrap().notes[0].vol = 0;
+        }
+        a.write_from_macro_slot(2);
+        assert_eq!(a.module.as_ref().unwrap().patterns[0].as_ref().unwrap().notes[0].vol, 0x20);
+        // illegal effect (>35) zeroes on the way back in
+        a.config_state.com_macro[3] = (40 << 8) | 5;
+        a.cursor_slot = 0;
+        a.write_from_macro_slot(3);
+        {
+            let c = &a.module.as_ref().unwrap().patterns[0].as_ref().unwrap().notes[0];
+            assert_eq!(c.efx, 0);
+            assert_eq!(c.efx_data, 0);
+        }
+        // C scaleNote: decoded volume scaled, rounded, clamped, re-encoded
+        {
+            let m = a.module.as_mut().unwrap();
+            m.patterns[0].as_mut().unwrap().notes[0].vol = 0x30; // 32
+        }
+        a.scale_note(0, 0, 0, 2.0);
+        assert_eq!(a.module.as_ref().unwrap().patterns[0].as_ref().unwrap().notes[0].vol, 0x50); // 64
+                                                                                                 // C askForScaleFade dialog: prefilled pair, opens per scope
+        a.check_modified_key(egui::Key::V, false, false, true);
+        let buf = a.scale_fade.as_ref().unwrap().buf.clone();
+        assert!(buf.starts_with("1.00,1.00"), "prefilled C pair");
+        a.scale_fade = None;
+        // C showRange: zoom onto the mark, box the empty range
+        a.samp_ed_shown = true;
+        a.samp_ed_state.rx1 = 0;
+        a.samp_ed_state.rx2 = 0;
+        a.show_range();
+        assert!(a.sysreq.is_some(), "empty range boxes");
+        a.sysreq = None;
+        a.samp_ed_state.rx1 = 10;
+        a.samp_ed_state.rx2 = 210;
+        a.show_range();
+        assert_eq!(a.samp_ed_state.view_size, 200);
+        assert_eq!(a.samp_ed_state.scr_pos, 10);
     }
 
     #[test]

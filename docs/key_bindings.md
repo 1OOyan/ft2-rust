@@ -5,7 +5,7 @@ checkModifiedKeys :703+ (switch :728-1440); ft2_edit.c testEditKeys :93 (note sc
 handleEditKeys :569 (fr-keyb hack + note entry). Port: ft2-gui/src/main.rs key chain ~11300-11460
 plus keys_letters/keys_letters2/check_modified_key/keys_fn_*/keys_arrows/jump_key.
 
-Totals: 92 bindings, 64 implemented, 6 partial, 22 missing (16 numpad exclusion + 6 macro-slot rows),
+Totals: 92 bindings, 76 implemented, 0 partial, 16 missing (all numpad exclusion),
 permanent exclusion), 2 n/a (Apple-only).
 
 | binding | mods | C fn | C lines | C actions | status | port |
@@ -79,7 +79,7 @@ permanent exclusion), 2 n/a (Apple-only).
 | p | mods=C | checkMod | ft2_keyboard.c:1017-1034 | hideInstEditor,hideSampleEditor,hideSampleEditorExt,show | implemented | ft2-gui/src/main.rs:4187 |
 | q | mods=A | checkMod | ft2_keyboard.c:1035-1044 | jumpToChannel | implemented | ft2-gui/src/main.rs:4188 |
 | r | mods=CA | checkMod | ft2_keyboard.c:1045-1063 | jumpToChannel,sampCrop,showTrimScreen | implemented | ft2-gui/src/main.rs:4189 |
-| s | mods=CA | checkMod | ft2_keyboard.c:1064-1082 | jumpToChannel,showRange,showSampleEditor | PARTIAL: ctrl opens SE implemented; showRange under SE missing | ft2-gui/src/main.rs:4190 |
+| s | mods=CA | checkMod | ft2_keyboard.c:1064-1082 | jumpToChannel,showRange,showSampleEditor | implemented (alt SE showRange) | ft2-gui/src/main.rs:1265 |
 | t | mods=CA | checkMod | ft2_keyboard.c:1083-1097 | jumpToChannel,showTranspose | implemented | ft2-gui/src/main.rs:4191 |
 | u | mods=A | checkMod | ft2_keyboard.c:1098-1107 | jumpToChannel | implemented | ft2-gui/src/main.rs:4192 |
 | v | mods=SCA | checkMod | ft2_keyboard.c:1108-1144 | sampPaste,scaleFadeVolumeBlock,scaleFadeVolumePattern,sc | PARTIAL: SE paste fn exists (main.rs:1014) but not wired to V; scale-fade-volume family missing |
@@ -87,16 +87,16 @@ permanent exclusion), 2 n/a (Apple-only).
 | x | mods=CA | checkMod | ft2_keyboard.c:1155-1196 | exitPatternEditorExtended,hideAboutScreen,hideAdvEdit,hi | implemented | ft2-gui/src/main.rs:4194 |
 | y | mods=A | checkMod | ft2_keyboard.c:1197-1206 | jumpToChannel | implemented | ft2-gui/src/main.rs:4195 |
 | z | mods=CA | checkMod | ft2_keyboard.c:1207-1223 | togglePatternEditorExtended,zoomOut | implemented | ft2-gui/src/main.rs:4184 |
-| 1 | mods=SCA | checkMod | ft2_keyboard.c:1224-1245 | checkRadioButton,showConfigScreen,writeFromMacroSlot,wri | PARTIAL: ctrl config-page jump implemented (main.rs:4196); macro-slot read/write missing (no counterpart) | ft2-gui/src/main.rs:4196 |
-| 2 | mods=SCA | checkMod | ft2_keyboard.c:1246-1267 | checkRadioButton,showConfigScreen,writeFromMacroSlot,wri | PARTIAL: ctrl config-page jump implemented (main.rs:4196); macro-slot read/write missing (no counterpart) | ft2-gui/src/main.rs:4196 |
-| 3 | mods=SCA | checkMod | ft2_keyboard.c:1268-1289 | checkRadioButton,showConfigScreen,writeFromMacroSlot,wri | PARTIAL: ctrl config-page jump implemented (main.rs:4196); macro-slot read/write missing (no counterpart) | ft2-gui/src/main.rs:4196 |
-| 4 | mods=SCA | checkMod | ft2_keyboard.c:1290-1312 | checkRadioButton,showConfigScreen,writeFromMacroSlot,wri | PARTIAL: ctrl config-page jump implemented (main.rs:4196); macro-slot read/write missing (no counterpart) | ft2-gui/src/main.rs:4196 |
-| 5 | mods=SA | checkMod | ft2_keyboard.c:1313-1326 | writeFromMacroSlot,writeToMacroSlot | MISSING (macro slots: no counterpart in port) | ft2-gui/src/main.rs:4196 |
-| 6 | mods=SA | checkMod | ft2_keyboard.c:1327-1340 | writeFromMacroSlot,writeToMacroSlot | MISSING (macro slots: no counterpart in port) | ft2-gui/src/main.rs:4196 |
-| 7 | mods=SA | checkMod | ft2_keyboard.c:1341-1354 | writeFromMacroSlot,writeToMacroSlot | MISSING (macro slots: no counterpart in port) | ft2-gui/src/main.rs:4196 |
-| 8 | mods=SA | checkMod | ft2_keyboard.c:1355-1368 | writeFromMacroSlot,writeToMacroSlot | MISSING (macro slots: no counterpart in port) | ft2-gui/src/main.rs:4196 |
-| 9 | mods=SA | checkMod | ft2_keyboard.c:1369-1382 | writeFromMacroSlot,writeToMacroSlot | MISSING (macro slots: no counterpart in port) | ft2-gui/src/main.rs:4196 |
-| 0 | mods=SA | checkMod | ft2_keyboard.c:1383-1396 | writeFromMacroSlot,writeToMacroSlot | MISSING (macro slots: no counterpart in port) | ft2-gui/src/main.rs:4196 |
+| 1 | mods=SCA | checkMod | ft2_keyboard.c:1224-1245 | checkRadioButton,showConfigScreen,writeFromMacroSlot,wri | implemented (ctrl config jump + alt macro) | ft2-gui/src/main.rs:1090 |
+| 2 | mods=SCA | checkMod | ft2_keyboard.c:1246-1267 | checkRadioButton,showConfigScreen,writeFromMacroSlot,wri | implemented (ctrl config jump + alt macro) | ft2-gui/src/main.rs:1090 |
+| 3 | mods=SCA | checkMod | ft2_keyboard.c:1268-1289 | checkRadioButton,showConfigScreen,writeFromMacroSlot,wri | implemented (ctrl config jump + alt macro) | ft2-gui/src/main.rs:1090 |
+| 4 | mods=SCA | checkMod | ft2_keyboard.c:1290-1312 | checkRadioButton,showConfigScreen,writeFromMacroSlot,wri | implemented (ctrl config jump + alt macro) | ft2-gui/src/main.rs:1090 |
+| 5 | mods=SA | checkMod | ft2_keyboard.c:1313-1326 | writeFromMacroSlot,writeToMacroSlot | implemented (alt macro read/write) | ft2-gui/src/main.rs:1090 |
+| 6 | mods=SA | checkMod | ft2_keyboard.c:1327-1340 | writeFromMacroSlot,writeToMacroSlot | implemented (alt macro read/write) | ft2-gui/src/main.rs:1090 |
+| 7 | mods=SA | checkMod | ft2_keyboard.c:1341-1354 | writeFromMacroSlot,writeToMacroSlot | implemented (alt macro read/write) | ft2-gui/src/main.rs:1090 |
+| 8 | mods=SA | checkMod | ft2_keyboard.c:1355-1368 | writeFromMacroSlot,writeToMacroSlot | implemented (alt macro read/write) | ft2-gui/src/main.rs:1090 |
+| 9 | mods=SA | checkMod | ft2_keyboard.c:1369-1382 | writeFromMacroSlot,writeToMacroSlot | implemented (alt macro read/write) | ft2-gui/src/main.rs:1090 |
+| 0 | mods=SA | checkMod | ft2_keyboard.c:1383-1396 | writeFromMacroSlot,writeToMacroSlot | implemented (alt macro read/write) | ft2-gui/src/main.rs:1090 |
 | LEFT | mods=SCA | checkMod | ft2_keyboard.c:1397-1416 | decSongPos,keybPattMarkLeft,pbEditPattDown | implemented | ft2-gui/src/main.rs:4172 |
 | RIGHT | mods=SCA | checkMod | ft2_keyboard.c:1417-1440 | incSongPos,keybPattMarkRight,pbEditPattUp | implemented | ft2-gui/src/main.rs:4172 |
 | note keys (B..slash, caps lock, non-US backslash) | | testEdit | ft2_keyboard.c:32-59 + ft2_edit.c:93-160 | scancodeKeyToNote, testNoteKeys | implemented | ft2-gui/src/main.rs:12519 |

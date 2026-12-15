@@ -102,7 +102,10 @@ combos and the F9-F12 modifier variants. The port mirrors this with
 bare_octave_key ahead of the modifier gate. The earlier "user-ordered
 deviation" label and the Win-key story were misreads of which switch
 holds the F cases.
-Remaining open gaps (deliberate, feature-sized): macro slots
-(alt+digit read / alt+shift+digit write, :1224-1397), showRange (S alt
-under the SE, :1068-1069), the scale-fade-volume family (V
-alt/ctrl/shift, :1108-1142).
+Closed 2026-12-15: macro slots (writeToMacroSlot/writeFromMacroSlot,
+ft2_edit.c:644/667, wired to alt/alt+shift on digits 0-9), showRange
+(ft2_sample_ed.c:1473, wired to S-alt under the SE) and the
+scale-fade-volume family (ft2_edit.c:1875-1964 with the askForScaleFade
+pair dialog, wired to V alt/ctrl/shift). Macros stay session-scoped: C
+persists them inside FT2.CFG, the port keeps them out of the serialized
+layout to stay byte-compatible with C's file.

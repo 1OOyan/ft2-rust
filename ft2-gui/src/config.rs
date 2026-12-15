@@ -33,6 +33,11 @@ pub struct ConfigState {
     pub amp: u8,
     /// C config.masterVol 0..=256
     pub master_vol: u16,
+    /// C config.volMacro[10] / comMacro[10]: session-scoped in the port
+    /// (C persists them inside FT2.CFG; the port keeps them out of the
+    /// serialized layout to stay byte-compatible with C's file)
+    pub vol_macro: [u16; 10],
+    pub com_macro: [u16; 10],
     /// C config.cfgAudioInterp: 0 none, 1 linear, 2 quadratic, 3 cubic, 4 sinc8, 5 sinc16
     pub interp: u8,
     /// C config.cfgAudioBitDepth: 16 / 32(float)
@@ -189,6 +194,8 @@ impl Default for ConfigState {
             screen: SCREEN_AUDIO,
             amp: 10,
             master_vol: 256,
+            vol_macro: [0; 10],
+            com_macro: [0; 10],
             interp: 1,
             bit_depth32: true,
             out_rate: 1, // C DEFAULT_AUDIO_FREQ 48000
