@@ -149,6 +149,30 @@ text_click under sysreq) were kept: the audit's direction is that
 controls never react while hidden, never that hidden controls must stay
 clickable for C-parity quirks.
 
+## Scrollbar drag audit (2026-12-15, all of C's ft2_scrollbars.h list)
+
+Every bar follows C's handleScrollBarsWhileMouseDown: a press inside the
+track arms the grab (outside-thumb track clicks jump with C's bias),
+the held motion applies anywhere the pointer is and clamps, and release
+disarms. The 2026-12-15 first pass fixed the bars that applied only
+inside the arm rect (pos ed x2, channel, sample list, help subject, IE
+ext midi x3); this pass finished the sample-data bar. Table = C id ->
+port state -> drag shape:
+
+| C scrollbar | port field | shape |
+|---|---|---|
+| SB_POS_ED | pos_sb_drag + dragging_pos | arm in track; held applies anywhere (two implementations coexist) |
+| SB_SAMPLE_LIST | dragging_smp_sb | arm in track; held applies anywhere |
+| SB_CHAN_SCROLL | dragging_chan | arm in track; held applies anywhere |
+| SB_HELP_SCROLL | dragging_help_sb | arm in track; held applies anywhere |
+| SB_SAMP_SCROLL | samp_ed_state.dragging_sb | arm in track; held applies anywhere |
+| SB_INST_* (7) | inst_ed_state.sb_drag | sb_press arms, miss disarms; held applies (one-frame gesture safe) |
+| SB_INST_EXT_MIDI_* (3) | ie_sb | arm in bar; held applies anywhere |
+| SB_AUDIO_* / SB_AMP / SB_MASTERVOL / SB_PAL_* / SB_MIDI_SENS / SB_MIDI_INPUT | cfg_sb ids 0..9 | arm on press in bar; held match-arm applies |
+| SB_DISKOP_LIST | dp_sb_drag | arm in track; held applies outside the rect |
+| (tool panel bars) | tool_sb / tool_sb_drag | arm in panel; held applies |
+| (vol box bars) | vol_drag | arm on press; held applies outside the rect |
+
 ## Rule for future slices
 
 Any new clickable or key-handling surface must gate on

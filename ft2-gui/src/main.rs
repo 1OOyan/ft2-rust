@@ -9782,34 +9782,35 @@ impl eframe::App for Ft2App {
                         self.samp_zoom(if scroll < 0.0 { 1 } else { -1 }, lx as i32);
                     }
                     // sample data scrollbar (26,331,580,13, dynamic thumb)
-                    if (26..606).contains(&lx) && (331..344).contains(&ly) {
-                        if pressed {
-                            self.samp_ed_state.dragging_sb = true;
-                        }
-                        if held_primary && self.samp_ed_state.dragging_sb {
-                            if let Some(m) = self.module.as_ref() {
-                                let len = m
-                                    .instruments
-                                    .get(self.cur_instr as usize)
-                                    .and_then(|o| o.as_ref())
-                                    .and_then(|i| i.samples.get(self.cur_smp as usize))
-                                    .map(|s| s.length.max(0))
-                                    .unwrap_or(0);
-                                let end = len as u32;
-                                let page = self.samp_ed_state.view_size.max(0) as u32;
-                                if end > page {
-                                    let sw = 580usize;
-                                    let thumb_w = ((((sw as f32 / end as f32) * page as f32) + 0.5) as usize).max(5);
-                                    let span = sw - thumb_w;
-                                    if span > 0 {
-                                        let newp = (((lx as f32 - 26.0 - thumb_w as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
-                                        self.samp_ed_state.scr_pos = newp.clamp(0, (end - page) as i32);
-                                        self.samp_ed_state.update_scr_pos_pub();
-                                    }
+                    if (26..606).contains(&lx) && (331..344).contains(&ly) && pressed {
+                        self.samp_ed_state.dragging_sb = true;
+                    }
+                    // C handleScrollBarsWhileMouseDown: once grabbed the drag
+                    // follows the pointer anywhere; only the arm needs the track
+                    if held_primary && self.samp_ed_state.dragging_sb {
+                        if let Some(m) = self.module.as_ref() {
+                            let len = m
+                                .instruments
+                                .get(self.cur_instr as usize)
+                                .and_then(|o| o.as_ref())
+                                .and_then(|i| i.samples.get(self.cur_smp as usize))
+                                .map(|s| s.length.max(0))
+                                .unwrap_or(0);
+                            let end = len as u32;
+                            let page = self.samp_ed_state.view_size.max(0) as u32;
+                            if end > page {
+                                let sw = 580usize;
+                                let thumb_w = ((((sw as f32 / end as f32) * page as f32) + 0.5) as usize).max(5);
+                                let span = sw - thumb_w;
+                                if span > 0 {
+                                    let newp = (((lx as f32 - 26.0 - thumb_w as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
+                                    self.samp_ed_state.scr_pos = newp.clamp(0, (end - page) as i32);
+                                    self.samp_ed_state.update_scr_pos_pub();
                                 }
                             }
                         }
-                    } else if pressed {
+                    }
+                    if !held_primary {
                         self.samp_ed_state.dragging_sb = false;
                     }
                     // waveform area: loop pin drag or range selection (C
