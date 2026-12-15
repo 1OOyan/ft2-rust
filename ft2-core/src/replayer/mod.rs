@@ -255,7 +255,12 @@ impl Engine {
         let mute = ins.mute;
         // non-FT2 sanity check
         let mut note = note.min(96);
-        let smp_num = (ins.note2sample_lut[(note - 1) as usize] & 0xF) as usize;
+        // the jam path pins the bank-selected sample (GUI cur_smp): the user
+        // expects the small-bank pick to sound; C maps through the LUT
+        let smp_num = match self.tone_sample_override {
+            Some(s) => (s as usize).min(ins.samples.len().saturating_sub(1)),
+            None => (ins.note2sample_lut[(note - 1) as usize] & 0xF) as usize,
+        };
         let s = &ins.samples[smp_num];
 
         let relative_note = s.relative_note;
@@ -325,7 +330,7 @@ impl Engine {
     /// volume, midiVibDepth/midiPitch = 0): set the channel note state and
     /// trigger a live voice outside the pattern data. Used by the GUI
     /// keyboard record/jam path (recordNote).
-    pub fn play_tone(&mut self, ch_num: u8, ins_num: u8, note: u8, vol: i8) {
+    pub fn play_tone(&mut self, ch_num: u8, ins_num: u8, note: u8, vol: i8, smp: Option<u8>) {
         let ch_idx = ch_num as usize;
         if ch_idx >= self.channels.len() {
             return;
@@ -354,7 +359,9 @@ impl Engine {
             ch.efx = 0;
             ch.efx_data = 0;
         }
+        self.tone_sample_override = smp;
         self.trigger_note(ch_idx, note, 0, 0);
+        self.tone_sample_override = None;
         if note != crate::consts::NOTE_OFF {
             self.reset_volumes(ch_idx);
             self.trigger_instrument(ch_idx);

@@ -7171,7 +7171,7 @@ impl Ft2App {
         // C: immediate tone unless quantization moved the row backwards
         if row >= base_row {
             if let Some(p) = self.player.as_ref() {
-                p.play_tone(c as u8, self.cur_instr, note, -1);
+                p.play_tone(c as u8, self.cur_instr, note, -1, None);
             }
         }
         if let Some(m) = self.module.as_mut() {
@@ -7327,7 +7327,7 @@ impl Ft2App {
         // C: immediate tone unless quantization moved the row backwards
         if row >= base_row {
             if let Some(p) = self.player.as_ref() {
-                p.play_tone(c as u8, self.cur_instr, note, -1);
+                p.play_tone(c as u8, self.cur_instr, note, -1, None);
             }
         }
         if dbg0 {
@@ -7661,7 +7661,8 @@ impl Ft2App {
             eprintln!("[recdbg] jam fire note={note} ch={c} ins={} t={t}", self.cur_instr);
         }
         if let Some(p) = self.player.as_ref() {
-            p.play_tone(c as u8, self.cur_instr, note, -1);
+            // the bank pick is the voice: the selected sample sounds
+            p.play_tone(c as u8, self.cur_instr, note, -1, Some(self.cur_smp));
         }
     }
 
@@ -7724,7 +7725,7 @@ impl Ft2App {
             self.key_on[c as usize] = 0;
             self.key_off_time[c as usize] = self.key_off_nr;
             if let Some(p) = self.player.as_ref() {
-                p.play_tone(c as u8, self.cur_instr, ft2_core::consts::NOTE_OFF, -1);
+                p.play_tone(c as u8, self.cur_instr, ft2_core::consts::NOTE_OFF, -1, None);
             }
         }
     }
@@ -15168,7 +15169,6 @@ mod btn_tests {
         assert!(a.sysreq.is_none());
     }
 
-    #[test]
     #[test]
     fn cfg_fixed_thumb_drags_move_values_and_refuse_standard_palette() {
         let mut a = app();

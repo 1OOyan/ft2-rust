@@ -50,7 +50,8 @@ pub enum Command {
     /// Overwrite one pattern cell (GUI editor).
     Edit { patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote },
     /// C playTone from the GUI keyboard record/jam path (ft2_replayer.c:3056).
-    PlayTone { ch: u8, ins: u8, note: u8, vol: i8 },
+    /// smp pins the bank-selected sample for the voice (GUI cur_smp)
+    PlayTone { ch: u8, ins: u8, note: u8, vol: i8, smp: Option<u8> },
     /// GUI song-level edits (pos editor nudges, BPM/speed, orders).
     SongEdits {
         orders: Vec<u8>,
@@ -371,8 +372,8 @@ impl Player {
 
     /// C playTone (jam variant): trigger a live voice on a channel from the
     /// GUI keyboard record path.
-    pub fn play_tone(&self, ch: u8, ins: u8, note: u8, vol: i8) {
-        let _ = self.cmd_tx.send(Command::PlayTone { ch, ins, note, vol });
+    pub fn play_tone(&self, ch: u8, ins: u8, note: u8, vol: i8, smp: Option<u8>) {
+        let _ = self.cmd_tx.send(Command::PlayTone { ch, ins, note, vol, smp });
     }
 
     pub fn quit(&self) {
@@ -538,7 +539,7 @@ impl AudioThread {
                     e.play_sample(ch, ins, smp, note, offset, length);
                 }
             }
-            Command::PlayTone { ch, ins, note, vol } => self.cmd_play_tone(ch, ins, note, vol),
+            Command::PlayTone { ch, ins, note, vol, smp } => self.cmd_play_tone(ch, ins, note, vol, smp),
             Command::ScopeAdvance { dt_ms } => {
                 if let Some(e) = self.engine.as_mut() {
                     e.scope_advance_elapsed(dt_ms as f64 / 1000.0);
@@ -549,9 +550,9 @@ impl AudioThread {
         }
     }
 
-    fn cmd_play_tone(&mut self, ch: u8, ins: u8, note: u8, vol: i8) {
+    fn cmd_play_tone(&mut self, ch: u8, ins: u8, note: u8, vol: i8, smp: Option<u8>) {
         if let Some(e) = self.engine.as_mut() {
-            e.play_tone(ch, ins, note, vol);
+            e.play_tone(ch, ins, note, vol, smp);
         }
     }
 

@@ -27,6 +27,9 @@ pub struct Engine {
     pub music_paused: bool,
     /// C pauseAudio(): the playback device is frozen (live sampling)
     pub device_paused: bool,
+    /// The GUI bank-selected sample pinned for the next play_tone voice:
+    /// the user expects the small-bank pick to sound, C maps via the LUT
+    pub tone_sample_override: Option<u8>,
     /// Set when song playback reaches the end (loop start) during WAV render.
     pub wav_reached_end: bool,
     /// Bxx position-jump overflowed the order list.
@@ -107,6 +110,7 @@ impl Engine {
             song_playing: false,
             music_paused: false,
             device_paused: false,
+            tone_sample_override: None,
             wav_reached_end: false,
             bxx_overflow: false,
             stop_fade: 0,
@@ -844,12 +848,40 @@ mod tests {
         let peak1 = render_peak(&mut e);
         // the jam path: play_tone triggers a voice directly without a pattern
         e.start_playing(0, 0);
-        e.play_tone(0, 1, 40, -1);
+        e.play_tone(0, 1, 40, -1, None);
         let peak2 = render_peak(&mut e);
         eprintln!("peak0 {peak0} peak1 {peak1} peak2 {peak2}");
         assert!(peak0 > 0.0, "baseline silent");
         assert!(peak1 > 0.0, "post-zap silent");
         assert!(peak2 > 0.0, "post-zap jam silent");
+    }
+
+    /// The jam path pins the bank-selected sample: the voice uses the
+    /// override slot instead of the instrument's LUT mapping, so picking a
+    /// row in the small bank changes what the keyboard sounds.
+    #[test]
+    fn tone_sample_override_pins_the_bank_pick() {
+        let mut e = Engine::new(48000);
+        let ins = crate::data::Instrument {
+            samples: vec![
+                crate::data::Sample {
+                    length: 320,
+                    pcm: Some(std::sync::Arc::new(crate::data::SamplePcm::I16(vec![0i16; 320]))),
+                    ..Default::default()
+                },
+                crate::data::Sample {
+                    length: 640,
+                    pcm: Some(std::sync::Arc::new(crate::data::SamplePcm::I16(vec![0i16; 640]))),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        e.module.instruments[1] = Some(ins);
+        e.play_tone(0, 1, 40, -1, None);
+        assert_eq!(e.channels[0].smp_num, 0, "without the override the LUT maps");
+        e.play_tone(0, 1, 40, -1, Some(1));
+        assert_eq!(e.channels[0].smp_num, 1, "the bank pick must sound");
     }
 
     /// The inline zap fixture: one 320-sample square-ish sample on instr 1,
@@ -925,14 +957,14 @@ mod tests {
         let mut l = vec![0.0f32; 4410];
         let mut r = vec![0.0f32; 4410];
         // the chord: two keys held on two channels
-        e.play_tone(1, 1, 61, -1);
-        e.play_tone(2, 1, 66, -1);
+        e.play_tone(1, 1, 61, -1, None);
+        e.play_tone(2, 1, 66, -1, None);
         e.render_stereo(&mut l, &mut r);
         let peak = l.iter().chain(r.iter()).fold(0.0f32, |m, v| m.max(v.abs()));
         assert!(peak > 0.0, "chord rendered silent");
         // both keys up
-        e.play_tone(1, 1, crate::consts::NOTE_OFF, -1);
-        e.play_tone(2, 1, crate::consts::NOTE_OFF, -1);
+        e.play_tone(1, 1, crate::consts::NOTE_OFF, -1, None);
+        e.play_tone(2, 1, crate::consts::NOTE_OFF, -1, None);
         for _ in 0..4 {
             e.render_stereo(&mut l, &mut r);
         }
@@ -940,10 +972,10 @@ mod tests {
         assert_eq!(tail, 0.0, "chord voices kept ringing after key-off");
         // the stuck-note hole: a missing instrument slot must not protect
         // the voice from its key-off
-        e.play_tone(3, 1, 64, -1);
+        e.play_tone(3, 1, 64, -1, None);
         e.render_stereo(&mut l, &mut r);
         e.channels[3].instr_num = 0;
-        e.play_tone(3, 1, crate::consts::NOTE_OFF, -1);
+        e.play_tone(3, 1, crate::consts::NOTE_OFF, -1, None);
         for _ in 0..4 {
             e.render_stereo(&mut l, &mut r);
         }
