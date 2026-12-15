@@ -594,6 +594,23 @@ fn win_scale(ws: u8) -> u32 {
     }
 }
 
+/// C ft2_sysreqs.c:65 quitMessage[]: the eleven farewell texts ESC shows on
+/// an unmodified song; the second field is the button layout (2 = Yes/No,
+/// 1 = OK)
+const QUIT_MESSAGES: [(&str, u8); 11] = [
+    ("Do you really want to quit?", 2),
+    ("Tired already?", 2),
+    ("Dost thou wish to leave with such hasty abandon?", 2),
+    ("So, you think you can quit this easily, huh?", 2),
+    ("Hey, what is the matter? You are not quiting now, are you?", 2),
+    ("Rome was not built in one day! Quit really?", 2),
+    ("Did you really press the right key?", 2),
+    ("Hope ya did some good. Press >OK< to quit.", 1),
+    ("Quit? Only for a good reason you are allowed to press >OK<.", 1),
+    ("Are we at the end of a Fasttracker II round?", 2),
+    ("Hope you're doing the compulsory \"Exit ceremony\" before pressing >OK<.", 1),
+];
+
 impl Ft2App {
     fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         Self {
@@ -10888,12 +10905,13 @@ impl eframe::App for Ft2App {
                 if self.sysreq_key(k) {
                     // the dialog consumed the event (C ft2_keyboard.c:118)
                 } else if k == egui::Key::Enter && emods.alt {
-                    // Alt+Enter toggles fullscreen; a port-side convenience
-                    // since C carries no fullscreen binding. The parity pin
-                    // keeps the window non-resizable, which the WM honors
-                    // over the fullscreen request, so the pin lifts a frame
-                    // before the request and returns after; requests arriving
-                    // mid-pump are dropped by fs_request
+                    // Alt+Enter toggles fullscreen; C carries the same
+                    // binding in checkModifiedKeys (toggleFullscreen on
+                    // Alt+Enter), so this is parity, not invention. The
+                    // parity pin keeps the window non-resizable, which the
+                    // WM honors over the fullscreen request, so the pin
+                    // lifts a frame before the request and returns after;
+                    // requests arriving mid-pump are dropped by fs_request
                     self.fs_request();
                 } else if self.nibbles_shown && (self.nibbles.help || self.nibbles.highs) {
                     // any key closes an open help/highs panel
@@ -10901,6 +10919,9 @@ impl eframe::App for Ft2App {
                     self.nibbles.highs = false;
                 } else if self.text_edit.is_some() {
                     self.text_edit_keys(k, mods);
+                } else if k == egui::Key::Escape {
+                    // C ft2_keyboard.c:155: ESC opens the quit box
+                    self.quit_box_open();
                 } else if self.smp_tool != 0 {
                     if k == egui::Key::Enter {
                         self.tool_apply();
@@ -11063,6 +11084,26 @@ impl Ft2App {
             || self.about_shown
             || self.help_shown
             || self.config_shown)
+    }
+
+    /// C ft2_keyboard.c:155 / ft2_mouse.c:713: ESC and the window close open
+    /// the quit box; an unmodified song gets C's random farewell from
+    /// quitMessage[] (type 2 = Yes/No, type 1 = OK), a modified one the
+    /// unsaved-changes warning
+    fn quit_box_open(&mut self) {
+        if self.song_modified {
+            self.open_sysreq(
+                vec!["Yes", "No"],
+                SysAction::Quit,
+                "System request",
+                "You have unsaved changes in your song. Do you still want to quit and lose ALL changes?",
+            );
+            return;
+        }
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos() as usize;
+        let (text, ty) = QUIT_MESSAGES[nanos % QUIT_MESSAGES.len()];
+        let buttons: Vec<&'static str> = if ty == 2 { vec!["Yes", "No"] } else { vec!["OK"] };
+        self.open_sysreq(buttons, SysAction::Quit, "System request", text);
     }
 
     /// C hideTopLeftMainScreen: the top-left residents (disk op, ext
@@ -13689,6 +13730,29 @@ mod btn_tests {
         assert!(!a.disk_op_shown);
         assert!(!a.wav_shown);
         assert!(!a.extended);
+    }
+
+    /// C's quit box: ESC opens it on any screen; the unmodified song gets
+    /// one of C's eleven farewell messages (Yes/No or OK per the table type)
+    /// and the modified one the unsaved-changes warning
+    #[test]
+    fn quit_box_matches_c_messages_and_buttons() {
+        let mut a = app();
+        a.song_modified = true;
+        a.quit_box_open();
+        let sr = a.sysreq.clone().expect("quit box open");
+        assert_eq!(sr.buttons, vec!["Yes", "No"]);
+        assert!(sr.text.contains("unsaved changes"));
+        a.sysreq = None;
+        a.song_modified = false;
+        a.quit_box_open();
+        let sr = a.sysreq.clone().expect("quit box open");
+        assert!(QUIT_MESSAGES.iter().any(|(t, _)| *t == sr.text));
+        let (_, ty) = QUIT_MESSAGES.iter().find(|(t, _)| *t == sr.text).unwrap();
+        assert_eq!(sr.buttons.len(), if *ty == 2 { 2 } else { 1 });
+        // Yes/OK confirms, the WM close path then sends Close
+        a.run_sysreq_action(&SysAction::Quit, 1);
+        assert!(a.quit_confirmed);
     }
 
     #[test]
