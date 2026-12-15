@@ -745,6 +745,21 @@ fn ie_ext_widgets(v: &mut Video, s: &PatternState) {
 }
 
 pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
+    if std::env::var_os("FT2_RECDBG").is_some() {
+        thread_local! {
+            static LAST_OVERLAY: std::cell::Cell<u8> = const { std::cell::Cell::new(255) };
+        }
+        let cur = u8::from(s.transpose) | (u8::from(s.adv_edit) << 1) | (u8::from(s.inst_ext) << 2) | (u8::from(s.se_ext) << 3);
+        LAST_OVERLAY.with(|l| {
+            if l.get() != cur {
+                eprintln!(
+                    "[recdbg] scopes overlay tr={:?} adv={:?} ie={:?} se={:?}",
+                    s.transpose, s.adv_edit, s.inst_ext, s.se_ext
+                );
+                l.set(cur);
+            }
+        });
+    }
     // ---- scopes (drawScopes / drawScopeFramework) ----
     if s.transpose {
         scopes_transpose(v, s);

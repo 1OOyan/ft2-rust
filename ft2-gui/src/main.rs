@@ -10859,6 +10859,9 @@ impl eframe::App for Ft2App {
                 .filter(|(id, _)| !self.extended || EXT_CLICKABLE.contains(id))
                 .find(|(_, b)| lx >= b.x as usize && lx < b.x as usize + b.w as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
                 .map(|(id, _)| *id);
+                if std::env::var_os("FT2_RECDBG").is_some() && pressed {
+                    eprintln!("[recdbg] chrome hit={hit:?} lx={lx} ly={ly}");
+                }
                 match hit {
                     Some("rec_sng") | Some("rec_patt") => {
                         if let Some(p) = self.player.as_ref() {
@@ -10902,6 +10905,9 @@ impl eframe::App for Ft2App {
                     // C hideTopScreen/showTopScreen: the top screens are
                     // mutually exclusive
                     Some("ie_ext") => {
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] ie_ext arm flag_before={} lx={lx} ly={ly}", self.inst_ext_shown);
+                        }
                         // hide_top_left clears every top-left resident, the
                         // flag being opened included: the open helper sets it
                         // last
@@ -10912,6 +10918,9 @@ impl eframe::App for Ft2App {
                         }
                     }
                     Some("se_ext") => {
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] se_ext arm flag_before={} lx={lx} ly={ly}", self.se_ext_shown);
+                        }
                         // hide_top_left clears every top-left resident, the
                         // flag being opened included: the open helper sets it
                         // last
@@ -10922,6 +10931,9 @@ impl eframe::App for Ft2App {
                         }
                     }
                     Some("adv_edit") => {
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] adv_edit arm flag_before={} lx={lx} ly={ly}", self.adv_edit_shown);
+                        }
                         // hide_top_left clears every top-left resident, the
                         // flag being opened included: the open helper sets it
                         // last
@@ -10932,6 +10944,9 @@ impl eframe::App for Ft2App {
                         }
                     }
                     Some("transps") => {
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] transps arm flag_before={} lx={lx} ly={ly}", self.transpose_shown);
+                        }
                         // hide_top_left clears every top-left resident, the
                         // flag being opened included: the open helper sets it
                         // last
@@ -10976,7 +10991,14 @@ impl eframe::App for Ft2App {
                         if self.inst_ed_shown {
                             self.inst_ed_shown = false;
                         }
-                        self.samp_ed_shown = !self.samp_ed_shown;
+                        if self.samp_ed_shown {
+                            // C exitSampleEditor (ft2_sample_ed.c:2796-2804):
+                            // closing the SE closes its ext with it
+                            self.se_ext_shown = false;
+                            self.samp_ed_shown = false;
+                        } else {
+                            self.samp_ed_shown = true;
+                        }
                     }
                     Some("add_chan") | Some("sub_chan") => {
                         self.song_nudge_chan_add(hit == Some("add_chan"));
