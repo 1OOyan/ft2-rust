@@ -4130,6 +4130,23 @@ impl Ft2App {
         self.sync_pattern_to_engine(ep);
     }
 
+    /// User-ordered quality-of-life deviation: bare F1-F8 map to C's
+    /// octaves (C gates the plain branches behind the left GUI key,
+    /// ft2_keyboard.c:439-495 via :167). F8 -> 6 is C's own quirk.
+    fn bare_octave_key(k: egui::Key) -> Option<u8> {
+        match k {
+            egui::Key::F1 => Some(0),
+            egui::Key::F2 => Some(1),
+            egui::Key::F3 => Some(2),
+            egui::Key::F4 => Some(3),
+            egui::Key::F5 => Some(4),
+            egui::Key::F6 => Some(5),
+            egui::Key::F7 => Some(6),
+            egui::Key::F8 => Some(6),
+            _ => None,
+        }
+    }
+
     fn check_modified_key(&mut self, k: egui::Key, shift: bool, ctrl: bool, alt: bool) {
         match k {
             egui::Key::Enter => {
@@ -11346,6 +11363,13 @@ impl eframe::App for Ft2App {
                     self.play();
                 } else if self.side_transport_key(k, pk, mods.ctrl) {
                     // C side-key transports consumed the event
+                } else if Self::bare_octave_key(k).is_some() {
+                    // user-ordered quality-of-life deviation: C reaches the
+                    // plain octave branches (ft2_keyboard.c:439-495) only
+                    // with the left GUI key held (the :167 gate), so bare
+                    // F1-F8 do nothing there; here they set the octave
+                    // directly, jam or not
+                    self.cur_octave = Self::bare_octave_key(k).unwrap_or(0) as usize;
                 } else if mods.shift || mods.ctrl || mods.alt {
                     // C checkModifiedKeys (ft2_keyboard.c:703) consumes the
                     // combo before general handling whenever a modifier is
@@ -14223,6 +14247,11 @@ mod btn_tests {
         // only with a modifier held (C :167 gate); Win+F1 is that case
         a.check_modified_key(egui::Key::F1, false, false, false);
         assert_eq!(a.cur_octave, 0);
+        // and the user-ordered bare-key path maps every F key like C
+        assert_eq!(Ft2App::bare_octave_key(egui::Key::F1), Some(0));
+        assert_eq!(Ft2App::bare_octave_key(egui::Key::F6), Some(5));
+        assert_eq!(Ft2App::bare_octave_key(egui::Key::F8), Some(6));
+        assert_eq!(Ft2App::bare_octave_key(egui::Key::F9), None);
         // C :901-931: ctrl+F exits extended and toggles fullscreen
         a.extended = true;
         let want = !a.config_state.fullscreen;

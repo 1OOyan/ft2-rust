@@ -93,6 +93,11 @@ keys (RSHIFT rec-pattern, RCTRL song, RALT/MODE pattern, guarded by
 PAGEUP/DOWN/HOME/END row jumps, INSERT/BACKSPACE pat trio, ENTER,
 F9-F12 jump slots with shift store, letters B/G/H/I/J/K/L?/N/P/Q/T/U/Z
 ctrl-alt jumps and screen toggles, digits ctrl = config pages.
+User-ordered quality-of-life deviation (2026-12-15): bare F1-F8 set the
+octave (C gates the plain branches behind the left GUI key at
+ft2_keyboard.c:167, so on a WM that swallows Win they are dead there);
+the port answers bare F1-F8 with C's octave mapping including its F8->6
+quirk, jam or not.
 Remaining open gaps (deliberate, feature-sized): macro slots
 (alt+digit read / alt+shift+digit write, :1224-1397), showRange (S alt
 under the SE, :1068-1069), the scale-fade-volume family (V
