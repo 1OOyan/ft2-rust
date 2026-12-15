@@ -9760,7 +9760,7 @@ impl eframe::App for Ft2App {
             instr_bank_swapped: self.instr_bank_swapped,
             sample_bank_offset: self.sample_bank_offset as u16,
             held_btn: self.held_btn,
-            live: true,
+            live: self.stack_flags().chrome_live(),
             extended: self.extended,
             play_mode: self.play_mode,
             logo_type: self.logo_type,
@@ -15331,8 +15331,9 @@ mod btn_tests {
             "right-menu input dies under extended"
         );
 
-        // draw side: the right-menu loop ignores live, the swap button
-        // survives live=false only when extended
+        // draw side: C parity (2026-12-16) — with a full page up (live=
+        // false) the menu buttons are hidden while the framework row keeps
+        // drawing; the swap button survives live=false only when extended
         let module = fixture_module();
         let mut cc: Option<usize> = None;
         let mut draw = |live: bool, extended: bool| -> crate::video::Video {
@@ -15347,7 +15348,11 @@ mod btn_tests {
         let on = draw(true, false);
         let off = draw(false, false);
         let ext = draw(false, true);
-        assert_eq!(px(&on, 380, 5), px(&off, 380, 5), "right menu draws regardless of live");
+        assert_ne!(px(&on, 380, 5), px(&off, 380, 5), "the right menu hides with a full page");
+        let region_differs = |x0: usize, x1: usize, y0: usize, y1: usize| (y0..y1).any(|y| (x0..x1).any(|x| px(&on, x, y) != px(&off, x, y)));
+        assert!(region_differs(294, 353, 2, 171), "col2 hides with a full page");
+        assert!(region_differs(55, 73, 15, 36), "the pos scrollbar hides with a full page");
+        assert!(region_differs(112, 266, 0, 32), "the logo hides with a full page");
         // swap button centre (590,144,39,27)
         assert_eq!(px(&on, 609, 157), px(&ext, 609, 157), "extended re-shows the swap button");
         assert_ne!(px(&on, 609, 157), px(&off, 609, 157), "a plain page hides the swap button");
@@ -16967,6 +16972,7 @@ mod btn_tests {
         assert!(a.sysreq.is_some(), "standard palette drag must open C's error box");
     }
 
+    #[test]
     fn config_input_device_list_leads_with_default_per_c() {
         let (out, inp, _) = config::enumerate_devices();
         // C's list leads with DEFAULT_AUDIO_DEV_STR (ft2_audioselector.c:64)
@@ -18402,6 +18408,7 @@ mod btn_tests {
         assert!(!a.disk_op_shown, "top close leaves the bottom flags alone");
     }
 
+    #[test]
     fn top_left_region_consumes_only_its_own_strip() {
         let mut a = app();
         assert!(!a.top_left_region_hit(0, 91), "the top band stays chrome");

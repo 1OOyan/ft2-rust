@@ -662,8 +662,10 @@ pub fn draw_logo_area(v: &mut Video, logo_type: u8, badge_type: u8, held_logo: b
 pub fn draw_main_chrome(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>) {
     chrome_pos_ed(v, s);
 
-    // logo + badge
-    draw_logo_area(v, s.logo_type, s.badge_type, btn_is_held(s.held_btn, &PB_LOGO), btn_is_held(s.held_btn, &PB_BADGE));
+    // logo + badge (C hideTopScreen hides PB_LOGO/PB_BADGE with the pages)
+    if s.live {
+        draw_logo_area(v, s.logo_type, s.badge_type, btn_is_held(s.held_btn, &PB_LOGO), btn_is_held(s.held_btn, &PB_BADGE));
+    }
 
     chrome_left_menu(v, s);
     chrome_song_box(v, s);
@@ -680,19 +682,23 @@ fn chrome_pos_ed(v: &mut Video, s: &ChromeState) {
     draw_framework(v, 0, 0, 112, 77, true);
     draw_framework(v, 2, 2, 51, 19, false);
     draw_framework(v, 2, 30, 51, 19, false);
-    for b in [
-        &POSED_POS_UP,
-        &POSED_POS_DOWN,
-        &POSED_INS,
-        &POSED_PATT_UP,
-        &POSED_PATT_DOWN,
-        &POSED_DEL,
-        &POSED_LEN_UP,
-        &POSED_LEN_DOWN,
-        &POSED_REP_UP,
-        &POSED_REP_DOWN,
-    ] {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+    // hideTopLeftMainScreen hides the pos-ed pushbuttons with the top
+    // screens; the framework, labels, song-list and hexes keep drawing
+    if s.live {
+        for b in [
+            &POSED_POS_UP,
+            &POSED_POS_DOWN,
+            &POSED_INS,
+            &POSED_PATT_UP,
+            &POSED_PATT_DOWN,
+            &POSED_DEL,
+            &POSED_LEN_UP,
+            &POSED_LEN_DOWN,
+            &POSED_REP_UP,
+            &POSED_REP_DOWN,
+        ] {
+            draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        }
     }
     // runtime end = song length (static table value 5 is overwritten at draw time)
     // C: setScrollBarEnd(SB_POS_ED, (song.songLength - 1) + 5)
@@ -708,22 +714,25 @@ fn chrome_pos_ed(v: &mut Video, s: &ChromeState) {
 }
 
 fn chrome_left_menu(v: &mut Video, s: &ChromeState) {
-    // left menu
+    // left menu: C hideTopScreen hides these eleven buttons together with
+    // the right menu's ten; the framework row itself keeps drawing
     draw_framework(v, 291, 0, 65, 173, true);
-    for b in [
-        &ABOUT,
-        &NIBBLES,
-        &ZAP,
-        &TRIM,
-        &EXTEND_VIEW,
-        &TRANSPOSE,
-        &INST_ED_EXT,
-        &SMP_ED_EXT,
-        &ADV_EDIT,
-        &ADD_CHANNELS,
-        &SUB_CHANNELS,
-    ] {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+    if s.live {
+        for b in [
+            &ABOUT,
+            &NIBBLES,
+            &ZAP,
+            &TRIM,
+            &EXTEND_VIEW,
+            &TRANSPOSE,
+            &INST_ED_EXT,
+            &SMP_ED_EXT,
+            &ADV_EDIT,
+            &ADD_CHANNELS,
+            &SUB_CHANNELS,
+        ] {
+            draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        }
     }
 }
 
@@ -732,21 +741,24 @@ fn chrome_song_box(v: &mut Video, s: &ChromeState) {
     // song/pattern box
     draw_framework(v, 112, 32, 94, 45, true);
     draw_framework(v, 206, 32, 85, 45, true);
-    for b in [
-        &BPM_UP,
-        &BPM_DOWN,
-        &SPEED_UP,
-        &SPEED_DOWN,
-        &ADD_UP,
-        &ADD_DOWN,
-        &PATT_UP,
-        &PATT_DOWN,
-        &PATTLEN_UP,
-        &PATTLEN_DOWN,
-        &PATT_EXPAND,
-        &PATT_SHRINK,
-    ] {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+    // hideTopLeftMainScreen hides the arrow pairs and Expd./Srnk. as well
+    if s.live {
+        for b in [
+            &BPM_UP,
+            &BPM_DOWN,
+            &SPEED_UP,
+            &SPEED_DOWN,
+            &ADD_UP,
+            &ADD_DOWN,
+            &PATT_UP,
+            &PATT_DOWN,
+            &PATTLEN_UP,
+            &PATTLEN_DOWN,
+            &PATT_EXPAND,
+            &PATT_SHRINK,
+        ] {
+            draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        }
     }
     v.text_out_shadow(Font::Font1, 116, 36, PAL_FORGRND, PAL_DSKTOP2, "BPM");
     v.text_out_shadow(Font::Font1, 116, 50, PAL_FORGRND, PAL_DSKTOP2, "Spd.");
@@ -793,15 +805,17 @@ fn chrome_status_bar(v: &mut Video, s: &ChromeState) {
 }
 
 fn chrome_right_menu(v: &mut Video, s: &ChromeState) {
-    // right menu
+    // right menu: C hideTopScreen (ft2_gui.c:1213 ->
+    // hideTopRightMainScreen :1168-1186) hides the ten pushbuttons under
+    // every top screen, the top-left residents' set re-shows them via
+    // showTopScreen, the extended editor keeps them hidden. The framework
+    // row keeps drawing either way. (The 2026-12-15 "always drawn" user
+    // order was revoked 2026-12-16 in favour of strict C parity.)
     draw_framework(v, 356, 0, 65, 173, true);
-    // User order 2026-12-15: the right menu row stays drawn under every
-    // screen. C hides it with hideTopScreen (ft2_gui.c:1213 ->
-    // hideTopRightMainScreen :1168-1186), so the dead-input side is owned
-    // by the zone tree (stack.rs pushes the ChromeRight leaf only while
-    // chrome_live), never by this draw gate.
-    for b in [&PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED, &SMP_ED, &CONFIG, &HELP] {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+    if s.live {
+        for b in [&PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED, &SMP_ED, &CONFIG, &HELP] {
+            draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        }
     }
 }
 
@@ -820,9 +834,13 @@ fn chrome_switcher_frame(v: &mut Video, s: &ChromeState) {
     v.fill_rect(445, 3, 142, 91, PAL_BCKGRND);
     v.fill_rect(421, 97, 21, 58, PAL_BCKGRND);
     v.fill_rect(445, 97, 118, 58, PAL_BCKGRND);
-    draw_push_button(v, &SAMPLE_LIST_UP, btn_is_held(s.held_btn, &SAMPLE_LIST_UP));
-    draw_push_button(v, &SAMPLE_LIST_DOWN, btn_is_held(s.held_btn, &SAMPLE_LIST_DOWN));
-    draw_scrollbar_v(v, 566, 112, 18, 28, 5, 16, 0);
+    // C hideTopRightMainScreen hides the switcher (arrows and its list
+    // scrollbar inside hideInstrumentSwitcher) with the right menu
+    if s.live {
+        draw_push_button(v, &SAMPLE_LIST_UP, btn_is_held(s.held_btn, &SAMPLE_LIST_UP));
+        draw_push_button(v, &SAMPLE_LIST_DOWN, btn_is_held(s.held_btn, &SAMPLE_LIST_DOWN));
+        draw_scrollbar_v(v, 566, 112, 18, 28, 5, 16, 0);
+    }
 }
 
 /// instrument list (C non-extended branch, src/ft2_pattern_ed.c:2298+)
