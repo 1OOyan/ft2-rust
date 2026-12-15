@@ -4130,9 +4130,10 @@ impl Ft2App {
         self.sync_pattern_to_engine(ep);
     }
 
-    /// User-ordered quality-of-life deviation: bare F1-F8 map to C's
-    /// octaves (C gates the plain branches behind the left GUI key,
-    /// ft2_keyboard.c:439-495 via :167). F8 -> 6 is C's own quirk.
+    /// Bare F1-F8 map to C's octaves: handleKeys (ft2_keyboard.c:173,
+    /// switch at :367) sets curOctave on the plain branch (:434-497) with no
+    /// modifier gate - checkModifiedKeys (:703) is the gated function, and
+    /// it does not own the F1-F8 cases. F8 -> 6 is C's own quirk (:495).
     fn bare_octave_key(k: egui::Key) -> Option<u8> {
         match k {
             egui::Key::F1 => Some(0),
@@ -11364,21 +11365,19 @@ impl eframe::App for Ft2App {
                 } else if self.side_transport_key(k, pk, mods.ctrl) {
                     // C side-key transports consumed the event
                 } else if Self::bare_octave_key(k).is_some() {
-                    // user-ordered quality-of-life deviation: C reaches the
-                    // plain octave branches (ft2_keyboard.c:439-495) only
-                    // with the left GUI key held (the :167 gate), so bare
-                    // F1-F8 do nothing there; here they set the octave
-                    // directly, jam or not
+                    // C parity: handleKeys (ft2_keyboard.c:173) runs its
+                    // switch (:367) on every event the modifier gate did not
+                    // consume, and its F1-F8 cases (:434-497) set the octave
+                    // on the plain branch - jam or at rest, no modifier
                     self.cur_octave = Self::bare_octave_key(k).unwrap_or(0) as usize;
                 } else if mods.shift || mods.ctrl || mods.alt {
-                    // C checkModifiedKeys (ft2_keyboard.c:703) consumes the
-                    // combo before general handling whenever a modifier is
-                    // held; note/digit entry stays modifier-free in C too.
-                    // C's keyModifierDown (:72) also counts the left GUI
-                    // key, so Win+F1..F8 is C's plain-octave path; egui 0.38
-                    // Modifiers has no Super field, so that path is
-                    // unreachable here and bare F keys stay inert exactly as
-                    // on a desktop where the WM swallows the Win key
+                    // C checkModifiedKeys (ft2_keyboard.c:703, switch with
+                    // the letter/digit combos and the F9-F12 modifier
+                    // variants at :728-773) consumes the combo before
+                    // handleKeys (:173) whenever a modifier is held; note/
+                    // digit entry stays modifier-free in C too. The F1-F8
+                    // plain octave path lives in handleKeys' own switch and
+                    // is mirrored by the bare branch above
                     self.check_modified_key(k, mods.shift, mods.ctrl, mods.alt);
                     // C frKeybHack (ft2_keyboard.c:637): shift-only main-row
                     // digits still enter hex digits (French layout kludge)

@@ -93,11 +93,15 @@ keys (RSHIFT rec-pattern, RCTRL song, RALT/MODE pattern, guarded by
 PAGEUP/DOWN/HOME/END row jumps, INSERT/BACKSPACE pat trio, ENTER,
 F9-F12 jump slots with shift store, letters B/G/H/I/J/K/L?/N/P/Q/T/U/Z
 ctrl-alt jumps and screen toggles, digits ctrl = config pages.
-User-ordered quality-of-life deviation (2026-12-15): bare F1-F8 set the
-octave (C gates the plain branches behind the left GUI key at
-ft2_keyboard.c:167, so on a WM that swallows Win they are dead there);
-the port answers bare F1-F8 with C's octave mapping including its F8->6
-quirk, jam or not.
+Correction (2026-12-15): bare F1-F8 setting the octave is C PARITY, not a
+deviation. handleKeys (ft2_keyboard.c:173) runs its switch (:367, F1-F8
+cases at :434-497 with the plain curOctave branches) on every event the
+modifier gate does not consume; checkModifiedKeys (:703) is the function
+behind the keyModifierDown gate (:167) and owns only the letter/digit
+combos and the F9-F12 modifier variants. The port mirrors this with
+bare_octave_key ahead of the modifier gate. The earlier "user-ordered
+deviation" label and the Win-key story were misreads of which switch
+holds the F cases.
 Remaining open gaps (deliberate, feature-sized): macro slots
 (alt+digit read / alt+shift+digit write, :1224-1397), showRange (S alt
 under the SE, :1068-1069), the scale-fade-volume family (V
