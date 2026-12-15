@@ -131,10 +131,18 @@ Known remaining deviations (deliberate, not yet fixed):
 - X11 window icon: eframe 0.38's runtime icon setter is Windows/macOS-only
   (native/app_icon.rs) and its winit integration ignores the viewport icon,
   so _NET_WM_ICON stays empty on Linux; the .desktop icon covers the menu.
-- Right menu row under the top-left/top screens: C hides it with
-  hideTopScreen (ft2_gui.c:1213 -> hideTopRightMainScreen :1168-1186), but
-  per the user order of 2026-12-15 the port keeps the row always drawn;
-  the dead-input side is owned by the zone tree (stack.rs pushes the
-  ChromeRight leaf only while chrome_live), so clicks under a panel stay
-  inert exactly as C. Pinned by
-  right_menu_draws_under_panels_but_input_stays_dead.
+- Chrome visibility model (corrected 2026-12-15): C's hideTopScreen hides
+  the right menu, the instrument switcher (bank buttons, swap, sample-list
+  arrows) and the song box, but showTopScreen (ft2_gui.c:1228-1252) ends
+  with showTopRightMainScreen for every top-left resident (transpose /
+  adv edit / wav / trim / se-ext / ie-ext), so under those panels the right
+  row and the bank buttons stay visible and clickable -- exactly as the
+  user observed. They stay hidden only under the full pages (about /
+  config / help / nibbles) and the extended editor (hideTopScreen without a
+  re-show, ft2_pattern_ed.c:623), where the extended editor re-shows only
+  the normal swap button (ft2_pattern_ed.c:656). stack.rs chrome_live
+  encodes that set and the zone tree owns the input side. The earlier entry
+  in this file claimed C hides the row under the Ext panels: wrong, it
+  verified the hide calls but not showTopScreen's re-show. Pinned by
+  right_menu_and_banks_survive_residents_but_die_under_pages and the stack
+  zone-tree tests.

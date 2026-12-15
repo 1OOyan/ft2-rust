@@ -331,6 +331,9 @@ pub struct ChromeState<'a> {
     pub instr_bank_offset: u16,
     /// editor.instrBankSwapped: which eight bank buttons are visible
     pub instr_bank_swapped: bool,
+    /// C extendedPatternEditor: hides the right chrome but re-shows the
+    /// normal swap button (ft2_pattern_ed.c:623/656)
+    pub extended: bool,
     pub sample_bank_offset: u16,
     /// rect of the mouse-held button (C pushbutton pressed state)
     pub held_btn: Option<[u16; 4]>,
@@ -865,13 +868,17 @@ fn chrome_banks_songname(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>)
             draw_push_button(v, b, btn_is_held(s.held_btn, b));
         }
     }
-    if s.live {
+    // C patternEditorExtended re-shows only the swap button
+    // (showPushButton(PB_SWAP_BANK), ft2_pattern_ed.c:656)
+    if s.live || s.extended {
         draw_push_button(v, &SWAP_BANK, btn_is_held(s.held_btn, &SWAP_BANK));
     }
 
     // song name
-    draw_framework(v, 421, 155, 166, 18, true);
-    draw_framework(v, 423, 157, 162, 14, false);
+    if s.live {
+        draw_framework(v, 421, 155, 166, 18, true);
+        draw_framework(v, 423, 157, 162, 14, false);
+    }
     let (offs, mark) = match s.name_edit {
         Some((2, 0, o, m)) => (o, m),
         _ => (0, None),
@@ -1008,6 +1015,10 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     for b in BANK_BUTTONS_EXT[bstart..bstart + 8].iter() {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
+    // C patternEditorExtended re-shows the normal swap button at (590,144)
+    // (showPushButton(PB_SWAP_BANK), ft2_pattern_ed.c:656) while the bank
+    // numbers stay hidden
+    draw_push_button(v, &SWAP_BANK, btn_is_held(s.held_btn, &SWAP_BANK));
 }
 
 /// Every clickable pushbutton in the app, for pressed-state hit-testing.

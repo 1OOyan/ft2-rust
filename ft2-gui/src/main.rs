@@ -9234,6 +9234,7 @@ impl eframe::App for Ft2App {
             sample_bank_offset: self.sample_bank_offset as u16,
             held_btn: self.held_btn,
             live: true,
+            extended: self.extended,
             play_mode: self.play_mode,
             logo_type: self.logo_type,
             badge_type: self.badge_type,
@@ -12837,6 +12838,7 @@ fn dump_chrome_state_mod(module: &ft2_core::data::Module) -> framework::ChromeSt
         name_edit: None,
         instr_bank_swapped: false,
         live: true,
+        extended: false,
         song_pos,
         song_length: song.song_length,
         loop_start: song.song_loop_start,
@@ -12871,6 +12873,7 @@ fn dump_chrome_state_default(orders: &[u8]) -> framework::ChromeState<'_> {
         name_edit: None,
         instr_bank_swapped: false,
         live: true,
+        extended: false,
         logo_type: 0,
         badge_type: 0,
         song_pos: 8,
@@ -14917,34 +14920,54 @@ mod btn_tests {
         assert!(changed(false, true) > 100, "scope grid follows scopesShown");
     }
 
-    /// User order 2026-12-15: the right menu row stays drawn under every
-    /// screen. C hides it with hideTopScreen (ft2_gui.c:1213 -> :1168-1186),
-    /// so the dead-input side is owned by the zone tree, not the draw gate.
+    /// C re-shows the right-side chrome under every top-left resident:
+    /// showTopScreen (ft2_gui.c:1228-1252) ends with showTopRightMainScreen,
+    /// so the right menu, bank buttons and song box stay visible and
+    /// clickable under transpose / adv edit / wav / trim / se-ext / ie-ext.
+    /// The full pages and the extended editor keep them hidden (hideTopScreen
+    /// without a re-show, ft2_pattern_ed.c:623); the extended editor then
+    /// re-shows only the swap button (ft2_pattern_ed.c:656).
     #[test]
-    fn right_menu_draws_under_panels_but_input_stays_dead() {
+    fn right_menu_and_banks_survive_residents_but_die_under_pages() {
         let mut a = app();
         a.se_ext_shown = true;
-        assert!(!a.main_controls_live(), "SE-ext disables the chrome input side");
+        assert!(a.main_controls_live(), "C re-shows the chrome under SE-ext");
+        let zones = stack::build_zones(&a.stack_flags());
+        assert_eq!(
+            stack::zone_at(&zones, 380, 10),
+            Some(stack::Owner::ChromeRight),
+            "right menu stays clickable under SE-ext, as in C"
+        );
+        a.se_ext_shown = false;
+        a.extended = true;
+        assert!(!a.main_controls_live(), "the extended editor hides the chrome");
         let zones = stack::build_zones(&a.stack_flags());
         assert_ne!(
             stack::zone_at(&zones, 380, 10),
             Some(stack::Owner::ChromeRight),
-            "right-menu clicks stay dead under SE-ext"
+            "right-menu input dies under extended"
         );
 
-        // draw side: identical button pixels with live true and false
+        // draw side: the right-menu loop ignores live, the swap button
+        // survives live=false only when extended
         let module = fixture_module();
         let mut cc: Option<usize> = None;
-        let mut on = crate::video::Video::new();
-        let mut off = crate::video::Video::new();
-        let mut s_on = dump_chrome_state_mod(&module);
-        s_on.live = true;
-        framework::draw_main_chrome(&mut on, &s_on, &mut cc);
-        let mut s_off = dump_chrome_state_mod(&module);
-        s_off.live = false;
-        framework::draw_main_chrome(&mut off, &s_off, &mut cc);
+        let mut draw = |live: bool, extended: bool| -> crate::video::Video {
+            let mut v = crate::video::Video::new();
+            let mut s = dump_chrome_state_mod(&module);
+            s.live = live;
+            s.extended = extended;
+            framework::draw_main_chrome(&mut v, &s, &mut cc);
+            v
+        };
         let px = |v: &crate::video::Video, x: usize, y: usize| v.fb[y * 632 + x];
-        assert_eq!(px(&on, 380, 5), px(&off, 380, 5), "right menu draws with live false");
+        let on = draw(true, false);
+        let off = draw(false, false);
+        let ext = draw(false, true);
+        assert_eq!(px(&on, 380, 5), px(&off, 380, 5), "right menu draws regardless of live");
+        // swap button centre (590,144,39,27)
+        assert_eq!(px(&on, 609, 157), px(&ext, 609, 157), "extended re-shows the swap button");
+        assert_ne!(px(&on, 609, 157), px(&off, 609, 157), "a plain page hides the swap button");
     }
 
     #[test]

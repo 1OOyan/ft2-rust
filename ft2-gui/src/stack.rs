@@ -98,8 +98,15 @@ impl StackFlags {
     /// C hides the right menu and the song box under every hideTopScreen
     /// caller (ft2_gui.c:1168-1186); disk op re-shows them
     /// (showTopRightMainScreen, ft2_gui.c:1144-1166).
+    /// C re-shows the right-side chrome under every top-left resident:
+    /// showTopScreen (ft2_gui.c:1228-1252) ends with showTopRightMainScreen
+    /// for transpose / adv edit / wav / trim / se-ext / ie-ext, so the right
+    /// menu, the instrument switcher and the song box stay visible and
+    /// clickable there. The full pages (about/config/help/nibbles) and the
+    /// extended editor keep them hidden: hideTopScreen without a re-show
+    /// (ft2_pattern_ed.c:623, ft2_gui.c:1232-1245).
     pub fn chrome_live(&self) -> bool {
-        !self.config && !self.about && !self.help && !self.nibbles && !self.transpose && !self.adv_edit && !self.wav && !self.trim && !self.se_ext && !self.inst_ext
+        !self.config && !self.about && !self.help && !self.nibbles && !self.extended
     }
 
     /// The scope band survives only on the bare main screen: every other
@@ -305,7 +312,10 @@ mod tests {
         f.disk_op = true;
         assert!(f.chrome_live() && f.song_box_live(), "disk op re-shows right menu + song box");
         f.trim = true;
-        assert!(!f.chrome_live() && !f.song_box_live(), "hideTopScreen kills both");
+        assert!(f.chrome_live() && f.song_box_live(), "showTopScreen re-shows both under residents (ft2_gui.c:1250)");
+        f.trim = false;
+        f.extended = true;
+        assert!(!f.chrome_live() && !f.song_box_live(), "the extended editor hides both (ft2_pattern_ed.c:623)");
     }
 
     #[test]
@@ -332,8 +342,20 @@ mod tests {
         f.inst_ext = true;
         let z = build_zones(&f);
         assert_eq!(zone_at(&z, 100, 100), Some(Owner::IeExt));
-        assert_eq!(zone_at(&z, 400, 40), Some(Owner::Main), "hidden chrome leaves the desktop");
+        assert_eq!(
+            zone_at(&z, 400, 40),
+            Some(Owner::ChromeRight),
+            "C showTopScreen re-shows the right menu under residents (ft2_gui.c:1250)"
+        );
         f.inst_ext = false;
+        f.extended = true;
+        let z = build_zones(&f);
+        assert_eq!(
+            zone_at(&z, 400, 40),
+            Some(Owner::Main),
+            "the extended editor hides the right menu (ft2_pattern_ed.c:623)"
+        );
+        f.extended = false;
         let z = build_zones(&f);
         assert_eq!(zone_at(&z, 320, 40), Some(Owner::ChromeLeft), "col2 survives on the main screen");
         assert_eq!(zone_at(&z, 60, 20), Some(Owner::TopBand), "the pos arrows band owns its rect");
