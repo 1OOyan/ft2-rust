@@ -14917,6 +14917,36 @@ mod btn_tests {
         assert!(changed(false, true) > 100, "scope grid follows scopesShown");
     }
 
+    /// User order 2026-12-15: the right menu row stays drawn under every
+    /// screen. C hides it with hideTopScreen (ft2_gui.c:1213 -> :1168-1186),
+    /// so the dead-input side is owned by the zone tree, not the draw gate.
+    #[test]
+    fn right_menu_draws_under_panels_but_input_stays_dead() {
+        let mut a = app();
+        a.se_ext_shown = true;
+        assert!(!a.main_controls_live(), "SE-ext disables the chrome input side");
+        let zones = stack::build_zones(&a.stack_flags());
+        assert_ne!(
+            stack::zone_at(&zones, 380, 10),
+            Some(stack::Owner::ChromeRight),
+            "right-menu clicks stay dead under SE-ext"
+        );
+
+        // draw side: identical button pixels with live true and false
+        let module = fixture_module();
+        let mut cc: Option<usize> = None;
+        let mut on = crate::video::Video::new();
+        let mut off = crate::video::Video::new();
+        let mut s_on = dump_chrome_state_mod(&module);
+        s_on.live = true;
+        framework::draw_main_chrome(&mut on, &s_on, &mut cc);
+        let mut s_off = dump_chrome_state_mod(&module);
+        s_off.live = false;
+        framework::draw_main_chrome(&mut off, &s_off, &mut cc);
+        let px = |v: &crate::video::Video, x: usize, y: usize| v.fb[y * 632 + x];
+        assert_eq!(px(&on, 380, 5), px(&off, 380, 5), "right menu draws with live false");
+    }
+
     #[test]
     fn smpfx_back_button_closes_the_panel() {
         let mut a = app();

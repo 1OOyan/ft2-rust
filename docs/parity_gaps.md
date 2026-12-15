@@ -131,3 +131,10 @@ Known remaining deviations (deliberate, not yet fixed):
 - X11 window icon: eframe 0.38's runtime icon setter is Windows/macOS-only
   (native/app_icon.rs) and its winit integration ignores the viewport icon,
   so _NET_WM_ICON stays empty on Linux; the .desktop icon covers the menu.
+- Right menu row under the top-left/top screens: C hides it with
+  hideTopScreen (ft2_gui.c:1213 -> hideTopRightMainScreen :1168-1186), but
+  per the user order of 2026-12-15 the port keeps the row always drawn;
+  the dead-input side is owned by the zone tree (stack.rs pushes the
+  ChromeRight leaf only while chrome_live), so clicks under a panel stay
+  inert exactly as C. Pinned by
+  right_menu_draws_under_panels_but_input_stays_dead.

@@ -792,10 +792,13 @@ fn chrome_status_bar(v: &mut Video, s: &ChromeState) {
 fn chrome_right_menu(v: &mut Video, s: &ChromeState) {
     // right menu
     draw_framework(v, 356, 0, 65, 173, true);
+    // User order 2026-12-15: the right menu row stays drawn under every
+    // screen. C hides it with hideTopScreen (ft2_gui.c:1213 ->
+    // hideTopRightMainScreen :1168-1186), so the dead-input side is owned
+    // by the zone tree (stack.rs pushes the ChromeRight leaf only while
+    // chrome_live), never by this draw gate.
     for b in [&PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED, &SMP_ED, &CONFIG, &HELP] {
-        if s.live {
-            draw_push_button(v, b, btn_is_held(s.held_btn, b));
-        }
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
 }
 
