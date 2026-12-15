@@ -534,6 +534,10 @@ pub struct PatternState<'a> {
     pub ie_sb: Option<usize>,
     /// C ui.sampleEditorExtShown chrome
     pub se_ext: bool,
+    /// C ui.scopesShown: gates the 16-scope grid only. The top-left resident
+    /// screens (transpose/adv/IE-ext/SE-ext) draw regardless of it (the
+    /// ft2_gui.c:1074 top-left chain runs before the scopesShown gate).
+    pub scopes_shown: bool,
     /// C updateAdvEdit: hexOutBg of srcInstr/curInstr at (92,113)/(92,126)
     pub adv_src_instr: u8,
     pub adv_cur_instr: u8,
@@ -780,7 +784,11 @@ pub fn draw_scopes_region(v: &mut Video, s: &mut PatternState) {
     if s.about {
         return;
     }
-    draw_scope_grid(v, s);
+    // C: drawScopes/drawScopeFramework follow ui.scopesShown while the
+    // top-left residents above draw regardless of it
+    if s.scopes_shown {
+        draw_scope_grid(v, s);
+    }
 }
 
 /// C's 16-scope grid: two rows of per-chansPerRow scopes with per-scope

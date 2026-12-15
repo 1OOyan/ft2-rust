@@ -147,12 +147,6 @@ impl StackFlags {
             && !self.samp_ed
             && !self.inst_ed
     }
-
-    /// The position scrollbar hides with the top-left screens
-    /// (hideTopLeftMainScreen :1099) and the top screens.
-    pub fn pos_sb_live(&self) -> bool {
-        self.chrome_live()
-    }
 }
 
 /// The interactive surface a zone belongs to; leaves are independent

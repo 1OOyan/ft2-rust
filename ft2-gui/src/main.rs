@@ -1710,7 +1710,12 @@ impl Ft2App {
             24 => self.samp_loop_nudge(false, false),
             25 => self.samp_loop_nudge(true, true),
             26 => self.samp_loop_nudge(false, true),
-            20 => self.samp_ed_shown = false,
+            // C exitSampleEditor (ft2_sample_ed.c:2798) also hides the
+            // sample editor extension and shows the pattern editor
+            20 => {
+                self.samp_ed_shown = false;
+                self.se_ext_shown = false;
+            }
             _ => self.samp_ed_view_op(i),
         }
     }
@@ -8375,6 +8380,7 @@ impl Ft2App {
         }
     }
 
+    #[cfg(test)]
     fn chrome_button_at(&self, lx: usize, ly: usize) -> bool {
         let ext_list: &[&framework::PushButton] = if self.extended { &framework::EXT_CHROME_BUTTONS } else { &[] };
         ext_list
@@ -9360,6 +9366,7 @@ impl eframe::App for Ft2App {
                 .map(|i| i.midi_bend as u32)
                 .unwrap_or(0),
             se_ext: self.se_ext_shown,
+            scopes_shown: self.scopes_clickable(),
             adv_src_instr: self.src_instr,
             adv_cur_instr: self.cur_instr,
             adv_mask_enable: self.adv_mask_enable,
@@ -9417,12 +9424,10 @@ impl eframe::App for Ft2App {
                 if std::env::var_os("FT2_RECDBG").is_some() {
                     eprintln!("[recdbg] samp ed draw sampler={}", self.sampler.is_some());
                 }
-                // C: the scope band (0,92,291,81) stays visible while the
-                // sample editor is open; only the pattern grid is replaced
-                // (C handleRedrawing skips it entirely under the help panel)
-                if self.scopes_clickable() {
-                    pattern::draw_scopes_region(&mut self.video, &mut pstate);
-                }
+                // C: the top-left chain (ft2_gui.c:1074) draws the resident
+                // screens regardless of ui.scopesShown; the 16-scope grid
+                // follows scopesShown inside draw_scopes_region
+                pattern::draw_scopes_region(&mut self.video, &mut pstate);
                 if let Some(m) = self.module.as_ref() {
                     let key = (self.cur_instr as u16, self.cur_smp);
                     if self.samp_ed_last != key {
@@ -9470,12 +9475,9 @@ impl eframe::App for Ft2App {
                     }
                 }
             } else if self.inst_ed_shown {
-                // C showInstEditor hides the pattern editor; the scope band
-                // stays (only the Ext editors hide it); C handleRedrawing
-                // skips it under the help panel
-                if self.scopes_clickable() {
-                    pattern::draw_scopes_region(&mut self.video, &mut pstate);
-                }
+                // C showInstEditor hides the pattern editor; the top-left
+                // chain still draws its resident screens over the band
+                pattern::draw_scopes_region(&mut self.video, &mut pstate);
                 if let Some(m) = self.module.as_ref() {
                     let mut active = [false; 96];
                     if let Some(sh) = self.piano.as_ref() {
@@ -12950,6 +12952,7 @@ fn dump_pattern_state<'a>(module_owned: &'a Option<ft2_core::data::Module>, mute
         ie_prg: 0,
         ie_bend: 0,
         se_ext: false,
+        scopes_shown: true,
         adv_src_instr: 1,
         adv_cur_instr: 1,
         adv_mask_enable: false,
@@ -14835,6 +14838,85 @@ mod btn_tests {
         assert_eq!(a.samp_ed_state.scr_pos, 10);
     }
 
+    /// C exitSampleEditor (ft2_sample_ed.c:2798) hides the SE extension
+    /// together with the plain SE, and the ft2_gui.c:1074 top-left chain
+    /// draws the resident screens regardless of ui.scopesShown -- only the
+    /// 16-scope grid follows scopesShown.
+    #[test]
+    fn se_ext_panel_draws_and_exit_clears_it_per_c() {
+        let mut a = app();
+        a.samp_ed_shown = true;
+        a.se_ext_shown = true;
+        a.samp_ed_press(20);
+        assert!(!a.samp_ed_shown && !a.se_ext_shown, "SE Exit clears SE-ext");
+
+        fn state<'a>(notes: &'a [ft2_core::data::PatternNote], muted: &'a [bool], rec: &'a [bool], se_ext: bool, scopes: bool) -> crate::pattern::PatternState<'a> {
+            crate::pattern::PatternState {
+                num_channels: 8,
+                curr_row: 0,
+                notes,
+                num_rows: 64,
+                muted,
+                rec,
+                cursor_ch: 0,
+                cursor_slot: 0,
+                chan_offset: 0,
+                stretch: false,
+                show_zeroes: false,
+                alt_layout: true,
+                acc: false,
+                show_vol: true,
+                font: 0,
+                line_colors: true,
+                chan_nums: true,
+                max_chans: 8,
+                max_chans_gate: 8,
+                mark: [0; 4],
+                held_btn: None,
+                scopes: None,
+                transpose: false,
+                adv_edit: false,
+                inst_ext: false,
+                ie_midi_on: false,
+                ie_mute: false,
+                ie_sb: None,
+                ie_ch: 0,
+                ie_prg: 0,
+                ie_bend: 0,
+                se_ext,
+                scopes_shown: scopes,
+                adv_src_instr: 1,
+                adv_cur_instr: 1,
+                adv_mask_enable: false,
+                adv_copy_mask: [false; 5],
+                adv_paste_mask: [false; 5],
+                adv_transp_mask: [false; 5],
+                help: false,
+                about: false,
+                extended: false,
+                framework: true,
+                lined: false,
+                interp: 1,
+            }
+        }
+
+        let notes = [ft2_core::data::PatternNote::default(); 32];
+        let muted = [false; 32];
+        let rec = [false; 32];
+        let changed = |se_ext: bool, scopes: bool| -> usize {
+            let base = crate::video::Video::new();
+            let mut v = crate::video::Video::new();
+            crate::pattern::draw_scopes_region(&mut v, &mut state(&notes, &muted, &rec, se_ext, scopes));
+            base.fb.iter().zip(v.fb.iter()).filter(|(b, n)| b != n).count()
+        };
+        // SE-ext chrome over the band even while scopesShown is false
+        assert!(changed(true, false) > 100, "SE-ext panel draws regardless of scopesShown");
+        // no resident, scopesShown false: band stays untouched
+        assert_eq!(changed(false, false), 0, "empty band stays blank");
+        // no resident, scopesShown true: the 16-scope grid draws
+        assert!(changed(false, true) > 100, "scope grid follows scopesShown");
+    }
+
     #[test]
     fn smpfx_back_button_closes_the_panel() {
         let mut a = app();
@@ -16640,6 +16722,7 @@ mod btn_tests {
                     ie_prg: 0,
                     ie_bend: 0,
                     se_ext: false,
+                    scopes_shown: true,
                     adv_src_instr: 1,
                     adv_cur_instr: 1,
                     adv_mask_enable: false,
@@ -17780,6 +17863,7 @@ mod framework_gate_tests {
                     ie_prg: 0,
                     ie_bend: 0,
                     se_ext: false,
+                    scopes_shown: true,
                     adv_src_instr: 1,
                     adv_cur_instr: 1,
                     adv_mask_enable: false,
