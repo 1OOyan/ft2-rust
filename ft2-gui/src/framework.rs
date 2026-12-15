@@ -689,9 +689,7 @@ fn chrome_pos_ed(v: &mut Video, s: &ChromeState) {
         &POSED_REP_UP,
         &POSED_REP_DOWN,
     ] {
-        if s.live {
-            draw_push_button(v, b, btn_is_held(s.held_btn, b));
-        }
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
     // runtime end = song length (static table value 5 is overwritten at draw time)
     // C: setScrollBarEnd(SB_POS_ED, (song.songLength - 1) + 5)
@@ -722,9 +720,7 @@ fn chrome_left_menu(v: &mut Video, s: &ChromeState) {
         &ADD_CHANNELS,
         &SUB_CHANNELS,
     ] {
-        if s.live {
-            draw_push_button(v, b, btn_is_held(s.held_btn, b));
-        }
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
 }
 
@@ -747,9 +743,7 @@ fn chrome_song_box(v: &mut Video, s: &ChromeState) {
         &PATT_EXPAND,
         &PATT_SHRINK,
     ] {
-        if s.live {
-            draw_push_button(v, b, btn_is_held(s.held_btn, b));
-        }
+        draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
     v.text_out_shadow(Font::Font1, 116, 36, PAL_FORGRND, PAL_DSKTOP2, "BPM");
     v.text_out_shadow(Font::Font1, 116, 50, PAL_FORGRND, PAL_DSKTOP2, "Spd.");

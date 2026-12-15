@@ -176,6 +176,7 @@ pub enum Owner {
     ChromeLeft,
     ChromeRight,
     SongBox,
+    TopBand,
     Scope,
     Pattern,
     Main,
@@ -249,8 +250,12 @@ pub fn build_zones(f: &StackFlags) -> Vec<Zone> {
     if f.chrome_live() {
         push(Owner::SongBox, [421, 155, 166, 18], 60);
         push(Owner::ChromeRight, [356, 0, 65, 173], 50);
-        push(Owner::ChromeLeft, [291, 0, 65, 173], 50);
     }
+    // col2 stays drawn under every screen (C never hides it), so its leaf
+    // is unconditional; the pos/song-box arrow band and the logo too
+    push(Owner::ChromeLeft, [291, 0, 65, 173], 50);
+    push(Owner::TopBand, [0, 0, 291, 92], 45);
+    push(Owner::Main, [112, 0, 154, 32], 48);
     if f.scope_live() {
         push(Owner::Scope, [0, 92, 291, 81], 20);
     }
@@ -334,5 +339,17 @@ mod tests {
         let z = build_zones(&f);
         assert_eq!(zone_at(&z, 100, 100), Some(Owner::IeExt));
         assert_eq!(zone_at(&z, 400, 40), Some(Owner::Main), "hidden chrome leaves the desktop");
+        f.inst_ext = false;
+        let z = build_zones(&f);
+        assert_eq!(zone_at(&z, 320, 40), Some(Owner::ChromeLeft), "col2 survives on the main screen");
+        assert_eq!(zone_at(&z, 60, 20), Some(Owner::TopBand), "the pos arrows band owns its rect");
+        assert_eq!(zone_at(&z, 150, 15), Some(Owner::Main), "the logo sits above the band");
+        f.config = true;
+        let z = build_zones(&f);
+        assert_eq!(zone_at(&z, 320, 40), Some(Owner::Config), "the page leaf wins col2");
+        f.config = false;
+        f.inst_ext = true;
+        let z = build_zones(&f);
+        assert_eq!(zone_at(&z, 320, 40), Some(Owner::ChromeLeft), "top-left panels leave col2 alive as C");
     }
 }

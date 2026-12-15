@@ -5332,7 +5332,12 @@ impl Ft2App {
         ext_list
             .iter()
             .chain(framework::ALL_BUTTONS.iter())
-            .filter(|b| live || !framework::CHROME_BUTTONS.iter().any(|c| [c.x, c.y, c.w, c.h] == [b.x, b.y, b.w, b.h]))
+            .filter(|b| {
+                // under a panel the right menu hides (C hideTopScreen), but
+                // col2, the pos arrows and the song-box arrows stay drawn
+                // and keep their held frames
+                live || (b.x as usize) < 356 || !framework::CHROME_BUTTONS.iter().any(|c| [c.x, c.y, c.w, c.h] == [b.x, b.y, b.w, b.h])
+            })
             .find(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
             .map(|b| [b.x, b.y, b.w, b.h])
     }
@@ -11333,7 +11338,7 @@ impl eframe::App for Ft2App {
             // the chrome column is dead while any panel is up (C hides it
             // under the top screens; the user-ordered rule extends that to
             // the whole lower layer), so its rects never take a press then
-            if pressed && self.main_controls_live() {
+            if pressed {
                 // C showPatternEditorExtended draws only the pos-ed arrows,
                 // swap, pattern arrows, pattern length and exit over the top
                 // band: the main-screen buttons behind it are not on screen
@@ -11440,7 +11445,28 @@ impl eframe::App for Ft2App {
                 // rect scan: logo (112,0,154,32) and stop (359,36,59,16) sit
                 // on top of the extended len/rep arrows and ptn_len_down, and
                 // dropping them after find starved those arrows entirely
-                .filter(|(id, _)| !self.extended || EXT_CLICKABLE.contains(id))
+                .filter(|(id, _)| {
+                    if self.extended && !EXT_CLICKABLE.contains(id) {
+                        return false;
+                    }
+                    // the tree decides: a chrome id fires only when its own
+                    // zone leaf owns the pressed point, so a panel leaf on
+                    // top silently wins the rect (user-ordered rule) and the
+                    // top-left panels leave the col2/pos bands alive as C
+                    match *id {
+                        "logo" | "badge" => hit_owner == Some(stack::Owner::Main),
+                        "disk_op" | "config" | "play_song" | "play_patt" | "rec_sng" | "rec_patt" | "stop" | "help" | "insted" | "sampled" => {
+                            hit_owner == Some(stack::Owner::ChromeRight)
+                        }
+                        "about" | "nibbles" | "zap" | "trim" | "extend" | "transps" | "ie_ext" | "se_ext" | "adv_edit" | "add_chan" | "sub_chan" => {
+                            hit_owner == Some(stack::Owner::ChromeLeft)
+                        }
+                        "pos_up" | "pos_down" | "ins" | "del" | "patt_up" | "patt_down" | "len_up" | "len_down" | "rep_up" | "rep_down" | "bpm_up" | "bpm_down"
+                        | "speed_up" | "speed_down" | "edit_patt_up" | "edit_patt_down" | "ptn_len_up" | "ptn_len_down" => hit_owner == Some(stack::Owner::TopBand),
+                        "smp_list_up" | "smp_list_down" => self.samp_ed_shown,
+                        _ => self.extended && hit_owner == Some(stack::Owner::Main),
+                    }
+                })
                 .find(|(_, b)| lx >= b.x as usize && lx < b.x as usize + b.w as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
                 .map(|(id, _)| *id);
                 if std::env::var_os("FT2_RECDBG").is_some() && pressed {
