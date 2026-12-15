@@ -9714,7 +9714,9 @@ impl eframe::App for Ft2App {
         if let Some(p) = self.player.as_ref() {
             p.scope_advance(dt);
         }
-        if self.nibbles_shown && self.nibbles.playing {
+        // C okBox is a blocking modal loop: the death box freezes the game
+        // until it is clicked, so the tick pauses while any box is up
+        if self.nibbles_shown && self.nibbles.playing && self.sysreq.is_none() && self.sfx_input.is_none() {
             nibbles::game_update(&mut self.nibbles, dt);
             // C decLives raises its message box before the GAME OVER box
             let died = self.nibbles.msg.take();
@@ -12369,8 +12371,12 @@ impl Ft2App {
             }
             SysAction::NibblesOver => self.sysreq_nibbles_over(),
             SysAction::NibblesDied => {
-                // C shows the death message first, then the GAME OVER box
-                self.open_sysreq(vec!["OK"], SysAction::NibblesOver, "Nibbles message", self.nib_died_msg);
+                // C: the death box closes; if lives remain the game just
+                // continues from the wrapped head, otherwise the GAME
+                // OVER box follows
+                if !self.nibbles.playing {
+                    self.open_sysreq(vec!["OK"], SysAction::NibblesOver, "Nibbles message", "GAME OVER");
+                }
             }
             SysAction::NibblesRestart => {
                 self.nibbles_start();
@@ -13530,6 +13536,20 @@ mod btn_tests {
         a.song_modified = true;
         a.corner_exit(0, 0, true);
         assert!(a.sysreq.is_some(), "corner click opens the quit box");
+    }
+
+    /// C testNoteKeys behind the editor: the jam slice still fires with the
+    /// sample editor up (ft2_keyboard.c:164 handleEditKeys unconditional)
+    #[test]
+    fn jam_slice_fires_behind_the_sample_editor() {
+        let mut a = app();
+        a.play_mode = ft2_core::consts::PLAYMODE_EDIT as u8;
+        a.samp_ed_shown = true;
+        a.cursor_slot = 0;
+        let nch = a.module.as_ref().unwrap().song.num_channels;
+        assert!(a.key_on[..nch].iter().all(|&v| v == 0), "channels idle before the jam");
+        a.jam_slice(egui::Key::C, None);
+        assert!(a.key_on[..nch].iter().any(|&v| v > 0), "the jam slice fires behind the sample editor");
     }
 
     #[test]
@@ -15271,7 +15291,7 @@ mod btn_tests {
     fn chrome_every_button_reachable_and_gate_matrix() {
         let a = app();
         let zones = stack::build_zones(&a.stack_flags());
-        let owner_at = |x: usize, y: usize| stack::zone_at(&zones, x, y);
+        let _ = &zones;
         // (id, rect, C visibility class on the main screen)
         let table: [(&str, [i32; 4], stack::Owner); 48] = [
             ("disk_op", [359, 87, 59, 16], stack::Owner::ChromeRight),
@@ -15525,7 +15545,7 @@ mod btn_tests {
         a.text_set(4, 0, long);
         a.config_shown = true;
         a.config_state.screen = config::SCREEN_MISC;
-        let (x, y, w, h, tx, _) = a.text_rect(4, 0);
+        let (x, y, w, _h, tx, _) = a.text_rect(4, 0);
         let render_w = w - 4;
         let chars: Vec<char> = long.chars().collect();
         let cw_of = |c: char| crate::video::text_width(crate::video::Font::Font1, &c.to_string());

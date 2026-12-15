@@ -340,25 +340,6 @@ fn move_tick(st: &mut NibblesState) {
     if st.num_players == 1 {
         apply_buf(st, 1);
     }
-    // C steps unconditionally and leaves the fatal tick's head on the
-    // clamped cell, but that clamped cell reads as a warp with wrap off;
-    // the port treats an off-board step as fatal without committing it
-    if !st.wrap {
-        let (hx, hy) = st.p1[0];
-        let (nx, ny) = step_head(hx, hy, st.p1_dir);
-        if !(0..GRID_W).contains(&nx) || !(0..GRID_H).contains(&ny) {
-            dec_lives(st, 1, 0);
-            return;
-        }
-        if st.num_players == 1 {
-            let (h2x, h2y) = st.p2[0];
-            let (n2x, n2y) = step_head(h2x, h2y, st.p2_dir);
-            if !(0..GRID_W).contains(&n2x) || !(0..GRID_H).contains(&n2y) {
-                dec_lives(st, 0, 1);
-                return;
-            }
-        }
-    }
     shift_move(st, 0);
     if st.num_players == 1 {
         shift_move(st, 1);
@@ -448,14 +429,11 @@ fn shift_move(st: &mut NibblesState, p: usize) {
     let body = if p == 0 { &mut st.p1 } else { &mut st.p2 };
     let (hx, hy) = body[0];
     let (nx, ny) = step_head(hx, hy, dir);
-    if st.wrap {
-        body.insert(0, (nx.rem_euclid(GRID_W), ny.rem_euclid(GRID_H)));
-    } else {
-        // move_tick pre-checks the board bounds with wrap off, so an
-        // off-board step never commits here: no clamped jump across the
-        // screen, the snake just dies at the wall it hit
-        body.insert(0, (nx, ny));
-    }
+    // C's %= 51 / %= 23 run unconditionally, so even with wrap off a fatal
+    // step lands the head on the opposite edge, where nibblesInvalid's
+    // edge-direction arms read it as the warp death; the head stays there
+    // after the death box so the next move continues from it (C NoMove)
+    body.insert(0, (nx.rem_euclid(GRID_W), ny.rem_euclid(GRID_H)));
 }
 
 /// C growth: NoClear countdown keeps the tail, else the tail cell clears.
@@ -855,40 +833,45 @@ mod tests {
     }
 
     #[test]
-    fn death_bleeds_lives_without_reposition() {
+    fn death_warps_the_head_and_bleeds_a_life() {
         let mut st = NibblesState::default();
         new_game(&mut st);
-        // C moves first, then the edge check: with wrap off an edge step is
-        // fatal; the port keeps the head on the wall it hit (C's clamped-cell
-        // jump read as a warp), so three lives run out at the top edge with
-        // the head never leaving y == 0
-        for _ in 0..3000 {
-            if !st.playing {
-                break;
-            }
-            st.p1_queue.clear();
-            st.p1_queue.push(1);
-            game_update(&mut st, 1.0 / 60.0);
+        st.num_players = 2;
+        st.wrap = false;
+        let lives = st.p1_lives;
+        // C moves first, then the edge check: the fatal step warps the head
+        // to the far edge (the %= lines run unconditionally), where the
+        // edge-direction arm of nibblesInvalid reads it as the warp death
+        st.p1[0] = (25, 0);
+        st.p1_dir = 1;
+        move_tick(&mut st);
+        assert_eq!(st.p1_lives, lives - 1);
+        assert_eq!(st.p1[0].1, 22, "the head warps to the opposite edge");
+        assert!(st.playing, "lives remain: the game continues");
+        for _ in 0..(lives - 1) {
+            st.p1[0] = (25, 0);
+            st.p1_dir = 1;
+            move_tick(&mut st);
         }
-        assert!(!st.playing, "three lives must run out at the edge");
-        assert_eq!(st.p1_lives, 0);
-        assert_eq!(st.p1[0].1, 0, "the head dies at the wall, no warp jump");
+        assert!(!st.playing, "the last life ends the game");
     }
 
-    /// wrap off: an edge step bleeds a life and the head stays put; wrap on:
-    /// the same step wraps through the far edge
+    /// wrap off: an edge step warps the head to the far edge and kills;
+    /// wrap on: the same step wraps through the far edge alive
     #[test]
-    fn edge_step_is_fatal_without_wrap_and_wraps_with_it() {
+    fn edge_step_warps_and_kills_without_wrap_only_wraps_with_it() {
         let mut st = NibblesState::default();
         new_game(&mut st);
+        st.num_players = 2;
         st.p1[0] = (0, 10);
         st.p1_dir = 2;
         let lives = st.p1_lives;
         move_tick(&mut st);
-        assert_eq!(st.p1[0], (0, 10), "wrap off must not jump to x=50");
+        assert_eq!(st.p1[0], (50, 10), "wrap off: the fatal step warps and kills");
         assert_eq!(st.p1_lives, lives - 1);
         st.wrap = true;
         st.p1_lives = lives;
+        st.p1[0] = (0, 10);
         move_tick(&mut st);
         assert_eq!(st.p1[0], (50, 10), "wrap on steps through the left edge");
     }
@@ -949,6 +932,23 @@ mod crosscheck_tests {
         dec_lives(&mut st, 1, 1);
         assert_eq!(st.msg, Some("Both players died!"));
         assert_eq!(st.p1_lives, 4, "eternal lives freeze the counter");
+    }
+
+    /// C moveNibblesPlayers: a fatal edge step warps the head to the
+    /// opposite edge (the %= lines run unconditionally), raises the death
+    /// message and keeps the game running while lives remain
+    #[test]
+    fn wall_death_warps_the_head_and_keeps_playing() {
+        let mut st = NibblesState::default();
+        new_game(&mut st);
+        st.wrap = false;
+        st.num_players = 2;
+        st.p1[0] = (50, 5);
+        st.p1_dir = 0;
+        move_tick(&mut st);
+        assert_eq!(st.msg, Some("Player 1 died!"));
+        assert_eq!(st.p1[0].0, 0, "the head warps to the opposite edge");
+        assert!(st.playing, "lives remain: the game continues");
     }
 
     /// C cheat codes: TRITON outside a game toggles eternal lives with the
