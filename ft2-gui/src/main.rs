@@ -4293,13 +4293,7 @@ impl Ft2App {
             egui::Key::A => {
                 if ctrl {
                     // C showAdvEdit: exit extended pattern editor, hideTopScreen
-                    self.extended = false;
-                    self.hide_top_left();
-                    self.about_shown = false;
-                    self.config_shown = false;
-                    self.help_shown = false;
-                    self.nibbles_shown = false;
-                    self.adv_edit_shown = true;
+                    self.open_adv_edit();
                 } else if alt {
                     self.jump_to_channel(8);
                 }
@@ -4457,21 +4451,11 @@ impl Ft2App {
     }
 
     fn ctrl_e_se_ext(&mut self) {
-        self.hide_top_left();
-        self.about_shown = false;
-        self.config_shown = false;
-        self.help_shown = false;
-        self.nibbles_shown = false;
-        self.se_ext_shown = true;
+        self.open_se_ext();
     }
 
     fn ctrl_m_inst_ext(&mut self) {
-        self.hide_top_left();
-        self.about_shown = false;
-        self.config_shown = false;
-        self.help_shown = false;
-        self.nibbles_shown = false;
-        self.inst_ext_shown = true;
+        self.open_inst_ext();
     }
 
     /// C: back to the pattern editor from an editor screen
@@ -10918,60 +10902,43 @@ impl eframe::App for Ft2App {
                     // C hideTopScreen/showTopScreen: the top screens are
                     // mutually exclusive
                     Some("ie_ext") => {
-                        self.inst_ext_shown = !self.inst_ext_shown;
-                        if self.inst_ext_shown {
-                            // C showInstEditorExt: exit extended pattern
-                            // editor, hideTopScreen (top-left residents and
-                            // the top screens drop, the bottom editor stays)
-                            self.extended = false;
-                            self.hide_top_left();
-                            self.about_shown = false;
-                            self.config_shown = false;
-                            self.help_shown = false;
-                            self.nibbles_shown = false;
+                        // hide_top_left clears every top-left resident, the
+                        // flag being opened included: the open helper sets it
+                        // last
+                        if !self.inst_ext_shown {
+                            self.open_inst_ext();
+                        } else {
+                            self.inst_ext_shown = false;
                         }
                     }
                     Some("se_ext") => {
-                        self.se_ext_shown = !self.se_ext_shown;
-                        if self.se_ext_shown {
-                            // C showSampleEditorExt: hideTopScreen on every
-                            // open, then open the plain sample editor
-                            // underneath when it is not up (ft2_sample_ed.c
-                            // :3345-3355)
-                            self.extended = false;
-                            self.hide_top_left();
-                            self.about_shown = false;
-                            self.config_shown = false;
-                            self.help_shown = false;
-                            self.nibbles_shown = false;
-                            if !self.samp_ed_shown {
-                                self.inst_ed_shown = false;
-                                self.samp_ed_shown = true;
-                            }
+                        // hide_top_left clears every top-left resident, the
+                        // flag being opened included: the open helper sets it
+                        // last
+                        if !self.se_ext_shown {
+                            self.open_se_ext();
+                        } else {
+                            self.se_ext_shown = false;
                         }
                     }
                     Some("adv_edit") => {
-                        self.adv_edit_shown = !self.adv_edit_shown;
-                        if self.adv_edit_shown {
-                            // C showAdvEdit: hideTopScreen on every open
-                            self.extended = false;
-                            self.hide_top_left();
-                            self.about_shown = false;
-                            self.config_shown = false;
-                            self.help_shown = false;
-                            self.nibbles_shown = false;
+                        // hide_top_left clears every top-left resident, the
+                        // flag being opened included: the open helper sets it
+                        // last
+                        if !self.adv_edit_shown {
+                            self.open_adv_edit();
+                        } else {
+                            self.adv_edit_shown = false;
                         }
                     }
                     Some("transps") => {
-                        self.transpose_shown = !self.transpose_shown;
-                        if self.transpose_shown {
-                            // C showTranspose: exit extended, hideTopScreen
-                            self.extended = false;
-                            self.hide_top_left();
-                            self.about_shown = false;
-                            self.config_shown = false;
-                            self.help_shown = false;
-                            self.nibbles_shown = false;
+                        // hide_top_left clears every top-left resident, the
+                        // flag being opened included: the open helper sets it
+                        // last
+                        if !self.transpose_shown {
+                            self.open_transpose();
+                        } else {
+                            self.transpose_shown = false;
                         }
                     }
                     Some("about") => {
@@ -11439,6 +11406,56 @@ impl Ft2App {
         self.adv_edit_shown = false;
         self.wav_shown = false;
         self.trim_shown = false;
+    }
+
+    /// C showInstEditorExt / showSampleEditorExt / showAdvEdit /
+    /// showTranspose: exit the extended pattern editor, hideTopScreen, then
+    /// raise the flag LAST - hide_top_left clears every top-left resident,
+    /// including the one being opened.
+    fn open_inst_ext(&mut self) {
+        self.extended = false;
+        self.hide_top_left();
+        self.about_shown = false;
+        self.config_shown = false;
+        self.help_shown = false;
+        self.nibbles_shown = false;
+        self.inst_ext_shown = true;
+    }
+
+    fn open_se_ext(&mut self) {
+        self.extended = false;
+        self.hide_top_left();
+        self.about_shown = false;
+        self.config_shown = false;
+        self.help_shown = false;
+        self.nibbles_shown = false;
+        // C showSampleEditorExt opens the plain sample editor underneath
+        // when it is not up (ft2_sample_ed.c:3351)
+        if !self.samp_ed_shown {
+            self.inst_ed_shown = false;
+            self.samp_ed_shown = true;
+        }
+        self.se_ext_shown = true;
+    }
+
+    fn open_adv_edit(&mut self) {
+        self.extended = false;
+        self.hide_top_left();
+        self.about_shown = false;
+        self.config_shown = false;
+        self.help_shown = false;
+        self.nibbles_shown = false;
+        self.adv_edit_shown = true;
+    }
+
+    fn open_transpose(&mut self) {
+        self.extended = false;
+        self.hide_top_left();
+        self.about_shown = false;
+        self.config_shown = false;
+        self.help_shown = false;
+        self.nibbles_shown = false;
+        self.transpose_shown = true;
     }
 
     /// C ft2_keyboard.c:118: while the okBox is up every key event belongs
@@ -14036,6 +14053,26 @@ mod btn_tests {
     /// residents (hideTopLeftMainScreen), so two of them can never take the
     /// same click; the config open also exits the extended editor like
     /// C's showConfigScreen
+    #[test]
+    fn top_left_open_helpers_leave_their_flag_raised() {
+        // hide_top_left clears every top-left resident including the one
+        // being opened: the open helpers set the flag last, and a chrome
+        // arm that toggled before hiding left the pane dead on arrival
+        let mut a = app();
+        a.open_inst_ext();
+        assert!(a.inst_ext_shown && !a.se_ext_shown && !a.transpose_shown);
+        a.open_se_ext();
+        assert!(a.se_ext_shown && !a.inst_ext_shown);
+        assert!(a.samp_ed_shown, "SE-ext raises the bottom SE like C");
+        a.open_adv_edit();
+        assert!(a.adv_edit_shown && !a.se_ext_shown);
+        a.open_transpose();
+        assert!(a.transpose_shown && !a.adv_edit_shown);
+        // close direction still works through the flags
+        a.open_transpose();
+        assert!(a.transpose_shown);
+    }
+
     #[test]
     fn hide_top_left_leaves_the_bottom_panes_alone() {
         // C hideTopScreen hides top-left residents and the top screens; the
