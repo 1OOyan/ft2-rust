@@ -8467,6 +8467,11 @@ impl eframe::App for Ft2App {
         // so those four must NOT swallow the main button table or their
         // own toggle buttons die
         let table_panels = self.about_shown || self.help_shown || self.nibbles_shown || self.config_shown;
+        // frame-start snapshot of the scope-band gate: an arm earlier in this
+        // frame (the config Exit button, say) can close the screen mid-frame,
+        // and evaluating the gate live would let that same press fall through
+        // onto a scope strip (C gates on ui.scopesShown as of the event)
+        let scopes_clickable_at_input = self.scopes_clickable();
         if std::env::var_os("FT2_RECDBG").is_some() && panels_at_input {
             static LAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !LAST.swap(panels_at_input, std::sync::atomic::Ordering::Relaxed) {
@@ -10935,6 +10940,10 @@ impl eframe::App for Ft2App {
                         self.help_shown = !self.help_shown;
                     }
                     Some("sampled") => {
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] chrome sampled arm lx={lx} ly={ly}");
+                        }
+
                         // C showSampleEditor: hides inst editor + pattern editor
                         if self.inst_ed_shown {
                             self.inst_ed_shown = false;
@@ -11010,6 +11019,9 @@ impl eframe::App for Ft2App {
                         }
                     }
                     Some("config") => {
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] chrome config arm lx={lx} ly={ly}");
+                        }
                         self.config_shown = !self.config_shown;
                         self.cfg_held = None;
                         if self.config_shown {
@@ -11026,6 +11038,10 @@ impl eframe::App for Ft2App {
                         self.badge_type ^= 1;
                     }
                     Some("disk_op") => {
+                        if std::env::var_os("FT2_RECDBG").is_some() {
+                            eprintln!("[recdbg] chrome disk_op arm lx={lx} ly={ly}");
+                        }
+
                         if self.disk_op_shown {
                             self.disk_op_shown = false;
                             self.dp_held = None;
@@ -11247,8 +11263,8 @@ impl eframe::App for Ft2App {
         // scope clicks: left toggles mute (clicking a muted channel unmutes
         // and arms rec), right solos the channel (C channelMode); C gates
         // the band on ui.scopesShown as of the event, mirrored here by the
-        // frame-start panel snapshot
-        if self.scopes_clickable() {
+        // frame-start snapshot taken with the panel snapshot above
+        if scopes_clickable_at_input {
             if let Some(nch) = self.module.as_ref().map(|m| m.song.num_channels) {
                 let rects = pattern::scope_rects(nch);
                 if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
