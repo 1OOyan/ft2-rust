@@ -4378,6 +4378,7 @@ impl Ft2App {
         self.se_ext_shown = false;
         self.inst_ed_shown = false;
         self.inst_ext_shown = false;
+        self.smp_tool = 0;
     }
 
     /// C: hide every screen, back to top+bottom+pattern
@@ -4393,6 +4394,7 @@ impl Ft2App {
         self.se_ext_shown = false;
         self.inst_ed_shown = false;
         self.samp_ed_shown = false;
+        self.smp_tool = 0;
     }
 
     /// C ft2_keyboard.c SDLK_z+ctrl: togglePatternEditorExtended
@@ -9278,12 +9280,18 @@ impl eframe::App for Ft2App {
             let local = (pos - panel_resp.inner.rect.min) / egui::vec2(sx, sy);
             let (mut lx, mut ly) = (local.x as usize, local.y as usize);
             let pressed_r = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
-            if (pressed || pressed_r) && !self.sysreq.is_some() {
+            // the main-screen textboxes hide under the config/nibbles/diskop
+            // bands, so those screens swallow their clicks (C registers
+            // textboxes per drawn screen only)
+            let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
+            let cfg_swallowed = self.config_shown && ly < 173;
+            let nib_swallowed = self.nibbles_shown && ly < 173;
+            if (pressed || pressed_r) && !self.sysreq.is_some() && !dp_swallowed && !cfg_swallowed && !nib_swallowed {
                 self.text_click(lx, ly, pressed_r);
             }
             // C testTextBoxes drag: holding inside the box extends the mark
             let held_primary = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
-            if held_primary && self.text_edit.is_some() {
+            if held_primary && self.text_edit.is_some() && !dp_swallowed && !cfg_swallowed && !nib_swallowed {
                 self.text_drag(lx, ly);
             }
             // C okBox is modal: the dialog consumes the click, everything
@@ -9303,10 +9311,6 @@ impl eframe::App for Ft2App {
                 ly = usize::MAX;
             }
             self.sysreq_press_consumed = false;
-            // the Disk Op screen consumes input over its 632x173 region
-            let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
-            let cfg_swallowed = self.config_shown && ly < 173;
-            let nib_swallowed = self.nibbles_shown && ly < 173;
             if nib_swallowed {
                 self.nibbles_input(lx, ly, pressed, released_primary);
             }
@@ -9344,7 +9348,9 @@ impl eframe::App for Ft2App {
             // scrollbar is a real drag control - a grab on the thumb follows
             // the pointer, a grab outside the thumb jumps and follows, and
             // every move seeks the song (setSongPos clamps to the last order)
-            if !self.help_shown && !self.about_shown && !self.samp_ed_shown && !self.inst_ed_shown && !self.transpose_shown {
+            // the pos scrollbar hides under the config band and behind every
+            // full-screen overlay, so the tracker predicate gates it
+            if self.tracker_surface_visible() && !self.config_shown {
                 let (bx, by, bw, bh) = if self.extended {
                     (55i32, 15i32, 18i32, 23i32)
                 } else {
@@ -9378,8 +9384,11 @@ impl eframe::App for Ft2App {
                     }
                 }
             }
-            // C sample editor extension DSP basics on the current sample
-            if self.smp_tool != 0 {
+            // C sample editor extension DSP basics on the current sample:
+            // the tool panel only exists inside the sample editor screens,
+            // and closing them drops the tool so a stale smp_tool can never
+            // swallow clicks on the main screen
+            if self.smp_tool != 0 && (self.samp_ed_shown || self.se_ext_shown) {
                 if pressed {
                     self.tool_click(lx, ly);
                 }

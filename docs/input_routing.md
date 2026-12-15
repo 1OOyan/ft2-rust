@@ -47,7 +47,9 @@ ft2_gui.c:1257 `showBottomScreen`).
 | channel scrollbar drag / arrows | scrollbar block | te + predicate |
 | config page widgets | config click block | `config_shown` region gate (unchanged) |
 | sysreq dialog | sysreq_click | modal swallow sets lx/ly = MAX for later handlers |
-| textboxes | text_click | `!sysreq` (stricter than C, intentional) |
+| textboxes | text_click | `!sysreq` + band swallows (stricter than C, intentional) |
+| pos scrollbar drag | scrollbar block | predicate + `!config_shown` |
+| sample tool panel | tool block | `smp_tool != 0` + SE screens shown; Ctrl+P/Ctrl+X clear the tool |
 | instrument/sample editor widgets | IE/SE click blocks | their own shown flags (unchanged) |
 
 ## Leaks the audit closed
@@ -61,6 +63,12 @@ ft2_gui.c:1257 `showBottomScreen`).
 4. The channel scrollbar and its arrows stayed clickable behind the
    full-screen overlays and the instrument/sample editors.
 5. SPACE reached space_key behind a modal dialog.
+6. Second pass: the pos scrollbar drag (and its seek-on-move) stayed
+   live under the config band, nibbles and diskop; a stale `smp_tool`
+   (opened in the sample editor, then closed with Ctrl+P / Ctrl+X) made
+   the main screen swallow every click into the invisible tool panel;
+   main-screen textbox clicks and text drags stayed live under the
+   config/nibbles/diskop bands where those boxes are not drawn.
 
 Pre-existing stricter-than-C gates (pat_keys excluding help/about,
 text_click under sysreq) were kept: the audit's direction is that
