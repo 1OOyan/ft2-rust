@@ -9373,9 +9373,9 @@ impl eframe::App for Ft2App {
             // scrollbar is a real drag control - a grab on the thumb follows
             // the pointer, a grab outside the thumb jumps and follows, and
             // every move seeks the song (setSongPos clamps to the last order)
-            // the pos scrollbar hides under the config band and behind every
-            // full-screen overlay, so the tracker predicate gates it
-            if self.tracker_surface_visible() && !self.config_shown {
+            // the pos scrollbar lives in the top band: the editors keep it
+            // visible (C), the panel overlays and the config page hide it
+            if self.top_band_visible() {
                 let (bx, by, bw, bh) = if self.extended {
                     (55i32, 15i32, 18i32, 23i32)
                 } else {
@@ -9955,8 +9955,9 @@ impl eframe::App for Ft2App {
                         // the chrome columns hide under the config band, so
                         // the config screen blocks this wheel branch just
                         // like the full-screen overlays (C: the config page
-                        // covers that strip of the screen)
-                        if self.tracker_surface_visible() && !self.config_shown {
+                        // covers that strip of the screen); the editors keep
+                        // the columns visible and the wheel stays live
+                        if self.top_band_visible() {
                             if lx >= 421 && ly <= 173 {
                                 if ly <= 93 {
                                     if up {
@@ -11042,6 +11043,24 @@ impl eframe::App for Ft2App {
 
 impl Ft2App {
     // ---- C ft2_sysreqs.c okBox + ft2_pattern_ed.c zap/expand/shrink ----
+    /// The top band (pos editor, pos scrollbar, chrome columns, switcher)
+    /// stays visible behind the editors in C - showInstEditor/showSampleEditor
+    /// only replace the bottom screen - so the band's controls must keep
+    /// taking input there even though the tracker predicate blocks them.
+    /// The band hides under the panel overlays, the modal, transpose and
+    /// the config page.
+    fn top_band_visible(&self) -> bool {
+        !(self.sysreq.is_some()
+            || self.nibbles_shown
+            || self.trim_shown
+            || self.wav_shown
+            || self.disk_op_shown
+            || self.transpose_shown
+            || self.about_shown
+            || self.help_shown
+            || self.config_shown)
+    }
+
     /// C hideTopLeftMainScreen: the top-left residents (disk op, ext
     /// editors, transpose, adv edit, wav renderer, trim) drop each other,
     /// so opening one can never leave a second one underneath taking the
@@ -13599,6 +13618,22 @@ mod btn_tests {
         check_overlay!(disk_op_shown);
         a.open_sysreq(vec!["OK"], SysAction::None, "t", "m");
         assert!(!a.tracker_surface_visible(), "the modal dialog blocks tracker input");
+        a.sysreq = None;
+        // the top band keeps taking input behind the editors (C keeps it
+        // visible) but drops under the panel overlays and the config page
+        assert!(a.top_band_visible());
+        a.inst_ed_shown = true;
+        assert!(a.top_band_visible());
+        a.inst_ed_shown = false;
+        a.samp_ed_shown = true;
+        assert!(a.top_band_visible());
+        a.samp_ed_shown = false;
+        a.config_shown = true;
+        assert!(!a.top_band_visible());
+        a.config_shown = false;
+        a.trim_shown = true;
+        assert!(!a.top_band_visible());
+        a.trim_shown = false;
     }
 
     /// C's patternEditorShown gate for note/digit/F-jump keys: the editor

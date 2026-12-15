@@ -18,6 +18,14 @@ config band, so C clicks and keys the pattern surface while config is
 open - the port matches (see ft2_mouse.c:584 `testPatternDataMouseDown`,
 ft2_gui.c:1257 `showBottomScreen`).
 
+A second predicate, `top_band_visible()`, guards the band residents the
+editors never hide: pos editor, pos scrollbar, chrome columns and
+switcher wheel. C's `showInstEditor`/`showSampleEditor` replace only the
+bottom screen, so the band keeps taking input behind the editors while
+the panel overlays, the modal, transpose and the config page hide it
+(the band itself). Using the tracker predicate there would have killed
+live controls behind the editors - the other half of the same bug class.
+
 ## C oracle
 
 - `ft2_mouse.c:762` - `if (ui.sysReqShown) return;` before the env/diskop/
