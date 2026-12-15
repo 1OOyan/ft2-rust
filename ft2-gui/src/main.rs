@@ -1862,32 +1862,19 @@ impl Ft2App {
                 } else {
                     (21i32, 116i32, 4i32, st.dev_in.len() as i32, st.dev_in_scroll.max(0))
                 };
-                if end > page {
-                    let thumb = (((h as f32 / end as f32) * page as f32).round() as i32).max(5);
-                    let span = h - thumb;
-                    if span > 0 {
-                        let ty = y0 + ((cur * span) / (end - page)).clamp(0, span);
-                        return framework::grab_bias(ly as i32, ty, thumb);
-                    }
-                }
-                2
+                let (ty, th, _orig) = framework::scrollbar_v_thumb(y0 as usize, h as usize, page as u32, end.max(1) as u32, cur.max(0) as u32);
+                framework::grab_bias(ly as i32, ty as i32, th as i32)
             }
             2 => {
-                let thumb = 65 / 3;
-                let span = 65 - thumb;
                 let cur = (st.amp as i32 - 1).clamp(0, 30);
-                let tx = 543 + ((cur * span) / 30).clamp(0, span);
-                framework::grab_bias(lx as i32, tx, thumb)
+                let tx = framework::sb_thumb_fixed_h(543, 65, cur, 31);
+                framework::grab_bias(lx as i32, tx, 15)
             }
             3 => {
-                let thumb = 65 / 3;
-                let span = 65 - thumb;
-                let tx = 543 + (((st.master_vol as i32) * span) / 256).clamp(0, span);
-                framework::grab_bias(lx as i32, tx, thumb)
+                let tx = framework::sb_thumb_fixed_h(543, 65, st.master_vol as i32, 256);
+                framework::grab_bias(lx as i32, tx, 15)
             }
             4..=7 => {
-                let thumb = 70 / 4;
-                let span = 70 - thumb;
                 let sel = st.pal_edit_sel as usize;
                 let cur = if (4..=6).contains(&id) {
                     st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] as i32
@@ -1896,27 +1883,17 @@ impl Ft2App {
                 } else {
                     0
                 };
-                let tx = 536 + ((cur * span) / (if id == 7 { 100 } else { 63 })).clamp(0, span);
-                framework::grab_bias(lx as i32, tx, thumb)
+                let tx = framework::sb_thumb_fixed_h(536, 70, cur, if id == 7 { 100 } else { 63 });
+                framework::grab_bias(lx as i32, tx, 15)
             }
             8 => {
                 let end = st.midi_devs.len() as i32;
-                let page = 15i32;
-                if end > page {
-                    let thumb = (((143.0 / end as f32) * page as f32).round() as i32).max(5);
-                    let span = 143 - thumb;
-                    if span > 0 {
-                        let ty = 15 + ((st.midi_scroll * span) / (end - page)).clamp(0, span);
-                        return framework::grab_bias(ly as i32, ty, thumb);
-                    }
-                }
-                2
+                let (ty, th, _orig) = framework::scrollbar_v_thumb(15, 143, 15, end.max(1) as u32, st.midi_scroll.max(0) as u32);
+                framework::grab_bias(ly as i32, ty as i32, th as i32)
             }
             _ => {
-                let thumb = 15;
-                let span = 29 - thumb;
-                let tx = 578 + (((st.midi_sens as i32) * span) / 200).clamp(0, span);
-                framework::grab_bias(lx as i32, tx, thumb)
+                let tx = framework::sb_thumb_fixed_h(578, 29, st.midi_sens as i32, 200);
+                framework::grab_bias(lx as i32, tx, 15)
             }
         }
     }
@@ -2436,54 +2413,39 @@ impl Ft2App {
                         let end = st.dev_out.len() as i32;
                         let page = 6i32;
                         if end > page {
-                            let thumb = (((43.0 / end as f32) * page as f32).round() as i32).max(5);
-                            let span = 43 - thumb;
-                            if span > 0 {
-                                let pos = ((ly as i32 - 29 - bias) * (end - page)) / span;
-                                st.dev_out_scroll = pos.clamp(0, end - page);
-                            }
+                            let cur = st.dev_out_scroll.max(0) as u32;
+                            let (_, th, orig) = framework::scrollbar_v_thumb(29, 43, page as u32, end as u32, cur);
+                            let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 29, 43, th as i32, orig as i32, end, false);
+                            st.dev_out_scroll = pos.clamp(0, end - page);
                         }
                     }
                     1 => {
                         let end = st.dev_in.len() as i32;
                         let page = 4i32;
                         if end > page {
-                            let thumb = (((21.0 / end as f32) * page as f32).round() as i32).max(5);
-                            let span = 21 - thumb;
-                            if span > 0 {
-                                let pos = ((ly as i32 - 116 - bias) * (end - page)) / span;
-                                st.dev_in_scroll = pos.clamp(0, end - page);
-                            }
+                            let cur = st.dev_in_scroll.max(0) as u32;
+                            let (_, th, orig) = framework::scrollbar_v_thumb(116, 21, page as u32, end as u32, cur);
+                            let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 116, 21, th as i32, orig as i32, end, false);
+                            st.dev_in_scroll = pos.clamp(0, end - page);
                         }
                     }
                     2 => {
-                        let thumb = 65 / 3;
-                        let span = 65 - thumb;
-                        if span > 0 {
-                            let v = ((lx as i32 - 543 - bias) * 30) / span;
-                            st.amp = (v + 1).clamp(1, 31) as u8;
-                        }
+                        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 543, 65, 15, 15, 31, true);
+                        st.amp = (pos + 1).clamp(1, 31) as u8;
                     }
                     3 => {
-                        let thumb = 65 / 3;
-                        let span = 65 - thumb;
-                        if span > 0 {
-                            let v = ((lx as i32 - 543 - bias) * 256) / span;
-                            st.master_vol = v.clamp(0, 256) as u16;
-                        }
+                        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 543, 65, 15, 15, 256, true);
+                        st.master_vol = pos.clamp(0, 256) as u16;
                     }
                     4..=6 => {
                         // C sbPalRPos/sbPalGPos/sbPalBPos: the fixed thumb
                         // tracks the mouse, 0..63 per channel
                         if pal_guard.is_none() {
-                            let thumb = 70 / 4;
-                            let span = 70 - thumb;
-                            if span > 0 {
-                                let v = (((lx as i32 - 536 - bias) * 63) / span).clamp(0, 63) as u8;
-                                let sel = st.pal_edit_sel as usize;
-                                st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] = v;
-                                config::pal_apply_shades(st);
-                            }
+                            let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 63, true);
+                            let v = pos.clamp(0, 63) as u8;
+                            let sel = st.pal_edit_sel as usize;
+                            st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] = v;
+                            config::pal_apply_shades(st);
                         }
                     }
                     8 => {
@@ -2491,35 +2453,25 @@ impl Ft2App {
                         let end = st.midi_devs.len() as i32;
                         let page = 15i32;
                         if end > page {
-                            let thumb = (((143.0 / end as f32) * page as f32).round() as i32).max(5);
-                            let span = 143 - thumb;
-                            if span > 0 {
-                                let pos = ((ly as i32 - 15 - bias) * (end - page)) / span;
-                                st.midi_scroll = pos.clamp(0, end - page);
-                            }
+                            let (_, th, orig) = framework::scrollbar_v_thumb(15, 143, page as u32, end as u32, st.midi_scroll.max(0) as u32);
+                            let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 15, 143, th as i32, orig as i32, end, false);
+                            st.midi_scroll = pos.clamp(0, end - page);
                         }
                     }
                     9 => {
                         // C sbMIDISens: fixed 15px thumb over 0..200
-                        let thumb = 15;
-                        let span = 29 - thumb;
-                        if span > 0 {
-                            let v = (((lx as i32 - 578 - bias) * 200) / span).clamp(0, 200);
-                            st.midi_sens = v as u16;
-                        }
+                        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 578, 29, 15, 15, 200, true);
+                        st.midi_sens = pos.clamp(0, 200) as u16;
                     }
                     7 => {
                         // C sbPalContrastPos: 0..100
                         if pal_guard.is_none() {
-                            let thumb = 70 / 4;
-                            let span = 70 - thumb;
-                            if span > 0 {
-                                let v = (((lx as i32 - 536 - bias) * 100) / span).clamp(0, 100) as u8;
-                                let sel = st.pal_edit_sel as usize;
-                                if (4..=5).contains(&sel) {
-                                    st.pal_contrast_table[st.active_pal][sel - 4] = v;
-                                    config::pal_apply_shades(st);
-                                }
+                            let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 100, true);
+                            let v = pos.clamp(0, 100) as u8;
+                            let sel = st.pal_edit_sel as usize;
+                            if (4..=5).contains(&sel) {
+                                st.pal_contrast_table[st.active_pal][sel - 4] = v;
+                                config::pal_apply_shades(st);
                             }
                         }
                     }
@@ -5964,12 +5916,7 @@ impl Ft2App {
         }) else {
             return 0;
         };
-        let thumb_w = ((((w as f32 / end as f32) * 1.0) + 0.5) as i32).max(5);
-        let span = w - thumb_w;
-        if span <= 0 || end <= 1 {
-            return thumb_w / 2;
-        }
-        let thumb_x = x + ((cur * span) / (end - 1)).clamp(0, span);
+        let (thumb_x, thumb_w, _orig) = framework::sb_thumb_h(x, w, cur, 1, end);
         framework::grab_bias(lx as i32, thumb_x, thumb_w)
     }
 
@@ -5983,14 +5930,16 @@ impl Ft2App {
             (3, 0) => (smp_tools::MIX_SB.0 as i32, smp_tools::MIX_SB.2 as i32, 100),
             _ => return,
         };
-        let thumb_w = ((((w as f32 / end as f32) * 1.0) + 0.5) as i32).max(5);
-        let span = w - thumb_w;
-        if span <= 0 {
-            return;
-        }
-        let thumb_x = lx as i32 - bias;
-        let pos = (((thumb_x - x) as f64) * (end - 1) as f64 / span as f64).round() as i32;
-        let pos = pos.clamp(0, end - 1);
+        let cur = match (self.smp_tool, idx) {
+            (1, 0) => (self.tool_state.rel as i32 + 36).clamp(0, end - 1),
+            (2, 0) => self.tool_state.n_echo,
+            (2, 1) => self.tool_state.distance,
+            (2, 2) => self.tool_state.vol_change,
+            (3, 0) => self.tool_state.balance as i32,
+            _ => return,
+        };
+        let (_, thumb_w, orig) = framework::sb_thumb_h(x, w, cur, 1, end);
+        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, x, w, thumb_w, orig, end, false).clamp(0, end - 1);
         match (self.smp_tool, idx) {
             (1, 0) => self.tool_state.rel = (pos - 36) as i8,
             (2, 0) => self.tool_state.n_echo = pos,
@@ -9802,32 +9751,31 @@ impl eframe::App for Ft2App {
                 // subject scrollbar drag (611,15,18,143, page 15, end subjLen)
                 // with C's grab bias: the thumb keeps its grabbed offset
                 if (611..629).contains(&lx) && (15..158).contains(&ly) && pressed {
-                    let subj_len = self.help_state.recs.get(self.help_state.subj).map(|r| r.len()).unwrap_or(0) as u32;
-                    let (h, y0) = (143usize, 15usize);
-                    let page = 15u32;
+                    let subj_len = self.help_state.recs.get(self.help_state.subj).map(|r| r.len()).unwrap_or(0) as i32;
+                    let page = 15i32;
                     let end = subj_len.max(page);
-                    let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
-                    let span = h - thumb_h;
-                    let cur = self.help_state.line;
-                    let thumb_y = y0 as i32 + ((cur * span as i32) / (end as i32 - page as i32)).clamp(0, span as i32);
-                    let bias = framework::grab_bias(ly as i32, thumb_y, thumb_h as i32);
+                    let (thumb_y, thumb_h, _orig) = framework::scrollbar_v_thumb(15, 143, page as u32, end as u32, self.help_state.line as u32);
+                    let bias = framework::grab_bias(ly as i32, thumb_y as i32, thumb_h as i32);
                     self.dragging_help_sb = Some((bias, ly as i32));
+                    let on_thumb = ly as i32 >= thumb_y as i32 && (ly as i32) < (thumb_y + thumb_h) as i32;
+                    if !on_thumb && end > page {
+                        // C scrollBarMouseDown track branch: jump on the spot
+                        let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 15, 143, thumb_h as i32, thumb_h as i32, end, false);
+                        help::help_scroll_set_pos(&mut self.help_state, pos.clamp(0, end - page));
+                    }
                 }
                 // C handleScrollBarsWhileMouseDown: the grabbed drag follows
                 // the pointer anywhere; only the arm needs the track rect
                 if held_primary && self.dragging_help_sb.is_some() {
                     if let Some((bias, last_y)) = self.dragging_help_sb {
-                        let subj_len = self.help_state.recs.get(self.help_state.subj).map(|r| r.len()).unwrap_or(0) as u32;
-                        let (h, y0) = (143usize, 15usize);
-                        let page = 15u32;
+                        let subj_len = self.help_state.recs.get(self.help_state.subj).map(|r| r.len()).unwrap_or(0) as i32;
+                        let page = 15i32;
                         let end = subj_len.max(page);
-                        let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
-                        let span = h - thumb_h;
-                        if (ly as i32 != last_y || pressed) && span > 0 && end > page {
+                        let (_, thumb_h, orig) = framework::scrollbar_v_thumb(15, 143, page as u32, end as u32, self.help_state.line as u32);
+                        if (ly as i32 != last_y || pressed) && end > page {
                             self.dragging_help_sb = Some((bias, ly as i32));
-                            let thumb_y = ly as i32 - bias;
-                            let newp = ((thumb_y - y0 as i32) * (end as i32 - page as i32)) / span as i32;
-                            help::help_scroll_set_pos(&mut self.help_state, newp.clamp(0, (end - page) as i32));
+                            let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 15, 143, thumb_h as i32, orig as i32, end, false);
+                            help::help_scroll_set_pos(&mut self.help_state, pos.clamp(0, end - page));
                         }
                     }
                 }
@@ -9883,16 +9831,19 @@ impl eframe::App for Ft2App {
                                 .and_then(|i| i.samples.get(self.cur_smp as usize))
                                 .map(|s| s.length.max(0))
                                 .unwrap_or(0);
-                            let end = len as u32;
-                            let page = self.samp_ed_state.view_size.max(0) as u32;
+                            let end = len;
+                            let page = self.samp_ed_state.view_size.max(0);
                             if end > page {
-                                let sw = 580usize;
-                                let thumb_w = ((((sw as f32 / end as f32) * page as f32) + 0.5) as usize).max(5);
-                                let span = sw - thumb_w;
-                                let cur = self.samp_ed_state.scr_pos;
-                                let thumb_x = 26 + ((cur * span as i32) / (end as i32 - page as i32)).clamp(0, span as i32);
-                                let bias = framework::grab_bias(lx as i32, thumb_x, thumb_w as i32);
+                                let (thumb_x, thumb_w, _orig) = framework::sb_thumb_h(26, 580, self.samp_ed_state.scr_pos, page, end);
+                                let bias = framework::grab_bias(lx as i32, thumb_x, thumb_w);
                                 self.samp_ed_state.dragging_sb = Some((bias, lx as i32));
+                                let on_thumb = lx as i32 >= thumb_x && (lx as i32) < thumb_x + thumb_w;
+                                if !on_thumb {
+                                    // C scrollBarMouseDown track branch: jump
+                                    let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 26, 580, thumb_w, thumb_w, end, false);
+                                    self.samp_ed_state.scr_pos = pos.clamp(0, end - page);
+                                    self.samp_ed_state.update_scr_pos_pub();
+                                }
                             }
                         }
                     }
@@ -9907,17 +9858,14 @@ impl eframe::App for Ft2App {
                                 .and_then(|i| i.samples.get(self.cur_smp as usize))
                                 .map(|s| s.length.max(0))
                                 .unwrap_or(0);
-                            let end = len as u32;
-                            let page = self.samp_ed_state.view_size.max(0) as u32;
+                            let end = len;
+                            let page = self.samp_ed_state.view_size.max(0);
                             if end > page {
-                                let sw = 580usize;
-                                let thumb_w = ((((sw as f32 / end as f32) * page as f32) + 0.5) as usize).max(5);
-                                let span = sw - thumb_w;
-                                if (lx as i32 != last_x || pressed) && span > 0 {
+                                let (_, thumb_w, orig) = framework::sb_thumb_h(26, 580, self.samp_ed_state.scr_pos, page, end);
+                                if lx as i32 != last_x || pressed {
                                     self.samp_ed_state.dragging_sb = Some((bias, lx as i32));
-                                    let thumb_x = lx as i32 - bias;
-                                    let newp = ((thumb_x - 26) * (end as i32 - page as i32)) / span as i32;
-                                    self.samp_ed_state.scr_pos = newp.clamp(0, (end - page) as i32);
+                                    let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 26, 580, thumb_w, orig, end, false);
+                                    self.samp_ed_state.scr_pos = pos.clamp(0, end - page);
                                     self.samp_ed_state.update_scr_pos_pub();
                                 }
                             }
@@ -10128,16 +10076,18 @@ impl eframe::App for Ft2App {
             }
             if (28..604).contains(&lx) && (385..398).contains(&ly) && pressed && !te_was_active && self.tracker_surface_visible() {
                 if let Some(m) = self.module.as_ref() {
-                    let end = m.song.num_channels as u32;
-                    let page = 8u32;
+                    let end = m.song.num_channels as i32;
+                    let page = 8i32;
                     if end > page {
-                        let sw = 576usize;
-                        let thumb_w = (((sw as f32 / end as f32) * page as f32) + 0.5) as usize;
-                        let span = sw - thumb_w;
-                        let cur = self.chan_offset as i32;
-                        let thumb_x = 28 + ((cur * span as i32) / (end as i32 - page as i32)).clamp(0, span as i32);
-                        let bias = framework::grab_bias(lx as i32, thumb_x, thumb_w as i32);
+                        let (thumb_x, thumb_w, _orig) = framework::sb_thumb_h(28, 576, self.chan_offset as i32, page, end);
+                        let bias = framework::grab_bias(lx as i32, thumb_x, thumb_w);
                         self.dragging_chan = Some((bias, lx as i32));
+                        let on_thumb = lx as i32 >= thumb_x && (lx as i32) < thumb_x + thumb_w;
+                        if !on_thumb {
+                            // C scrollBarMouseDown track branch: jump on the spot
+                            let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 28, 576, thumb_w, thumb_w, end, false);
+                            self.chan_offset = pos.clamp(0, end - page) as usize;
+                        }
                     }
                 }
             }
@@ -10145,17 +10095,14 @@ impl eframe::App for Ft2App {
             // follows the pointer anywhere; only the arm needs the track
             if held_primary && self.dragging_chan.is_some() {
                 if let (Some((bias, last_x)), Some(m)) = (self.dragging_chan, self.module.as_ref()) {
-                    let end = m.song.num_channels as u32;
-                    let page = 8u32;
+                    let end = m.song.num_channels as i32;
+                    let page = 8i32;
                     if end > page {
-                        let sw = 576usize;
-                        let thumb_w = (((sw as f32 / end as f32) * page as f32) + 0.5) as usize;
-                        let span = sw - thumb_w;
-                        if (lx as i32 != last_x || pressed) && span > 0 {
+                        let (_, thumb_w, orig) = framework::sb_thumb_h(28, 576, self.chan_offset as i32, page, end);
+                        if lx as i32 != last_x || pressed {
                             self.dragging_chan = Some((bias, lx as i32));
-                            let thumb_x = lx as i32 - bias;
-                            let newo = ((thumb_x - 28) * (end as i32 - page as i32)) / span as i32;
-                            self.chan_offset = newo.clamp(0, (end - page) as i32) as usize;
+                            let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 28, 576, thumb_w, orig, end, false);
+                            self.chan_offset = pos.clamp(0, end - page) as usize;
                         }
                     }
                 }
@@ -10573,28 +10520,27 @@ impl eframe::App for Ft2App {
             // sample list scrollbar (566,112,18,28) drag (C SB_SAMPLE_LIST,
             // page 5 / end 16, dynamic thumb) with C's grab bias
             if self.top_band_visible() && (566..584).contains(&lx) && (112..140).contains(&ly) && pressed {
-                let (h, y0) = (28usize, 112usize);
-                let (end, page) = (16u32, 5u32);
-                let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
-                let span = h - thumb_h;
-                let cur = self.sample_bank_offset as i32;
-                let thumb_y = y0 as i32 + ((cur * span as i32) / (end as i32 - page as i32)).clamp(0, span as i32);
-                let bias = framework::grab_bias(ly as i32, thumb_y, thumb_h as i32);
+                let (end, page) = (16i32, 5i32);
+                let (thumb_y, thumb_h, _orig) = framework::scrollbar_v_thumb(112, 28, page as u32, end as u32, self.sample_bank_offset as u32);
+                let bias = framework::grab_bias(ly as i32, thumb_y as i32, thumb_h as i32);
                 self.dragging_smp_sb = Some((bias, ly as i32));
+                let on_thumb = ly as i32 >= thumb_y as i32 && (ly as i32) < (thumb_y + thumb_h) as i32;
+                if !on_thumb {
+                    // C scrollBarMouseDown track branch: jump on the spot
+                    let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 112, 28, thumb_h as i32, thumb_h as i32, end, false);
+                    self.sample_bank_offset = pos.clamp(0, end - page) as u8;
+                }
             }
             // C handleScrollBarsWhileMouseDown: once grabbed the drag
             // follows the pointer anywhere; only the arm needs the track
             if held_primary && self.dragging_smp_sb.is_some() {
                 if let Some((bias, last_y)) = self.dragging_smp_sb {
-                    let (h, y0) = (28usize, 112usize);
-                    let (end, page) = (16u32, 5u32);
-                    let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
-                    let span = h - thumb_h;
-                    if (ly as i32 != last_y || pressed) && span > 0 && end > page {
+                    let (end, page) = (16i32, 5i32);
+                    let (_, thumb_h, orig) = framework::scrollbar_v_thumb(112, 28, page as u32, end as u32, self.sample_bank_offset as u32);
+                    if (ly as i32 != last_y || pressed) && end > page {
                         self.dragging_smp_sb = Some((bias, ly as i32));
-                        let thumb_y = ly as i32 - bias;
-                        let newp = ((thumb_y - y0 as i32) * (end as i32 - page as i32)) / span as i32;
-                        self.sample_bank_offset = newp.clamp(0, (end - page) as i32) as u8;
+                        let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 112, 28, thumb_h as i32, orig as i32, end, false);
+                        self.sample_bank_offset = pos.clamp(0, end - page) as u8;
                     }
                 }
             }

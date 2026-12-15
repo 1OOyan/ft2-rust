@@ -308,6 +308,57 @@ pub fn draw_framework(v: &mut Video, x: u16, y: u16, w: u16, h: u16, type1: bool
     }
 }
 
+/// C setScrollBarThumbCoords horizontal dynamic branch (ft2_scrollbars.c:
+/// 213-235): proportional thumb size floored at MIN_THUMB_SIZE, position
+/// scaled by end-page over the length, and the right-edge clamp that shrinks
+/// the thumb. Returns (thumb_x, thumb_w, original_thumb_size); the drag
+/// length uses the pre-MIN size like C's handleScrollBarsWhileMouseDown.
+pub fn sb_thumb_h(x: i32, w: i32, pos: i32, page: i32, end: i32) -> (i32, i32, i32) {
+    let orig = if end > 0 {
+        ((((w as f64 / end as f64) * page as f64) + 0.5) as i32).clamp(1, w)
+    } else {
+        1
+    };
+    let mut thumb_w = orig.max(5);
+    let scroll_end = x + w;
+    let mut thumb_x = if end > page {
+        let length = w - thumb_w;
+        let span = end - page;
+        x + ((length as f64 / span as f64) * pos as f64 + 0.5) as i32
+    } else {
+        x
+    };
+    thumb_x = thumb_x.clamp(x, scroll_end - 1);
+    if thumb_x + thumb_w > scroll_end {
+        thumb_w = scroll_end - thumb_x;
+    }
+    (thumb_x, thumb_w, orig)
+}
+
+/// C setScrollBarThumbCoords fixed-thumb horizontal placement
+/// (ft2_scrollbars.c:196-210): the thumb is FIXED_THUMB_SIZE wide and its x
+/// is (w - thumb) * pos / end rounded, clamped inside the bar.
+pub fn sb_thumb_fixed_h(x: i32, w: i32, pos: i32, end: i32) -> i32 {
+    let scroll_end = x + w;
+    let thumb_x = if end > 0 {
+        x + (((w - 15) as f64 / end as f64) * pos as f64 + 0.5) as i32
+    } else {
+        x
+    };
+    thumb_x.clamp(x, scroll_end - 1)
+}
+
+/// C handleScrollBarsWhileMouseDown mouse-to-pos mapping: the pointer minus
+/// the grab bias, clamped to the bar, scaled by end over the drag length
+/// (fixed: w - thumb; dynamic: w + (original - thumb)), rounded like C's
+/// (int32)(dTmp + 0.5). `scroll` is the pointer minus the bias.
+pub fn sb_pos_from_scroll(scroll: i32, x: i32, w: i32, thumb_w: i32, orig: i32, end: i32, fixed: bool) -> i32 {
+    let sp = (scroll - x).clamp(0, w);
+    let length = if fixed { w - thumb_w } else { w + (orig - thumb_w) };
+    let length = length.max(1);
+    ((sp as f64 * end as f64) / length as f64 + 0.5) as i32
+}
+
 /// C `drawScrollBar` dynamic horizontal thumb (ft2_scrollbars.c:198-257).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_scrollbar_h(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: u32, page: u32, end: u32) {

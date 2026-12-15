@@ -476,8 +476,8 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
         blit_radio(v, [180, 251, 322][i], 156, st.input_rate as usize == i);
     }
     // amp + master volume horizontal scrollbars (fixed thumb)
-    draw_hscroll(v, 543, 117, 65, 13, st.amp as i32, 1, 31);
-    draw_hscroll(v, 543, 143, 65, 13, st.master_vol as i32, 0, 256);
+    draw_hscroll(v, 543, 117, 65, 13, st.amp as i32 - 1, 31, 31);
+    draw_hscroll(v, 543, 143, 65, 13, st.master_vol as i32, 256, 256);
     // amp/master-vol arrows
     for (x, y, cap) in [(522, 117, "\x03"), (608, 117, "\x04"), (522, 143, "\x03"), (608, 143, "\x04")] {
         draw_push_button(
@@ -495,19 +495,16 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
     }
 }
 
-/// C horizontal dynamic/fixed scrollbar thumb for the amp/master-vol dials.
+/// C setScrollBarThumbCoords fixed-thumb horizontal placement for the
+/// amp/master-vol dials: FIXED_THUMB_SIZE wide, x = (w - thumb) * pos / end
+/// rounded, clamped and shrunk inside the bar like C's drawScrollBar.
 #[allow(clippy::too_many_arguments)]
 fn draw_hscroll(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, end: i32, max: i32) {
     v.fill_rect(x, y, w, h, 0);
-    let thumb_w = w / 3;
-    let span = (w - thumb_w) as i32;
-    let tx = if span > 0 && max > 0 {
-        x as i32 + (pos * span / max).clamp(0, span)
-    } else {
-        x as i32
-    };
-    v.fill_rect(tx as usize, y + 1, thumb_w, h - 2, crate::video::PAL_PATTEXT);
-    let _ = end;
+    let _ = max;
+    let tx = crate::framework::sb_thumb_fixed_h(x as i32, w as i32, pos, end);
+    let tw = (15.min(w as i32)).min(w as i32 + x as i32 - tx);
+    v.fill_rect(tx as usize, y + 1, tw as usize, h - 2, crate::video::PAL_PATTEXT);
 }
 
 /// C showConfigScreen CONFIG_SCREEN_LAYOUT branch (chrome + labels; the
@@ -811,14 +808,10 @@ impl ConfigState {
 #[allow(clippy::too_many_arguments)]
 fn draw_hscroll_fixed(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, min: i32, max: i32) {
     v.fill_rect(x, y, w, h, 0);
-    let thumb_w = w / 4;
-    let span = (w - thumb_w) as i32;
-    let tx = if span > 0 && max > min {
-        x as i32 + ((pos - min) * span / (max - min)).clamp(0, span)
-    } else {
-        x as i32
-    };
-    v.fill_rect(tx as usize, y + 1, thumb_w, h - 2, crate::video::PAL_PATTEXT);
+    let _ = min;
+    let tx = crate::framework::sb_thumb_fixed_h(x as i32, w as i32, pos, max);
+    let tw = (15.min(w as i32)).min(w as i32 + x as i32 - tx);
+    v.fill_rect(tx as usize, y + 1, tw as usize, h - 2, crate::video::PAL_PATTEXT);
 }
 
 /// C showConfigScreen CONFIG_SCREEN_MISCELLANEOUS branch.
