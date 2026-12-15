@@ -10961,7 +10961,13 @@ impl eframe::App for Ft2App {
                 }
             }
             let pressed_keys: Vec<_> = ui.input(|i| {
-                i.events
+                // C's SDL loop sees every queued key event, including the
+                // ones egui consumes itself for its built-in clipboard
+                // shortcuts (Ctrl+C/V/X never surface in i.events), so the
+                // chain reads the raw backend stream like C does
+                let mut out: Vec<(egui::Key, Option<egui::Key>, egui::Modifiers)> = i
+                    .raw
+                    .events
                     .iter()
                     .filter_map(|e| match e {
                         egui::Event::Key {
@@ -10974,7 +10980,27 @@ impl eframe::App for Ft2App {
                         } => Some((*key, *physical_key, *modifiers)),
                         _ => None,
                     })
-                    .collect()
+                    .collect();
+                // egui-winit's clipboard_shortcuts turns Ctrl+C/X/V into
+                // Event::Copy/Cut/Paste and drops the key event entirely
+                // (egui-winit 0.38 lib.rs:1145), so C's Ctrl+C config
+                // binding and the textbox copy/cut/paste would be dead:
+                // re-synthesize the chords from those events
+                let mods = i.modifiers;
+                if mods.ctrl && !mods.alt && !mods.shift {
+                    for e in &i.events {
+                        let k = match e {
+                            egui::Event::Copy => egui::Key::C,
+                            egui::Event::Cut => egui::Key::X,
+                            egui::Event::Paste(_) => egui::Key::V,
+                            _ => continue,
+                        };
+                        if !out.iter().any(|(ok, _, _)| *ok == k) {
+                            out.push((k, None, mods));
+                        }
+                    }
+                }
+                out
             });
             let mods = ui.input(|i| i.modifiers);
             // C's SDL event loop consumes every queued key event per frame: a
