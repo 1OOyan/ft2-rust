@@ -4797,6 +4797,13 @@ impl Ft2App {
     }
 
     /// C pbSfx button band + normalization checkbox clicks
+    /// True when an SE band button sits under the open effects panel: C's
+    /// showSampleEffectsScreen swaps that band out of the pushbutton table,
+    /// so the panel owns the rect and the band button behind it is dead
+    fn samp_band_swapped(&self, b: &framework::PushButton) -> bool {
+        self.smpfx_shown && (b.x as i32) < 353 && (b.y as i32) >= 346
+    }
+
     fn sfx_click(&mut self, lx: usize, ly: usize, pressed: bool) {
         if std::env::var_os("FT2_RECDBG").is_some() && pressed {
             eprintln!("[recdbg] sfx_click lx={lx} ly={ly}");
@@ -9942,6 +9949,15 @@ impl eframe::App for Ft2App {
                     let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
                     if pressed {
                         for (i, b) in samp_ed::SAMP_BUTTONS.iter().enumerate() {
+                            // C swaps the SE button band for the effects
+                            // screen: while the panel is open its widgets own
+                            // the band's rect, so the band buttons behind it
+                            // must not take the press (the Effects button sat
+                            // on the very pixel of the panel's Back button and
+                            // re-opened the panel the same frame)
+                            if self.samp_band_swapped(b) {
+                                continue;
+                            }
                             if inrect(b.x as i32, b.y as i32, b.w as i32, b.h as i32) {
                                 self.samp_ed_press(i);
                                 break;
@@ -14130,6 +14146,13 @@ mod btn_tests {
         let len = 100i32;
         samp_ed::edit_sample_press(&mut a.samp_ed_state, len, 200, 250);
         assert!(a.samp_ed_state.edit_draw.is_some(), "hand-edit arms under the panel");
+        // the swapped band: Effects sits on the panel's Back pixel and must
+        // be dead while the panel is open; Exit lives outside the panel and
+        // stays live
+        assert!(a.samp_band_swapped(&samp_ed::SAMP_BUTTONS[19]), "Effects under the panel");
+        assert!(!a.samp_band_swapped(&samp_ed::SAMP_BUTTONS[22]), "Exit outside the panel");
+        a.smpfx_shown = false;
+        assert!(!a.samp_band_swapped(&samp_ed::SAMP_BUTTONS[19]), "closed panel frees the band");
     }
 
     #[test]
