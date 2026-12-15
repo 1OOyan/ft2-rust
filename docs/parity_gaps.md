@@ -78,3 +78,22 @@ transpose, wheel scrolling, clock, playback position line.
 8. Numpad bank switcher + remaining key-table verification (medium)
 9. Name textbox editing (medium)
 10. MIDI subsystem (large, engine-level)
+
+## Key bindings audit (2026-12-15, 1:1 against ft2_keyboard.c)
+
+Full sweep of the keycode switch (ft2_keyboard.c:367-1440) against the
+port's key chain. Fixed this pass: plain F1-F8 octave setting (the port
+handled only the modifier branches; C :434-497 sets curOctave 0-6 on the
+plain key, F8 included at 6 - C's own quirk), A/C/R/X/Z sample-editor
+modifier branches (rangeAll, sampCopy, sampCrop, sampCut, zoomOut),
+ctrl+F fullscreen toggle with extended exit, ctrl+R trim screen, ctrl+D
+open-only guard, X alt cut under the SE. Verified already parity: side
+keys (RSHIFT rec-pattern, RCTRL song, RALT/MODE pattern, guarded by
+!ctrl), SPACE play/stop, TAB cursor tab, arrows incl. mark/ins variants,
+PAGEUP/DOWN/HOME/END row jumps, INSERT/BACKSPACE pat trio, ENTER,
+F9-F12 jump slots with shift store, letters B/G/H/I/J/K/L?/N/P/Q/T/U/Z
+ctrl-alt jumps and screen toggles, digits ctrl = config pages.
+Remaining open gaps (deliberate, feature-sized): macro slots
+(alt+digit read / alt+shift+digit write, :1224-1397), showRange (S alt
+under the SE, :1068-1069), the scale-fade-volume family (V
+alt/ctrl/shift, :1108-1142).

@@ -4190,6 +4190,9 @@ impl Ft2App {
                     self.transpose_notes(1, -1, true);
                 } else if alt {
                     self.transpose_notes(3, -1, true);
+                } else {
+                    // C ft2_keyboard.c:439: plain F1..F8 set the octave
+                    self.cur_octave = 0;
                 }
             }
             egui::Key::F2 => {
@@ -4199,6 +4202,8 @@ impl Ft2App {
                     self.transpose_notes(1, 1, true);
                 } else if alt {
                     self.transpose_notes(3, 1, true);
+                } else {
+                    self.cur_octave = 1;
                 }
             }
             egui::Key::F7 => {
@@ -4208,15 +4213,20 @@ impl Ft2App {
                     self.transpose_notes(1, -1, false);
                 } else if alt {
                     self.transpose_notes(3, -1, false);
+                } else {
+                    self.cur_octave = 6;
                 }
             }
             _ => {
+                // C ft2_keyboard.c:495: plain F8 sets octave 6 as well
                 if shift {
                     self.transpose_notes(0, 1, false);
                 } else if ctrl {
                     self.transpose_notes(1, 1, false);
                 } else if alt {
                     self.transpose_notes(3, 1, false);
+                } else {
+                    self.cur_octave = 6;
                 }
             }
         }
@@ -4232,6 +4242,8 @@ impl Ft2App {
                     self.cut_pattern();
                 } else if alt {
                     self.cut_block();
+                } else {
+                    self.cur_octave = 2;
                 }
             }
             egui::Key::F4 => {
@@ -4241,6 +4253,8 @@ impl Ft2App {
                     self.copy_pattern();
                 } else if alt {
                     self.copy_block();
+                } else {
+                    self.cur_octave = 3;
                 }
             }
             _ => {
@@ -4250,6 +4264,8 @@ impl Ft2App {
                     self.paste_pattern();
                 } else if alt {
                     self.paste_block();
+                } else {
+                    self.cur_octave = 4;
                 }
             }
         }
@@ -4291,11 +4307,19 @@ impl Ft2App {
     fn keys_letters(&mut self, k: egui::Key, ctrl: bool, alt: bool) {
         match k {
             egui::Key::A => {
-                if ctrl {
-                    // C showAdvEdit: exit extended pattern editor, hideTopScreen
-                    self.open_adv_edit();
-                } else if alt {
-                    self.jump_to_channel(8);
+                // C ft2_keyboard.c:790-811: inside the SE, ctrl/alt select
+                // the whole sample first; otherwise adv edit / channel 8
+                if ctrl || alt {
+                    if self.samp_ed_shown {
+                        let len = self.samp_cur().map(|s| s.length.max(0)).unwrap_or(0);
+                        self.samp_ed_state.rx1 = 0;
+                        self.samp_ed_state.rx2 = len;
+                    } else if ctrl {
+                        // C showAdvEdit: exit extended pattern editor, hideTopScreen
+                        self.open_adv_edit();
+                    } else {
+                        self.jump_to_channel(8);
+                    }
                 }
             }
             egui::Key::B => {
@@ -4305,18 +4329,30 @@ impl Ft2App {
                 }
             }
             egui::Key::C => {
+                // C ft2_keyboard.c:827-861: SE turns ctrl/alt into a sample
+                // copy; outside it alt marks the track column (non-FT2) and
+                // ctrl opens the config page
                 if alt {
-                    self.mark_track_column();
+                    if self.samp_ed_shown {
+                        self.samp_copy_range(false);
+                    } else {
+                        self.mark_track_column();
+                    }
                 } else if ctrl {
-                    self.hide_top_left();
-                    self.extended = false;
-                    self.config_shown = true;
+                    if self.samp_ed_shown {
+                        self.samp_copy_range(false);
+                    } else {
+                        self.hide_top_left();
+                        self.extended = false;
+                        self.config_shown = true;
+                    }
                 }
             }
             egui::Key::D => {
                 if alt {
                     self.jump_to_channel(10);
-                } else if ctrl {
+                } else if ctrl && !self.disk_op_shown {
+                    // C ft2_keyboard.c:873-874: opens only when closed
                     self.hide_top_left();
                     self.disk_op_shown = true;
                     self.mouse_busy_frames = 6;
@@ -4330,13 +4366,25 @@ impl Ft2App {
                 }
             }
             egui::Key::Z => {
-                if ctrl {
+                // C ft2_keyboard.c:1207-1220: SE turns alt into a zoom out,
+                // ctrl toggles the extended pattern editor
+                if alt {
+                    if self.samp_ed_shown {
+                        self.samp_zoom(-1, 316);
+                    }
+                } else if ctrl {
                     self.ctrl_z_toggle();
                 }
             }
             egui::Key::F => {
+                // C ft2_keyboard.c:901-931: ctrl exits the extended editor and
+                // toggles fullscreen; alt jumps to channel 11
                 if alt {
                     self.jump_to_channel(11);
+                } else if ctrl {
+                    self.extended = false;
+                    let want = !self.config_state.fullscreen;
+                    self.fs_set_want(want);
                 }
             }
             egui::Key::G => {
@@ -4395,8 +4443,17 @@ impl Ft2App {
                 }
             }
             egui::Key::R => {
+                // C ft2_keyboard.c:1045-1060: SE turns alt into a crop;
+                // ctrl opens the trim screen
                 if alt {
-                    self.jump_to_channel(3);
+                    if self.samp_ed_shown {
+                        self.samp_crop();
+                    } else {
+                        self.jump_to_channel(3);
+                    }
+                } else if ctrl {
+                    self.hide_top_left();
+                    self.trim_shown = true;
                 }
             }
             egui::Key::S => {
@@ -4428,7 +4485,12 @@ impl Ft2App {
                 }
             }
             egui::Key::X => {
-                if ctrl {
+                // C ft2_keyboard.c:1160-1166: SE turns alt into a cut
+                if alt {
+                    if self.samp_ed_shown {
+                        self.samp_copy_range(true);
+                    }
+                } else if ctrl {
                     self.ctrl_x_hide_all();
                 }
             }
@@ -14135,6 +14197,43 @@ mod btn_tests {
         // close direction still works through the flags
         a.open_transpose();
         assert!(a.transpose_shown);
+    }
+
+    #[test]
+    fn key_parity_octaves_and_letter_bindings() {
+        let mut a = app();
+        // C ft2_keyboard.c:434-497: plain F1..F8 set the octave (F8 = 6, C's
+        // own quirk at :495); F6 is the unconditional arm elsewhere
+        a.keys_fn_transpose(egui::Key::F1, false, false, false);
+        assert_eq!(a.cur_octave, 0);
+        a.keys_fn_transpose(egui::Key::F7, false, false, false);
+        assert_eq!(a.cur_octave, 6);
+        a.keys_fn_transpose(egui::Key::F8, false, false, false);
+        assert_eq!(a.cur_octave, 6);
+        a.keys_fn_edit(egui::Key::F3, false, false, false);
+        assert_eq!(a.cur_octave, 2);
+        a.keys_fn_edit(egui::Key::F5, false, false, false);
+        assert_eq!(a.cur_octave, 4);
+        // C :901-931: ctrl+F exits extended and toggles fullscreen
+        a.extended = true;
+        let want = !a.config_state.fullscreen;
+        a.keys_letters(egui::Key::F, true, false);
+        assert_eq!(a.config_state.fullscreen, want);
+        assert!(!a.extended);
+        // C :1045-1060: ctrl+R opens the trim screen
+        a.keys_letters2(egui::Key::R, true, false);
+        assert!(a.trim_shown);
+        // C :852-857: with the SE up, ctrl+C copies the sample instead of
+        // opening the config page
+        a.trim_shown = false;
+        a.samp_ed_shown = true;
+        a.keys_letters(egui::Key::C, false, true);
+        assert!(!a.config_shown, "SE turns ctrl+C into a copy");
+        // C :1168-1188: ctrl+X hides every screen
+        a.inst_ed_shown = true;
+        a.config_shown = true;
+        a.keys_letters2(egui::Key::X, true, false);
+        assert!(!a.samp_ed_shown && !a.inst_ed_shown && !a.config_shown);
     }
 
     #[test]
