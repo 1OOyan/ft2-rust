@@ -9823,7 +9823,7 @@ impl eframe::App for Ft2App {
                         let end = subj_len.max(page);
                         let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
                         let span = h - thumb_h;
-                        if ly as i32 != last_y && span > 0 && end > page {
+                        if (ly as i32 != last_y || pressed) && span > 0 && end > page {
                             self.dragging_help_sb = Some((bias, ly as i32));
                             let thumb_y = ly as i32 - bias;
                             let newp = ((thumb_y - y0 as i32) * (end as i32 - page as i32)) / span as i32;
@@ -9913,7 +9913,7 @@ impl eframe::App for Ft2App {
                                 let sw = 580usize;
                                 let thumb_w = ((((sw as f32 / end as f32) * page as f32) + 0.5) as usize).max(5);
                                 let span = sw - thumb_w;
-                                if lx as i32 != last_x && span > 0 {
+                                if (lx as i32 != last_x || pressed) && span > 0 {
                                     self.samp_ed_state.dragging_sb = Some((bias, lx as i32));
                                     let thumb_x = lx as i32 - bias;
                                     let newp = ((thumb_x - 26) * (end as i32 - page as i32)) / span as i32;
@@ -10151,7 +10151,7 @@ impl eframe::App for Ft2App {
                         let sw = 576usize;
                         let thumb_w = (((sw as f32 / end as f32) * page as f32) + 0.5) as usize;
                         let span = sw - thumb_w;
-                        if lx as i32 != last_x && span > 0 {
+                        if (lx as i32 != last_x || pressed) && span > 0 {
                             self.dragging_chan = Some((bias, lx as i32));
                             let thumb_x = lx as i32 - bias;
                             let newo = ((thumb_x - 28) * (end as i32 - page as i32)) / span as i32;
@@ -10590,7 +10590,7 @@ impl eframe::App for Ft2App {
                     let (end, page) = (16u32, 5u32);
                     let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
                     let span = h - thumb_h;
-                    if ly as i32 != last_y && span > 0 && end > page {
+                    if (ly as i32 != last_y || pressed) && span > 0 && end > page {
                         self.dragging_smp_sb = Some((bias, ly as i32));
                         let thumb_y = ly as i32 - bias;
                         let newp = ((thumb_y - y0 as i32) * (end as i32 - page as i32)) / span as i32;
