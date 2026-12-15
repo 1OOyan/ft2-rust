@@ -6206,6 +6206,18 @@ impl Ft2App {
         !self.extended && self.module.as_ref().map(|m| m.song.num_channels > 8).unwrap_or(false)
     }
 
+    /// C ft2_mouse.c:755 runs testScrollBarMouseDown before :769
+    /// testPatternDataMouseDown, so a press on the channel scrollbar never
+    /// reaches the pattern mark: with the bar up the data region ends at
+    /// 382 (C mouseYToRow clamp), without it at 396.
+    fn pattern_data_bottom(&self) -> f32 {
+        if self.chan_bar_visible() {
+            382.0
+        } else {
+            396.0
+        }
+    }
+
     fn tracker_surface_visible(&self) -> bool {
         !(self.sysreq.is_some()
             || self.nibbles_shown
@@ -7414,6 +7426,12 @@ impl Ft2App {
         };
         let song = &mut m.song;
         let sp = song.song_pos.max(0) as usize;
+        if std::env::var_os("FT2_RECDBG").is_some() {
+            eprintln!(
+                "[recdbg] song_nudge hit={hit} sp={sp} orders_before={:02x}",
+                song.orders[sp.min(song.orders.len() - 1)]
+            );
+        }
         let mut patt_override: Option<u8> = None;
         let mut seek_delta: Option<i32> = None;
         let mut editor_row: Option<u16> = None;
@@ -10064,8 +10082,8 @@ impl eframe::App for Ft2App {
                     let nch = m.song.num_channels as i32;
                     let chan_scroll = m.song.num_channels > 8;
                     let step = pattern::pattern_step(m.song.num_channels) as f32;
-                    let in_data = (29.0..=602.0).contains(&dlx) && (176.0..=396.0).contains(&dly);
-                    if pressed_r && !te_was_active && (176.0..=396.0).contains(&dly) {
+                    let in_data = (29.0..=602.0).contains(&dlx) && (176.0..=self.pattern_data_bottom()).contains(&dly);
+                    if pressed_r && !te_was_active && (176.0..=self.pattern_data_bottom()).contains(&dly) {
                         // C: right button removes pattern marking
                         self.patt_mark = [0; 4];
                         self.dragging_mark = false;
@@ -15035,6 +15053,18 @@ mod btn_tests {
         assert!(!a.chan_bar_visible(), "the extended editor has no chan bar");
         a.extended = false;
         assert!(a.chan_bar_visible());
+    }
+
+    /// Audit 2026-12-15: dragging the channel scrollbar thumb also started
+    /// a pattern block mark because the data region ran to y 396 while the
+    /// bar owns 385-398. C consumes bar presses first (ft2_mouse.c:755 vs
+    /// :769), so the data region ends at 382 while the bar is up.
+    #[test]
+    fn pattern_data_region_excludes_the_chan_bar() {
+        let mut a = app();
+        assert_eq!(a.pattern_data_bottom(), 382.0, "bar up: data region ends at 382");
+        a.extended = true;
+        assert_eq!(a.pattern_data_bottom(), 396.0, "no bar under the extended editor");
     }
 
     #[test]
