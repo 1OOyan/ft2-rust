@@ -10422,17 +10422,24 @@ impl eframe::App for Ft2App {
                 }
             }
             // C sample-list arrows sampleListScrollUp/Down: one step on the
-            // SB_SAMPLE_LIST position per press
-            if pressed {
+            // SB_SAMPLE_LIST position per press; the list lives in the top
+            // band, so the overlays and the config page hide it
+            if pressed && self.top_band_visible() {
                 if (566..584).contains(&lx) && (99..112).contains(&ly) {
                     self.sample_bank_offset = self.sample_bank_offset.saturating_sub(1);
                 } else if (566..584).contains(&lx) && (140..153).contains(&ly) {
                     self.sample_bank_offset = (self.sample_bank_offset + 1).min(11);
                 }
             }
+            // C ft2_mouse.c:711: a click on the very corner (0,0) opens the
+            // exit dialog (the fullscreen escape hatch); no widget rect
+            // covers the corner, so every earlier test has passed it through
+            if pressed && !swallowed && lx == 0 && ly == 0 {
+                self.quit_box_open();
+            }
             // sample list scrollbar (566,112,18,28) drag (C SB_SAMPLE_LIST,
             // page 5 / end 16, dynamic thumb)
-            if (566..584).contains(&lx) && (112..140).contains(&ly) {
+            if self.top_band_visible() && (566..584).contains(&lx) && (112..140).contains(&ly) {
                 if pressed {
                     self.dragging_smp_sb = true;
                 }

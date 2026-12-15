@@ -61,6 +61,8 @@ live controls behind the editors - the other half of the same bug class.
 | instrument/sample editor widgets | IE/SE click blocks | their own shown flags (unchanged) |
 | note/digit/F-jump keys | general key chain tail | `pattern_keys_active` (C patternEditorShown gate) |
 | scope band clicks | scope click block | panel overlay list + SE/IE shown + not help/trim/wav (mirrors draw) |
+| sample-list arrows / scrollbar | sample list blocks | top_band_visible (band resident) |
+| corner (0,0) press | mouse tail | swallow flag; opens the quit box (C ft2_mouse.c:711) |
 | pos scrollbar drag | dragging_pos block | top_band_visible (band resident) |
 | TAB / shift+TAB | keys block | pattern_keys_active + textbox check (C handleEditKeys) |
 | note release (key-up) | released-keys loop | pattern_keys_active + no modifier (C cursor.object == CURSOR_NOTE) |
@@ -130,6 +132,17 @@ live controls behind the editors - the other half of the same bug class.
     channel cursor behind the editors, the modal and open textboxes
     where C's handleEditKeys gate keeps it off; it gates on
     pattern_keys_active plus the textbox check like the arrows.
+13. Eleventh pass: the sample-list arrows and the sample-list scrollbar
+    drag (top-band residents) took clicks under the config page, nibbles,
+    disk op, the panel overlays and the dialog; both gate on
+    top_band_visible. The C corner-click parity arrived with it:
+    ft2_mouse.c:711 opens the exit dialog on a press at design (0,0),
+    the fullscreen escape hatch; no widget rect covers the corner, so the
+    arm sits after every earlier test behind the swallow flag. The
+    switcher/menu-column two-pixel sliver where a menu button and a
+    switcher column overlap is left as C has it: C's dispatch runs the
+    switcher first and consumes nothing, so the sliver double-fires in C
+    too.
 
 Pre-existing stricter-than-C gates (pat_keys excluding help/about,
 text_click under sysreq) were kept: the audit's direction is that
