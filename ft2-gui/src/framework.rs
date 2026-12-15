@@ -350,6 +350,17 @@ pub fn draw_scrollbar_v(v: &mut Video, x: usize, y: usize, w: usize, h: usize, p
 /// position span, and the clamps that keep it inside the bar. Returns
 /// (thumb_y, thumb_h, original_thumb_size); the drag handler needs all
 /// three because C's drag length uses the pre-MIN size.
+/// C scrollBarMouseDown grab bias: the press offset inside the thumb when
+/// the grab lands on it, or the thumb half when it lands on the track so
+/// the thumb centers under the cursor exactly like C
+pub fn grab_bias(mouse: i32, thumb: i32, th: i32) -> i32 {
+    if mouse >= thumb && mouse < thumb + th {
+        mouse - thumb
+    } else {
+        th / 2
+    }
+}
+
 pub fn scrollbar_v_thumb(y: usize, h: usize, page: u32, end: u32, pos: u32) -> (usize, usize, usize) {
     let orig = if end > 0 {
         ((((h as f64 / end as f64) * page as f64) + 0.5) as i32).clamp(1, h as i32) as usize

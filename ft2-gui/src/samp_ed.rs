@@ -88,7 +88,8 @@ pub struct SampEdState {
     d_scr_pos_scaled: f64,
     d_scr2smp_mul: f64,
     // drag state (C handleMouse/scrollbars while mouse down)
-    pub dragging_sb: bool,
+    /// C grab bias + last mouse x while the sample-data scrollbar drags
+    pub dragging_sb: Option<(i32, i32)>,
     pub dragging_range: bool,
     pub range_anchor: i32,
     pub dragging_pin_l: bool,
@@ -113,7 +114,7 @@ impl Default for SampEdState {
             d_pos2scr_mul: 1.0,
             d_scr_pos_scaled: 0.0,
             d_scr2smp_mul: 0.0,
-            dragging_sb: false,
+            dragging_sb: None,
             dragging_range: false,
             range_anchor: 0,
             dragging_pin_l: false,
