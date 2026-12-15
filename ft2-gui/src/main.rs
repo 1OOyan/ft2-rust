@@ -13523,6 +13523,84 @@ mod btn_tests {
         m
     }
 
+    /// User disambiguation 2026-12-16: the top-left resident panels (Transpose,
+    /// Adv.Edit, Wav, Trim, S.E.Ext, I.E.Ext) keep the central button columns
+    /// DRAWN and LIVE — C showTopScreen re-shows the chrome under every
+    /// resident (ft2_gui.c:1228-1252) — while the extended pattern editor has
+    /// NO menu column at all, C patternEditorExtended calling hideTopScreen
+    /// with no re-show (ft2_pattern_ed.c:623).
+    #[test]
+    fn residents_keep_the_center_columns_extended_drops_them() {
+        let orders = [0u8; 64];
+        let st = dump_chrome_state_default(&orders);
+        let mut v_main = crate::video::Video::new();
+        crate::framework::draw_main_chrome(&mut v_main, &st, &mut None);
+        let mut v_ext = crate::video::Video::new();
+        crate::framework::draw_main_chrome_ext(&mut v_ext, &st);
+        let fresh = crate::video::Video::new();
+        // INSTR_ED's col2 rect (294,121,59,16): the normal chrome blits the
+        // menu there; the extended chrome leaves it exactly as a fresh board.
+        let region_differs =
+            |a: &crate::video::Video, b: &crate::video::Video| -> bool { (121..137).any(|y| (294..353).any(|x| a.fb[y * 632 + x] != b.fb[y * 632 + x])) };
+        assert!(
+            region_differs(&v_main, &v_ext),
+            "the menu column must be drawn on the main chrome and absent under the extended editor"
+        );
+        assert!(!region_differs(&v_ext, &fresh), "the extended editor must draw nothing into the menu column rect");
+        // Input side: every resident panel owns only (0,92,291,81), so a press
+        // in either button column still lands on its chrome leaf and hits the
+        // button; the extended editor kills every menu id.
+        let mut a = app();
+        let col2 = (323, 129); // S.E.Ext. center, second column
+        let col1 = (388, 129); // SMP_ED center, right column
+        for resident in 0..6u8 {
+            match resident {
+                0 => a.transpose_shown = true,
+                1 => a.adv_edit_shown = true,
+                2 => a.wav_shown = true,
+                3 => a.trim_shown = true,
+                4 => a.se_ext_shown = true,
+                _ => a.inst_ext_shown = true,
+            }
+            let zones = stack::build_zones(&a.stack_flags());
+            for (pt, want) in [(col2, stack::Owner::ChromeLeft), (col1, stack::Owner::ChromeRight)] {
+                assert_eq!(
+                    stack::zone_at(&zones, pt.0, pt.1),
+                    Some(want),
+                    "resident {} must leave the column at {:?} owned by {:?}",
+                    resident,
+                    pt,
+                    want
+                );
+            }
+            assert_eq!(
+                chrome_hit(&a, col2.0, col2.1, stack::zone_at(&zones, col2.0, col2.1)),
+                Some("se_ext"),
+                "col2 buttons stay live under resident {}",
+                resident
+            );
+            assert_eq!(
+                chrome_hit(&a, col1.0, col1.1, stack::zone_at(&zones, col1.0, col1.1)),
+                Some("sampled"),
+                "the right menu stays live under resident {}",
+                resident
+            );
+            a.transpose_shown = false;
+            a.adv_edit_shown = false;
+            a.wav_shown = false;
+            a.trim_shown = false;
+            a.se_ext_shown = false;
+            a.inst_ext_shown = false;
+        }
+        a.extended = true;
+        let ez = stack::build_zones(&a.stack_flags());
+        assert_eq!(
+            chrome_hit(&a, col2.0, col2.1, stack::zone_at(&ez, col2.0, col2.1)),
+            None,
+            "no menu button is live under the extended pattern editor"
+        );
+    }
+
     /// The extracted pointer surfaces: pattern mark anchor/extend/release,
     /// pos scrollbar grab/jump, sample list scrollbar jump, wheel row step,
     /// switcher wheel and the corner exit (C ft2_mouse.c).
@@ -18285,7 +18363,6 @@ mod btn_tests {
         assert!(idle != v2.fb, "the pressed frame must differ from the idle frame");
     }
 
-    #[test]
     #[test]
     fn config_page_paints_and_stays_toggled_under_the_editors() {
         // the config page is a TOP screen: C's showTopScreen draws it over
