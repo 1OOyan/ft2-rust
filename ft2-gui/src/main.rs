@@ -14970,6 +14970,50 @@ mod btn_tests {
         assert_ne!(px(&on, 609, 157), px(&off, 609, 157), "a plain page hides the swap button");
     }
 
+    /// User report 2026-12-15: "create a simple wave with the sample
+    /// effects editor ... nothing appeared on screen". Pins the whole chain:
+    /// the wave-kind dialog confirm writes the generated pcm into the
+    /// current sample, and the sample editor draw reflects it in the data
+    /// area.
+    #[test]
+    fn generated_wave_is_written_and_painted_in_the_sample_editor() {
+        let mut a = app();
+        a.samp_ed_shown = true;
+        a.smpfx_shown = true;
+        let mut v_before = crate::video::Video::new();
+        {
+            let m = a.module.as_ref().unwrap();
+            samp_ed::draw_sample_editor(&mut v_before, &a.samp_ed_state, m, a.cur_instr as u16, a.cur_smp, None, None);
+        }
+        // Sine dialog (action 2): clear the prefilled length, type 256
+        a.sfx_wave_input(2);
+        a.sfx_input.as_mut().unwrap().buf.clear();
+        a.sfx_input.as_mut().unwrap().buf.push_str("256");
+        a.sfx_input_confirm();
+        assert!(a.sfx_input.is_none(), "confirm closes the dialog");
+        let smp = a.module.as_ref().unwrap().instruments[a.cur_instr as usize]
+            .as_ref()
+            .unwrap()
+            .samples
+            .get(a.cur_smp as usize)
+            .unwrap();
+        assert_eq!(smp.length, 256, "the wave length reaches the sample");
+        let pcm_len = match &**smp.pcm.as_ref().unwrap() {
+            ft2_core::data::SamplePcm::I8(b) => b.len(),
+            ft2_core::data::SamplePcm::I16(b) => b.len(),
+        };
+        assert!(pcm_len >= 256, "the wave pcm reaches the sample");
+        a.refresh_samp_ed_state();
+        let mut v_after = crate::video::Video::new();
+        {
+            let m = a.module.as_ref().unwrap();
+            samp_ed::draw_sample_editor(&mut v_after, &a.samp_ed_state, m, a.cur_instr as u16, a.cur_smp, None, None);
+        }
+        // the data area (0,174,632,154) must change: the new wave paints
+        let changed = (174 * 632..328 * 632).filter(|&i| v_before.fb[i] != v_after.fb[i]).count();
+        assert!(changed > 100, "the generated wave paints the data area");
+    }
+
     #[test]
     fn smpfx_back_button_closes_the_panel() {
         let mut a = app();
