@@ -291,6 +291,10 @@ struct Ft2App {
     /// C handlePatternDataMouseDown: left drag marks a block (pattMark)
     dragging_mark: bool,
     mark_anchor: (i32, i32),
+    /// last pointer design position of the mark drag: the mark extends only
+    /// on pointer movement or an edge scroll, so a plain click marks the
+    /// single cell under the pointer even while the song plays
+    last_mark: Option<(f32, f32)>,
     /// runtime copy of C's config.std* Predef. presets (left-click reads,
     /// right-click stores)
     std_presets: [inst_ed::StdPreset; 6],
@@ -809,6 +813,7 @@ impl Ft2App {
             dragging_help_sb: None,
             dragging_mark: false,
             mark_anchor: (0, 0),
+            last_mark: None,
             about_shown: std::env::var_os("FT2_ABOUT").is_some(),
             about_state: about::AboutState::new(),
             rec: [
@@ -7481,7 +7486,17 @@ impl Ft2App {
         let Some(m) = self.module.as_ref() else { return };
         let nch = m.song.num_channels as i32;
         let chan_scroll = m.song.num_channels > 8;
-        let step = pattern::pattern_step(m.song.num_channels) as f32;
+        let shown = {
+            let chans = (self.config_state.max_chans_visible() as usize).clamp(4, 12);
+            chans.min(m.song.num_channels).min(self.config_state.max_chans_gate() as usize)
+        };
+        let step = pattern::pattern_step_shown(shown) as f32;
+        // C mouseXToCh: column + channelOffset, clamped to the shown window
+        // and then to the song channel count
+        let mark_ch = |dlx: f32, off: usize| -> i32 {
+            let col = (((dlx - 29.0) / step) as i32).max(0);
+            (off as i32 + col).min(off as i32 + shown as i32 - 1).clamp(0, nch - 1)
+        };
         let in_data = (29.0..=602.0).contains(&dlx) && (176.0..=self.pattern_data_bottom()).contains(&dly);
         if pressed_r && !te_was_active && (176.0..=self.pattern_data_bottom()).contains(&dly) {
             // C: right button removes pattern marking
@@ -7491,25 +7506,67 @@ impl Ft2App {
             self.dragging_mark = true;
             let curr = self.cursor_row as i32;
             let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
-            let ch = ((dlx - 29.0) / step) as i32;
-            self.mark_anchor = (ch.clamp(0, nch - 1), row.clamp(0, 1023));
+            let ch = mark_ch(dlx, self.chan_offset);
+            self.mark_anchor = (ch, row.clamp(0, 1023));
+            // C first click marks the single cell under the pointer
+            self.patt_mark = [ch, ch, row.clamp(0, 1023), row.clamp(0, 1023) + 1];
+            self.last_mark = Some((dlx, dly));
         } else if pressed_l && !te_was_active && !in_data {
             self.dragging_mark = false;
+            self.last_mark = None;
         }
         if self.dragging_mark && held {
-            let curr = self.position.map_or(0, |(_, _, r)| r as i32);
-            // extend the mark (C mark rows/channels); no edge
-            // scrolling: the wheel is the only scroll input
-            let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
-            let ch = ((dlx - 29.0) / step) as i32;
-            let (ac, ar) = self.mark_anchor;
-            let ch2 = ch.clamp(0, nch - 1);
-            let row2 = row.clamp(0, 1023);
-            self.patt_mark = [ac.min(ch2), ac.max(ch2), ar.min(row2), ar.max(row2) + 1];
-            self.check_mark_limits();
+            // C handlePatternDataMouseDown held edge scrolling: the channel
+            // window steps a page at the x edges while the bar shows, the
+            // row view steps one row at the y edges while stopped, and the
+            // mark keeps extending through the scroll (forceMarking)
+            let mut scrolled = false;
+            if chan_scroll {
+                if dlx < 29.0 {
+                    self.chan_offset = self.chan_offset.saturating_sub(shown);
+                    scrolled = true;
+                } else if dlx > 604.0 {
+                    self.chan_offset = (self.chan_offset + shown).min((nch as usize).saturating_sub(shown));
+                    scrolled = true;
+                }
+            }
+            if !self.playing {
+                let y1 = if self.extended { 71.0 } else { 176.0 };
+                let nrows = m.pattern_num_rows[m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize];
+                if dly < y1 && self.cursor_row > 0 {
+                    self.cursor_row -= 1;
+                    scrolled = true;
+                } else if dly > self.pattern_data_bottom() && (self.cursor_row as i32) < nrows as i32 - 1 {
+                    self.cursor_row += 1;
+                    scrolled = true;
+                }
+            }
+            // the mark extends on pointer movement or an edge scroll only:
+            // a click that does not move marks the single cell even while
+            // the song plays, and a held drag across the screen selects the
+            // block between anchor and pointer
+            let moved = match self.last_mark {
+                Some((px, py)) => (px - dlx).abs() > 0.5 || (py - dly).abs() > 0.5,
+                None => true,
+            };
+            if moved || scrolled {
+                let curr = if self.playing {
+                    self.position.map_or(0, |(_, _, r)| r as i32)
+                } else {
+                    self.cursor_row as i32
+                };
+                let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
+                let ch2 = mark_ch(dlx, self.chan_offset);
+                let (ac, ar) = self.mark_anchor;
+                let row2 = row.clamp(0, 1023);
+                self.patt_mark = [ac.min(ch2), ac.max(ch2), ar.min(row2), ar.max(row2) + 1];
+                self.check_mark_limits();
+                self.last_mark = Some((dlx, dly));
+            }
         }
         if !held {
             self.dragging_mark = false;
+            self.last_mark = None;
         }
     }
 
@@ -13552,6 +13609,64 @@ mod btn_tests {
         assert!(a.key_on[..nch].iter().any(|&v| v > 0), "the jam slice fires behind the sample editor");
     }
 
+    /// C handlePatternDataMouseDown held edge scrolling: the channel window
+    /// steps a page at the x edges while the bar shows, the row view steps
+    /// one row at the y edges while stopped, and the mark channels are
+    /// absolute (channelOffset + column, clamped to the shown window)
+    #[test]
+    fn mark_drag_edge_scroll_matches_c() {
+        let mut a = app();
+        if let Some(m) = a.module.as_mut() {
+            m.song.num_channels = 16;
+        }
+        a.cursor_row = 5;
+        // press in the data area: the channel maps absolutely (offset 0 here)
+        a.pattern_mark_pointer(300.0, 200.0, true, false, true, false);
+        assert!(
+            a.patt_mark[0] == a.patt_mark[1] && a.patt_mark[3] == a.patt_mark[2] + 1,
+            "a plain click marks the single cell under the pointer"
+        );
+        let row0 = a.cursor_row;
+        // held above the data band steps the view one row up and extends
+        a.pattern_mark_pointer(300.0, 170.0, false, false, true, false);
+        assert_eq!(a.cursor_row, row0 - 1, "y edge above scrolls the view up");
+        // held below the data band (the chan bar owns 382..396) steps down
+        a.pattern_mark_pointer(300.0, 390.0, false, false, true, false);
+        assert_eq!(a.cursor_row, row0, "y edge below scrolls the view down");
+        // held at the x edges steps the channel window a page
+        a.chan_offset = 8;
+        let shown = {
+            let chans = (a.config_state.max_chans_visible() as usize).clamp(4, 12);
+            chans.min(16).min(a.config_state.max_chans_gate() as usize)
+        };
+        a.pattern_mark_pointer(10.0, 200.0, false, false, true, false);
+        assert_eq!(a.chan_offset, 8usize.saturating_sub(shown), "x edge left scrolls the channel window back a page");
+        a.pattern_mark_pointer(610.0, 200.0, false, false, true, false);
+        assert_eq!(
+            a.chan_offset,
+            (8usize.saturating_sub(shown) + shown).min(16usize.saturating_sub(shown)),
+            "x edge right scrolls it forward a page"
+        );
+        // with the window at offset 8 the mark channels stay absolute and
+        // clamp to the shown window
+        a.pattern_mark_pointer(300.0, 200.0, true, false, true, false);
+        assert!((8..=11).contains(&a.mark_anchor.0), "mark channel is absolute: {}", a.mark_anchor.0);
+        // a held click that does not move marks the single cell even while
+        // the song plays (the view row advances but the mark stays put)
+        a.playing = true;
+        a.position = Some((0, 0, 3));
+        a.pattern_mark_pointer(200.0, 250.0, true, false, true, false);
+        for _ in 0..3 {
+            a.pattern_mark_pointer(200.0, 250.0, false, false, true, false);
+        }
+        assert!(
+            a.patt_mark[0] == a.patt_mark[1] && a.patt_mark[3] == a.patt_mark[2] + 1,
+            "a still held click stays a single cell while playing"
+        );
+        a.playing = false;
+        a.position = None;
+    }
+
     #[test]
     fn audio_rate_defaults_and_mapping_per_c() {
         let st = config::ConfigState::default();
@@ -13836,6 +13951,7 @@ mod btn_tests {
             dragging_help_sb: None,
             dragging_mark: false,
             mark_anchor: (0, 0),
+            last_mark: None,
             about_shown: false,
             about_state: about::AboutState::new(),
         }

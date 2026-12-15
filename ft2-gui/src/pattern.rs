@@ -567,6 +567,13 @@ pub fn pattern_step(num_channels: usize) -> usize {
     chan_width + 1
 }
 
+/// The step the draw loop uses for a given shown-window size: the mark
+/// hit-test must match the painted columns, not the min-8 fallback.
+pub fn pattern_step_shown(shown: usize) -> usize {
+    let chan_width = (CHAN_WIDTHS[(shown >> 1) - 1] as usize) + 2;
+    chan_width + 1
+}
+
 /// C writePatternBlockMark (ft2_pattern_draw.c:200): mark block drawn by
 /// XOR-ing each pixel's palette index with 2. rowHeight 8, markCoordTable
 /// [stretch 0][chanScroll][ext 0]; x uses the channel step (C
