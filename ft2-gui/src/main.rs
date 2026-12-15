@@ -9926,9 +9926,16 @@ impl eframe::App for Ft2App {
             if self.samp_ed_shown && !self.help_shown && !self.about_shown && !self.transpose_shown {
                 if self.smpfx_shown {
                     self.sfx_click(lx, ly, pressed);
-                } else if self.vol_box_shown {
+                }
+                if self.vol_box_shown {
                     self.vol_box_input(lx, ly, pressed, held_primary);
-                } else {
+                }
+                // C's rect exclusivity (ft2_mouse.c:573-582): the sample data
+                // area stays live whenever the SE is up - the smpfx panel
+                // lives at y 346+ and never overlaps it, so hand-drawing
+                // works while the effects panel is open; the volume box does
+                // overlap the data area and keeps its flag exclusivity
+                if !self.vol_box_shown {
                     let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
                     if pressed {
                         for (i, b) in samp_ed::SAMP_BUTTONS.iter().enumerate() {
