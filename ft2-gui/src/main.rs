@@ -9850,8 +9850,14 @@ impl eframe::App for Ft2App {
                         }
                     }
                 }
-                lx = usize::MAX;
-                ly = usize::MAX;
+                // C: the ext editor replaces the top-left screen only; the
+                // chrome stays clickable outside its region - this blank was
+                // unconditional, so with IE-ext up every press anywhere died
+                // and the other mini editors could not even be clicked open
+                if self.top_left_region_hit(lx, ly) {
+                    lx = usize::MAX;
+                    ly = usize::MAX;
+                }
             }
             // C about screen Exit (PB 4,153,59,16 showAboutScreen toggles
             // the screen off): the button was drawn but never clicked
@@ -16843,13 +16849,19 @@ mod btn_tests {
     }
 
     fn top_left_region_consumes_only_its_own_strip() {
-        let a = app();
+        let mut a = app();
         assert!(!a.top_left_region_hit(0, 91), "the top band stays chrome");
         assert!(a.top_left_region_hit(0, 92));
         assert!(a.top_left_region_hit(290, 172));
         assert!(!a.top_left_region_hit(291, 100));
         assert!(!a.top_left_region_hit(100, 173), "the lower pane stays live");
         assert!(!a.top_left_region_hit(568, 120), "the chrome column stays clickable");
+        // with the IE ext up, a press on the second chrome column (the mini
+        // editor buttons at x 294-353) must survive: the ext block's blank is
+        // region-gated, not unconditional
+        a.inst_ext_shown = true;
+        assert!(!a.top_left_region_hit(335, 111), "IE-ext up, column-2 press survives");
+        assert!(a.top_left_region_hit(100, 111), "IE-ext up, its own region still consumed");
     }
 }
 
