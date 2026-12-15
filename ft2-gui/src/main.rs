@@ -9082,10 +9082,12 @@ impl eframe::App for Ft2App {
                     self.cursor_slot += 1;
                 }
             }
-            // TAB / shift+TAB move the channel and reset the slot to NOTE
+            // TAB / shift+TAB move the channel and reset the slot to NOTE;
+            // C routes TAB through handleEditKeys, so the pattern surface
+            // and an unowned textbox decide whether it applies
             let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
             let shift = ui.input(|i| i.modifiers.shift);
-            if tab {
+            if tab && self.pattern_keys_active() && !te_was_active {
                 if shift {
                     if self.cursor_slot == 0 {
                         if self.cursor_ch == 0 {
@@ -9696,8 +9698,10 @@ impl eframe::App for Ft2App {
                     self.dragging_help_sb = false;
                 }
             }
-            // position scrollbar (55,15,18,21): drag seeks the song position
-            if (55..73).contains(&lx) && (15..36).contains(&ly) {
+            // position scrollbar (55,15,18,21): drag seeks the song position;
+            // a band resident, so the overlays and the config page hide it
+            // along with the rest of the top band
+            if self.top_band_visible() && (55..73).contains(&lx) && (15..36).contains(&ly) {
                 if pressed {
                     self.dragging_pos = true;
                 }
