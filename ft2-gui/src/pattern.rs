@@ -675,6 +675,58 @@ fn blit_checkbox(v: &mut Video, x: usize, y: usize, on: bool) {
 /// C ft2_checkboxes.c / ft2_scrollbars.c / ft2_pushbuttons.c extension rows:
 /// two checkboxes, three horizontal fixed-thumb scrollbars and six arrow
 /// buttons at C's table rects.
+/// C's IE-ext MIDI ch/prg/bend arrow pairs at (172/265, 130/144/158)
+pub const IE_EXT_MIDI_ARROWS: [crate::framework::PushButton; 6] = [
+    crate::framework::PushButton {
+        x: 172,
+        y: 130,
+        w: 23,
+        h: 13,
+        cap1: "\x03",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 265,
+        y: 130,
+        w: 23,
+        h: 13,
+        cap1: "\x04",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 172,
+        y: 144,
+        w: 23,
+        h: 13,
+        cap1: "\x03",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 265,
+        y: 144,
+        w: 23,
+        h: 13,
+        cap1: "\x04",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 172,
+        y: 158,
+        w: 23,
+        h: 13,
+        cap1: "\x03",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 265,
+        y: 158,
+        w: 23,
+        h: 13,
+        cap1: "\x04",
+        cap2: None,
+    },
+];
+
 fn ie_ext_widgets(v: &mut Video, s: &PatternState) {
     blit_checkbox(v, 3, 112, s.ie_midi_on);
     blit_checkbox(v, 172, 112, s.ie_mute);
@@ -687,27 +739,8 @@ fn ie_ext_widgets(v: &mut Video, s: &PatternState) {
     v.text_out_fixed(Font::Font1, 156, 132, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", s.ie_ch + 1));
     v.text_out_fixed(Font::Font1, 149, 146, PAL_FORGRND, PAL_DESKTOP, &format!("{:03}", s.ie_prg));
     v.text_out_fixed(Font::Font1, 156, 160, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", s.ie_bend));
-    for (i, (bx, by, cap)) in [
-        (172usize, 130usize, "\x03"),
-        (265, 130, "\x04"),
-        (172, 144, "\x03"),
-        (265, 144, "\x04"),
-        (172, 158, "\x03"),
-        (265, 158, "\x04"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let b = crate::framework::PushButton {
-            x: *bx as u16,
-            y: *by as u16,
-            w: 23,
-            h: 13,
-            cap1: cap,
-            cap2: None,
-        };
-        crate::framework::draw_push_button(v, &b, false);
-        let _ = i;
+    for b in IE_EXT_MIDI_ARROWS {
+        crate::framework::draw_push_button(v, &b, crate::framework::btn_is_held(s.held_btn, &b));
     }
 }
 
@@ -882,7 +915,7 @@ fn scopes_transpose(v: &mut Video, s: &mut PatternState) {
     }
 }
 
-const ADV_REMAP_BUTTONS: [crate::framework::PushButton; 4] = [
+pub const ADV_REMAP_BUTTONS: [crate::framework::PushButton; 4] = [
     crate::framework::PushButton {
         x: 3,
         y: 138,
@@ -941,7 +974,7 @@ fn scopes_adv_edit(v: &mut Video, s: &mut PatternState) {
     shadow_text(v, 277, 95, "T");
     // C showPushButton(PB_REMAP_*) + setAdvEditCheckBoxes
     for b in &ADV_REMAP_BUTTONS {
-        crate::framework::draw_push_button(v, b, false);
+        crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(s.held_btn, b));
     }
     blit_checkbox(v, 113, 94, s.adv_mask_enable);
     for row in 0..5 {
@@ -967,7 +1000,7 @@ fn scopes_inst_ext(v: &mut Video, s: &mut PatternState) {
     ie_ext_widgets(v, s);
 }
 
-const SE_EXT_BUTTONS: [crate::framework::PushButton; 12] = [
+pub const SE_EXT_BUTTONS: [crate::framework::PushButton; 12] = [
     crate::framework::PushButton {
         x: 3,
         y: 138,
@@ -1067,7 +1100,7 @@ const SE_EXT_BUTTONS: [crate::framework::PushButton; 12] = [
 ];
 
 /// C drawSampleEditorExt: three framework boxes + labels + 12 buttons
-fn scopes_se_ext(v: &mut Video, _s: &mut PatternState) {
+fn scopes_se_ext(v: &mut Video, s: &mut PatternState) {
     draw_framework(v, 0, 92, 158, 44, true);
     draw_framework(v, 0, 136, 158, 37, true);
     draw_framework(v, 158, 92, 133, 81, true);
@@ -1080,7 +1113,7 @@ fn scopes_se_ext(v: &mut Video, _s: &mut PatternState) {
     shadow_text(v, 162, 109, "Dest.instr.");
     shadow_text(v, 245, 109, "smp.");
     for b in &SE_EXT_BUTTONS {
-        crate::framework::draw_push_button(v, b, false);
+        crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(s.held_btn, b));
     }
 }
 

@@ -637,6 +637,142 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
 /// C showPaletteEditor: R/G/B scrollers + arrows over the live palette
 /// entry; updatePaletteEditor reads palTable[cfg_StdPalNum], so the bars
 /// mirror the selected theme even when it is not the user palette
+/// C's palette-editor arrows (ft2_pushbuttons.c:352-359)
+pub const CFG_PALETTE_ARROWS: [PushButton; 8] = [
+    PushButton {
+        x: 513,
+        y: 15,
+        w: 23,
+        h: 13,
+        cap1: "\x03",
+        cap2: None,
+    },
+    PushButton {
+        x: 606,
+        y: 15,
+        w: 23,
+        h: 13,
+        cap1: "\x04",
+        cap2: None,
+    },
+    PushButton {
+        x: 513,
+        y: 29,
+        w: 23,
+        h: 13,
+        cap1: "\x03",
+        cap2: None,
+    },
+    PushButton {
+        x: 606,
+        y: 29,
+        w: 23,
+        h: 13,
+        cap1: "\x04",
+        cap2: None,
+    },
+    PushButton {
+        x: 513,
+        y: 43,
+        w: 23,
+        h: 13,
+        cap1: "\x03",
+        cap2: None,
+    },
+    PushButton {
+        x: 606,
+        y: 43,
+        w: 23,
+        h: 13,
+        cap1: "\x04",
+        cap2: None,
+    },
+    PushButton {
+        x: 513,
+        y: 71,
+        w: 23,
+        h: 13,
+        cap1: "\x03",
+        cap2: None,
+    },
+    PushButton {
+        x: 606,
+        y: 71,
+        w: 23,
+        h: 13,
+        cap1: "\x04",
+        cap2: None,
+    },
+];
+
+/// C's midi-page nudge arrows (ft2_pushbuttons.c:363-370)
+pub const CFG_NUDGE_ARROWS: [PushButton; 8] = [
+    PushButton {
+        x: 370,
+        y: 120,
+        w: 18,
+        h: 13,
+        cap1: "\x01",
+        cap2: None,
+    },
+    PushButton {
+        x: 387,
+        y: 120,
+        w: 18,
+        h: 13,
+        cap1: "\x02",
+        cap2: None,
+    },
+    PushButton {
+        x: 594,
+        y: 106,
+        w: 18,
+        h: 13,
+        cap1: "\x01",
+        cap2: None,
+    },
+    PushButton {
+        x: 611,
+        y: 106,
+        w: 18,
+        h: 13,
+        cap1: "\x02",
+        cap2: None,
+    },
+    PushButton {
+        x: 594,
+        y: 120,
+        w: 18,
+        h: 13,
+        cap1: "\x01",
+        cap2: None,
+    },
+    PushButton {
+        x: 611,
+        y: 120,
+        w: 18,
+        h: 13,
+        cap1: "\x02",
+        cap2: None,
+    },
+    PushButton {
+        x: 556,
+        y: 158,
+        w: 22,
+        h: 13,
+        cap1: "\x03",
+        cap2: None,
+    },
+    PushButton {
+        x: 607,
+        y: 158,
+        w: 22,
+        h: 13,
+        cap1: "\x04",
+        cap2: None,
+    },
+];
+
 fn draw_palette_editor(v: &mut Video, st: &ConfigState) {
     let sel = st.pal_edit_sel as usize;
     let cur = if st.active_pal == 11 {
@@ -658,49 +794,12 @@ fn draw_palette_editor(v: &mut Video, st: &ConfigState) {
     draw_hscroll_fixed(v, 536, 15, 70, 13, cur[0] as i32, 0, 63, st.sb_pressed == Some(4));
     draw_hscroll_fixed(v, 536, 29, 70, 13, cur[1] as i32, 0, 63, st.sb_pressed == Some(5));
     draw_hscroll_fixed(v, 536, 43, 70, 13, cur[2] as i32, 0, 63, st.sb_pressed == Some(6));
-    for (y, cap) in [(15, "\x03"), (29, "\x03"), (43, "\x03")] {
-        draw_push_button(
-            v,
-            &PushButton {
-                x: 513,
-                y,
-                w: 23,
-                h: 13,
-                cap1: cap,
-                cap2: None,
-            },
-            false,
-        );
-        draw_push_button(
-            v,
-            &PushButton {
-                x: 606,
-                y,
-                w: 23,
-                h: 13,
-                cap1: "\x04",
-                cap2: None,
-            },
-            false,
-        );
+    for b in CFG_PALETTE_ARROWS {
+        draw_push_button(v, &b, crate::framework::btn_is_held(st.held, &b));
     }
     // C showPaletteEditor: the contrast row
     v.text_out_shadow(Font::Font1, 516, 59, PAL_FORGRND, PAL_DESKTOP, "Contrast:");
     draw_hscroll_fixed(v, 536, 71, 70, 13, st.pal_contrast_bar_pos as i32, 0, 100, st.sb_pressed == Some(7));
-    for (x, cap) in [(513, "\x03"), (606, "\x04")] {
-        draw_push_button(
-            v,
-            &PushButton {
-                x,
-                y: 71,
-                w: 23,
-                h: 13,
-                cap1: cap,
-                cap2: None,
-            },
-            false,
-        );
-    }
 }
 
 /// C palContrast (ft2_palette.c:18)
@@ -931,28 +1030,8 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usiz
         }
     }
     // nudge arrows
-    for (x, y, cap) in [
-        (370, 120, "\x01"),
-        (387, 120, "\x02"),
-        (594, 106, "\x01"),
-        (611, 106, "\x02"),
-        (594, 120, "\x01"),
-        (611, 120, "\x02"),
-        (556, 158, "\x03"),
-        (607, 158, "\x04"),
-    ] {
-        draw_push_button(
-            v,
-            &PushButton {
-                x,
-                y,
-                w: if x >= 556 { 22 } else { 18 },
-                h: 13,
-                cap1: cap,
-                cap2: None,
-            },
-            false,
-        );
+    for b in CFG_NUDGE_ARROWS {
+        draw_push_button(v, &b, crate::framework::btn_is_held(st.held, &b));
     }
 }
 

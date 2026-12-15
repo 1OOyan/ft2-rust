@@ -2069,6 +2069,13 @@ impl Ft2App {
                     self.cfg_sb = Some((7, Self::cfg_sb_bias(st, 7, lx, ly)));
                 }
             }
+            // held feedback for the palette/contrast and midi-page arrows
+            for b in config::CFG_PALETTE_ARROWS.iter().chain(config::CFG_NUDGE_ARROWS.iter()) {
+                if inrect(b.x as i32, b.y as i32, b.w as i32, b.h as i32) {
+                    self.cfg_held = Some([b.x, b.y, b.w, b.h]);
+                    break;
+                }
+            }
             // held feedback for the audio/midi page buttons
             if st.screen == config::SCREEN_AUDIO {
                 for r in [
@@ -7663,12 +7670,9 @@ impl Ft2App {
     /// in every mode like C; config.recRelease note-off writes are not
     /// ported (the flag has no Rust counterpart yet).
     fn note_release(&mut self, k: egui::Key) {
-        // C gates note releases on cursor.object == CURSOR_NOTE: behind an
-        // editor screen or the modal dialog the pattern cursor is not the
-        // active surface and the release belongs to nobody
-        if !self.pattern_keys_active() {
-            return;
-        }
+        // C ft2_keyboard.c:98 gates note releases on the cursor slot and the
+        // modifier key only - behind an editor screen the jam release still
+        // belongs to the keyboard voice
         if self.cursor_slot != 0 {
             return;
         }
@@ -7721,6 +7725,66 @@ impl Ft2App {
             self.key_off_time[c as usize] = self.key_off_nr;
             if let Some(p) = self.player.as_ref() {
                 p.play_tone(c as u8, self.cur_instr, ft2_core::consts::NOTE_OFF, -1);
+            }
+        }
+    }
+
+    /// C ft2_inst_ed.c:2766-2788 sample-list hit rects: the one-pixel
+    /// spacer row between list rows is consumed, the src column arms the
+    /// copy source and the dest column picks the slot
+    fn samp_list_pick(&mut self, lx: usize, ly: usize) {
+        let row = (ly - 99) / 11;
+        if row >= 5 || (ly - 99) % 11 == 10 {
+            return;
+        }
+        if (423..439).contains(&lx) {
+            self.src_smp = (self.sample_bank_offset + row as u8).min(ft2_core::consts::MAX_SMP_PER_INST as u8 - 1);
+        } else if (446..561).contains(&lx) {
+            self.cur_smp = (self.sample_bank_offset + row as u8).min(ft2_core::consts::MAX_SMP_PER_INST as u8 - 1);
+        }
+    }
+
+    /// C testScopesMouseDown (scopes/ft2_scopes.c): gated on ui.scopesShown,
+    /// which the main pattern screen and the editor screens keep true while
+    /// the top-left screens (transpose, adv edit, the ext editors), the help
+    /// panel, config, nibbles, about, disk op and the sysreq dialog take the
+    /// band or the mouse dispatch away (ft2_mouse.c:760).
+    fn scopes_clickable(&self) -> bool {
+        if self.sysreq.is_some() {
+            return false;
+        }
+        if self.about_shown || self.help_shown || self.nibbles_shown || self.trim_shown || self.wav_shown || self.config_shown || self.disk_op_shown {
+            return false;
+        }
+        !self.transpose_shown && !self.adv_edit_shown && !self.se_ext_shown && !self.inst_ext_shown
+    }
+
+    /// C testNoteKeys behind the editor screens (ft2_keyboard.c:164 runs
+    /// handleEditKeys unconditionally): the recordNote jam slice keeps
+    /// firing, recmode still writes cells and edit mode degrades to jam
+    /// because C's editmode needs patternEditorShown (ft2_edit.c:358).
+    fn jam_slice(&mut self, k: egui::Key, pk: Option<egui::Key>) {
+        if self.cursor_slot != 0 {
+            return;
+        }
+        let note_off_key = k == egui::Key::CapsLock || pk == Some(egui::Key::CapsLock) || pk == Some(egui::Key::IntlBackslash);
+        let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+        if note_off_key {
+            if recmode {
+                self.record_note(ft2_core::consts::NOTE_OFF);
+            } else {
+                self.jam_note(ft2_core::consts::NOTE_OFF);
+            }
+            return;
+        }
+        if let Some(off) = egui_key_note_offset(k) {
+            let note = off as usize + self.cur_octave * 12;
+            if (1..=96).contains(&note) {
+                if recmode {
+                    self.record_note(note as u8);
+                } else {
+                    self.jam_note(note as u8);
+                }
             }
         }
     }
@@ -8875,7 +8939,7 @@ impl eframe::App for Ft2App {
 
         // C drawWavRenderer paints over the scope band region
         if self.wav_shown {
-            wav::draw_wav(&mut self.video, &self.wav_state);
+            wav::draw_wav(&mut self.video, &self.wav_state, self.held_btn);
         }
         // C drawTrimScreen paints over the scope band region
         if self.trim_shown {
@@ -8920,19 +8984,8 @@ impl eframe::App for Ft2App {
             for (i, r) in rects.iter().enumerate() {
                 crate::inst_ed::draw_checkbox(v, r.0, r.1, checks[i]);
             }
-            for (x, y, w, cap) in [(139u16, 155u16, 74u16, "Calculate"), (214u16, 155u16, 74u16, "Trim")] {
-                crate::framework::draw_push_button(
-                    v,
-                    &crate::framework::PushButton {
-                        x,
-                        y,
-                        w,
-                        h: 16,
-                        cap1: cap,
-                        cap2: None,
-                    },
-                    false,
-                );
+            for b in framework::TRIM_BUTTONS {
+                crate::framework::draw_push_button(v, &b, framework::btn_is_held(self.held_btn, &b));
             }
         }
         // C sample-tools boxes paint over the screen like their window
@@ -8948,11 +9001,11 @@ impl eframe::App for Ft2App {
                         .map(|s| s.length.max(0))
                 })
                 .unwrap_or(0);
-            smp_tools::draw_resample_box(&mut self.video, &self.tool_state, len, self.tool_sb.map(|(i, _)| i));
+            smp_tools::draw_resample_box(&mut self.video, &self.tool_state, len, self.tool_sb.map(|(i, _)| i), self.held_btn);
         } else if self.smp_tool == 2 {
-            smp_tools::draw_echo_box(&mut self.video, &self.tool_state, self.tool_sb.map(|(i, _)| i));
+            smp_tools::draw_echo_box(&mut self.video, &self.tool_state, self.tool_sb.map(|(i, _)| i), self.held_btn);
         } else if self.smp_tool == 3 {
-            smp_tools::draw_mix_box(&mut self.video, &self.tool_state, self.tool_sb.map(|(i, _)| i));
+            smp_tools::draw_mix_box(&mut self.video, &self.tool_state, self.tool_sb.map(|(i, _)| i), self.held_btn);
         }
         // C okBox modal paints over everything before the frame upload
         if let Some(sr) = self.sysreq.clone() {
@@ -9447,9 +9500,13 @@ impl eframe::App for Ft2App {
             // C pushbutton pressed state: remember the held button's rect so
             // the draw passes pressed=true, clear on release
             if pressed && !swallowed {
-                let held_list: &[&framework::PushButton] = if self.extended { &framework::EXT_CHROME_BUTTONS } else { &framework::ALL_BUTTONS };
-                self.held_btn = held_list
+                // C's single pushButtons table covers every screen: the hit
+                // test walks the ext chrome (when shown) plus the universe
+                // list so each screen's buttons keep their pressed frame
+                let ext_list: &[&framework::PushButton] = if self.extended { &framework::EXT_CHROME_BUTTONS } else { &[] };
+                self.held_btn = ext_list
                     .iter()
+                    .chain(framework::ALL_BUTTONS.iter())
                     .find(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
                     .map(|b| [b.x, b.y, b.w, b.h]);
             }
@@ -10523,14 +10580,7 @@ impl eframe::App for Ft2App {
                     }
                 }
                 if (99..153).contains(&ly) {
-                    let row = (ly - 99) / 11;
-                    if row < 5 {
-                        if (424..439).contains(&lx) {
-                            self.src_smp = (self.sample_bank_offset + row as u8).min(ft2_core::consts::MAX_SMP_PER_INST as u8 - 1);
-                        } else if (446..561).contains(&lx) {
-                            self.cur_smp = (self.sample_bank_offset + row as u8).min(ft2_core::consts::MAX_SMP_PER_INST as u8 - 1);
-                        }
-                    }
+                    self.samp_list_pick(lx, ly);
                 }
             }
             // C sample-list arrows sampleListScrollUp/Down: one step on the
@@ -11134,6 +11184,13 @@ impl eframe::App for Ft2App {
                         egui::Key::F12 => self.jump_key(3, false, false),
                         _ => {}
                     }
+                } else {
+                    // C handleEditKeys (ft2_keyboard.c:164) runs behind the
+                    // editor screens too: the recordNote jam slice still
+                    // fires there (recmode keeps writing cells; edit mode
+                    // degrades to jam because C's editmode needs
+                    // patternEditorShown, ft2_edit.c:358)
+                    self.jam_slice(k, pk);
                 }
             }
             // C testNoteKeysRelease on key-up (ft2_keyboard.c:99)
@@ -11160,7 +11217,7 @@ impl eframe::App for Ft2App {
         // and arms rec), right solos the channel (C channelMode); C gates
         // the band on ui.scopesShown as of the event, mirrored here by the
         // frame-start panel snapshot
-        if !panels_at_input && (self.samp_ed_shown || self.inst_ed_shown) && !self.help_shown && !self.trim_shown && !self.wav_shown {
+        if self.scopes_clickable() {
             if let Some(nch) = self.module.as_ref().map(|m| m.song.num_channels) {
                 let rects = pattern::scope_rects(nch);
                 if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
@@ -16460,6 +16517,107 @@ mod btn_tests {
         let s = a.fs_scale(2.0);
         assert_ne!(s, (2.0, 2.0));
         assert!((s.0 - 1920.0 / 632.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn scopes_clickable_matrix_matches_c_scopes_shown() {
+        let a = app();
+        assert!(a.scopes_clickable(), "the plain pattern screen keeps the band clickable");
+        let mut a = app();
+        a.samp_ed_shown = true;
+        assert!(a.scopes_clickable(), "the sample editor keeps the band (C)");
+        let mut a = app();
+        a.inst_ed_shown = true;
+        assert!(a.scopes_clickable(), "the instrument editor keeps the band (C)");
+        macro_rules! check_scopes_overlay {
+            ($field:ident) => {{
+                let mut a = app();
+                a.$field = true;
+                assert!(!a.scopes_clickable(), stringify!($field));
+            }};
+        }
+        check_scopes_overlay!(about_shown);
+        check_scopes_overlay!(help_shown);
+        check_scopes_overlay!(nibbles_shown);
+        check_scopes_overlay!(trim_shown);
+        check_scopes_overlay!(wav_shown);
+        check_scopes_overlay!(config_shown);
+        check_scopes_overlay!(disk_op_shown);
+        check_scopes_overlay!(transpose_shown);
+        check_scopes_overlay!(adv_edit_shown);
+        check_scopes_overlay!(se_ext_shown);
+        check_scopes_overlay!(inst_ext_shown);
+        let mut a = app();
+        a.quit_box_open();
+        assert!(!a.scopes_clickable(), "the sysreq dialog takes the band (ft2_mouse.c:760)");
+    }
+
+    #[test]
+    fn jam_and_release_work_behind_the_sample_editor() {
+        let mut a = app();
+        a.samp_ed_shown = true;
+        a.note_entry(egui::Key::Q);
+        assert!(a.key_on.iter().any(|&k| k != 0), "jam must fire behind the SE (C ft2_keyboard.c:164)");
+        a.note_release(egui::Key::Q);
+        assert!(a.key_on.iter().all(|&k| k == 0), "the release must reach the jam voice behind the SE");
+        a.samp_ed_shown = false;
+        a.note_entry(egui::Key::Q);
+        assert!(a.key_on.iter().any(|&k| k != 0));
+        a.note_release(egui::Key::Q);
+        assert!(a.key_on.iter().all(|&k| k == 0));
+    }
+
+    #[test]
+    fn samp_list_pick_follows_c_rows_and_spacers() {
+        let mut a = app();
+        a.sample_bank_offset = 0;
+        a.samp_list_pick(500, 104);
+        assert_eq!(a.cur_smp, 0);
+        a.samp_list_pick(500, 109); // the one-pixel spacer selects nothing
+        assert_eq!(a.cur_smp, 0);
+        a.samp_list_pick(500, 114);
+        assert_eq!(a.cur_smp, 1);
+        a.samp_list_pick(430, 125); // src column
+        assert_eq!(a.src_smp, 2);
+        a.sample_bank_offset = 5;
+        a.samp_list_pick(500, 114);
+        assert_eq!(a.cur_smp, 6);
+    }
+
+    #[test]
+    fn pressed_hit_universe_covers_every_button_table() {
+        macro_rules! check_universe {
+            ($table:expr) => {{
+                for b in $table {
+                    assert!(
+                        crate::framework::ALL_BUTTONS
+                            .iter()
+                            .any(|o| o.x == b.x && o.y == b.y && o.w == b.w && o.h == b.h),
+                        "{} missing from the pressed-hit universe",
+                        b.cap1
+                    );
+                }
+            }};
+        }
+        check_universe!(crate::pattern::ADV_REMAP_BUTTONS);
+        check_universe!(crate::pattern::SE_EXT_BUTTONS);
+        check_universe!(crate::pattern::IE_EXT_MIDI_ARROWS);
+        check_universe!(crate::smp_tools::RES_BUTTONS);
+        check_universe!(crate::smp_tools::ECHO_BUTTONS);
+        check_universe!(crate::smp_tools::MIX_BUTTONS);
+        check_universe!(crate::wav::WAV_BUTTONS);
+        check_universe!(crate::framework::TRIM_BUTTONS);
+        check_universe!(crate::samp_ed::SAMP_BUTTONS);
+    }
+
+    #[test]
+    fn pressed_frame_differs_from_the_idle_frame() {
+        let mut v = crate::video::Video::new();
+        crate::framework::draw_push_button(&mut v, crate::framework::ALL_BUTTONS[0], false);
+        let idle = v.fb.clone();
+        let mut v2 = crate::video::Video::new();
+        crate::framework::draw_push_button(&mut v2, crate::framework::ALL_BUTTONS[0], true);
+        assert!(idle != v2.fb, "the pressed frame must differ from the idle frame");
     }
 }
 

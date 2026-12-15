@@ -206,8 +206,92 @@ fn render_offline_inner(module: &Module, st: &WavState, only: Option<usize>) -> 
     Ok(out)
 }
 
+/// C drawWavRenderer button set (shared with the pressed-state hit list)
+pub const WAV_BUTTONS: [crate::framework::PushButton; 10] = [
+    crate::framework::PushButton {
+        x: 3,
+        y: 111,
+        w: 53,
+        h: 43,
+        cap1: "Export",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 3,
+        y: 155,
+        w: 53,
+        h: 16,
+        cap1: "Exit",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 253,
+        y: 114,
+        w: 18,
+        h: 13,
+        cap1: "\x01",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 270,
+        y: 114,
+        w: 18,
+        h: 13,
+        cap1: "\x02",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 253,
+        y: 128,
+        w: 18,
+        h: 13,
+        cap1: "\x01",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 270,
+        y: 128,
+        w: 18,
+        h: 13,
+        cap1: "\x02",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 138,
+        y: 142,
+        w: 18,
+        h: 13,
+        cap1: "\x01",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 155,
+        y: 142,
+        w: 18,
+        h: 13,
+        cap1: "\x02",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 253,
+        y: 142,
+        w: 18,
+        h: 13,
+        cap1: "\x01",
+        cap2: None,
+    },
+    crate::framework::PushButton {
+        x: 270,
+        y: 142,
+        w: 18,
+        h: 13,
+        cap1: "\x02",
+        cap2: None,
+    },
+];
+
 /// C drawWavRenderer
-pub fn draw_wav(v: &mut crate::video::Video, st: &WavState) {
+pub fn draw_wav(v: &mut crate::video::Video, st: &WavState, held: Option<[u16; 4]>) {
     use crate::video::{Font, PAL_DESKTOP, PAL_DSKTOP2, PAL_FORGRND};
     crate::framework::draw_framework(v, 0, 92, 291, 17, true);
     crate::framework::draw_framework(v, 0, 109, 59, 64, true);
@@ -236,29 +320,7 @@ pub fn draw_wav(v: &mut crate::video::Video, st: &WavState) {
     v.fill_rect(237, 144, 13, 8, PAL_DESKTOP);
     v.hex_out_fg(237, 144, PAL_FORGRND, st.stop as u32, 2);
     // buttons
-    for (x, y, w, h, cap) in [
-        (3u16, 111u16, 53u16, 43u16, "Export"),
-        (3, 155, 53, 16, "Exit"),
-        (253, 114, 18, 13, "\x01"),
-        (270, 114, 18, 13, "\x02"),
-        (253, 128, 18, 13, "\x01"),
-        (270, 128, 18, 13, "\x02"),
-        (138, 142, 18, 13, "\x01"),
-        (155, 142, 18, 13, "\x02"),
-        (253, 142, 18, 13, "\x01"),
-        (270, 142, 18, 13, "\x02"),
-    ] {
-        crate::framework::draw_push_button(
-            v,
-            &crate::framework::PushButton {
-                x,
-                y,
-                w,
-                h,
-                cap1: cap,
-                cap2: None,
-            },
-            false,
-        );
+    for b in WAV_BUTTONS {
+        crate::framework::draw_push_button(v, &b, crate::framework::btn_is_held(held, &b));
     }
 }

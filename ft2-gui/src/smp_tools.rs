@@ -38,6 +38,31 @@ pub const MIX_APPLY: (u16, u16, u16, u16) = (197, 258, 73, 16);
 pub const MIX_EXIT: (u16, u16, u16, u16) = (361, 258, 73, 16);
 pub const MIX_LL: (u16, u16, u16, u16) = (322, 244, 23, 13);
 pub const MIX_LR: (u16, u16, u16, u16) = (411, 244, 23, 13);
+
+const fn pb(r: (u16, u16, u16, u16), cap: &'static str) -> crate::framework::PushButton {
+    crate::framework::PushButton {
+        x: r.0,
+        y: r.1,
+        w: r.2,
+        h: r.3,
+        cap1: cap,
+        cap2: None,
+    }
+}
+
+/// C's modal-box button sets, shared with the pressed-state hit list
+pub const RES_BUTTONS: [crate::framework::PushButton; 4] = [pb(RES_LL, "\x01"), pb(RES_LR, "\x02"), pb(RES_APPLY, "Apply"), pb(RES_EXIT, "Exit")];
+pub const ECHO_BUTTONS: [crate::framework::PushButton; 8] = [
+    pb(ECHO_LL, "\x01"),
+    pb(ECHO_LR, "\x02"),
+    pb(ECHO_DL, "\x01"),
+    pb(ECHO_DR, "\x02"),
+    pb(ECHO_FL, "\x01"),
+    pb(ECHO_FR, "\x02"),
+    pb(ECHO_APPLY, "Apply"),
+    pb(ECHO_EXIT, "Exit"),
+];
+pub const MIX_BUTTONS: [crate::framework::PushButton; 4] = [pb(MIX_LL, "\x01"), pb(MIX_LR, "\x02"), pb(MIX_APPLY, "Apply"), pb(MIX_EXIT, "Exit")];
 pub const MIX_SB: (u16, u16, u16, u16) = (345, 244, 66, 13);
 
 /// C static tool state (ft2_sample_ed_features.c:30-33)
@@ -77,7 +102,7 @@ pub fn draw_box(v: &mut crate::video::Video, x: i32, y: i32, w: i32, h: i32) {
     v.h_line((x + 2) as usize, (y + h - 3) as usize, (w - 4) as usize, PAL_BUTTON1);
 }
 
-pub fn draw_resample_box(v: &mut crate::video::Video, st: &ToolState, len: i32, tool_sb: Option<u8>) {
+pub fn draw_resample_box(v: &mut crate::video::Video, st: &ToolState, len: i32, tool_sb: Option<u8>, held: Option<[u16; 4]>) {
     let (x, y, w, h) = RES_BOX;
     draw_box(v, x, y, w, h);
     v.text_out_shadow(Font::Font1, 215, 236, PAL_FORGRND, PAL_BUTTON2, "Rel. h.tones");
@@ -103,27 +128,8 @@ pub fn draw_resample_box(v: &mut crate::video::Video, st: &ToolState, len: i32, 
         v.char_out(Font::Font1, 298, 236, PAL_FORGRND, sign as u8);
         v.char_out(Font::Font1, 305, 236, PAL_FORGRND, b'0' + val);
     }
-    for r in [RES_LL, RES_LR, RES_APPLY, RES_EXIT] {
-        crate::framework::draw_push_button(
-            v,
-            &crate::framework::PushButton {
-                x: r.0,
-                y: r.1,
-                w: r.2,
-                h: r.3,
-                cap1: if r == RES_LL {
-                    "\x01"
-                } else if r == RES_LR {
-                    "\x02"
-                } else if r == RES_APPLY {
-                    "Apply"
-                } else {
-                    "Exit"
-                },
-                cap2: None,
-            },
-            false,
-        );
+    for b in RES_BUTTONS {
+        crate::framework::draw_push_button(v, &b, crate::framework::btn_is_held(held, &b));
     }
     crate::framework::draw_scrollbar_fixed_h(
         v,
@@ -137,7 +143,7 @@ pub fn draw_resample_box(v: &mut crate::video::Video, st: &ToolState, len: i32, 
     );
 }
 
-pub fn draw_echo_box(v: &mut crate::video::Video, st: &ToolState, tool_sb: Option<u8>) {
+pub fn draw_echo_box(v: &mut crate::video::Video, st: &ToolState, tool_sb: Option<u8>, held: Option<[u16; 4]>) {
     let (x, y, w, h) = ECHO_BOX;
     draw_box(v, x, y, w, h);
     v.text_out_shadow(Font::Font1, 177, 226, PAL_FORGRND, PAL_BUTTON2, "Number of echoes");
@@ -150,28 +156,8 @@ pub fn draw_echo_box(v: &mut crate::video::Video, st: &ToolState, tool_sb: Optio
     v.text_out_fixed(Font::Font1, 312, 254, PAL_FORGRND, PAL_BUTTONS, &format!("{:03}", st.vol_change));
     v.char_out_shadow(Font::Font1, 334, 254, PAL_FORGRND, PAL_BUTTON2, b'%');
     crate::inst_ed::draw_checkbox(v, ECHO_CB.0 as usize, ECHO_CB.1 as usize, st.add_memory);
-    for (r, cap) in [
-        (ECHO_LL, "\x01"),
-        (ECHO_LR, "\x02"),
-        (ECHO_DL, "\x01"),
-        (ECHO_DR, "\x02"),
-        (ECHO_FL, "\x01"),
-        (ECHO_FR, "\x02"),
-        (ECHO_APPLY, "Apply"),
-        (ECHO_EXIT, "Exit"),
-    ] {
-        crate::framework::draw_push_button(
-            v,
-            &crate::framework::PushButton {
-                x: r.0,
-                y: r.1,
-                w: r.2,
-                h: r.3,
-                cap1: cap,
-                cap2: None,
-            },
-            false,
-        );
+    for b in ECHO_BUTTONS {
+        crate::framework::draw_push_button(v, &b, crate::framework::btn_is_held(held, &b));
     }
     crate::framework::draw_scrollbar_fixed_h(
         v,
@@ -205,24 +191,13 @@ pub fn draw_echo_box(v: &mut crate::video::Video, st: &ToolState, tool_sb: Optio
     );
 }
 
-pub fn draw_mix_box(v: &mut crate::video::Video, st: &ToolState, tool_sb: Option<u8>) {
+pub fn draw_mix_box(v: &mut crate::video::Video, st: &ToolState, tool_sb: Option<u8>, held: Option<[u16; 4]>) {
     let (x, y, w, h) = MIX_BOX;
     draw_box(v, x, y, w, h);
     v.text_out_shadow(Font::Font1, 198, 246, PAL_FORGRND, PAL_BUTTON2, "Mixing balance");
     v.text_out_fixed(Font::Font1, 299, 246, PAL_FORGRND, PAL_BUTTONS, &format!("{:03}", st.balance));
-    for (r, cap) in [(MIX_LL, "\x01"), (MIX_LR, "\x02"), (MIX_APPLY, "Apply"), (MIX_EXIT, "Exit")] {
-        crate::framework::draw_push_button(
-            v,
-            &crate::framework::PushButton {
-                x: r.0,
-                y: r.1,
-                w: r.2,
-                h: r.3,
-                cap1: cap,
-                cap2: None,
-            },
-            false,
-        );
+    for b in MIX_BUTTONS {
+        crate::framework::draw_push_button(v, &b, crate::framework::btn_is_held(held, &b));
     }
     crate::framework::draw_scrollbar_fixed_h(
         v,
