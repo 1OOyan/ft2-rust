@@ -53,6 +53,8 @@ ft2_gui.c:1257 `showBottomScreen`).
 | instrument/sample editor widgets | IE/SE click blocks | their own shown flags (unchanged) |
 | note/digit/F-jump keys | general key chain tail | `pattern_keys_active` (C patternEditorShown gate) |
 | scope band clicks | scope click block | panel overlay list + SE/IE shown + not help/trim/wav (mirrors draw) |
+| note release (key-up) | released-keys loop | pattern_keys_active + no modifier (C cursor.object == CURSOR_NOTE) |
+| switcher clicks / wheel | switcher blocks | swallow flag (hidden under band + panel overlays + dialog) |
 
 ## Leaks the audit closed
 
@@ -95,6 +97,13 @@ ft2_gui.c:1257 `showBottomScreen`).
    editor. `hide_top_left` mirrors hideTopLeftMainScreen and runs at
    every top-screen open site; the config open also clears `extended`
    like C. Pinned by top_screen_open_drops_top_left_residents.
+10. Sixth pass: three entry points had no screen gate at all. Note
+    releases (key-up) fired behind every overlay and the dialog where C
+    gates on cursor.object == CURSOR_NOTE and on no modifier being held;
+    the instrument/sample switcher clicks (bank buttons, swap, src/dest
+    rows) and the switcher wheel stayed live under the config band,
+    nibbles, disk op, the panel overlays and the dialog where the
+    switcher is not drawn - both now gate on the swallow flag.
 
 Pre-existing stricter-than-C gates (pat_keys excluding help/about,
 text_click under sysreq) were kept: the audit's direction is that

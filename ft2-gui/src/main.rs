@@ -7574,6 +7574,12 @@ impl Ft2App {
     /// in every mode like C; config.recRelease note-off writes are not
     /// ported (the flag has no Rust counterpart yet).
     fn note_release(&mut self, k: egui::Key) {
+        // C gates note releases on cursor.object == CURSOR_NOTE: behind an
+        // editor screen or the modal dialog the pattern cursor is not the
+        // active surface and the release belongs to nobody
+        if !self.pattern_keys_active() {
+            return;
+        }
         if self.cursor_slot != 0 {
             return;
         }
@@ -10326,8 +10332,10 @@ impl eframe::App for Ft2App {
                 }
             }
             // instrument/sample switcher clicks (C updateInstrumentSwitcher
-            // hit rects: bank buttons, swap, src/dest rows)
-            if pressed {
+            // hit rects: bank buttons, swap, src/dest rows): the switcher
+            // hides under the config band, nibbles, disk op, the panel
+            // overlays and the dialog, so the swallow flag gates it
+            if pressed && !swallowed {
                 self.bank_hit(lx, ly);
                 let b = if self.extended { &framework::SWAP_BANK_EXT } else { &framework::SWAP_BANK };
                 if lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize {
@@ -10420,7 +10428,7 @@ impl eframe::App for Ft2App {
                     _ => acc,
                 })
             });
-            if scroll_y != 0.0 && lx >= 421 {
+            if scroll_y != 0.0 && lx >= 421 && !swallowed {
                 if ly <= 93 {
                     if scroll_y > 0.0 {
                         self.dec_cur_ins();
@@ -10947,6 +10955,11 @@ impl eframe::App for Ft2App {
                     .collect()
             });
             for k in released_keys {
+                // C ft2_keyboard.c:99: note releases only apply while the
+                // pattern cursor owns the surface and no modifier is held
+                if mods.shift || mods.ctrl || mods.alt {
+                    break;
+                }
                 self.note_release(k);
             }
         }
