@@ -12821,7 +12821,17 @@ fn main() -> eframe::Result<()> {
     let initial = args.iter().find(|a| !a.starts_with('-') && std::path::Path::new(a).is_file()).cloned();
 
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1264.0, 800.0]).with_resizable(true),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1264.0, 800.0])
+            .with_resizable(true)
+            // C ships src/gfxdata/icon/ft2-clone.ico for the release binaries;
+            // the port embeds the same artwork (RGBA decode of its png) for the
+            // window/taskbar icon and ft2-gui/assets/icon for the MSI/packaging
+            .with_icon(egui::IconData {
+                rgba: include_bytes!("../assets/icon/ft2-clone.rgba").to_vec(),
+                width: 256,
+                height: 256,
+            }),
         ..Default::default()
     };
     eframe::run_native(
@@ -17455,6 +17465,16 @@ mod btn_tests {
         assert!(!a.top_left_region_hit(335, 111), "IE-ext up, column-2 press survives");
         assert!(a.top_left_region_hit(100, 111), "IE-ext up, its own region still consumed");
     }
+}
+
+#[test]
+fn app_icon_assets_are_well_formed() {
+    let rgba = include_bytes!("../assets/icon/ft2-clone.rgba");
+    assert_eq!(rgba.len(), 256 * 256 * 4);
+    let ico = include_bytes!("../assets/icon/ft2-clone.ico");
+    assert_eq!(&ico[0..4], &[0, 0, 1, 0]);
+    let png = include_bytes!("../assets/icon/ft2-clone.png");
+    assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
 }
 
 #[cfg(test)]

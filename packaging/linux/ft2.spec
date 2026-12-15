@@ -26,6 +26,7 @@ tar -xzf %{_sourcedir}/ft2-payload.tar.gz -C %{buildroot}
 /usr/bin/ft2-gui
 /usr/bin/ft2-cli
 /usr/share/applications/ft2.desktop
+/usr/share/icons/hicolor/256x256/apps/ft2.png
 /usr/share/doc/ft2/README.md
 
 %changelog

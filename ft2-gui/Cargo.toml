@@ -15,5 +15,8 @@ eframe = "0.38"
 ft2-core = { version = "0.1.0", path = "../ft2-core", features = ["playback"] }
 midir = "0.11.2"
 
+[build-dependencies]
+winres = "0.1"
+
 [lints]
 workspace = true

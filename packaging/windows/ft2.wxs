@@ -8,6 +8,10 @@
            Manufacturer="FT2 clone port (Rust)" UpgradeCode="7B4E1D62-9C3A-4E58-8F21-0A6C5D4B3E91">
     <Package InstallerVersion="200" Compressed="yes" />
     <Media Id="1" Cabinet="ft2.cab" EmbedCab="yes" />
+    <!-- C ships src/gfxdata/icon/ft2-clone.ico for its release binaries; the
+         port packs the same artwork for the MSI icon and the start-menu
+         shortcut (the exe icon itself rides in the PE resource via winres) -->
+    <Icon Id="FT2Ico" SourceFile="..\..\ft2-gui\assets\icon\ft2-clone.ico" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFilesFolder">
@@ -32,7 +36,7 @@
              keypath so its per-user data never rides a per-machine keypath -->
         <RegistryValue Root="HKCU" Key="Software\FT2 clone port" Name="installed" Type="integer" Value="1" KeyPath="yes" />
         <Shortcut Id="StartMenuShortcut" Directory="ApplicationProgramsFolder"
-                  Name="FT2 clone" Target="[!FT2GuiExe]" WorkingDirectory="INSTALLFOLDER" />
+                  Name="FT2 clone" Target="[!FT2GuiExe]" Icon="FT2Ico" WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveAppFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
       </Component>
       <Component Id="FT2Cli" Guid="*">

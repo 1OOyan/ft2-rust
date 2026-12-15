@@ -5,4 +5,5 @@ Comment=FastTracker II clone (Rust port of ft2-clone)
 Exec=ft2-gui
 Terminal=false
 Categories=AudioVideo;Audio;Sequencer;
+Icon=ft2
 Keywords=tracker;music;mod;xm;s3m;it;

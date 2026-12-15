@@ -47,11 +47,12 @@ command -v dpkg-deb >/dev/null 2>&1 || fail "dpkg-deb is missing; the .deb canno
 mkdir -p "$OUT"
 STAGE=$ROOT/build/deb-staging
 rm -rf "$STAGE"
-mkdir -p "$STAGE/DEBIAN" "$STAGE/usr/bin" "$STAGE/usr/share/applications" "$STAGE/usr/share/doc/ft2"
+mkdir -p "$STAGE/DEBIAN" "$STAGE/usr/bin" "$STAGE/usr/share/applications" "$STAGE/usr/share/doc/ft2" "$STAGE/usr/share/icons/hicolor/256x256/apps"
 
 install -m 0755 "$BIN/ft2-gui" "$STAGE/usr/bin/ft2-gui"
 install -m 0755 "$BIN/ft2-cli" "$STAGE/usr/bin/ft2-cli"
 install -m 0644 "$PKG/ft2.desktop" "$STAGE/usr/share/applications/ft2.desktop"
+install -m 0644 "$ROOT/ft2-gui/assets/icon/ft2-clone.png" "$STAGE/usr/share/icons/hicolor/256x256/apps/ft2.png"
 install -m 0644 "$ROOT/README.md" "$STAGE/usr/share/doc/ft2/README.md" 2>/dev/null || true
 find "$STAGE" -type d -exec chmod 0755 {} +
 
