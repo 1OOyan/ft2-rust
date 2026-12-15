@@ -27,6 +27,7 @@ mod pattern;
 mod samp_ed;
 mod smp_tools;
 mod smpfx;
+mod stack;
 mod trim;
 mod video;
 mod wav;
@@ -2210,6 +2211,9 @@ impl Ft2App {
     }
 
     fn config_input(&mut self, held_primary: bool, lx: usize, ly: usize, pressed: bool, released: bool) {
+        // the chrome column is dead under the config page (C hides it, and
+        // the user-ordered rule kills the whole lower layer while a panel is
+        // up), so page widgets never compete with it for a press
         let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         // C palette-edit guards, precomputed before the config_state borrow
         let pal_guard = config::pal_edit_guard(&self.config_state);
@@ -5320,10 +5324,15 @@ impl Ft2App {
         if let Some(i) = cand.into_iter().find(|&i| hit(WIDGET_RECTS[i])) {
             return Some(WIDGET_RECTS[i]);
         }
-        let ext_list: &[&framework::PushButton] = if self.extended { &framework::EXT_CHROME_BUTTONS } else { &[] };
+        // C hides the whole right menu under the top screens (ft2_gui.c:1168-
+        // 1180) and the user-ordered rule extends that to every panel: while
+        // a panel is up the chrome rects of the layer below hold nothing
+        let live = self.main_controls_live();
+        let ext_list: &[&framework::PushButton] = if self.extended && live { &framework::EXT_CHROME_BUTTONS } else { &[] };
         ext_list
             .iter()
             .chain(framework::ALL_BUTTONS.iter())
+            .filter(|b| live || !framework::CHROME_BUTTONS.iter().any(|c| [c.x, c.y, c.w, c.h] == [b.x, b.y, b.w, b.h]))
             .find(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
             .map(|b| [b.x, b.y, b.w, b.h])
     }
@@ -8326,6 +8335,41 @@ impl Ft2App {
     /// the chrome column's own rects count: ALL_BUTTONS spans every screen's
     /// buttons, and exempting those made the config page's own Exit button
     /// fall through to nothing while the sample editor was up.
+    /// One predicate for "is the main screen's chrome live": C hides the
+    /// right menu under every top screen (hideTopScreen ->
+    /// hideTopRightMainScreen, ft2_gui.c:1168-1180) and the top-left
+    /// screens call hideTopScreen too; disk op re-shows it
+    /// (ft2_diskop.c:2288) and the sample/instrument editors never hide it.
+    /// The user-ordered rule (2026-12-15) extends the same deadness to the
+    /// whole chrome column while any panel is up: no control on the layer
+    /// below receives mouse actions.
+    fn main_controls_live(&self) -> bool {
+        self.stack_flags().chrome_live()
+    }
+
+    /// The single source of truth for z-order: stack.rs mirrors C's show/
+    /// hide visibility flags, every gate reads the stack instead of a
+    /// per-screen boolean soup.
+    fn stack_flags(&self) -> stack::StackFlags {
+        stack::StackFlags {
+            sysreq: self.sysreq.is_some(),
+            config: self.config_shown,
+            about: self.about_shown,
+            help: self.help_shown,
+            nibbles: self.nibbles_shown,
+            transpose: self.transpose_shown,
+            adv_edit: self.adv_edit_shown,
+            wav: self.wav_shown,
+            trim: self.trim_shown,
+            se_ext: self.se_ext_shown,
+            inst_ext: self.inst_ext_shown,
+            disk_op: self.disk_op_shown,
+            samp_ed: self.samp_ed_shown,
+            inst_ed: self.inst_ed_shown,
+            extended: self.extended,
+        }
+    }
+
     fn chrome_button_at(&self, lx: usize, ly: usize) -> bool {
         let ext_list: &[&framework::PushButton] = if self.extended { &framework::EXT_CHROME_BUTTONS } else { &[] };
         ext_list
@@ -8335,19 +8379,10 @@ impl Ft2App {
             .any(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize)
     }
 
-    /// The config page's swallow band, minus the chrome column rects.
-    fn cfg_swallowed_at(&self, lx: usize, ly: usize) -> bool {
-        self.config_shown && ly < 173 && !self.chrome_button_at(lx, ly)
-    }
-
     fn scopes_clickable(&self) -> bool {
-        if self.sysreq.is_some() {
-            return false;
-        }
-        if self.about_shown || self.help_shown || self.nibbles_shown || self.trim_shown || self.wav_shown || self.config_shown || self.disk_op_shown {
-            return false;
-        }
-        !self.transpose_shown && !self.adv_edit_shown && !self.se_ext_shown && !self.inst_ext_shown
+        // C keeps ui.scopesShown true only on the bare main screen; stack.rs
+        // owns that rule
+        self.stack_flags().scope_live()
     }
 
     /// C testNoteKeys behind the editor screens (ft2_keyboard.c:164 runs
@@ -9041,12 +9076,6 @@ impl eframe::App for Ft2App {
         // snapshot that click muted the channel hidden below the panel)
         let panels_at_input =
             self.about_shown || self.help_shown || self.nibbles_shown || self.trim_shown || self.wav_shown || self.config_shown || self.disk_op_shown;
-        // C's hideTopScreen hides the right column for about/help/nibbles/
-        // config, but trim and wav render re-show it (showTopScreen with
-        // DONT_RESTORE_SCREENS) and disk op keeps it (showTopRightMainScreen),
-        // so those four must NOT swallow the main button table or their
-        // own toggle buttons die
-        let table_panels = self.about_shown || self.help_shown || self.nibbles_shown || self.config_shown;
         // frame-start snapshot of the scope-band gate: an arm earlier in this
         // frame (the config Exit button, say) can close the screen mid-frame,
         // and evaluating the gate live would let that same press fall through
@@ -9354,9 +9383,9 @@ impl eframe::App for Ft2App {
             } else {
                 let mut state = state;
                 state.held_btn = self.held_btn;
-                if self.extended {
+                if self.extended && self.main_controls_live() {
                     framework::draw_main_chrome_ext(&mut self.video, &state);
-                } else {
+                } else if self.main_controls_live() {
                     framework::draw_main_chrome(&mut self.video, &state, &mut chrome_cc);
                 }
                 // C SPRITE_TEXT_CURSOR caret blit; drawn as a 1px bar
@@ -10056,18 +10085,12 @@ impl eframe::App for Ft2App {
             let local = (pos - panel_resp.inner.rect.min) / egui::vec2(sx, sy);
             let (mut lx, mut ly) = (local.x as usize, local.y as usize);
             let pressed_r = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
-            // the main-screen textboxes hide under the config/nibbles/diskop
-            // bands, so those screens swallow their clicks (C registers
-            // textboxes per drawn screen only)
-            let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
-            let cfg_swallowed = self.cfg_swallowed_at(lx, ly);
-            let nib_swallowed = self.nibbles_shown && ly < 173;
-            if (pressed || pressed_r) && !self.sysreq.is_some() && !dp_swallowed && !cfg_swallowed && !nib_swallowed {
+            if (pressed || pressed_r) && !self.sysreq.is_some() && self.stack_flags().song_box_live() {
                 self.text_click(lx, ly, pressed_r);
             }
             // C testTextBoxes drag: holding inside the box extends the mark
             let held_primary = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
-            if held_primary && self.text_edit.is_some() && !dp_swallowed && !cfg_swallowed && !nib_swallowed {
+            if held_primary && self.text_edit.is_some() && !self.sysreq.is_some() && self.stack_flags().song_box_live() {
                 self.text_drag(lx, ly);
             }
             // C okBox is modal: the dialog consumes the click, everything
@@ -10087,27 +10110,26 @@ impl eframe::App for Ft2App {
                 ly = usize::MAX;
             }
             self.sysreq_press_consumed = false;
-            if nib_swallowed {
+            if self.nibbles_shown && self.stack_flags().top() == stack::Layer::Top {
                 self.nibbles_input(lx, ly, pressed, released_primary);
             }
-            let swallowed = dp_swallowed || cfg_swallowed || nib_swallowed || sysreq_open || table_panels;
+            let top_layer = self.stack_flags().top();
             if pressed && std::env::var_os("FT2_RECDBG").is_some() {
-                eprintln!("[recdbg] press lx={lx} ly={ly} swallowed={swallowed}");
+                eprintln!("[recdbg] press lx={lx} ly={ly} top={top_layer:?}");
             }
-            if cfg_swallowed {
+            if self.config_shown && top_layer == stack::Layer::Top {
                 if (held_primary || pressed) && std::env::var_os("FT2_RECDBG").is_some() {
                     eprintln!("FT2_HOLD cfg held={held_primary} pressed={pressed} lx={lx} ly={ly}");
                 }
                 self.config_input(held_primary, lx, ly, pressed, released_primary);
             }
-            // (swallowed defined above with the nibbles term)
             // C scrollbars/drag gates: only a held primary button drives them
-            if dp_swallowed {
+            if self.disk_op_shown && top_layer == stack::Layer::BottomPanel {
                 self.diskop_input(ui, lx, ly, pressed, released_primary);
             }
             // C pushbutton pressed state: remember the held button's rect so
             // the draw passes pressed=true, clear on release
-            if pressed && !swallowed {
+            if pressed {
                 self.held_btn = self.held_scan(lx, ly);
             }
             // release always clears pressed feedback: C clears it regardless
@@ -11144,7 +11166,7 @@ impl eframe::App for Ft2App {
             // hit rects: bank buttons, swap, src/dest rows): the switcher
             // hides under the config band, nibbles, disk op, the panel
             // overlays and the dialog, so the swallow flag gates it
-            if pressed && !swallowed {
+            if pressed && self.main_controls_live() {
                 self.bank_hit(lx, ly);
                 let b = if self.extended { &framework::SWAP_BANK_EXT } else { &framework::SWAP_BANK };
                 if lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize {
@@ -11205,7 +11227,7 @@ impl eframe::App for Ft2App {
             // C ft2_mouse.c:711: a click on the very corner (0,0) opens the
             // exit dialog (the fullscreen escape hatch); no widget rect
             // covers the corner, so every earlier test has passed it through
-            if pressed && !swallowed && lx == 0 && ly == 0 {
+            if pressed && matches!(self.stack_flags().top(), stack::Layer::Main | stack::Layer::BottomEditor | stack::Layer::TopLeft) && lx == 0 && ly == 0 {
                 self.quit_box_open();
             }
             // sample list scrollbar (566,112,18,28) drag (C SB_SAMPLE_LIST,
@@ -11248,7 +11270,7 @@ impl eframe::App for Ft2App {
                     _ => acc,
                 })
             });
-            if scroll_y != 0.0 && lx >= 421 && !swallowed {
+            if scroll_y != 0.0 && lx >= 421 && self.main_controls_live() {
                 if ly <= 93 {
                     if scroll_y > 0.0 {
                         self.dec_cur_ins();
@@ -11300,12 +11322,10 @@ impl eframe::App for Ft2App {
                     self.transpose_notes(mode, add, all_ins);
                 }
             }
-            // C dispatches pushbuttons before any screen test, so the chrome
-            // column stays live under the config page: the toggle that opened
-            // the page is also the toggle that closes it, and table_panels
-            // must not mute that press
-            let chrome_under_config = self.config_shown && self.chrome_button_at(lx, ly);
-            if pressed && (!swallowed || chrome_under_config) {
+            // the chrome column is dead while any panel is up (C hides it
+            // under the top screens; the user-ordered rule extends that to
+            // the whole lower layer), so its rects never take a press then
+            if pressed && self.main_controls_live() {
                 // C showPatternEditorExtended draws only the pos-ed arrows,
                 // swap, pattern arrows, pattern length and exit over the top
                 // band: the main-screen buttons behind it are not on screen
@@ -17415,10 +17435,10 @@ mod btn_tests {
         assert!(a.scopes_clickable(), "the plain pattern screen keeps the band clickable");
         let mut a = app();
         a.samp_ed_shown = true;
-        assert!(a.scopes_clickable(), "the sample editor keeps the band (C)");
+        assert!(!a.scopes_clickable(), "the SE hides the band (ft2_sample_ed.c:3355)");
         let mut a = app();
         a.inst_ed_shown = true;
-        assert!(a.scopes_clickable(), "the instrument editor keeps the band (C)");
+        assert!(!a.scopes_clickable(), "the IE hides the band (ft2_inst_ed.c:2686)");
         macro_rules! check_scopes_overlay {
             ($field:ident) => {{
                 let mut a = app();
@@ -17520,20 +17540,23 @@ mod btn_tests {
         let mut a = app();
         a.samp_ed_shown = true;
         a.config_shown = true;
-        // the chrome Config rect (359,138,59,16) stays live under the page:
-        // C dispatches pushbuttons before any screen test, so the toggle that
-        // opened the page is also the toggle that closes it
+        // C hides the right menu under the top screens (ft2_gui.c:1168-1180)
+        // and the user-ordered rule kills the whole lower layer while a
+        // panel is up: chrome rects stay chrome by geometry but take no
+        // press and hold nothing
         assert!(a.chrome_button_at(360, 140), "Config rect is chrome");
         assert!(!a.chrome_button_at(100, 100), "page interior is not chrome");
-        assert!(!a.cfg_swallowed_at(360, 140), "chrome column escapes the band");
-        assert!(a.cfg_swallowed_at(100, 100), "page interior still swallowed");
-        // the page's own Exit button (3,155,104,16) is not chrome and stays
-        // inside the band: config_input must see it
+        assert!(!a.main_controls_live(), "chrome dead under the config page");
+        assert_eq!(a.stack_flags().top(), stack::Layer::Top, "config is the top layer");
+        assert!(!a.stack_flags().pattern_live(), "the layer below the page takes nothing");
+        // the page's own Exit button (3,155,104,16) is not chrome: the
+        // config_input gate is the layer, not a rect exemption
         assert!(!a.chrome_button_at(77, 160), "Exit rect is not chrome");
-        assert!(a.cfg_swallowed_at(77, 160), "Exit rect reaches config_input");
-        assert!(!a.cfg_swallowed_at(100, 200), "below the band");
         a.config_shown = false;
-        assert!(!a.cfg_swallowed_at(100, 100), "closed page swallows nothing");
+        assert_eq!(a.stack_flags().top(), stack::Layer::BottomEditor, "SE surfaces again");
+        // the sample editor alone leaves the chrome live (C never hides it
+        // for the bottom editors)
+        assert!(a.main_controls_live(), "SE alone keeps chrome live");
         // the panes are independent in both directions (C showTopScreen vs
         // showBottomScreen): closing the bottom editor leaves the top page up
         // and vice versa
@@ -17639,6 +17662,30 @@ fn widget_blits_switch_pressed_frames() {
     let mut g = crate::video::Video::new();
     crate::inst_ed::draw_radio(&mut g, 0, 0, true, false);
     assert!(e.fb != g.fb, "radio checked differs from unchecked");
+}
+
+#[test]
+fn panel_up_kills_the_lower_layer_and_chrome() {
+    // the user-ordered rule (2026-12-15): while a panel is active no
+    // control on the layer below receives mouse actions, and C hides the
+    // chrome column under the top screens anyway (ft2_gui.c:1168-1180)
+    let mut a = btn_tests::app_pub();
+    a.config_shown = true;
+    a.config_state.screen = config::SCREEN_AUDIO;
+    assert!(!a.main_controls_live());
+    assert_eq!(a.held_scan(380, 140), None, "chrome rect holds nothing under config");
+    let mode = a.play_mode;
+    a.config_input(true, 380, 140, true, false);
+    assert!(a.config_shown, "chrome Config rect cannot close the page");
+    assert_eq!(a.play_mode, mode, "chrome transport rect cannot fire");
+    // the page's own widgets take their presses unimpeded
+    a.config_state.latency = 2;
+    a.config_input(true, 400, 5, true, false);
+    assert_eq!(a.config_state.latency, 0, "radio commits on its own page");
+    // and the same chrome rect is live once the page closes
+    a.config_shown = false;
+    assert!(a.main_controls_live());
+    assert_eq!(a.held_scan(380, 140), Some([359, 138, 59, 16]), "chrome holds again on the main screen");
 }
 
 #[cfg(test)]
