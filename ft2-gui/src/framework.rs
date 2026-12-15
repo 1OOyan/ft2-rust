@@ -334,6 +334,11 @@ pub struct ChromeState<'a> {
     pub sample_bank_offset: u16,
     /// rect of the mouse-held button (C pushbutton pressed state)
     pub held_btn: Option<[u16; 4]>,
+    /// C's hideTopScreen hides the chrome widget classes under the panel
+    /// screens (ft2_gui.c:1168-1186); the frameworks, labels and readouts
+    /// keep drawing, only the widgets themselves vanish. Filled from
+    /// Ft2App::main_controls_live so draw and dispatch read one stack.
+    pub live: bool,
     /// C playMode: the status bar shows "> Editing <" etc. (ft2_video.c:1049)
     pub play_mode: u8,
     /// C config.id_FastLogo / id_TritonProd logo+badge variants
@@ -684,11 +689,16 @@ fn chrome_pos_ed(v: &mut Video, s: &ChromeState) {
         &POSED_REP_UP,
         &POSED_REP_DOWN,
     ] {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        if s.live {
+            draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        }
     }
     // runtime end = song length (static table value 5 is overwritten at draw time)
     // C: setScrollBarEnd(SB_POS_ED, (song.songLength - 1) + 5)
-    draw_scrollbar_v(v, 55, 15, 18, 21, 5, (s.song_length as u32) + 4, s.song_pos as u32);
+    // hideTopLeftMainScreen hides the pos scrollbar with the top-left screens
+    if s.live {
+        draw_scrollbar_v(v, 55, 15, 18, 21, 5, (s.song_length as u32) + 4, s.song_pos as u32);
+    }
     v.text_out_shadow(Font::Font1, 4, 52, PAL_FORGRND, PAL_DSKTOP2, "Songlen.");
     v.text_out_shadow(Font::Font1, 4, 64, PAL_FORGRND, PAL_DSKTOP2, "Repstart");
     draw_pos_ed_nums(v, s, false);
@@ -712,7 +722,9 @@ fn chrome_left_menu(v: &mut Video, s: &ChromeState) {
         &ADD_CHANNELS,
         &SUB_CHANNELS,
     ] {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        if s.live {
+            draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        }
     }
 }
 
@@ -735,7 +747,9 @@ fn chrome_song_box(v: &mut Video, s: &ChromeState) {
         &PATT_EXPAND,
         &PATT_SHRINK,
     ] {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        if s.live {
+            draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        }
     }
     v.text_out_shadow(Font::Font1, 116, 36, PAL_FORGRND, PAL_DSKTOP2, "BPM");
     v.text_out_shadow(Font::Font1, 116, 50, PAL_FORGRND, PAL_DSKTOP2, "Spd.");
@@ -785,7 +799,9 @@ fn chrome_right_menu(v: &mut Video, s: &ChromeState) {
     // right menu
     draw_framework(v, 356, 0, 65, 173, true);
     for b in [&PLAY_SONG, &PLAY_PATT, &STOP, &REC_SONG, &REC_PATT, &DISK_OP, &INSTR_ED, &SMP_ED, &CONFIG, &HELP] {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        if s.live {
+            draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        }
     }
 }
 
@@ -848,9 +864,13 @@ fn chrome_banks_songname(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>)
     // unswapped and 9-16 swapped, at shared rects
     let bstart = if s.instr_bank_swapped { 8 } else { 0 };
     for b in BANK_BUTTONS[bstart..bstart + 8].iter() {
-        draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        if s.live {
+            draw_push_button(v, b, btn_is_held(s.held_btn, b));
+        }
     }
-    draw_push_button(v, &SWAP_BANK, btn_is_held(s.held_btn, &SWAP_BANK));
+    if s.live {
+        draw_push_button(v, &SWAP_BANK, btn_is_held(s.held_btn, &SWAP_BANK));
+    }
 
     // song name
     draw_framework(v, 421, 155, 166, 18, true);
@@ -859,8 +879,12 @@ fn chrome_banks_songname(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>)
         Some((2, 0, o, m)) => (o, m),
         _ => (0, None),
     };
-    let l = crate::box_text_scrolled(v, 426, 159, s.song_name, offs, 156, PAL_FORGRND, 12, mark);
-    if matches!(s.name_edit, Some((2, 0, _, _))) {
+    let l = if s.live {
+        crate::box_text_scrolled(v, 426, 159, s.song_name, offs, 156, PAL_FORGRND, 12, mark)
+    } else {
+        0
+    };
+    if s.live && matches!(s.name_edit, Some((2, 0, _, _))) {
         *cc = Some(l);
     }
 }

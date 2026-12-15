@@ -9222,6 +9222,7 @@ impl eframe::App for Ft2App {
             instr_bank_swapped: self.instr_bank_swapped,
             sample_bank_offset: self.sample_bank_offset as u16,
             held_btn: self.held_btn,
+            live: true,
             play_mode: self.play_mode,
             logo_type: self.logo_type,
             badge_type: self.badge_type,
@@ -9383,9 +9384,11 @@ impl eframe::App for Ft2App {
             } else {
                 let mut state = state;
                 state.held_btn = self.held_btn;
-                if self.extended && self.main_controls_live() {
+                // one stack predicate feeds draw and dispatch alike
+                state.live = self.main_controls_live();
+                if self.extended {
                     framework::draw_main_chrome_ext(&mut self.video, &state);
-                } else if self.main_controls_live() {
+                } else {
                     framework::draw_main_chrome(&mut self.video, &state, &mut chrome_cc);
                 }
                 // C SPRITE_TEXT_CURSOR caret blit; drawn as a 1px bar
@@ -9412,7 +9415,7 @@ impl eframe::App for Ft2App {
                 // C: the scope band (0,92,291,81) stays visible while the
                 // sample editor is open; only the pattern grid is replaced
                 // (C handleRedrawing skips it entirely under the help panel)
-                if !self.help_shown && !self.trim_shown && !self.wav_shown {
+                if self.scopes_clickable() {
                     pattern::draw_scopes_region(&mut self.video, &mut pstate);
                 }
                 if let Some(m) = self.module.as_ref() {
@@ -9465,7 +9468,7 @@ impl eframe::App for Ft2App {
                 // C showInstEditor hides the pattern editor; the scope band
                 // stays (only the Ext editors hide it); C handleRedrawing
                 // skips it under the help panel
-                if !self.help_shown && !self.trim_shown && !self.wav_shown {
+                if self.scopes_clickable() {
                     pattern::draw_scopes_region(&mut self.video, &mut pstate);
                 }
                 if let Some(m) = self.module.as_ref() {
@@ -10110,21 +10113,26 @@ impl eframe::App for Ft2App {
                 ly = usize::MAX;
             }
             self.sysreq_press_consumed = false;
-            if self.nibbles_shown && self.stack_flags().top() == stack::Layer::Top {
+            // the zone tree decides who owns this frame's presses: first
+            // leaf whose rectangle contains the point (windowing-system
+            // rule), so no screen handler ever sees a press outside its
+            // own leaf
+            let zones = stack::build_zones(&self.stack_flags());
+            let hit_owner = stack::zone_at(&zones, lx, ly);
+            if hit_owner == Some(stack::Owner::Nibbles) {
                 self.nibbles_input(lx, ly, pressed, released_primary);
             }
-            let top_layer = self.stack_flags().top();
             if pressed && std::env::var_os("FT2_RECDBG").is_some() {
-                eprintln!("[recdbg] press lx={lx} ly={ly} top={top_layer:?}");
+                eprintln!("[recdbg] press lx={lx} ly={ly} zone={hit_owner:?}");
             }
-            if self.config_shown && top_layer == stack::Layer::Top {
+            if hit_owner == Some(stack::Owner::Config) {
                 if (held_primary || pressed) && std::env::var_os("FT2_RECDBG").is_some() {
                     eprintln!("FT2_HOLD cfg held={held_primary} pressed={pressed} lx={lx} ly={ly}");
                 }
                 self.config_input(held_primary, lx, ly, pressed, released_primary);
             }
             // C scrollbars/drag gates: only a held primary button drives them
-            if self.disk_op_shown && top_layer == stack::Layer::BottomPanel {
+            if hit_owner == Some(stack::Owner::DiskOp) {
                 self.diskop_input(ui, lx, ly, pressed, released_primary);
             }
             // C pushbutton pressed state: remember the held button's rect so
@@ -12800,6 +12808,7 @@ fn dump_chrome_state_mod(module: &ft2_core::data::Module) -> framework::ChromeSt
     framework::ChromeState {
         name_edit: None,
         instr_bank_swapped: false,
+        live: true,
         song_pos,
         song_length: song.song_length,
         loop_start: song.song_loop_start,
@@ -12833,6 +12842,7 @@ fn dump_chrome_state_default(orders: &[u8]) -> framework::ChromeState<'_> {
     framework::ChromeState {
         name_edit: None,
         instr_bank_swapped: false,
+        live: true,
         logo_type: 0,
         badge_type: 0,
         song_pos: 8,
@@ -17435,10 +17445,13 @@ mod btn_tests {
         assert!(a.scopes_clickable(), "the plain pattern screen keeps the band clickable");
         let mut a = app();
         a.samp_ed_shown = true;
-        assert!(!a.scopes_clickable(), "the SE hides the band (ft2_sample_ed.c:3355)");
+        assert!(a.scopes_clickable(), "the plain SE keeps the band (only Ext hides it, ft2_sample_ed.c:3355)");
         let mut a = app();
         a.inst_ed_shown = true;
-        assert!(!a.scopes_clickable(), "the IE hides the band (ft2_inst_ed.c:2686)");
+        assert!(a.scopes_clickable(), "the plain IE keeps the band (ft2_inst_ed.c:2686 is the Ext fn)");
+        let mut a = app();
+        a.se_ext_shown = true;
+        assert!(!a.scopes_clickable(), "the SE Ext hides the band");
         macro_rules! check_scopes_overlay {
             ($field:ident) => {{
                 let mut a = app();

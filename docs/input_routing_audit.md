@@ -81,6 +81,21 @@ Still open (next round): the per-layer widget registries - today each screen's
 hit rects still live in its own input arm; the stack decides *which* layer
 runs, the arms still enumerate *what* it hits.
 
+## Zone tree (shipped 2026-12-15, user-ordered)
+
+The flat stack was the projection of a structure that should exist explicitly:
+a tree of rectangular zones, leaves being the independent panels, the way a
+windowing system splits the screen. `stack.rs` now carries it: `Zone {
+owner, rect, z }`, `build_zones()` per frame (top screens z=100 over the
+whole strip, top-left panels z=90 over the scope band, disk op z=80 over the
+chrome column it covers, editors z=70 over the pattern area, chrome column /
+song box z=50/60 when live, scope z=20, pattern z=10, desktop fallback z=0),
+and `zone_at()` returns the first leaf containing a point. The input entry
+gates (config_input, nibbles_input, diskop_input) now ask the tree for the
+owning leaf instead of comparing screen flags, so a handler can never see a
+press outside its own rectangle - the same rule a window manager applies to
+clicks. Draw keeps its own order; the tree only routes input.
+
 ## Deliberate deviations kept
 
 - Commit timing: pushbutton and config-widget actions fire on press, C fires
