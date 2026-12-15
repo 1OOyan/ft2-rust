@@ -7472,6 +7472,229 @@ impl Ft2App {
         } as u16;
     }
 
+    /// C handlePatternDataMouseDown/Up (ft2_pattern_ed.c:832+, ft2_mouse.c:
+    /// 584): the mark anchor, the extend-while-held band and the release.
+    fn pattern_mark_pointer(&mut self, dlx: f32, dly: f32, pressed_l: bool, pressed_r: bool, held: bool, te_was_active: bool) {
+        if !self.tracker_surface_visible() {
+            return;
+        }
+        let Some(m) = self.module.as_ref() else { return };
+        let nch = m.song.num_channels as i32;
+        let chan_scroll = m.song.num_channels > 8;
+        let step = pattern::pattern_step(m.song.num_channels) as f32;
+        let in_data = (29.0..=602.0).contains(&dlx) && (176.0..=self.pattern_data_bottom()).contains(&dly);
+        if pressed_r && !te_was_active && (176.0..=self.pattern_data_bottom()).contains(&dly) {
+            // C: right button removes pattern marking
+            self.patt_mark = [0; 4];
+            self.dragging_mark = false;
+        } else if pressed_l && !te_was_active && in_data {
+            self.dragging_mark = true;
+            let curr = self.cursor_row as i32;
+            let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
+            let ch = ((dlx - 29.0) / step) as i32;
+            self.mark_anchor = (ch.clamp(0, nch - 1), row.clamp(0, 1023));
+        } else if pressed_l && !te_was_active && !in_data {
+            self.dragging_mark = false;
+        }
+        if self.dragging_mark && held {
+            let curr = self.position.map_or(0, |(_, _, r)| r as i32);
+            // extend the mark (C mark rows/channels); no edge
+            // scrolling: the wheel is the only scroll input
+            let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
+            let ch = ((dlx - 29.0) / step) as i32;
+            let (ac, ar) = self.mark_anchor;
+            let ch2 = ch.clamp(0, nch - 1);
+            let row2 = row.clamp(0, 1023);
+            self.patt_mark = [ac.min(ch2), ac.max(ch2), ar.min(row2), ar.max(row2) + 1];
+            self.check_mark_limits();
+        }
+        if !held {
+            self.dragging_mark = false;
+        }
+    }
+
+    /// C sbPosEdPos + handleScrollBarsWhileMouseDown: the position scrollbar
+    /// grab-on-thumb follows, grab-outside jumps and follows, every move
+    /// seeks the song.
+    fn pos_sb_pointer(&mut self, lx: usize, ly: usize, pressed: bool, held_primary: bool) {
+        if !self.top_band_visible() {
+            return;
+        }
+        let (bx, by, bw, bh) = if self.extended {
+            (55i32, 15i32, 18i32, 23i32)
+        } else {
+            (55i32, 15i32, 18i32, 21i32)
+        };
+        let in_track = lx >= bx as usize && lx < (bx + bw) as usize && ly >= by as usize && ly < (by + bh) as usize;
+        let page = 5u32;
+        let end = self.module.as_ref().map(|m| m.song.song_length as u32 + 4).unwrap_or(5);
+        let cur = if self.playing {
+            self.position.map_or(0u32, |(p, _, _)| p as u32)
+        } else {
+            self.module.as_ref().map(|m| m.song.song_pos.max(0) as u32).unwrap_or(0)
+        };
+        let (ty, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
+        let my = ly as i32;
+        let on_thumb = my >= ty as i32 && my < (ty + th) as i32;
+        let bias = if on_thumb { my - ty as i32 } else { (th / 2) as i32 };
+        if in_track && pressed {
+            if !on_thumb {
+                // C testScrollBarMouseDown: outside-thumb clicks jump immediately
+                self.pos_sb_move(my, bias, by, bh, orig, th, end);
+            }
+            self.pos_sb_drag = Some((bias, my));
+        }
+        // C handleScrollBarsWhileMouseDown: once grabbed the drag
+        // follows the pointer anywhere; only the arm needs the track
+        if held_primary && self.pos_sb_drag.is_some() {
+            if let Some((dbias, last_y)) = self.pos_sb_drag {
+                if my != last_y {
+                    self.pos_sb_drag = Some((dbias, my));
+                    self.pos_sb_move(my, dbias, by, bh, orig, th, end);
+                }
+            }
+        }
+    }
+
+    /// C mouseWheelHandler (ft2_mouse.c:457) region dispatch.
+    fn wheel_dispatch(&mut self, wd: f32, lx: usize, ly: usize) {
+        if wd == 0.0 || self.sysreq.is_some() || self.text_edit.is_some() {
+            return;
+        }
+        let notches = ((wd.abs() / 40.0).round() as i32).clamp(1, 4);
+        let up = wd > 0.0;
+        for _ in 0..notches {
+            if self.extended && self.tracker_surface_visible() {
+                if ly <= 52 {
+                    if lx <= 111 {
+                        self.pos_ed_seek(up);
+                    } else if lx >= 386 {
+                        if up {
+                            self.dec_cur_ins();
+                        } else {
+                            self.inc_cur_ins();
+                        }
+                    } else {
+                        self.wheel_row_step(!up);
+                    }
+                } else {
+                    self.wheel_row_step(!up);
+                }
+            } else if ly < 173 {
+                if self.help_shown {
+                    if up {
+                        help::help_scroll_up(&mut self.help_state);
+                        help::help_scroll_up(&mut self.help_state);
+                    } else {
+                        help::help_scroll_down(&mut self.help_state);
+                        help::help_scroll_down(&mut self.help_state);
+                    }
+                } else if self.disk_op_shown {
+                    // C disk-op list scrolls at 3x speed
+                    for _ in 0..3 {
+                        self.diskop_list_wheel(up);
+                    }
+                } else if self.config_shown {
+                    if self.config_state.screen == config::SCREEN_AUDIO && (110..356).contains(&lx) && ly <= 173 {
+                        let st = &mut self.config_state;
+                        if ly < 87 {
+                            st.dev_out_scroll = (st.dev_out_scroll + if up { -1 } else { 1 }).max(0);
+                        } else {
+                            st.dev_in_scroll = (st.dev_in_scroll + if up { -1 } else { 1 }).max(0);
+                        }
+                    } else if self.config_state.screen == config::SCREEN_MIDI && (110..504).contains(&lx) && ly <= 173 {
+                        let st = &mut self.config_state;
+                        st.midi_scroll = (st.midi_scroll + if up { -1 } else { 1 }).max(0);
+                    }
+                }
+                // the chrome columns hide under the config band, so
+                // the config screen blocks this wheel branch just
+                // like the full-screen overlays (C: the config page
+                // covers that strip of the screen); the editors keep
+                // the columns visible and the wheel stays live
+                if self.top_band_visible() {
+                    if lx >= 421 && ly <= 173 {
+                        if ly <= 93 {
+                            if up {
+                                self.dec_cur_ins();
+                            } else {
+                                self.inc_cur_ins();
+                            }
+                        } else if up {
+                            self.dec_cur_smp();
+                        } else {
+                            self.inc_cur_smp();
+                        }
+                    } else if !self.disk_op_shown && lx <= 111 && ly <= 76 {
+                        self.pos_ed_seek(up);
+                    }
+                }
+            } else if !self.playing && self.tracker_surface_visible() {
+                self.wheel_row_step(!up);
+            }
+        }
+    }
+
+    /// C sample list scrollbar (566,112,18,28) drag with grab bias and the
+    /// outside-thumb jump.
+    fn smp_sb_pointer(&mut self, lx: usize, ly: usize, pressed: bool, held_primary: bool) {
+        if self.top_band_visible() && (566..584).contains(&lx) && (112..140).contains(&ly) && pressed {
+            let (end, page) = (16i32, 5i32);
+            let (thumb_y, thumb_h, _orig) = framework::scrollbar_v_thumb(112, 28, page as u32, end as u32, self.sample_bank_offset as u32);
+            let bias = framework::grab_bias(ly as i32, thumb_y as i32, thumb_h as i32);
+            self.dragging_smp_sb = Some((bias, ly as i32));
+            let on_thumb = ly as i32 >= thumb_y as i32 && (ly as i32) < (thumb_y + thumb_h) as i32;
+            if !on_thumb {
+                // C scrollBarMouseDown track branch: jump on the spot
+                let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 112, 28, thumb_h as i32, thumb_h as i32, end, false);
+                self.sample_bank_offset = pos.clamp(0, end - page) as u8;
+            }
+        }
+        // C handleScrollBarsWhileMouseDown: once grabbed the drag
+        // follows the pointer anywhere; only the arm needs the track
+        if held_primary && self.dragging_smp_sb.is_some() {
+            if let Some((bias, last_y)) = self.dragging_smp_sb {
+                let (end, page) = (16i32, 5i32);
+                let (_, thumb_h, orig) = framework::scrollbar_v_thumb(112, 28, page as u32, end as u32, self.sample_bank_offset as u32);
+                if (ly as i32 != last_y || pressed) && end > page {
+                    self.dragging_smp_sb = Some((bias, ly as i32));
+                    let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 112, 28, thumb_h as i32, orig as i32, end, false);
+                    self.sample_bank_offset = pos.clamp(0, end - page) as u8;
+                }
+            }
+        }
+        if !held_primary {
+            self.dragging_smp_sb = None;
+        }
+    }
+
+    /// C wheel over the switcher (ft2_mouse.c:467/543): up = dec.
+    fn switcher_wheel(&mut self, scroll_y: f32, lx: usize, ly: usize) {
+        if scroll_y != 0.0 && lx >= 421 && self.main_controls_live() {
+            if ly <= 93 {
+                if scroll_y > 0.0 {
+                    self.dec_cur_ins();
+                } else {
+                    self.inc_cur_ins();
+                }
+            } else {
+                if scroll_y > 0.0 {
+                    self.dec_cur_smp();
+                } else {
+                    self.inc_cur_smp();
+                }
+            }
+        }
+    }
+
+    /// C ft2_mouse.c:711: a click on the very corner (0,0) opens the
+    /// exit dialog (the fullscreen escape hatch).
+    fn corner_exit(&mut self, lx: usize, ly: usize, pressed: bool) {
+        if pressed && matches!(self.stack_flags().top(), stack::Layer::Main | stack::Layer::BottomEditor | stack::Layer::TopLeft) && lx == 0 && ly == 0 {
+            self.quit_box_open();
+        }
+    }
+
     /// C pbDiskOpListUp/Down one notch: the 15-row window slides
     fn diskop_list_wheel(&mut self, up: bool) {
         let Some(st) = self.disk_op_state.as_mut() else { return };
@@ -10292,40 +10515,7 @@ impl eframe::App for Ft2App {
             let (dlx, dly) = (locald.x, locald.y);
             let pattern_mode = self.tracker_surface_visible();
             if pattern_mode {
-                if let Some(m) = self.module.as_ref() {
-                    let nch = m.song.num_channels as i32;
-                    let chan_scroll = m.song.num_channels > 8;
-                    let step = pattern::pattern_step(m.song.num_channels) as f32;
-                    let in_data = (29.0..=602.0).contains(&dlx) && (176.0..=self.pattern_data_bottom()).contains(&dly);
-                    if pressed_r && !te_was_active && (176.0..=self.pattern_data_bottom()).contains(&dly) {
-                        // C: right button removes pattern marking
-                        self.patt_mark = [0; 4];
-                        self.dragging_mark = false;
-                    } else if pressed_l && !te_was_active && in_data {
-                        self.dragging_mark = true;
-                        let curr = self.cursor_row as i32;
-                        let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
-                        let ch = ((dlx - 29.0) / step) as i32;
-                        self.mark_anchor = (ch.clamp(0, nch - 1), row.clamp(0, 1023));
-                    } else if pressed_l && !te_was_active && !in_data {
-                        self.dragging_mark = false;
-                    }
-                    if self.dragging_mark && held {
-                        let curr = self.position.map_or(0, |(_, _, r)| r as i32);
-                        // extend the mark (C mark rows/channels); no edge
-                        // scrolling: the wheel is the only scroll input
-                        let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
-                        let ch = ((dlx - 29.0) / step) as i32;
-                        let (ac, ar) = self.mark_anchor;
-                        let ch2 = ch.clamp(0, nch - 1);
-                        let row2 = row.clamp(0, 1023);
-                        self.patt_mark = [ac.min(ch2), ac.max(ch2), ar.min(row2), ar.max(row2) + 1];
-                        self.check_mark_limits();
-                    }
-                    if !held {
-                        self.dragging_mark = false;
-                    }
-                }
+                self.pattern_mark_pointer(dlx, dly, pressed_l, pressed_r, held, te_was_active);
             }
         }
 
@@ -10405,42 +10595,7 @@ impl eframe::App for Ft2App {
             // every move seeks the song (setSongPos clamps to the last order)
             // the pos scrollbar lives in the top band: the editors keep it
             // visible (C), the panel overlays and the config page hide it
-            if self.top_band_visible() {
-                let (bx, by, bw, bh) = if self.extended {
-                    (55i32, 15i32, 18i32, 23i32)
-                } else {
-                    (55i32, 15i32, 18i32, 21i32)
-                };
-                let in_track = lx >= bx as usize && lx < (bx + bw) as usize && ly >= by as usize && ly < (by + bh) as usize;
-                let page = 5u32;
-                let end = self.module.as_ref().map(|m| m.song.song_length as u32 + 4).unwrap_or(5);
-                let cur = if self.playing {
-                    self.position.map_or(0u32, |(p, _, _)| p as u32)
-                } else {
-                    self.module.as_ref().map(|m| m.song.song_pos.max(0) as u32).unwrap_or(0)
-                };
-                let (ty, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
-                let my = ly as i32;
-                let on_thumb = my >= ty as i32 && my < (ty + th) as i32;
-                let bias = if on_thumb { my - ty as i32 } else { (th / 2) as i32 };
-                if in_track && pressed {
-                    if !on_thumb {
-                        // C testScrollBarMouseDown: outside-thumb clicks jump immediately
-                        self.pos_sb_move(my, bias, by, bh, orig, th, end);
-                    }
-                    self.pos_sb_drag = Some((bias, my));
-                }
-                // C handleScrollBarsWhileMouseDown: once grabbed the drag
-                // follows the pointer anywhere; only the arm needs the track
-                if held_primary && self.pos_sb_drag.is_some() {
-                    if let Some((dbias, last_y)) = self.pos_sb_drag {
-                        if my != last_y {
-                            self.pos_sb_drag = Some((dbias, my));
-                            self.pos_sb_move(my, dbias, by, bh, orig, th, end);
-                        }
-                    }
-                }
-            }
+            self.pos_sb_pointer(lx, ly, pressed, held_primary);
             // C sample editor extension DSP basics on the current sample:
             // the tool panel only exists inside the sample editor screens,
             // and closing them drops the tool so a stale smp_tool can never
@@ -10981,80 +11136,7 @@ impl eframe::App for Ft2App {
                     _ => acc,
                 })
             });
-            if wd != 0.0 && self.sysreq.is_none() && self.text_edit.is_none() {
-                let notches = ((wd.abs() / 40.0).round() as i32).clamp(1, 4);
-                let up = wd > 0.0;
-                for _ in 0..notches {
-                    if self.extended && self.tracker_surface_visible() {
-                        if ly <= 52 {
-                            if lx <= 111 {
-                                self.pos_ed_seek(up);
-                            } else if lx >= 386 {
-                                if up {
-                                    self.dec_cur_ins();
-                                } else {
-                                    self.inc_cur_ins();
-                                }
-                            } else {
-                                self.wheel_row_step(!up);
-                            }
-                        } else {
-                            self.wheel_row_step(!up);
-                        }
-                    } else if ly < 173 {
-                        if self.help_shown {
-                            if up {
-                                help::help_scroll_up(&mut self.help_state);
-                                help::help_scroll_up(&mut self.help_state);
-                            } else {
-                                help::help_scroll_down(&mut self.help_state);
-                                help::help_scroll_down(&mut self.help_state);
-                            }
-                        } else if self.disk_op_shown {
-                            // C disk-op list scrolls at 3x speed
-                            for _ in 0..3 {
-                                self.diskop_list_wheel(up);
-                            }
-                        } else if self.config_shown {
-                            if self.config_state.screen == config::SCREEN_AUDIO && (110..356).contains(&lx) && ly <= 173 {
-                                let st = &mut self.config_state;
-                                if ly < 87 {
-                                    st.dev_out_scroll = (st.dev_out_scroll + if up { -1 } else { 1 }).max(0);
-                                } else {
-                                    st.dev_in_scroll = (st.dev_in_scroll + if up { -1 } else { 1 }).max(0);
-                                }
-                            } else if self.config_state.screen == config::SCREEN_MIDI && (110..504).contains(&lx) && ly <= 173 {
-                                let st = &mut self.config_state;
-                                st.midi_scroll = (st.midi_scroll + if up { -1 } else { 1 }).max(0);
-                            }
-                        }
-                        // the chrome columns hide under the config band, so
-                        // the config screen blocks this wheel branch just
-                        // like the full-screen overlays (C: the config page
-                        // covers that strip of the screen); the editors keep
-                        // the columns visible and the wheel stays live
-                        if self.top_band_visible() {
-                            if lx >= 421 && ly <= 173 {
-                                if ly <= 93 {
-                                    if up {
-                                        self.dec_cur_ins();
-                                    } else {
-                                        self.inc_cur_ins();
-                                    }
-                                } else if up {
-                                    self.dec_cur_smp();
-                                } else {
-                                    self.inc_cur_smp();
-                                }
-                            } else if !self.disk_op_shown && lx <= 111 && ly <= 76 {
-                                self.pos_ed_seek(up);
-                            }
-                        }
-                    } else if !self.playing && self.tracker_surface_visible() {
-                        self.wheel_row_step(!up);
-                    }
-                }
-            }
+            self.wheel_dispatch(wd, lx, ly);
             // channel scrollbar (28,385,576,13): drag scrolls the channel
             // window with C's grab bias: the thumb keeps the offset it was
             // grabbed at instead of snapping its center under the cursor
@@ -11473,39 +11555,10 @@ impl eframe::App for Ft2App {
             // C ft2_mouse.c:711: a click on the very corner (0,0) opens the
             // exit dialog (the fullscreen escape hatch); no widget rect
             // covers the corner, so every earlier test has passed it through
-            if pressed && matches!(self.stack_flags().top(), stack::Layer::Main | stack::Layer::BottomEditor | stack::Layer::TopLeft) && lx == 0 && ly == 0 {
-                self.quit_box_open();
-            }
+            self.corner_exit(lx, ly, pressed);
             // sample list scrollbar (566,112,18,28) drag (C SB_SAMPLE_LIST,
             // page 5 / end 16, dynamic thumb) with C's grab bias
-            if self.top_band_visible() && (566..584).contains(&lx) && (112..140).contains(&ly) && pressed {
-                let (end, page) = (16i32, 5i32);
-                let (thumb_y, thumb_h, _orig) = framework::scrollbar_v_thumb(112, 28, page as u32, end as u32, self.sample_bank_offset as u32);
-                let bias = framework::grab_bias(ly as i32, thumb_y as i32, thumb_h as i32);
-                self.dragging_smp_sb = Some((bias, ly as i32));
-                let on_thumb = ly as i32 >= thumb_y as i32 && (ly as i32) < (thumb_y + thumb_h) as i32;
-                if !on_thumb {
-                    // C scrollBarMouseDown track branch: jump on the spot
-                    let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 112, 28, thumb_h as i32, thumb_h as i32, end, false);
-                    self.sample_bank_offset = pos.clamp(0, end - page) as u8;
-                }
-            }
-            // C handleScrollBarsWhileMouseDown: once grabbed the drag
-            // follows the pointer anywhere; only the arm needs the track
-            if held_primary && self.dragging_smp_sb.is_some() {
-                if let Some((bias, last_y)) = self.dragging_smp_sb {
-                    let (end, page) = (16i32, 5i32);
-                    let (_, thumb_h, orig) = framework::scrollbar_v_thumb(112, 28, page as u32, end as u32, self.sample_bank_offset as u32);
-                    if (ly as i32 != last_y || pressed) && end > page {
-                        self.dragging_smp_sb = Some((bias, ly as i32));
-                        let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 112, 28, thumb_h as i32, orig as i32, end, false);
-                        self.sample_bank_offset = pos.clamp(0, end - page) as u8;
-                    }
-                }
-            }
-            if !held_primary {
-                self.dragging_smp_sb = None;
-            }
+            self.smp_sb_pointer(lx, ly, pressed, held_primary);
             // wheel over the switcher (ft2_mouse.c:467/543): up = dec
             let scroll_y = ui.input(|i| {
                 i.raw.events.iter().fold(0.0f32, |acc, ev| match ev {
@@ -11516,21 +11569,7 @@ impl eframe::App for Ft2App {
                     _ => acc,
                 })
             });
-            if scroll_y != 0.0 && lx >= 421 && self.main_controls_live() {
-                if ly <= 93 {
-                    if scroll_y > 0.0 {
-                        self.dec_cur_ins();
-                    } else {
-                        self.inc_cur_ins();
-                    }
-                } else {
-                    if scroll_y > 0.0 {
-                        self.dec_cur_smp();
-                    } else {
-                        self.inc_cur_smp();
-                    }
-                }
-            }
+            self.switcher_wheel(scroll_y, lx, ly);
             if pressed && self.about_shown {
                 if std::env::var_os("FT2_RECDBG").is_some() {
                     eprintln!("[recdbg] exit-about press lx={lx} ly={ly}");
@@ -13443,6 +13482,54 @@ mod btn_tests {
         ins.note2sample_lut[47] = 0;
         m.instruments[1] = Some(ins);
         m
+    }
+
+    /// The extracted pointer surfaces: pattern mark anchor/extend/release,
+    /// pos scrollbar grab/jump, sample list scrollbar jump, wheel row step,
+    /// switcher wheel and the corner exit (C ft2_mouse.c).
+    #[test]
+    fn extracted_pointer_surfaces_match_c() {
+        let mut a = app();
+        // pattern mark: press in the data area anchors, held drag extends,
+        // release drops the drag flag, right press clears the mark
+        a.pattern_mark_pointer(100.0, 200.0, true, false, true, false);
+        assert!(a.dragging_mark, "press in the data area arms the mark");
+        assert!(
+            a.patt_mark[0] == a.patt_mark[1] && a.patt_mark[3] == a.patt_mark[2] + 1,
+            "first click marks a single cell (C handlePatternDataMouseDown)"
+        );
+        a.pattern_mark_pointer(300.0, 300.0, false, false, true, false);
+        assert!(a.patt_mark[0] <= a.patt_mark[1] && a.patt_mark[2] < a.patt_mark[3], "held drag extends the mark");
+        a.pattern_mark_pointer(300.0, 300.0, false, false, false, false);
+        assert!(!a.dragging_mark, "release drops the drag flag");
+        a.pattern_mark_pointer(100.0, 200.0, false, true, false, false);
+        assert_eq!(a.patt_mark, [0; 4], "right press clears the mark");
+        // pos scrollbar: outside-thumb press jumps and grabs
+        if let Some(m) = a.module.as_mut() {
+            m.song.song_length = 20;
+            m.song.song_pos = 2;
+        }
+        a.pos_sb_pointer(56, 15, true, false);
+        assert!(a.pos_sb_drag.is_some(), "pos sb grab arms the drag");
+        if let Some(m) = a.module.as_mut() {
+            assert!(m.song.song_pos < 2, "outside-thumb press jumps toward the click");
+        }
+        // sample list scrollbar: outside-thumb press jumps the bank
+        a.sample_bank_offset = 0;
+        a.smp_sb_pointer(570, 138, true, false);
+        assert!(a.sample_bank_offset > 0, "smp sb outside-thumb press jumps");
+        // wheel over the pattern steps the row (not playing)
+        a.playing = false;
+        a.cursor_row = 5;
+        a.wheel_dispatch(-40.0, 300, 200);
+        assert_eq!(a.cursor_row, 6, "wheel down steps the cursor row");
+        // wheel over the switcher steps the instrument
+        a.switcher_wheel(-40.0, 450, 50);
+        assert_eq!(a.cur_instr, 2, "wheel over the switcher incs the instrument");
+        // the corner opens the exit dialog on a modified song
+        a.song_modified = true;
+        a.corner_exit(0, 0, true);
+        assert!(a.sysreq.is_some(), "corner click opens the quit box");
     }
 
     #[test]
