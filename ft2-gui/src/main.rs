@@ -4798,6 +4798,9 @@ impl Ft2App {
 
     /// C pbSfx button band + normalization checkbox clicks
     fn sfx_click(&mut self, lx: usize, ly: usize, pressed: bool) {
+        if std::env::var_os("FT2_RECDBG").is_some() && pressed {
+            eprintln!("[recdbg] sfx_click lx={lx} ly={ly}");
+        }
         if !pressed {
             return;
         }
@@ -14112,6 +14115,21 @@ mod btn_tests {
         // close direction still works through the flags
         a.open_transpose();
         assert!(a.transpose_shown);
+    }
+
+    #[test]
+    fn smpfx_back_button_closes_the_panel() {
+        let mut a = app();
+        a.samp_ed_shown = true;
+        a.smpfx_shown = true;
+        // Back... rect (300,382,50,16)
+        a.sfx_click(320, 390, true);
+        assert!(!a.smpfx_shown, "Back closes the effects panel");
+        // and the data-area block must stay live under the open panel
+        a.smpfx_shown = true;
+        let len = 100i32;
+        samp_ed::edit_sample_press(&mut a.samp_ed_state, len, 200, 250);
+        assert!(a.samp_ed_state.edit_draw.is_some(), "hand-edit arms under the panel");
     }
 
     #[test]
