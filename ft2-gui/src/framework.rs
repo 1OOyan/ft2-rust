@@ -359,6 +359,32 @@ pub fn sb_pos_from_scroll(scroll: i32, x: i32, w: i32, thumb_w: i32, orig: i32, 
     ((sp as f64 * end as f64) / length as f64 + 0.5) as i32
 }
 
+/// C drawScrollBar fixed-thumb branch (ft2_scrollbars.c:222-243): the thumb
+/// is a PAL_BUTTONS block with a 3D bevel - light top-left / dark
+/// bottom-right while unpressed, a dark border on all sides while the bar
+/// is pressed (C's SCROLLBAR_PRESSED state).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_scrollbar_fixed_h(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, end: i32, pressed: bool) {
+    v.fill_rect(x, y, w, h, PAL_BCKGRND);
+    let tx = sb_thumb_fixed_h(x as i32, w as i32, pos, end);
+    let tw = (15.min(w as i32)).min(w as i32 + x as i32 - tx);
+    let ty = y + 1;
+    let th = h - 2;
+    if tw <= 0 || th == 0 {
+        return;
+    }
+    v.fill_rect(tx as usize, ty, tw as usize, th, PAL_BUTTONS);
+    if !pressed {
+        v.h_line(tx as usize, ty, (tw - 1) as usize, PAL_BUTTON1);
+        v.v_line(tx as usize, ty + 1, th - 2, PAL_BUTTON1);
+        v.h_line(tx as usize, ty + th - 1, (tw - 1) as usize, PAL_BUTTON2);
+        v.v_line((tx + tw - 1) as usize, ty, th, PAL_BUTTON2);
+    } else {
+        v.h_line(tx as usize, ty, tw as usize, PAL_BUTTON2);
+        v.v_line(tx as usize, ty + 1, th - 1, PAL_BUTTON2);
+    }
+}
+
 /// C `drawScrollBar` dynamic horizontal thumb (ft2_scrollbars.c:198-257).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_scrollbar_h(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: u32, page: u32, end: u32) {

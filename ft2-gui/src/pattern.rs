@@ -530,6 +530,8 @@ pub struct PatternState<'a> {
     pub ie_ch: u32,
     pub ie_prg: u32,
     pub ie_bend: u32,
+    /// C scrollBar->state mirror: the extension midi bar id being pressed
+    pub ie_sb: Option<usize>,
     /// C ui.sampleEditorExtShown chrome
     pub se_ext: bool,
     /// C updateAdvEdit: hexOutBg of srcInstr/curInstr at (92,113)/(92,126)
@@ -676,9 +678,9 @@ fn blit_checkbox(v: &mut Video, x: usize, y: usize, on: bool) {
 fn ie_ext_widgets(v: &mut Video, s: &PatternState) {
     blit_checkbox(v, 3, 112, s.ie_midi_on);
     blit_checkbox(v, 172, 112, s.ie_mute);
-    crate::framework::draw_scrollbar_h(v, 195, 130, 70, 13, s.ie_ch, 1, 15);
-    crate::framework::draw_scrollbar_h(v, 195, 144, 70, 13, s.ie_prg, 1, 127);
-    crate::framework::draw_scrollbar_h(v, 195, 158, 70, 13, s.ie_bend, 1, 36);
+    crate::framework::draw_scrollbar_fixed_h(v, 195, 130, 70, 13, s.ie_ch as i32, 15, s.ie_sb == Some(0));
+    crate::framework::draw_scrollbar_fixed_h(v, 195, 144, 70, 13, s.ie_prg as i32, 127, s.ie_sb == Some(1));
+    crate::framework::draw_scrollbar_fixed_h(v, 195, 158, 70, 13, s.ie_bend as i32, 36, s.ie_sb == Some(2));
     // C drawMIDICh/Prg/Bend readouts: dec2 at (156,132), dec3 at (149,146),
     // dec2 at (156,160)
     use crate::video::{Font, PAL_DESKTOP, PAL_FORGRND};

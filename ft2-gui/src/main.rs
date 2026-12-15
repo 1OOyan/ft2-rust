@@ -5916,8 +5916,8 @@ impl Ft2App {
         }) else {
             return 0;
         };
-        let (thumb_x, thumb_w, _orig) = framework::sb_thumb_h(x, w, cur, 1, end);
-        framework::grab_bias(lx as i32, thumb_x, thumb_w)
+        let thumb_x = framework::sb_thumb_fixed_h(x, w, cur, end);
+        framework::grab_bias(lx as i32, thumb_x, 15)
     }
 
     fn tool_sb_drag(&mut self, lx: usize) {
@@ -5930,16 +5930,11 @@ impl Ft2App {
             (3, 0) => (smp_tools::MIX_SB.0 as i32, smp_tools::MIX_SB.2 as i32, 100),
             _ => return,
         };
-        let cur = match (self.smp_tool, idx) {
-            (1, 0) => (self.tool_state.rel as i32 + 36).clamp(0, end - 1),
-            (2, 0) => self.tool_state.n_echo,
-            (2, 1) => self.tool_state.distance,
-            (2, 2) => self.tool_state.vol_change,
-            (3, 0) => self.tool_state.balance as i32,
+        match (self.smp_tool, idx) {
+            (1, 0) | (2, 0) | (2, 1) | (2, 2) | (3, 0) => {}
             _ => return,
         };
-        let (_, thumb_w, orig) = framework::sb_thumb_h(x, w, cur, 1, end);
-        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, x, w, thumb_w, orig, end, false).clamp(0, end - 1);
+        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, x, w, 15, 15, end, true).clamp(0, end - 1);
         match (self.smp_tool, idx) {
             (1, 0) => self.tool_state.rel = (pos - 36) as i8,
             (2, 0) => self.tool_state.n_echo = pos,
@@ -6453,14 +6448,8 @@ impl Ft2App {
                 if lx >= *x && lx < *x + *w && ly >= *y && ly < *y + *h {
                     let val = if si == 0 { self.vol_start } else { self.vol_end };
                     let pos = (200.0 + val) as i32;
-                    let thumb_w = 5usize;
-                    let span = (*w - thumb_w) as f32;
-                    let thumb_x = *x + (((span / 399.0) * pos as f32 + 0.5) as usize).min(*w - thumb_w);
-                    let bias = if lx >= thumb_x && lx < thumb_x + thumb_w {
-                        (lx - thumb_x) as i32
-                    } else {
-                        (thumb_w / 2) as i32
-                    };
+                    let thumb_x = framework::sb_thumb_fixed_h(*x as i32, *w as i32, pos, 400);
+                    let bias = framework::grab_bias(lx as i32, thumb_x, 15);
                     self.vol_drag = Some((si as u8, bias));
                     self.vol_sb_set(si, lx);
                 }
@@ -6479,11 +6468,8 @@ impl Ft2App {
     /// thumb travel, val = pos - 200 snapped
     fn vol_sb_set(&mut self, si: usize, mx: usize) {
         let (x, _y, w, _h) = samp_ed::VOL_SBS[si];
-        let thumb_w = 5usize;
-        let span = (w - thumb_w) as i32;
         let bias = self.vol_drag.map(|(_, b)| b).unwrap_or(0);
-        let cl = (mx as i32 - x as i32 - bias).clamp(0, span);
-        let pos = (cl as f32 * 400.0 / span as f32 + 0.5) as i32;
+        let pos = framework::sb_pos_from_scroll(mx as i32 - bias, x as i32, w as i32, 15, 15, 400, true);
         let val = samp_ed::vol_snap(pos - 200);
         if si == 0 {
             self.vol_start = val as f64;
@@ -8625,6 +8611,7 @@ impl eframe::App for Ft2App {
                 .and_then(|i| i.as_ref())
                 .map(|i| i.mute)
                 .unwrap_or(false),
+            ie_sb: self.inst_ed_state.sb_drag.map(|(i, _)| i),
             ie_ch: self
                 .module
                 .as_ref()
@@ -8751,7 +8738,7 @@ impl eframe::App for Ft2App {
                             smpfx::draw_sfx_input(&mut self.video, inp);
                         }
                     } else if self.vol_box_shown {
-                        samp_ed::draw_vol_box(&mut self.video, self.vol_start, self.vol_end, self.held_btn);
+                        samp_ed::draw_vol_box(&mut self.video, self.vol_start, self.vol_end, self.held_btn, self.vol_drag.map(|(s, _)| s));
                     }
                 }
             } else if self.inst_ed_shown {
@@ -8785,6 +8772,7 @@ impl eframe::App for Ft2App {
                         &active,
                         self.held_btn,
                         env_live,
+                        self.inst_ed_state.sb_drag.map(|(i, _)| i),
                     );
                 }
             } else {
@@ -8815,6 +8803,7 @@ impl eframe::App for Ft2App {
                 }
                 if self.config_shown {
                     self.config_state.held = self.cfg_held;
+                    self.config_state.sb_pressed = self.cfg_sb.map(|(i, _)| i);
                     let mut config_cc: Option<usize> = None;
                     config::draw_config(
                         &mut self.video,
@@ -8928,11 +8917,11 @@ impl eframe::App for Ft2App {
                         .map(|s| s.length.max(0))
                 })
                 .unwrap_or(0);
-            smp_tools::draw_resample_box(&mut self.video, &self.tool_state, len);
+            smp_tools::draw_resample_box(&mut self.video, &self.tool_state, len, self.tool_sb.map(|(i, _)| i));
         } else if self.smp_tool == 2 {
-            smp_tools::draw_echo_box(&mut self.video, &self.tool_state);
+            smp_tools::draw_echo_box(&mut self.video, &self.tool_state, self.tool_sb.map(|(i, _)| i));
         } else if self.smp_tool == 3 {
-            smp_tools::draw_mix_box(&mut self.video, &self.tool_state);
+            smp_tools::draw_mix_box(&mut self.video, &self.tool_state, self.tool_sb.map(|(i, _)| i));
         }
         // C okBox modal paints over everything before the frame upload
         if let Some(sr) = self.sysreq.clone() {
@@ -12059,6 +12048,7 @@ fn dump_pattern_state<'a>(module_owned: &'a Option<ft2_core::data::Module>, mute
         inst_ext: false,
         ie_midi_on: false,
         ie_mute: false,
+        ie_sb: None,
         ie_ch: 0,
         ie_prg: 0,
         ie_bend: 0,
@@ -15514,6 +15504,7 @@ mod btn_tests {
                     inst_ext: false,
                     ie_midi_on: false,
                     ie_mute: false,
+                    ie_sb: None,
                     ie_ch: 0,
                     ie_prg: 0,
                     ie_bend: 0,
@@ -16392,6 +16383,7 @@ mod framework_gate_tests {
                     inst_ext: false,
                     ie_midi_on: false,
                     ie_mute: false,
+                    ie_sb: None,
                     ie_ch: 0,
                     ie_prg: 0,
                     ie_bend: 0,

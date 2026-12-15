@@ -14,7 +14,7 @@ use ft2_core::data::Module;
 use ft2_core::tables::{AMIGA_PERIOD_LUT, LINEAR_PERIOD_LUT};
 
 use crate::framework::{draw_framework, draw_push_button, PushButton};
-use crate::video::{Font, Video, PAL_BCKGRND, PAL_BLCKMRK, PAL_BLCKTXT, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_DESKTOP, PAL_DSKTOP2, PAL_FORGRND, PAL_PATTEXT};
+use crate::video::{Font, Video, PAL_BCKGRND, PAL_BLCKMRK, PAL_BLCKTXT, PAL_DESKTOP, PAL_DSKTOP2, PAL_FORGRND, PAL_PATTEXT};
 
 // ---------------------------------------------------------------------------
 // Bitmap assets extracted through C's loadBMPs (one byte per pixel, palette
@@ -520,26 +520,6 @@ fn write_envelope(v: &mut Video, module: &Module, env_num: i32, cur_instr: u16, 
 // drawScrollBar fixed-thumb branch.
 // ---------------------------------------------------------------------------
 
-fn draw_scrollbar_h(v: &mut Video, x: usize, y: usize, w: usize, h: usize, end: u32, pos: u32) {
-    v.fill_rect(x, y, w, h, PAL_BCKGRND);
-    let (thumb_x, thumb_w) = if end == 0 {
-        (x + 1, w - 2)
-    } else {
-        let pos = pos.min(end);
-        let length = (w - FIXED_THUMB_SIZE) as f64;
-        let d = (length / end as f64) * pos as f64;
-        let tx = x + (d + 0.5) as usize;
-        (tx.min(x + w - FIXED_THUMB_SIZE), FIXED_THUMB_SIZE)
-    };
-    let (thumb_y, thumb_h) = (y + 1, h - 2);
-    v.fill_rect(thumb_x, thumb_y, thumb_w, thumb_h, PAL_BUTTONS);
-    // unpressed inner borders
-    v.h_line(thumb_x, thumb_y, thumb_w - 1, PAL_BUTTON1);
-    v.v_line(thumb_x, thumb_y + 1, thumb_h - 2, PAL_BUTTON1);
-    v.h_line(thumb_x, thumb_y + thumb_h - 1, thumb_w - 1, PAL_BUTTON2);
-    v.v_line(thumb_x + thumb_w - 1, thumb_y, thumb_h, PAL_BUTTON2);
-}
-
 // ---------------------------------------------------------------------------
 // Checkbox / radio blits
 // ---------------------------------------------------------------------------
@@ -619,6 +599,7 @@ pub fn draw_inst_editor(
     active: &[bool; 96],
     held: Option<[u16; 4]>,
     env_live: Option<(u16, u16)>,
+    sb_pressed: Option<usize>,
 ) {
     // frameworks (C showInstEditor drawFramework calls)
     draw_framework(v, 0, 173, 438, 87, true);
@@ -675,7 +656,16 @@ pub fn draw_inst_editor(
         ins.map_or(0, |i| i.auto_vib.sweep as u32),
     ];
     for (i, &(x, y, w, h, end)) in INST_SCROLLBARS.iter().enumerate() {
-        draw_scrollbar_h(v, x as usize, y as usize, w as usize, h as usize, end, positions[i]);
+        crate::framework::draw_scrollbar_fixed_h(
+            v,
+            x as usize,
+            y as usize,
+            w as usize,
+            h as usize,
+            positions[i] as i32,
+            end as i32,
+            sb_pressed == Some(i),
+        );
     }
 
     // pushbuttons
@@ -1693,7 +1683,7 @@ mod tests {
     fn draws_without_panic_and_marks_pixels() {
         let m = test_module();
         let mut v = Video::new();
-        draw_inst_editor(&mut v, &m, 1, 0, [0, 0], &[false; 96], None, None);
+        draw_inst_editor(&mut v, &m, 1, 0, [0, 0], &[false; 96], None, None, None);
         // envelope dot at point (0,64): 7+0=7, 64-64=0 +189 => (7,189)
         assert_eq!(v.fb[189 * 632 + 7], PAL_BLCKTXT);
         // checkbox gfx pixel (0,0) of the checked VENV box at (3,175)
@@ -1701,7 +1691,7 @@ mod tests {
         // scrollbar thumb present inside the volume bar (thumb row = y+1;
         // the unpressed top border overpaints it with PAL_BUTTON1)
         let row = &v.fb[176 * 632 + 544..176 * 632 + 544 + 62];
-        assert!(row.contains(&PAL_BUTTON1));
+        assert!(row.contains(&crate::video::PAL_BUTTON1));
         // piano: white key C-4 at x=8 y=351 draws its first bitmap pixel
         assert_eq!(v.fb[351 * 632 + 8], WHITE_KEYS[0]);
     }

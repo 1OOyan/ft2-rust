@@ -127,6 +127,9 @@ pub struct ConfigState {
     pub midi_scroll: i32,
     /// rect of the held button (C pushbutton pressed state)
     pub held: Option<[u16; 4]>,
+    /// C scrollBar->state mirror: the config bar id currently pressed so
+    /// its fixed thumb draws C's pressed bevel
+    pub sb_pressed: Option<u8>,
 }
 
 /// C's DEFAULT_AUDIO_DEV_STR (ft2_audioselector.h:5): the list's first
@@ -251,6 +254,7 @@ impl Default for ConfigState {
             midi_devs: Vec::new(),
             midi_scroll: 0,
             held: None,
+            sb_pressed: None,
         }
     }
 }
@@ -476,8 +480,8 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
         blit_radio(v, [180, 251, 322][i], 156, st.input_rate as usize == i);
     }
     // amp + master volume horizontal scrollbars (fixed thumb)
-    draw_hscroll(v, 543, 117, 65, 13, st.amp as i32 - 1, 31, 31);
-    draw_hscroll(v, 543, 143, 65, 13, st.master_vol as i32, 256, 256);
+    draw_hscroll(v, 543, 117, 65, 13, st.amp as i32 - 1, 31, 31, st.sb_pressed == Some(2));
+    draw_hscroll(v, 543, 143, 65, 13, st.master_vol as i32, 256, 256, st.sb_pressed == Some(3));
     // amp/master-vol arrows
     for (x, y, cap) in [(522, 117, "\x03"), (608, 117, "\x04"), (522, 143, "\x03"), (608, 143, "\x04")] {
         draw_push_button(
@@ -499,12 +503,9 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
 /// amp/master-vol dials: FIXED_THUMB_SIZE wide, x = (w - thumb) * pos / end
 /// rounded, clamped and shrunk inside the bar like C's drawScrollBar.
 #[allow(clippy::too_many_arguments)]
-fn draw_hscroll(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, end: i32, max: i32) {
-    v.fill_rect(x, y, w, h, 0);
+fn draw_hscroll(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, end: i32, max: i32, pressed: bool) {
     let _ = max;
-    let tx = crate::framework::sb_thumb_fixed_h(x as i32, w as i32, pos, end);
-    let tw = (15.min(w as i32)).min(w as i32 + x as i32 - tx);
-    v.fill_rect(tx as usize, y + 1, tw as usize, h - 2, crate::video::PAL_PATTEXT);
+    crate::framework::draw_scrollbar_fixed_h(v, x, y, w, h, pos, end, pressed);
 }
 
 /// C showConfigScreen CONFIG_SCREEN_LAYOUT branch (chrome + labels; the
@@ -648,9 +649,9 @@ fn draw_palette_editor(v: &mut Video, st: &ConfigState) {
     v.char_out_shadow(Font::Font1, 503, 17, PAL_FORGRND, PAL_DESKTOP, b'R');
     v.char_out_shadow(Font::Font1, 503, 31, PAL_FORGRND, PAL_DESKTOP, b'G');
     v.char_out_shadow(Font::Font1, 503, 45, PAL_FORGRND, PAL_DESKTOP, b'B');
-    draw_hscroll_fixed(v, 536, 15, 70, 13, cur[0] as i32, 0, 63);
-    draw_hscroll_fixed(v, 536, 29, 70, 13, cur[1] as i32, 0, 63);
-    draw_hscroll_fixed(v, 536, 43, 70, 13, cur[2] as i32, 0, 63);
+    draw_hscroll_fixed(v, 536, 15, 70, 13, cur[0] as i32, 0, 63, st.sb_pressed == Some(4));
+    draw_hscroll_fixed(v, 536, 29, 70, 13, cur[1] as i32, 0, 63, st.sb_pressed == Some(5));
+    draw_hscroll_fixed(v, 536, 43, 70, 13, cur[2] as i32, 0, 63, st.sb_pressed == Some(6));
     for (y, cap) in [(15, "\x03"), (29, "\x03"), (43, "\x03")] {
         draw_push_button(
             v,
@@ -679,7 +680,7 @@ fn draw_palette_editor(v: &mut Video, st: &ConfigState) {
     }
     // C showPaletteEditor: the contrast row
     v.text_out_shadow(Font::Font1, 516, 59, PAL_FORGRND, PAL_DESKTOP, "Contrast:");
-    draw_hscroll_fixed(v, 536, 71, 70, 13, st.pal_contrast_cur() as i32, 0, 100);
+    draw_hscroll_fixed(v, 536, 71, 70, 13, st.pal_contrast_cur() as i32, 0, 100, st.sb_pressed == Some(7));
     for (x, cap) in [(513, "\x03"), (606, "\x04")] {
         draw_push_button(
             v,
@@ -806,12 +807,9 @@ impl ConfigState {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_hscroll_fixed(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, min: i32, max: i32) {
-    v.fill_rect(x, y, w, h, 0);
+fn draw_hscroll_fixed(v: &mut Video, x: usize, y: usize, w: usize, h: usize, pos: i32, min: i32, max: i32, pressed: bool) {
     let _ = min;
-    let tx = crate::framework::sb_thumb_fixed_h(x as i32, w as i32, pos, max);
-    let tw = (15.min(w as i32)).min(w as i32 + x as i32 - tx);
-    v.fill_rect(tx as usize, y + 1, tw as usize, h - 2, crate::video::PAL_PATTEXT);
+    crate::framework::draw_scrollbar_fixed_h(v, x, y, w, h, pos, max, pressed);
 }
 
 /// C showConfigScreen CONFIG_SCREEN_MISCELLANEOUS branch.
@@ -914,7 +912,7 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usiz
     v.fill_rect(571, 123, 20, 8, PAL_DESKTOP);
     v.text_out_fixed(Font::Font1, 571, 123, PAL_FORGRND, PAL_DESKTOP, &format!("{:+03}", st.midi_transp));
     v.text_out_fixed(Font::Font1, 525, 160, PAL_FORGRND, PAL_DESKTOP, &format!("{}", st.midi_sens));
-    draw_hscroll_fixed(v, 578, 158, 29, 13, st.midi_sens as i32, 0, 200);
+    draw_hscroll_fixed(v, 578, 158, 29, 13, st.midi_sens as i32, 0, 200, st.sb_pressed == Some(9));
     // default directory textboxes
     let dirs = [&st.def_mods, &st.def_instrs, &st.def_samps, &st.def_patts, &st.def_tracks];
     for (i, d) in dirs.iter().enumerate() {

@@ -641,7 +641,7 @@ pub fn vol_snap(val: i32) -> i32 {
 }
 
 /// C drawSampleVolumeBox: box, labels, signed readouts, buttons, scrollbars
-pub fn draw_vol_box(v: &mut crate::video::Video, start: f64, end: f64, held: Option<[u16; 4]>) {
+pub fn draw_vol_box(v: &mut crate::video::Video, start: f64, end: f64, held: Option<[u16; 4]>, vol_sb: Option<u8>) {
     use crate::video::{Font, PAL_BUTTON1, PAL_BUTTON2, PAL_BUTTONS, PAL_FORGRND};
     const X: usize = 166;
     const Y: usize = 230;
@@ -702,9 +702,9 @@ pub fn draw_vol_box(v: &mut crate::video::Video, start: f64, end: f64, held: Opt
     for b in VOL_ARROWS.iter() {
         crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(held, b));
     }
-    let sb_pos = |val: f64| -> u32 { (200.0 + val).clamp(0.0, 400.0) as u32 };
-    crate::framework::draw_scrollbar_h(v, VOL_SBS[0].0, VOL_SBS[0].1, VOL_SBS[0].2, VOL_SBS[0].3, sb_pos(start), 1, 400);
-    crate::framework::draw_scrollbar_h(v, VOL_SBS[1].0, VOL_SBS[1].1, VOL_SBS[1].2, VOL_SBS[1].3, sb_pos(end), 1, 400);
+    let sb_pos = |val: f64| -> i32 { (200.0 + val).clamp(0.0, 400.0) as i32 };
+    crate::framework::draw_scrollbar_fixed_h(v, VOL_SBS[0].0, VOL_SBS[0].1, VOL_SBS[0].2, VOL_SBS[0].3, sb_pos(start), 400, vol_sb == Some(0));
+    crate::framework::draw_scrollbar_fixed_h(v, VOL_SBS[1].0, VOL_SBS[1].1, VOL_SBS[1].2, VOL_SBS[1].3, sb_pos(end), 400, vol_sb == Some(1));
 }
 
 /// C applyVolumeThread: ramp the amplitude over the marked range (or the

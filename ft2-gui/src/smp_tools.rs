@@ -77,7 +77,7 @@ pub fn draw_box(v: &mut crate::video::Video, x: i32, y: i32, w: i32, h: i32) {
     v.h_line((x + 2) as usize, (y + h - 3) as usize, (w - 4) as usize, PAL_BUTTON1);
 }
 
-pub fn draw_resample_box(v: &mut crate::video::Video, st: &ToolState, len: i32) {
+pub fn draw_resample_box(v: &mut crate::video::Video, st: &ToolState, len: i32, tool_sb: Option<u8>) {
     let (x, y, w, h) = RES_BOX;
     draw_box(v, x, y, w, h);
     v.text_out_shadow(Font::Font1, 215, 236, PAL_FORGRND, PAL_BUTTON2, "Rel. h.tones");
@@ -125,19 +125,19 @@ pub fn draw_resample_box(v: &mut crate::video::Video, st: &ToolState, len: i32) 
             false,
         );
     }
-    crate::framework::draw_scrollbar_h(
+    crate::framework::draw_scrollbar_fixed_h(
         v,
         RES_SB.0 as usize,
         RES_SB.1 as usize,
         RES_SB.2 as usize,
         RES_SB.3 as usize,
-        (st.rel as i32 + 36) as u32,
-        1,
-        RES_SB_END,
+        st.rel as i32 + 36,
+        RES_SB_END as i32,
+        tool_sb == Some(0),
     );
 }
 
-pub fn draw_echo_box(v: &mut crate::video::Video, st: &ToolState) {
+pub fn draw_echo_box(v: &mut crate::video::Video, st: &ToolState, tool_sb: Option<u8>) {
     let (x, y, w, h) = ECHO_BOX;
     draw_box(v, x, y, w, h);
     v.text_out_shadow(Font::Font1, 177, 226, PAL_FORGRND, PAL_BUTTON2, "Number of echoes");
@@ -173,39 +173,39 @@ pub fn draw_echo_box(v: &mut crate::video::Video, st: &ToolState) {
             false,
         );
     }
-    crate::framework::draw_scrollbar_h(
+    crate::framework::draw_scrollbar_fixed_h(
         v,
         ECHO_N_SB.0 as usize,
         ECHO_N_SB.1 as usize,
         ECHO_N_SB.2 as usize,
         ECHO_N_SB.3 as usize,
-        st.n_echo as u32,
-        1,
+        st.n_echo,
         64,
+        tool_sb == Some(0),
     );
-    crate::framework::draw_scrollbar_h(
+    crate::framework::draw_scrollbar_fixed_h(
         v,
         ECHO_D_SB.0 as usize,
         ECHO_D_SB.1 as usize,
         ECHO_D_SB.2 as usize,
         ECHO_D_SB.3 as usize,
-        st.distance as u32,
-        1,
+        st.distance,
         16384,
+        tool_sb == Some(1),
     );
-    crate::framework::draw_scrollbar_h(
+    crate::framework::draw_scrollbar_fixed_h(
         v,
         ECHO_F_SB.0 as usize,
         ECHO_F_SB.1 as usize,
         ECHO_F_SB.2 as usize,
         ECHO_F_SB.3 as usize,
-        st.vol_change as u32,
-        1,
+        st.vol_change,
         100,
+        tool_sb == Some(2),
     );
 }
 
-pub fn draw_mix_box(v: &mut crate::video::Video, st: &ToolState) {
+pub fn draw_mix_box(v: &mut crate::video::Video, st: &ToolState, tool_sb: Option<u8>) {
     let (x, y, w, h) = MIX_BOX;
     draw_box(v, x, y, w, h);
     v.text_out_shadow(Font::Font1, 198, 246, PAL_FORGRND, PAL_BUTTON2, "Mixing balance");
@@ -224,15 +224,15 @@ pub fn draw_mix_box(v: &mut crate::video::Video, st: &ToolState) {
             false,
         );
     }
-    crate::framework::draw_scrollbar_h(
+    crate::framework::draw_scrollbar_fixed_h(
         v,
         MIX_SB.0 as usize,
         MIX_SB.1 as usize,
         MIX_SB.2 as usize,
         MIX_SB.3 as usize,
-        st.balance as u32,
-        1,
+        st.balance as i32,
         100,
+        tool_sb == Some(0),
     );
 }
 
