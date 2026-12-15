@@ -9400,30 +9400,32 @@ impl eframe::App for Ft2App {
                 } else {
                     (55i32, 15i32, 18i32, 21i32)
                 };
-                if lx >= bx as usize && lx < (bx + bw) as usize && ly >= by as usize && ly < (by + bh) as usize {
-                    let page = 5u32;
-                    let end = self.module.as_ref().map(|m| m.song.song_length as u32 + 4).unwrap_or(5);
-                    let cur = if self.playing {
-                        self.position.map_or(0u32, |(p, _, _)| p as u32)
-                    } else {
-                        self.module.as_ref().map(|m| m.song.song_pos.max(0) as u32).unwrap_or(0)
-                    };
-                    let (ty, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
-                    let my = ly as i32;
-                    let on_thumb = my >= ty as i32 && my < (ty + th) as i32;
-                    let bias = if on_thumb { my - ty as i32 } else { (th / 2) as i32 };
-                    if pressed {
-                        if !on_thumb {
-                            // C testScrollBarMouseDown: outside-thumb clicks jump immediately
-                            self.pos_sb_move(my, bias, by, bh, orig, th, end);
-                        }
-                        self.pos_sb_drag = Some((bias, my));
-                    } else if held_primary {
-                        if let Some((dbias, last_y)) = self.pos_sb_drag {
-                            if my != last_y {
-                                self.pos_sb_drag = Some((dbias, my));
-                                self.pos_sb_move(my, dbias, by, bh, orig, th, end);
-                            }
+                let in_track = lx >= bx as usize && lx < (bx + bw) as usize && ly >= by as usize && ly < (by + bh) as usize;
+                let page = 5u32;
+                let end = self.module.as_ref().map(|m| m.song.song_length as u32 + 4).unwrap_or(5);
+                let cur = if self.playing {
+                    self.position.map_or(0u32, |(p, _, _)| p as u32)
+                } else {
+                    self.module.as_ref().map(|m| m.song.song_pos.max(0) as u32).unwrap_or(0)
+                };
+                let (ty, th, orig) = framework::scrollbar_v_thumb(by as usize, bh as usize, page, end, cur);
+                let my = ly as i32;
+                let on_thumb = my >= ty as i32 && my < (ty + th) as i32;
+                let bias = if on_thumb { my - ty as i32 } else { (th / 2) as i32 };
+                if in_track && pressed {
+                    if !on_thumb {
+                        // C testScrollBarMouseDown: outside-thumb clicks jump immediately
+                        self.pos_sb_move(my, bias, by, bh, orig, th, end);
+                    }
+                    self.pos_sb_drag = Some((bias, my));
+                }
+                // C handleScrollBarsWhileMouseDown: once grabbed the drag
+                // follows the pointer anywhere; only the arm needs the track
+                if held_primary && self.pos_sb_drag.is_some() {
+                    if let Some((dbias, last_y)) = self.pos_sb_drag {
+                        if my != last_y {
+                            self.pos_sb_drag = Some((dbias, my));
+                            self.pos_sb_move(my, dbias, by, bh, orig, th, end);
                         }
                     }
                 }
@@ -9627,9 +9629,6 @@ impl eframe::App for Ft2App {
                     let sb = [(130usize, 15u32), (144, 127), (158, 36)];
                     for (k, (sy, end)) in sb.iter().enumerate() {
                         let inbar = (195..265).contains(&lx) && ly >= *sy && ly < (*sy + 13);
-                        if !inbar {
-                            continue;
-                        }
                         let cur = match k {
                             0 => ins.midi_channel as usize,
                             1 => ins.midi_program as usize,
@@ -9637,7 +9636,7 @@ impl eframe::App for Ft2App {
                         };
                         // C setScrollBarThumbCoords fixed-thumb placement
                         let thumb_x = 195 + ((((70 - 15) * cur) as f32 / *end as f32) + 0.5) as usize;
-                        if pressed {
+                        if inbar && pressed {
                             let bias = if lx >= thumb_x && lx < thumb_x + 15 {
                                 lx as i32 - thumb_x as i32
                             } else {
@@ -9652,7 +9651,11 @@ impl eframe::App for Ft2App {
                                     _ => ins.midi_bend = pos.min(36) as i16,
                                 }
                             }
-                        } else if held_primary && matches!(self.ie_sb, Some((dk, _)) if dk == k) {
+                        }
+                        // C handleScrollBarsWhileMouseDown: once grabbed the
+                        // drag follows the pointer anywhere; only the arm
+                        // needs the bar rect
+                        if held_primary && matches!(self.ie_sb, Some((dk, _)) if dk == k) {
                             if let Some((_, bias)) = self.ie_sb {
                                 let pos = ie_sb_pos(lx as i32, bias, *end);
                                 match k {
@@ -9695,49 +9698,51 @@ impl eframe::App for Ft2App {
                     }
                 }
                 // subject scrollbar drag (611,15,18,143, page 15, end subjLen)
-                if (611..629).contains(&lx) && (15..158).contains(&ly) {
-                    if pressed {
-                        self.dragging_help_sb = true;
+                if (611..629).contains(&lx) && (15..158).contains(&ly) && pressed {
+                    self.dragging_help_sb = true;
+                }
+                // C handleScrollBarsWhileMouseDown: the grabbed drag follows
+                // the pointer anywhere; only the arm needs the track rect
+                if held_primary && self.dragging_help_sb {
+                    let subj_len = self.help_state.recs.get(self.help_state.subj).map(|r| r.len()).unwrap_or(0) as u32;
+                    let (h, y0) = (143usize, 15usize);
+                    let page = 15u32;
+                    let end = subj_len.max(page);
+                    let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
+                    let span = h - thumb_h;
+                    if span > 0 && end > page {
+                        let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
+                        help::help_scroll_set_pos(&mut self.help_state, newp.clamp(0, (end - page) as i32));
                     }
-                    if self.dragging_help_sb {
-                        let subj_len = self.help_state.recs.get(self.help_state.subj).map(|r| r.len()).unwrap_or(0) as u32;
-                        let (h, y0) = (143usize, 15usize);
-                        let page = 15u32;
-                        let end = subj_len.max(page);
-                        let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
-                        let span = h - thumb_h;
-                        if span > 0 && end > page {
-                            let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
-                            help::help_scroll_set_pos(&mut self.help_state, newp.clamp(0, (end - page) as i32));
-                        }
-                    }
-                } else if pressed {
+                }
+                if !held_primary {
                     self.dragging_help_sb = false;
                 }
             }
             // position scrollbar (55,15,18,21): drag seeks the song position;
             // a band resident, so the overlays and the config page hide it
             // along with the rest of the top band
-            if self.top_band_visible() && (55..73).contains(&lx) && (15..36).contains(&ly) {
-                if pressed {
-                    self.dragging_pos = true;
-                }
-                if self.dragging_pos && self.module.is_some() {
-                    let end = self.module.as_ref().map(|m| m.song.song_length as u32 + 4).unwrap_or(5);
-                    let page = 5u32;
-                    let (h, y0) = (21usize, 15usize);
-                    let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
-                    let span = h - thumb_h;
-                    if span > 0 && end > page {
-                        let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
-                        let np = newp.clamp(0, (end - page) as i32) as u16;
-                        let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
-                        if np != sp {
-                            self.seek(np as i16, r as i16);
-                        }
+            if self.top_band_visible() && (55..73).contains(&lx) && (15..36).contains(&ly) && pressed {
+                self.dragging_pos = true;
+            }
+            // C handleScrollBarsWhileMouseDown: the grabbed drag follows the
+            // pointer anywhere; only the arm needs the track rect
+            if held_primary && self.dragging_pos && self.module.is_some() {
+                let end = self.module.as_ref().map(|m| m.song.song_length as u32 + 4).unwrap_or(5);
+                let page = 5u32;
+                let (h, y0) = (21usize, 15usize);
+                let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
+                let span = h - thumb_h;
+                if span > 0 && end > page {
+                    let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
+                    let np = newp.clamp(0, (end - page) as i32) as u16;
+                    let (sp, _, r) = self.position.unwrap_or((0, 0, 0));
+                    if np != sp {
+                        self.seek(np as i16, r as i16);
                     }
                 }
-            } else if pressed {
+            }
+            if !held_primary {
                 self.dragging_pos = false;
             }
             // sample editor interactions (C showSampleEditor mouse handlers)
@@ -10010,7 +10015,9 @@ impl eframe::App for Ft2App {
             if (28..604).contains(&lx) && (385..398).contains(&ly) && pressed && !te_was_active && self.tracker_surface_visible() {
                 self.dragging_chan = true;
             }
-            if held_primary && self.dragging_chan && (28..604).contains(&lx) && (385..398).contains(&ly) {
+            // C handleScrollBarsWhileMouseDown: once grabbed the drag
+            // follows the pointer anywhere; only the arm needs the track
+            if held_primary && self.dragging_chan {
                 if let Some(m) = self.module.as_ref() {
                     let end = m.song.num_channels as u32;
                     let page = 8u32;
@@ -10439,21 +10446,22 @@ impl eframe::App for Ft2App {
             }
             // sample list scrollbar (566,112,18,28) drag (C SB_SAMPLE_LIST,
             // page 5 / end 16, dynamic thumb)
-            if self.top_band_visible() && (566..584).contains(&lx) && (112..140).contains(&ly) {
-                if pressed {
-                    self.dragging_smp_sb = true;
+            if self.top_band_visible() && (566..584).contains(&lx) && (112..140).contains(&ly) && pressed {
+                self.dragging_smp_sb = true;
+            }
+            // C handleScrollBarsWhileMouseDown: once grabbed the drag
+            // follows the pointer anywhere; only the arm needs the track
+            if held_primary && self.dragging_smp_sb {
+                let (h, y0) = (28usize, 112usize);
+                let (end, page) = (16u32, 5u32);
+                let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
+                let span = h - thumb_h;
+                if span > 0 && end > page {
+                    let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
+                    self.sample_bank_offset = newp.clamp(0, (end - page) as i32) as u8;
                 }
-                if self.dragging_smp_sb {
-                    let (h, y0) = (28usize, 112usize);
-                    let (end, page) = (16u32, 5u32);
-                    let thumb_h = ((((h as f32 / end as f32) * page as f32) + 0.5) as usize).max(5).min(h);
-                    let span = h - thumb_h;
-                    if span > 0 && end > page {
-                        let newp = (((ly as f32 - y0 as f32 - thumb_h as f32 / 2.0) * (end as f32 - page as f32)) / span as f32).round() as i32;
-                        self.sample_bank_offset = newp.clamp(0, (end - page) as i32) as u8;
-                    }
-                }
-            } else if pressed {
+            }
+            if !held_primary {
                 self.dragging_smp_sb = false;
             }
             // wheel over the switcher (ft2_mouse.c:467/543): up = dec
