@@ -9482,6 +9482,8 @@ impl eframe::App for Ft2App {
                     0 | 4 | 6 | 7 | 8 | 9 => {}
                     _ => self.samp_ext_op(op),
                 }
+                lx = usize::MAX;
+                ly = usize::MAX;
             }
             if self.wav_shown && pressed {
                 self.wav_click(lx, ly);
@@ -10897,7 +10899,7 @@ impl eframe::App for Ft2App {
                     {
                         self.digit_entry(k);
                     }
-                } else {
+                } else if self.pattern_keys_active() {
                     self.note_entry_pk(k, pk);
                     self.digit_entry(k);
                     // C grave (ft2_keyboard.c:331) edit-skip cycle and the
@@ -10931,7 +10933,7 @@ impl eframe::App for Ft2App {
         // and arms rec), right solos the channel (C channelMode); C gates
         // the band on ui.scopesShown as of the event, mirrored here by the
         // frame-start panel snapshot
-        if !panels_at_input {
+        if !panels_at_input && (self.samp_ed_shown || self.inst_ed_shown) && !self.help_shown && !self.trim_shown && !self.wav_shown {
             if let Some(nch) = self.module.as_ref().map(|m| m.song.num_channels) {
                 let rects = pattern::scope_rects(nch);
                 if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
@@ -11016,6 +11018,17 @@ impl Ft2App {
             self.drain_warns();
         }
         true
+    }
+
+    /// C's handleEditKeys runs the note/digit/F-jump keys only while the
+    /// pattern editor is the bottom screen (ui.patternEditorShown): the
+    /// instrument and sample editors - including their extended panels -
+    /// replace it, and the modal dialog eats everything earlier in the
+    /// chain. The config band, help, about, nibbles, transpose and disk op
+    /// keep the pattern editor visible in C, so note entry stays live under
+    /// them.
+    fn pattern_keys_active(&self) -> bool {
+        !(self.sysreq.is_some() || self.inst_ed_shown || self.samp_ed_shown || self.se_ext_shown || self.inst_ext_shown)
     }
 
     fn open_sysreq(&mut self, buttons: Vec<&'static str>, action: SysAction, headline: &str, text: &str) {
@@ -13527,6 +13540,36 @@ mod btn_tests {
         check_overlay!(disk_op_shown);
         a.open_sysreq(vec!["OK"], SysAction::None, "t", "m");
         assert!(!a.tracker_surface_visible(), "the modal dialog blocks tracker input");
+    }
+
+    /// C's patternEditorShown gate for note/digit/F-jump keys: the editor
+    /// screens and their extended panels take the keys away, the config
+    /// band and the top overlays keep them (C keeps the pattern editor
+    /// visible under those)
+    #[test]
+    fn pattern_keys_active_matrix() {
+        let mut a = app();
+        assert!(a.pattern_keys_active());
+        a.config_shown = true;
+        assert!(a.pattern_keys_active());
+        a.help_shown = true;
+        assert!(a.pattern_keys_active());
+        a.help_shown = false;
+        a.config_shown = false;
+        macro_rules! check {
+            ($field:ident) => {{
+                a.$field = true;
+                assert!(!a.pattern_keys_active(), stringify!($field));
+                a.$field = false;
+                assert!(a.pattern_keys_active(), stringify!($field));
+            }};
+        }
+        check!(inst_ed_shown);
+        check!(samp_ed_shown);
+        check!(se_ext_shown);
+        check!(inst_ext_shown);
+        a.open_sysreq(vec!["OK"], SysAction::None, "t", "m");
+        assert!(!a.pattern_keys_active());
     }
 
     #[test]

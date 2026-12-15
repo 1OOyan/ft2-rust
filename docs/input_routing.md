@@ -51,6 +51,8 @@ ft2_gui.c:1257 `showBottomScreen`).
 | pos scrollbar drag | scrollbar block | predicate + `!config_shown` |
 | sample tool panel | tool block | `smp_tool != 0` + SE screens shown; Ctrl+P/Ctrl+X clear the tool |
 | instrument/sample editor widgets | IE/SE click blocks | their own shown flags (unchanged) |
+| note/digit/F-jump keys | general key chain tail | `pattern_keys_active` (C patternEditorShown gate) |
+| scope band clicks | scope click block | panel overlay list + SE/IE shown + not help/trim/wav (mirrors draw) |
 
 ## Leaks the audit closed
 
@@ -74,6 +76,16 @@ ft2_gui.c:1257 `showBottomScreen`).
    okBox; C gives the dialog every key (Enter = first button,
    Escape = close). The chain now opens with `sysreq_key`, which also
    restores the missing keyboard close/confirm for the dialog.
+8. Fourth pass: the scope-click band was live on every screen that is
+   not one of the panel overlays, while the scope band is only drawn
+   inside the instrument/sample editors (and not under help/trim/wav) -
+   clicks on the main screen hit invisible scope rects and toggled mute/
+   solo; the click block now mirrors the draw condition. Note/digit/F-jump
+   keys stayed live behind the instrument and sample editors and their
+   extended panels, where C's handleEditKeys gate (patternEditorShown)
+   keeps them off - a new `pattern_keys_active` predicate carries that
+   gate, pinned by its own matrix test. The extended sample-editor block
+   swallows lx/ly after acting, like the wav and trim blocks.
 
 Pre-existing stricter-than-C gates (pat_keys excluding help/about,
 text_click under sysreq) were kept: the audit's direction is that
