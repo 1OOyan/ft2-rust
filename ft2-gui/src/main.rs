@@ -9962,6 +9962,11 @@ impl eframe::App for Ft2App {
                             });
                             let len = len.unwrap_or(0);
                             samp_ed::edit_sample_press(&mut self.samp_ed_state, len, lx as i32, ly as i32);
+                            // C editSampleData press: pauseAudio() freezes the
+                            // device so the song does not run while hand-drawing
+                            if let Some(pl) = self.player.as_mut() {
+                                pl.pause(true);
+                            }
                         }
                         if right_held && self.samp_ed_state.edit_draw.is_some() {
                             let shift = ui.input(|i| i.modifiers.shift);
@@ -9993,6 +9998,11 @@ impl eframe::App for Ft2App {
                             }
                         }
                         self.song_modified = true;
+                        // C mouseButtonUpHandler right branch: resumeAudio()
+                        // unlocks the device the hand-edit paused
+                        if let Some(pl) = self.player.as_mut() {
+                            pl.pause(false);
+                        }
                         if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                             if let Some(ins) = m.instrument(self.cur_instr as usize) {
                                 p.sync_instr(self.cur_instr, ins);

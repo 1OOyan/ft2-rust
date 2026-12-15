@@ -25,7 +25,6 @@ pub struct Engine {
     pub play_mode: i8,
     pub song_playing: bool,
     pub music_paused: bool,
-    pub audio_paused: bool,
     /// C pauseAudio(): the playback device is frozen (live sampling)
     pub device_paused: bool,
     /// Set when song playback reaches the end (loop start) during WAV render.
@@ -107,7 +106,6 @@ impl Engine {
             play_mode: PLAYMODE_IDLE,
             song_playing: false,
             music_paused: false,
-            audio_paused: false,
             device_paused: false,
             wav_reached_end: false,
             bxx_overflow: false,

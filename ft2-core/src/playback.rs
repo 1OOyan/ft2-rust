@@ -481,6 +481,11 @@ impl AudioThread {
             }
             Command::Pause { on } => {
                 if let Some(e) = self.engine.as_mut() {
+                    if on {
+                        // C pauseAudio purges the voices on every pause
+                        // call, nested ones included
+                        e.stop_voices();
+                    }
                     e.device_paused = on;
                 }
             }
