@@ -179,18 +179,14 @@ impl Engine {
         }
         {
             let ch = &mut self.channels[ch_idx];
-            // user-requested deviation from ft2-clone: cut the voice on
-            // key-off outright. C calls resetVolumes right after keyOff,
-            // which restores outVol from oldVol, so a C note-off only cuts
-            // through envelope sustain release or instrument fadeout and
-            // plain instruments keep sounding; forcing the fadeout speed
-            // makes C's own fadeout-on-key-off path reach zero on the next
-            // tick for every instrument shape. The cut sits before the
-            // instrument lookup: a channel whose slot went missing (a
-            // pattern wrote instr 0 over a jam voice) must still go
-            // silent on key-off, else its voice rings forever.
+            // C keyOff (ft2_replayer.c:415): flag the channel, clamp the
+            // volume envelope tick when the envelope runs, zero the volumes
+            // when it does not. The tick-0 caller then runs resetVolumes,
+            // which restores outVol from oldVol, so a plain instrument keeps
+            // sounding through a note-off exactly like the original clone:
+            // the cut only ever comes from the envelope sustain release or
+            // the fadeout-on-key-off branch.
             ch.key_off = true;
-            ch.fadeout_speed = u16::MAX;
         }
         let instr_num = self.channels[ch_idx].instr_num as usize;
         let ins = match self.module.instrument(instr_num) {
@@ -214,8 +210,9 @@ impl Engine {
                 ch.status |= CS_UPDATE_VOL | CS_USE_QUICK_VOLRAMP;
             }
 
-            // FT2 logic bug: pan envelope check uses volEnvFlags
-            if !ins.vol_env.sustain_on() {
+            // C keyOff's pan clamp keys on the pan envelope flags (the
+            // "FT2 logic bug!" line at ft2_replayer.c:434)
+            if !ins.pan_env.enabled() {
                 let pos = ch.pan_env_pos as usize;
                 if pos < 12 {
                     let tick = ch.pan_env_tick;

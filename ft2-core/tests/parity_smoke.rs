@@ -104,11 +104,52 @@ fn apply_sustain_env(m: &mut Module) {
     };
     ins.vol_env.points[0] = (0, 64);
     ins.vol_env.points[1] = (1, 64);
-    ins.vol_env.length = 2;
-    ins.vol_env.sustain = 0;
+    ins.vol_env.points[2] = (2, 0);
+    ins.vol_env.length = 3;
+    ins.vol_env.sustain = 1;
     ins.vol_env.loop_start = 0;
     ins.vol_env.loop_end = 1;
     ins.vol_env.flags |= 1 | ft2_core::consts::ENV_SUSTAIN | ft2_core::consts::ENV_LOOP;
+}
+
+/// C instrument fadeout speed: values above 32768 make keyOff's own
+/// fadeout-on-key-off branch (ft2_replayer.c:1476) zero both fields on
+/// the first tick, which is C's outright-cut path for plain instruments.
+fn apply_fadeout(m: &mut Module, speed: u16) {
+    let Some(ins) = m.instruments.get_mut(1).and_then(|o| o.as_mut()) else {
+        panic!("inst 1 missing");
+    };
+    ins.fadeout = speed;
+}
+
+fn peaks_row_fadeout(row: usize, secs: f32, w: [(f32, f32); 2], speed: u16) -> [f32; 2] {
+    let mut eng = Engine::new(RATE);
+    let mut m = make_module(1, false);
+    apply_fadeout(&mut m, speed);
+    apply_note_off(&mut m, row);
+    eng.load_module(m);
+    eng.start_playing(PLAYMODE_SONG, 0);
+    let chunk = 1024usize;
+    let mut l = vec![0.0f32; chunk];
+    let mut r = vec![0.0f32; chunk];
+    let total = (RATE as f32 * secs) as usize;
+    let mut done = 0usize;
+    let mut out = [0.0f32; 2];
+    while done < total {
+        eng.render_stereo(&mut l, &mut r);
+        for (i, (s, _)) in l.iter().zip(r.iter()).enumerate() {
+            let t = (done + i) as f32 / RATE as f32;
+            let m = s.abs().max(*s);
+            if t >= w[0].0 && t < w[0].1 {
+                out[0] = out[0].max(m);
+            }
+            if t >= w[1].0 && t < w[1].1 {
+                out[1] = out[1].max(m);
+            }
+        }
+        done += chunk;
+    }
+    out
 }
 
 fn apply_note_off(m: &mut Module, row: usize) {
@@ -232,18 +273,37 @@ fn note_off_cuts_envelope_instruments_too_per_c() {
 }
 
 #[test]
-fn note_off_cell_cuts_looping_voice_per_c() {
-    // C preparePortamento/keyOff: a pattern cell with note 97 kills the
-    // voice on the channel (ft2_replayer.c:1325, 415). Row 4 starts at
-    // 4 * 6 ticks * 5292 samples / 44100 = 2.88 s.
+fn note_off_cell_keeps_plain_voice_sounding_per_c() {
+    // C parity: a pattern cell with note 97 does NOT cut a plain
+    // instrument. keyOff zeroes the volumes but the tick-0 caller's
+    // resetVolumes restores outVol from oldVol (ft2_replayer.c:1449-1455),
+    // so only the envelope sustain release or the fadeout can cut. Row 4
+    // starts at 4 * 6 ticks * 5292 samples / 44100 = 2.88 s.
     let w = [(0.0, 0.3), (2.95, 3.2)];
     let ctl = peaks_row(1, false, None, 3.2, w);
     assert!(ctl[0] > 0.01, "control: voice sounds early");
     assert!(ctl[1] > 0.01, "control: looping voice still sounds at 2.95 s");
 
-    let cut = peaks_row(1, false, Some(4), 3.2, w);
-    assert!(cut[0] > 0.01, "note-off module still sounds before row 4");
-    assert_eq!(cut[1], 0.0, "note-off at row 4 must cut the voice, got {:?}", cut);
+    let held = peaks_row(1, false, Some(4), 3.2, w);
+    assert!(held[0] > 0.01, "note-off module still sounds before row 4");
+    assert!(
+        held[1] > 0.01,
+        "a plain instrument must keep sounding through note-off like the original, got {:?}",
+        held
+    );
+}
+
+#[test]
+fn note_off_fades_high_fadeout_instrument_per_c() {
+    // C's fadeout-on-key-off branch zeroes fadeoutVol/Speed on the first
+    // key-off tick when fadeoutSpeed > fadeoutVol (ft2_replayer.c:1476):
+    // that is the original's outright cut, and it survives parity.
+    let w = [(0.0, 0.3), (2.95, 3.2)];
+    let ctl = peaks_row_fadeout(4, 3.2, w, 0);
+    assert!(ctl[1] > 0.01, "control: looping voice still sounds at 2.95 s");
+    let cut = peaks_row_fadeout(4, 3.2, w, 40000);
+    assert!(cut[0] > 0.01, "fadeout module still sounds before row 4");
+    assert_eq!(cut[1], 0.0, "high-fadeout note-off must cut like C, got {:?}", cut);
 }
 
 /// C stopPlaying (ft2_replayer.c:3012) keeps the song where playback
