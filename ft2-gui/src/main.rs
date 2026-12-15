@@ -7765,13 +7765,16 @@ impl Ft2App {
     /// aimed at the chrome column: C dispatches pushbuttons before any screen
     /// test (ft2_mouse.c:754), so its chrome stays live under every top
     /// screen - the config page included, whose swallow band used to cover
-    /// all five chrome toggles and made them dead while it was open.
+    /// all five chrome toggles and made them dead while it was open. Only
+    /// the chrome column's own rects count: ALL_BUTTONS spans every screen's
+    /// buttons, and exempting those made the config page's own Exit button
+    /// fall through to nothing while the sample editor was up.
     fn chrome_button_at(&self, lx: usize, ly: usize) -> bool {
         let ext_list: &[&framework::PushButton] = if self.extended { &framework::EXT_CHROME_BUTTONS } else { &[] };
         ext_list
             .iter()
             .copied()
-            .chain(framework::ALL_BUTTONS.iter().copied())
+            .chain(framework::CHROME_BUTTONS.iter().copied())
             .any(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize)
     }
 
@@ -8908,30 +8911,6 @@ impl eframe::App for Ft2App {
                 }
             } else {
                 pattern::draw_pattern_region(&mut self.video, &mut pstate);
-                if self.disk_op_shown {
-                    if let Some(st) = self.disk_op_state.as_mut() {
-                        st.held = self.dp_held;
-                    }
-                    let mut diskop_cc: Option<usize> = None;
-                    if let Some(st) = &self.disk_op_state {
-                        diskop::draw_diskop(
-                            &mut self.video,
-                            st,
-                            self.text_edit.map_or(0, |t| if t.kind == 3 { t.offs } else { 0 }),
-                            self.text_edit.and_then(|t| if t.kind == 3 { t.mark } else { None }),
-                            &mut diskop_cc,
-                        );
-                    }
-                    if let Some(te) = self.text_edit {
-                        if te.kind == 3 {
-                            let (x, y, w, _h, tx, _m) = self.text_rect(3, 0);
-                            let cx = (x + tx + diskop_cc.unwrap_or(0)).min(x + w - tx);
-                            if te.mark.is_none() && self.text_blink < 128 {
-                                self.video.fill_rect(cx, y, 1, 12, crate::video::PAL_FORGRND);
-                            }
-                        }
-                    }
-                }
                 if self.nibbles_shown {
                     self.nibbles.held = self.nib_held;
                     nibbles::draw_nibbles(&mut self.video, &self.nibbles, &self.high_scores);
@@ -8939,6 +8918,31 @@ impl eframe::App for Ft2App {
             }
         }
 
+        // C showDiskOp is likewise a top screen independent of the bottom editor (showTopScreen): the page must paint over the editors too, and the panes open/close independently
+        if self.disk_op_shown {
+            if let Some(st) = self.disk_op_state.as_mut() {
+                st.held = self.dp_held;
+            }
+            let mut diskop_cc: Option<usize> = None;
+            if let Some(st) = &self.disk_op_state {
+                diskop::draw_diskop(
+                    &mut self.video,
+                    st,
+                    self.text_edit.map_or(0, |t| if t.kind == 3 { t.offs } else { 0 }),
+                    self.text_edit.and_then(|t| if t.kind == 3 { t.mark } else { None }),
+                    &mut diskop_cc,
+                );
+            }
+            if let Some(te) = self.text_edit {
+                if te.kind == 3 {
+                    let (x, y, w, _h, tx, _m) = self.text_rect(3, 0);
+                    let cx = (x + tx + diskop_cc.unwrap_or(0)).min(x + w - tx);
+                    if te.mark.is_none() && self.text_blink < 128 {
+                        self.video.fill_rect(cx, y, 1, 12, crate::video::PAL_FORGRND);
+                    }
+                }
+            }
+        }
         // C draws the config page as a top screen independently of which bottom screen is up (showTopScreen/showBottomScreen), so it must paint over the editors too: with the sample editor open the page used to be skipped entirely and the Config toggle looked dead
         if self.config_shown {
             self.config_state.held = self.cfg_held;
@@ -10749,7 +10753,12 @@ impl eframe::App for Ft2App {
                     self.transpose_notes(mode, add, all_ins);
                 }
             }
-            if pressed && !swallowed {
+            // C dispatches pushbuttons before any screen test, so the chrome
+            // column stays live under the config page: the toggle that opened
+            // the page is also the toggle that closes it, and table_panels
+            // must not mute that press
+            let chrome_under_config = self.config_shown && self.chrome_button_at(lx, ly);
+            if pressed && (!swallowed || chrome_under_config) {
                 // C showPatternEditorExtended draws only the pos-ed arrows,
                 // swap, pattern arrows, pattern length and exit over the top
                 // band: the main-screen buttons behind it are not on screen
@@ -16705,9 +16714,24 @@ mod btn_tests {
         assert!(!a.chrome_button_at(100, 100), "page interior is not chrome");
         assert!(!a.cfg_swallowed_at(360, 140), "chrome column escapes the band");
         assert!(a.cfg_swallowed_at(100, 100), "page interior still swallowed");
+        // the page's own Exit button (3,155,104,16) is not chrome and stays
+        // inside the band: config_input must see it
+        assert!(!a.chrome_button_at(77, 160), "Exit rect is not chrome");
+        assert!(a.cfg_swallowed_at(77, 160), "Exit rect reaches config_input");
         assert!(!a.cfg_swallowed_at(100, 200), "below the band");
         a.config_shown = false;
         assert!(!a.cfg_swallowed_at(100, 100), "closed page swallows nothing");
+        // the panes are independent in both directions (C showTopScreen vs
+        // showBottomScreen): closing the bottom editor leaves the top page up
+        // and vice versa
+        a.samp_ed_shown = true;
+        a.disk_op_shown = true;
+        a.config_shown = true;
+        a.samp_ed_shown = false;
+        assert!(a.disk_op_shown && a.config_shown, "bottom close leaves top panes up");
+        a.config_shown = false;
+        a.disk_op_shown = false;
+        assert!(!a.disk_op_shown, "top close leaves the bottom flags alone");
     }
 
     fn top_left_region_consumes_only_its_own_strip() {
