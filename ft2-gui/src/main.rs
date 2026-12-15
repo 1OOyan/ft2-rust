@@ -10526,41 +10526,10 @@ impl eframe::App for Ft2App {
                 let sp = self.position.map_or(0, |(p, _, _)| p);
                 self.seek(sp as i16, self.cursor_row as i16);
             }
-            if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
-                if panel_resp.inner.rect.contains(pos) {
-                    let local = (pos - panel_resp.inner.rect.min) / egui::vec2(sx, sy);
-                    let (lx, ly) = (local.x, local.y);
-                    if let Some(m) = self.module.as_ref() {
-                        let chans_vis = m.song.num_channels.min(8);
-                        let step = pattern::pattern_step(m.song.num_channels) as f32;
-                        let chan_scroll = m.song.num_channels > 8;
-                        let upper_y = 175.0;
-                        let lower_end = if chan_scroll { 383.0 } else { 398.0 };
-                        let press_l = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
-                        if press_l
-                            && !te_was_active
-                            && self.tracker_surface_visible()
-                            && lx >= 29.0
-                            && lx < 29.0 + chans_vis as f32 * step
-                            && ly >= upper_y
-                            && ly < lower_end
-                        {
-                            let curr = self.cursor_row as i32;
-                            let row = pattern::row_at_y(ly as usize, curr, chan_scroll);
-                            let ch = ((lx - 29.0) / step) as usize;
-                            if ch < chans_vis {
-                                let row_c = row.clamp(0, nrows as i32 - 1);
-                                // C handlePatternDataMouseDown(false): a click
-                                // seeds a one-cell mark at (ch, row). The
-                                // input cursor is keyboard-only (arrows/TAB);
-                                // the mouse selects blocks only.
-                                self.patt_mark = [ch as i32, ch as i32, row_c, row_c + 1];
-                                self.check_mark_limits();
-                            }
-                        }
-                    }
-                }
-            }
+            // the click-seed of the one-cell mark lives in
+            // pattern_mark_pointer below (C handlePatternDataMouseDown(false)):
+            // one arm owns the geometry so the anchor and the seed can
+            // never disagree about the channel window
         }
 
         // C handlePatternDataMouseDown while held: extend the mark with the

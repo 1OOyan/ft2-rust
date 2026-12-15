@@ -560,15 +560,8 @@ fn shadow_text(v: &mut Video, x: usize, y: usize, text: &str) {
     }
 }
 
-/// Channel column step (chanWidth + 1) for click/key hit-testing.
-pub fn pattern_step(num_channels: usize) -> usize {
-    let chans_vis = num_channels.min(8);
-    let chan_width = (CHAN_WIDTHS[(chans_vis >> 1) - 1] as usize) + 2;
-    chan_width + 1
-}
-
 /// The step the draw loop uses for a given shown-window size: the mark
-/// hit-test must match the painted columns, not the min-8 fallback.
+/// hit-test must match the painted columns, not a min-8 fallback.
 pub fn pattern_step_shown(shown: usize) -> usize {
     let chan_width = (CHAN_WIDTHS[(shown >> 1) - 1] as usize) + 2;
     chan_width + 1
