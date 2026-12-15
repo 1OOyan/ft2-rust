@@ -6198,6 +6198,14 @@ impl Ft2App {
     /// click land on the control hidden behind it. The config screen is
     /// deliberately absent: C keeps the pattern editor and its widgets
     /// visible and clickable under the config band.
+    /// C showInstrumentSwitcher (called by showTopRightMainScreen) shows the
+    /// sample-list arrows whenever the switcher is up, which is the chrome
+    /// visibility set: main screen, residents, disk op -- dead under the
+    /// full pages.
+    fn chan_bar_visible(&self) -> bool {
+        !self.extended && self.module.as_ref().map(|m| m.song.num_channels > 8).unwrap_or(false)
+    }
+
     fn tracker_surface_visible(&self) -> bool {
         !(self.sysreq.is_some()
             || self.nibbles_shown
@@ -10822,7 +10830,7 @@ impl eframe::App for Ft2App {
                 self.dragging_chan = None;
                 self.ie_sb = None;
             }
-            if (28..604).contains(&lx) && (385..398).contains(&ly) && pressed && !te_was_active && self.tracker_surface_visible() {
+            if (28..604).contains(&lx) && (385..398).contains(&ly) && pressed && !te_was_active && self.tracker_surface_visible() && self.chan_bar_visible() {
                 if let Some(m) = self.module.as_ref() {
                     let end = m.song.num_channels as i32;
                     let page = 8i32;
@@ -10857,7 +10865,7 @@ impl eframe::App for Ft2App {
             }
             // channel scroll arrows (3,385,25,13) / (604,385,25,13):
             // C scrollChannelLeft/Right = scrollBarScroll Left/Right 1
-            if pressed && !te_was_active && (385..398).contains(&ly) && self.tracker_surface_visible() {
+            if pressed && !te_was_active && (385..398).contains(&ly) && self.tracker_surface_visible() && self.chan_bar_visible() {
                 if let Some(m) = self.module.as_ref() {
                     let end = m.song.num_channels as u32;
                     let page = 8u32;
@@ -11230,16 +11238,6 @@ impl eframe::App for Ft2App {
                     self.samp_list_pick(lx, ly);
                 }
             }
-            // C sample-list arrows sampleListScrollUp/Down: one step on the
-            // SB_SAMPLE_LIST position per press; the list lives in the top
-            // band, so the overlays and the config page hide it
-            if pressed && self.top_band_visible() {
-                if (566..584).contains(&lx) && (99..112).contains(&ly) {
-                    self.sample_bank_offset = self.sample_bank_offset.saturating_sub(1);
-                } else if (566..584).contains(&lx) && (140..153).contains(&ly) {
-                    self.sample_bank_offset = (self.sample_bank_offset + 1).min(11);
-                }
-            }
             // C ft2_mouse.c:711: a click on the very corner (0,0) opens the
             // exit dialog (the fullscreen escape hatch); no widget rect
             // covers the corner, so every earlier test has passed it through
@@ -11466,7 +11464,13 @@ impl eframe::App for Ft2App {
                         }
                         "pos_up" | "pos_down" | "ins" | "del" | "patt_up" | "patt_down" | "len_up" | "len_down" | "rep_up" | "rep_down" | "bpm_up" | "bpm_down"
                         | "speed_up" | "speed_down" | "edit_patt_up" | "edit_patt_down" | "ptn_len_up" | "ptn_len_down" => hit_owner == Some(stack::Owner::TopBand),
-                        "smp_list_up" | "smp_list_down" => self.samp_ed_shown,
+                        // Expd./Srnk. sit in the top band on the main screen
+                        // (C PB_PATT_EXPAND/SHRINK, ft2_pushbuttons.c:82-83)
+                        "expand" | "shrink" => hit_owner == Some(stack::Owner::TopBand),
+                        // the extended chrome's Exit sits at (115,35) inside
+                        // the top band leaf and only exists under extended
+                        "ext_exit" => self.extended && hit_owner == Some(stack::Owner::TopBand),
+                        "smp_list_up" | "smp_list_down" => self.stack_flags().chrome_live(),
                         _ => self.extended && hit_owner == Some(stack::Owner::Main),
                     }
                 })
@@ -15012,6 +15016,25 @@ mod btn_tests {
         // the data area (0,174,632,154) must change: the new wave paints
         let changed = (174 * 632..328 * 632).filter(|&i| v_before.fb[i] != v_after.fb[i]).count();
         assert!(changed > 100, "the generated wave paints the data area");
+    }
+
+    /// Audit round 2026-12-15: the sample-list arrows belong to the
+    /// switcher visibility set (C showTopRightMainScreen shows them with the
+    /// right menu, so they live on the main screen too), and the channel
+    /// scrollbar only takes presses while its bar is drawn -- never under
+    /// the extended editor.
+    #[test]
+    fn switcher_arrows_and_chan_bar_gates_match_c() {
+        let mut a = app();
+        assert!(a.chan_bar_visible(), "the chan bar draws over the 22-channel fixture");
+        assert!(a.stack_flags().chrome_live(), "the main screen keeps the switcher arrows");
+        a.config_shown = true;
+        assert!(!a.stack_flags().chrome_live(), "the config page hides them");
+        a.config_shown = false;
+        a.extended = true;
+        assert!(!a.chan_bar_visible(), "the extended editor has no chan bar");
+        a.extended = false;
+        assert!(a.chan_bar_visible());
     }
 
     #[test]
