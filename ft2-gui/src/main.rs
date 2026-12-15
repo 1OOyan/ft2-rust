@@ -812,6 +812,9 @@ impl Ft2App {
                     return;
                 }
             }
+            // C's mixer init reads the config audio fields; carry them into
+            // the fresh engine so playback never starts on engine defaults
+            self.push_audio_config();
         }
 
         self.playing = false;
@@ -5487,6 +5490,20 @@ impl Ft2App {
         self.nibbles.surround = l.ni_surround != 0;
         self.nibbles.grid = l.ni_grid != 0;
         self.nibbles.wrap = l.ni_wrap != 0;
+        // C's mixer init reads the config's audio fields at startup, so the
+        // engine must carry them from the first sample on; applying them
+        // only while the config screen is open made the volume jump down
+        // the moment the button was clicked
+        self.push_audio_config();
+    }
+
+    /// Push the current config audio fields into the live engine; a no-op
+    /// while no player exists yet
+    fn push_audio_config(&self) {
+        if let Some(p) = self.player.as_ref() {
+            let st = &self.config_state;
+            p.config_apply(st.interp, st.amp, st.master_vol, st.bit_depth32, st.vol_ramp, st.precise_bpm);
+        }
     }
 
     /// C wav-renderer widgets: arrows, radios, checkbox, Export/Exit
@@ -6478,6 +6495,7 @@ impl Ft2App {
                     p.play();
                 }
                 self.player = Some(p);
+                self.push_audio_config();
             }
             Err(e) => {
                 self.status = format!("audio reinit failed: {e}");
