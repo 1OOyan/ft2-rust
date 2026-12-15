@@ -11349,7 +11349,12 @@ impl eframe::App for Ft2App {
                 } else if mods.shift || mods.ctrl || mods.alt {
                     // C checkModifiedKeys (ft2_keyboard.c:703) consumes the
                     // combo before general handling whenever a modifier is
-                    // held; note/digit entry stays modifier-free in C too
+                    // held; note/digit entry stays modifier-free in C too.
+                    // C's keyModifierDown (:72) also counts the left GUI
+                    // key, so Win+F1..F8 is C's plain-octave path; egui 0.38
+                    // Modifiers has no Super field, so that path is
+                    // unreachable here and bare F keys stay inert exactly as
+                    // on a desktop where the WM swallows the Win key
                     self.check_modified_key(k, mods.shift, mods.ctrl, mods.alt);
                     // C frKeybHack (ft2_keyboard.c:637): shift-only main-row
                     // digits still enter hex digits (French layout kludge)
@@ -14214,6 +14219,10 @@ mod btn_tests {
         assert_eq!(a.cur_octave, 2);
         a.keys_fn_edit(egui::Key::F5, false, false, false);
         assert_eq!(a.cur_octave, 4);
+        // the plain-octave branches are reachable through the whole chain
+        // only with a modifier held (C :167 gate); Win+F1 is that case
+        a.check_modified_key(egui::Key::F1, false, false, false);
+        assert_eq!(a.cur_octave, 0);
         // C :901-931: ctrl+F exits extended and toggles fullscreen
         a.extended = true;
         let want = !a.config_state.fullscreen;
