@@ -7540,6 +7540,13 @@ impl Ft2App {
                     self.cursor_row += 1;
                     scrolled = true;
                 }
+                if scrolled {
+                    // C setSongPos(-1, row∓1, RESET_SONG_TICK): the edge
+                    // scroll repositions the song row, so the player stays
+                    // in sync like the arrow-key path
+                    let sp = self.position.map_or(0, |(p, _, _)| p);
+                    self.seek(sp as i16, self.cursor_row as i16);
+                }
             }
             // the mark extends on pointer movement or an edge scroll only:
             // a click that does not move marks the single cell even while
