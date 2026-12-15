@@ -86,6 +86,15 @@ ft2_gui.c:1257 `showBottomScreen`).
    keeps them off - a new `pattern_keys_active` predicate carries that
    gate, pinned by its own matrix test. The extended sample-editor block
    swallows lx/ly after acting, like the wav and trim blocks.
+9. Fifth pass: the top screens could stack. Opening config with trim or
+   transpose up left both band handlers taking the same click (nibbles +
+   config, diskop + transpose, ext editors + config were the same
+   class), and C forbids the stacking: showConfigScreen/showTrimScreen/
+   showWavRenderer/showNibblesScreen/the ext editors call
+   hideTopScreen, and showConfigScreen additionally exits the extended
+   editor. `hide_top_left` mirrors hideTopLeftMainScreen and runs at
+   every top-screen open site; the config open also clears `extended`
+   like C. Pinned by top_screen_open_drops_top_left_residents.
 
 Pre-existing stricter-than-C gates (pat_keys excluding help/about,
 text_click under sysreq) were kept: the audit's direction is that

@@ -2688,6 +2688,7 @@ impl Ft2App {
         let wav_mode = self.disk_op_state.as_ref().map(|st| st.item == 0 && st.save_as == 2).unwrap_or(false);
         if wav_mode {
             self.disk_op_shown = false;
+            self.hide_top_left();
             self.wav_shown = true;
             let len = self.module.as_ref().map(|m| m.song.song_length).unwrap_or(1);
             self.wav_state.reset(len);
@@ -4218,6 +4219,7 @@ impl Ft2App {
             }
             egui::Key::B => {
                 if ctrl {
+                    self.hide_top_left();
                     self.about_shown = true;
                 }
             }
@@ -4225,6 +4227,8 @@ impl Ft2App {
                 if alt {
                     self.mark_track_column();
                 } else if ctrl {
+                    self.hide_top_left();
+                    self.extended = false;
                     self.config_shown = true;
                 }
             }
@@ -4232,6 +4236,7 @@ impl Ft2App {
                 if alt {
                     self.jump_to_channel(10);
                 } else if ctrl {
+                    self.hide_top_left();
                     self.disk_op_shown = true;
                     self.mouse_busy_frames = 6;
                 }
@@ -4262,6 +4267,7 @@ impl Ft2App {
                 if alt {
                     self.jump_to_channel(13);
                 } else if ctrl {
+                    self.hide_top_left();
                     self.help_shown = true;
                 }
             }
@@ -4291,6 +4297,7 @@ impl Ft2App {
             }
             egui::Key::N => {
                 if ctrl {
+                    self.hide_top_left();
                     self.nibbles_shown = true;
                 }
             }
@@ -4320,6 +4327,8 @@ impl Ft2App {
                 if alt {
                     self.jump_to_channel(4);
                 } else if ctrl {
+                    self.hide_top_left();
+                    self.extended = false;
                     self.transpose_shown = true;
                 }
             }
@@ -4357,6 +4366,7 @@ impl Ft2App {
     }
 
     fn ctrl_e_se_ext(&mut self) {
+        self.hide_top_left();
         self.about_shown = false;
         self.config_shown = false;
         self.help_shown = false;
@@ -4365,6 +4375,7 @@ impl Ft2App {
     }
 
     fn ctrl_m_inst_ext(&mut self) {
+        self.hide_top_left();
         self.about_shown = false;
         self.config_shown = false;
         self.help_shown = false;
@@ -4425,6 +4436,8 @@ impl Ft2App {
                 egui::Key::Num3 => 2,
                 _ => 3,
             };
+            self.hide_top_left();
+            self.extended = false;
             self.config_shown = true;
             self.config_state.screen = n;
         }
@@ -8148,6 +8161,8 @@ impl eframe::App for Ft2App {
                         });
                         // the name/dir boxes only draw on their own screen
                         if k == 4 {
+                            self.hide_top_left();
+                            self.extended = false;
                             self.config_shown = true;
                             self.config_state.screen = config::SCREEN_MISC;
                         }
@@ -10626,6 +10641,7 @@ impl eframe::App for Ft2App {
                             // editor underneath when it is not up
                             if !self.samp_ed_shown {
                                 self.inst_ed_shown = false;
+                                self.hide_top_left();
                                 self.samp_ed_shown = true;
                             }
                         }
@@ -10655,6 +10671,7 @@ impl eframe::App for Ft2App {
                             // this the draw branch kept showing the sample
                             // editor and the toggle looked dead
                             self.samp_ed_shown = false;
+                            self.hide_top_left();
                             self.inst_ed_shown = true;
                         }
                     }
@@ -10699,6 +10716,7 @@ impl eframe::App for Ft2App {
                     Some("extend") => {
                         // C patternEditorExtended: hide every top screen
                         self.extended = true;
+                        self.hide_top_left();
                         self.help_shown = false;
                         self.about_shown = false;
                         self.trim_shown = false;
@@ -10715,6 +10733,9 @@ impl eframe::App for Ft2App {
                     }
                     Some("trim") => {
                         // C toggleTrimScreen: the scope band hides while open
+                        if !self.trim_shown {
+                            self.hide_top_left();
+                        }
                         self.trim_shown = !self.trim_shown;
                     }
                     Some("zap") => {
@@ -10770,6 +10791,7 @@ impl eframe::App for Ft2App {
                                     .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")))
                             };
                             self.disk_op_state = Some(diskop::DiskOpState::new(dir));
+                            self.hide_top_left();
                             self.disk_op_shown = true;
                             // C diskOp_StartDirReadThread mouseAnimOn
                             self.mouse_busy_frames = 6;
@@ -10997,6 +11019,20 @@ impl eframe::App for Ft2App {
 
 impl Ft2App {
     // ---- C ft2_sysreqs.c okBox + ft2_pattern_ed.c zap/expand/shrink ----
+    /// C hideTopLeftMainScreen: the top-left residents (disk op, ext
+    /// editors, transpose, adv edit, wav renderer, trim) drop each other,
+    /// so opening one can never leave a second one underneath taking the
+    /// same click; the top-screen open sites call this first
+    fn hide_top_left(&mut self) {
+        self.disk_op_shown = false;
+        self.inst_ext_shown = false;
+        self.se_ext_shown = false;
+        self.transpose_shown = false;
+        self.adv_edit_shown = false;
+        self.wav_shown = false;
+        self.trim_shown = false;
+    }
+
     /// C ft2_keyboard.c:118: while the okBox is up every key event belongs
     /// to the dialog: Enter presses its first button (C's sysReqEnterPressed),
     /// Escape closes it, anything else is swallowed
@@ -13570,6 +13606,27 @@ mod btn_tests {
         check!(inst_ext_shown);
         a.open_sysreq(vec!["OK"], SysAction::None, "t", "m");
         assert!(!a.pattern_keys_active());
+    }
+
+    /// C's mutual exclusion: opening a top screen drops the top-left
+    /// residents (hideTopLeftMainScreen), so two of them can never take the
+    /// same click; the config open also exits the extended editor like
+    /// C's showConfigScreen
+    #[test]
+    fn top_screen_open_drops_top_left_residents() {
+        let mut a = app();
+        a.trim_shown = true;
+        a.transpose_shown = true;
+        a.disk_op_shown = true;
+        a.wav_shown = true;
+        a.extended = true;
+        a.keys_letters(egui::Key::C, true, false);
+        assert!(a.config_shown);
+        assert!(!a.trim_shown);
+        assert!(!a.transpose_shown);
+        assert!(!a.disk_op_shown);
+        assert!(!a.wav_shown);
+        assert!(!a.extended);
     }
 
     #[test]
