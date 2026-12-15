@@ -77,6 +77,11 @@ pub struct ConfigState {
     pub pal_edit_sel: u8,
     /// C palContrast[12][2]: desktop/button contrast per palette layout
     pub pal_contrast_table: [[u8; 2]; 12],
+    /// C's SB_PAL_CONTRAST bar position: the scrollbar keeps its own pos,
+    /// which updatePaletteEditor resets to the selected entry's contrast
+    /// (or 0 for non-contrast entries) - dragging moves it even while the
+    /// entry cannot store a contrast
+    pub pal_contrast_bar_pos: u8,
     /// C config.cfg_StdPalNum: the active GUI palette (preset index 0..11)
     pub active_pal: usize,
     // --- Misc page ---
@@ -212,6 +217,7 @@ impl Default for ConfigState {
             user_pal: crate::gfxdata::PAL_TABLE11,
             pal_edit_sel: 0,
             pal_contrast_table: PAL_CONTRAST_DEFAULT,
+            pal_contrast_bar_pos: 0,
             active_pal: crate::gfxdata::DEFAULT_PAL_NUM,
             dir_sort: 0,
             samp_cut: true,
@@ -680,7 +686,7 @@ fn draw_palette_editor(v: &mut Video, st: &ConfigState) {
     }
     // C showPaletteEditor: the contrast row
     v.text_out_shadow(Font::Font1, 516, 59, PAL_FORGRND, PAL_DESKTOP, "Contrast:");
-    draw_hscroll_fixed(v, 536, 71, 70, 13, st.pal_contrast_cur() as i32, 0, 100, st.sb_pressed == Some(7));
+    draw_hscroll_fixed(v, 536, 71, 70, 13, st.pal_contrast_bar_pos as i32, 0, 100, st.sb_pressed == Some(7));
     for (x, cap) in [(513, "\x03"), (606, "\x04")] {
         draw_push_button(
             v,
@@ -792,13 +798,15 @@ impl ConfigState {
     /// UI preset index whose palTable slot is active (C checkRadioButton by
     /// cfg_StdPalNum)
     /// C cfg_Contrast for the selected entry (0 unless desktop/buttons)
-    pub fn pal_contrast_cur(&self) -> u8 {
+    /// C updatePaletteEditor: the contrast scrollbar's pos follows the
+    /// selected entry - the stored contrast for entries 4/5, zero otherwise
+    pub fn reset_contrast_bar(&mut self) {
         let sel = self.pal_edit_sel as usize;
-        if (4..=5).contains(&sel) {
+        self.pal_contrast_bar_pos = if (4..=5).contains(&sel) {
             self.pal_contrast_table[self.active_pal][sel - 4]
         } else {
             0
-        }
+        };
     }
 }
 

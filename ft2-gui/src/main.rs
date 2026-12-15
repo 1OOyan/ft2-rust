@@ -1881,7 +1881,7 @@ impl Ft2App {
                 } else if (4..=5).contains(&sel) {
                     st.pal_contrast_table[st.active_pal][sel - 4] as i32
                 } else {
-                    0
+                    st.pal_contrast_bar_pos as i32
                 };
                 let tx = framework::sb_thumb_fixed_h(536, 70, cur, if id == 7 { 100 } else { 63 });
                 framework::grab_bias(lx as i32, tx, 15)
@@ -2199,6 +2199,7 @@ impl Ft2App {
                 for (i, r) in preset_rects.iter().enumerate() {
                     if inrect(r.0, r.1, r.2, 11) {
                         st.active_pal = config::PRESET_PAL[i];
+                        st.reset_contrast_bar();
                         break;
                     }
                 }
@@ -2206,6 +2207,7 @@ impl Ft2App {
                 for i in 0..6u8 {
                     if inrect(399, 2 + i as i32 * 14, 90, 11) {
                         st.pal_edit_sel = i;
+                        st.reset_contrast_bar();
                         break;
                     }
                 }
@@ -2454,6 +2456,9 @@ impl Ft2App {
                                     config::pal_apply_shades(st);
                                 }
                                 Some(m) => {
+                                    // C paletteDragMoved resets the editor state
+                                    // before showing the refusal box
+                                    st.reset_contrast_bar();
                                     self.pal_err_flag = true;
                                     self.pal_err_msg = m.to_string();
                                 }
@@ -2481,6 +2486,9 @@ impl Ft2App {
                         let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 100, true);
                         let v = pos.clamp(0, 100) as u8;
                         let sel = st.pal_edit_sel as usize;
+                        // C's scrollbar keeps its own pos while dragging even
+                        // for entries that cannot store a contrast
+                        st.pal_contrast_bar_pos = v;
                         if (4..=5).contains(&sel) {
                             let cur = st.pal_contrast_table[st.active_pal][sel - 4];
                             if v != cur {
@@ -2490,6 +2498,7 @@ impl Ft2App {
                                         config::pal_apply_shades(st);
                                     }
                                     Some(m) => {
+                                        st.reset_contrast_bar();
                                         self.pal_err_flag = true;
                                         self.pal_err_msg = m.to_string();
                                     }
@@ -14203,7 +14212,7 @@ mod btn_tests {
         st.pal_edit_sel = 4;
         st.user_pal[4] = [32, 16, 8];
         // default table contrast for layout 11 desktop is 52
-        assert_eq!(st.pal_contrast_cur(), 52);
+        assert_eq!(st.pal_contrast_table[st.active_pal][st.pal_edit_sel as usize - 4], 52);
         config::pal_apply_shades(st);
         // i=0: mul = exp(52/40 * ln 0.5) = 0.40614 -> [13, 6, 3]
         assert_eq!(st.user_pal[8], [13, 6, 3]);
@@ -15123,6 +15132,25 @@ mod btn_tests {
         assert!(a.cfg_sb.is_some());
         a.config_input(true, 580, 21, false, false);
         assert_ne!(a.config_state.user_pal[config::FTC_EDIT_ORDER[sel]][0], 10);
+        a.config_input(false, 0, 0, false, true);
+        // contrast entry (sel 4) stores into the table; other entries only
+        // move the bar pos, like C's separate scrollbar pos state
+        a.config_state.pal_edit_sel = 4;
+        a.config_state.pal_contrast_table[11][0] = 20;
+        a.config_state.reset_contrast_bar();
+        // thumb_x = 536 + round(55*20/100) = 547; grab at 552 (bias 5)
+        a.config_input(true, 552, 77, true, false);
+        a.config_input(true, 582, 77, false, false);
+        assert_ne!(a.config_state.pal_contrast_table[11][0], 20);
+        a.config_input(false, 0, 0, false, true);
+        let stored = a.config_state.pal_contrast_table[11][0];
+        a.config_state.pal_edit_sel = 0;
+        a.config_state.reset_contrast_bar();
+        assert_eq!(a.config_state.pal_contrast_bar_pos, 0);
+        a.config_input(true, 560, 77, true, false);
+        a.config_input(true, 590, 77, false, false);
+        assert_ne!(a.config_state.pal_contrast_bar_pos, 0);
+        assert_eq!(a.config_state.pal_contrast_table[11][0], stored);
         a.config_input(false, 0, 0, false, true);
         // standard palette: C's paletteDragMoved refuses with the error box
         a.config_state.active_pal = 0;
