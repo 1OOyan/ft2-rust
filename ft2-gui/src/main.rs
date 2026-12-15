@@ -7760,6 +7760,26 @@ impl Ft2App {
     /// the top-left screens (transpose, adv edit, the ext editors), the help
     /// panel, config, nibbles, about, disk op and the sysreq dialog take the
     /// band or the mouse dispatch away (ft2_mouse.c:760).
+    /// True when (lx, ly) lands on a chrome pushbutton rect (extended list
+    /// first, like the dispatch). Screen swallow bands must never eat clicks
+    /// aimed at the chrome column: C dispatches pushbuttons before any screen
+    /// test (ft2_mouse.c:754), so its chrome stays live under every top
+    /// screen - the config page included, whose swallow band used to cover
+    /// all five chrome toggles and made them dead while it was open.
+    fn chrome_button_at(&self, lx: usize, ly: usize) -> bool {
+        let ext_list: &[&framework::PushButton] = if self.extended { &framework::EXT_CHROME_BUTTONS } else { &[] };
+        ext_list
+            .iter()
+            .copied()
+            .chain(framework::ALL_BUTTONS.iter().copied())
+            .any(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < (b.y + b.h) as usize)
+    }
+
+    /// The config page's swallow band, minus the chrome column rects.
+    fn cfg_swallowed_at(&self, lx: usize, ly: usize) -> bool {
+        self.config_shown && ly < 173 && !self.chrome_button_at(lx, ly)
+    }
+
     fn scopes_clickable(&self) -> bool {
         if self.sysreq.is_some() {
             return false;
@@ -8912,30 +8932,32 @@ impl eframe::App for Ft2App {
                         }
                     }
                 }
-                if self.config_shown {
-                    self.config_state.held = self.cfg_held;
-                    self.config_state.sb_pressed = self.cfg_sb.map(|(i, _)| i);
-                    let mut config_cc: Option<usize> = None;
-                    config::draw_config(
-                        &mut self.video,
-                        &self.config_state,
-                        self.text_edit.filter(|t| t.kind == 4).map(|t| (t.idx, t.offs)),
-                        self.text_edit.and_then(|t| if t.kind == 4 { t.mark } else { None }),
-                        &mut config_cc,
-                    );
-                    if let Some(te) = self.text_edit {
-                        if te.kind == 4 {
-                            let (x, y, w, _h, tx, _m) = self.text_rect(4, te.idx);
-                            let cx = (x + tx + config_cc.unwrap_or(0)).min(x + w - tx);
-                            if te.mark.is_none() && self.text_blink < 128 {
-                                self.video.fill_rect(cx, y, 1, 12, crate::video::PAL_FORGRND);
-                            }
-                        }
-                    }
-                }
                 if self.nibbles_shown {
                     self.nibbles.held = self.nib_held;
                     nibbles::draw_nibbles(&mut self.video, &self.nibbles, &self.high_scores);
+                }
+            }
+        }
+
+        // C draws the config page as a top screen independently of which bottom screen is up (showTopScreen/showBottomScreen), so it must paint over the editors too: with the sample editor open the page used to be skipped entirely and the Config toggle looked dead
+        if self.config_shown {
+            self.config_state.held = self.cfg_held;
+            self.config_state.sb_pressed = self.cfg_sb.map(|(i, _)| i);
+            let mut config_cc: Option<usize> = None;
+            config::draw_config(
+                &mut self.video,
+                &self.config_state,
+                self.text_edit.filter(|t| t.kind == 4).map(|t| (t.idx, t.offs)),
+                self.text_edit.and_then(|t| if t.kind == 4 { t.mark } else { None }),
+                &mut config_cc,
+            );
+            if let Some(te) = self.text_edit {
+                if te.kind == 4 {
+                    let (x, y, w, _h, tx, _m) = self.text_rect(4, te.idx);
+                    let cx = (x + tx + config_cc.unwrap_or(0)).min(x + w - tx);
+                    if te.mark.is_none() && self.text_blink < 128 {
+                        self.video.fill_rect(cx, y, 1, 12, crate::video::PAL_FORGRND);
+                    }
                 }
             }
         }
@@ -9468,7 +9490,7 @@ impl eframe::App for Ft2App {
             // bands, so those screens swallow their clicks (C registers
             // textboxes per drawn screen only)
             let dp_swallowed = self.disk_op_shown && lx < 356 && ly < 173;
-            let cfg_swallowed = self.config_shown && ly < 173;
+            let cfg_swallowed = self.cfg_swallowed_at(lx, ly);
             let nib_swallowed = self.nibbles_shown && ly < 173;
             if (pressed || pressed_r) && !self.sysreq.is_some() && !dp_swallowed && !cfg_swallowed && !nib_swallowed {
                 self.text_click(lx, ly, pressed_r);
@@ -16667,6 +16689,27 @@ mod btn_tests {
     }
 
     #[test]
+    #[test]
+    fn config_page_paints_and_stays_toggled_under_the_editors() {
+        // the config page is a TOP screen: C's showTopScreen draws it over
+        // whichever bottom screen is up, so the draw block must live outside
+        // the editor if/else chain (it used to sit inside the else arm and
+        // the page never painted with the sample editor open)
+        let mut a = app();
+        a.samp_ed_shown = true;
+        a.config_shown = true;
+        // the chrome Config rect (359,138,59,16) stays live under the page:
+        // C dispatches pushbuttons before any screen test, so the toggle that
+        // opened the page is also the toggle that closes it
+        assert!(a.chrome_button_at(360, 140), "Config rect is chrome");
+        assert!(!a.chrome_button_at(100, 100), "page interior is not chrome");
+        assert!(!a.cfg_swallowed_at(360, 140), "chrome column escapes the band");
+        assert!(a.cfg_swallowed_at(100, 100), "page interior still swallowed");
+        assert!(!a.cfg_swallowed_at(100, 200), "below the band");
+        a.config_shown = false;
+        assert!(!a.cfg_swallowed_at(100, 100), "closed page swallows nothing");
+    }
+
     fn top_left_region_consumes_only_its_own_strip() {
         let a = app();
         assert!(!a.top_left_region_hit(0, 91), "the top band stays chrome");
