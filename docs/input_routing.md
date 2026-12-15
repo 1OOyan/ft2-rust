@@ -61,6 +61,8 @@ live controls behind the editors - the other half of the same bug class.
 | instrument/sample editor widgets | IE/SE click blocks | their own shown flags (unchanged) |
 | note/digit/F-jump keys | general key chain tail | `pattern_keys_active` (C patternEditorShown gate) |
 | scope band clicks | scope click block | panel overlay list + SE/IE shown + not help/trim/wav (mirrors draw) |
+| pos scrollbar drag | dragging_pos block | top_band_visible (band resident) |
+| TAB / shift+TAB | keys block | pattern_keys_active + textbox check (C handleEditKeys) |
 | note release (key-up) | released-keys loop | pattern_keys_active + no modifier (C cursor.object == CURSOR_NOTE) |
 | switcher clicks / wheel | switcher blocks | swallow flag (hidden under band + panel overlays + dialog) |
 
@@ -121,6 +123,13 @@ live controls behind the editors - the other half of the same bug class.
     the sibling editor and its ext panel, the IE and SE click blocks gate
     on !transpose_shown, and the ext-editor blocks swallow lx/ly after
     acting like the rest of the overlay family.
+12. Ninth pass: the second position-scrollbar block (the dragging_pos
+    thumb-drag seek) ran on every screen, arming and seeking under the
+    config page, nibbles, disk op, the panel overlays, transpose and the
+    modal; it gates on top_band_visible now. TAB / shift+TAB moved the
+    channel cursor behind the editors, the modal and open textboxes
+    where C's handleEditKeys gate keeps it off; it gates on
+    pattern_keys_active plus the textbox check like the arrows.
 
 Pre-existing stricter-than-C gates (pat_keys excluding help/about,
 text_click under sysreq) were kept: the audit's direction is that
