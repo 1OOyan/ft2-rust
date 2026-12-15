@@ -5,7 +5,7 @@ checkModifiedKeys :703+ (switch :728-1440); ft2_edit.c testEditKeys :93 (note sc
 handleEditKeys :569 (fr-keyb hack + note entry). Port: ft2-gui/src/main.rs key chain ~11300-11460
 plus keys_letters/keys_letters2/check_modified_key/keys_fn_*/keys_arrows/jump_key.
 
-Totals: 92 bindings, 68 implemented, 5 partial, 21 missing (16 numpad + macro slots),
+Totals: 92 bindings, 64 implemented, 6 partial, 22 missing (16 numpad exclusion + 6 macro-slot rows),
 permanent exclusion), 2 n/a (Apple-only).
 
 | binding | mods | C fn | C lines | C actions | status | port |
