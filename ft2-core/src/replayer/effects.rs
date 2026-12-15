@@ -14,7 +14,9 @@ impl Engine {
     pub(crate) fn handle_effects_tick_zero(&mut self, ch_idx: usize) {
         // volume column effects (tick zero)
         let vol_col = self.channels[ch_idx].vol_column_vol;
-        self.vol_column_tick_zero(ch_idx, vol_col);
+        // C handleEffects_TickZero ft2_replayer.c:1304: the vol-column
+        // handlers rewrite a copy (newVolCol) that the Rxy check below reads
+        let new_vol_col = self.vol_column_tick_zero(ch_idx, vol_col);
 
         // normal effects
         let param = self.channels[ch_idx].efx_data;
@@ -26,7 +28,7 @@ impl Engine {
         match efx {
             8 => self.efx_set_pan(ch_idx, param),
             12 => self.efx_set_vol(ch_idx, param),
-            27 => self.efx_multi_note_retrig(ch_idx, param),
+            27 => self.efx_multi_note_retrig(ch_idx, param, new_vol_col),
             33 => self.efx_extra_fine_pitch_slide(ch_idx, param),
             _ => {}
         }
@@ -742,7 +744,7 @@ impl Engine {
         self.trigger_note(ch_idx, 0, 0, 0);
     }
 
-    fn efx_multi_note_retrig(&mut self, ch_idx: usize, param: u8) {
+    fn efx_multi_note_retrig(&mut self, ch_idx: usize, param: u8, new_vol_col: u8) {
         let mut tmp_param = param & 0x0F;
         if tmp_param == 0 {
             tmp_param = self.channels[ch_idx].note_retrig_speed;
@@ -755,8 +757,9 @@ impl Engine {
         }
         self.channels[ch_idx].note_retrig_vol = tmp_param;
 
-        // volume column == 0 triggers an immediate retrig
-        if self.channels[ch_idx].vol_column_vol == 0 {
+        // volume column == 0 triggers an immediate retrig (C's newVolCol
+        // after the vol-column handlers rewrote it, ft2_replayer.c:1295)
+        if new_vol_col == 0 {
             self.efx_do_multi_note_retrig(ch_idx);
         }
     }
@@ -812,7 +815,7 @@ impl Engine {
     // volume column effects
     // ==================================================================
 
-    fn vol_column_tick_zero(&mut self, ch_idx: usize, vol_col: u8) {
+    fn vol_column_tick_zero(&mut self, ch_idx: usize, vol_col: u8) -> u8 {
         match vol_col >> 4 {
             1..=5 => {
                 // set volume
@@ -824,6 +827,7 @@ impl Engine {
                 ch.out_vol = v;
                 ch.real_vol = v;
                 ch.status |= CS_UPDATE_VOL | CS_USE_QUICK_VOLRAMP;
+                return v;
             }
             8 => {
                 // fine volume slide down
@@ -835,6 +839,7 @@ impl Engine {
                 ch.out_vol = v as u8;
                 ch.real_vol = v as u8;
                 ch.status |= CS_UPDATE_VOL;
+                return v as u8;
             }
             9 => {
                 // fine volume slide up
@@ -846,6 +851,7 @@ impl Engine {
                 ch.out_vol = v;
                 ch.real_vol = v;
                 ch.status |= CS_UPDATE_VOL;
+                return v;
             }
             0xA => {
                 // set vibrato speed
@@ -853,6 +859,7 @@ impl Engine {
                 if speed != 0 {
                     self.channels[ch_idx].vibrato_speed = speed;
                 }
+                return speed;
             }
             0xC => {
                 // set pan
@@ -862,6 +869,7 @@ impl Engine {
             }
             _ => {}
         }
+        vol_col
     }
 
     fn vol_column_tick_non_zero(&mut self, ch_idx: usize, vol_col: u8) {
@@ -998,4 +1006,70 @@ fn env_search(env: &crate::data::Envelope, start_tick: i32) -> (i32, i32, bool, 
     }
 
     (point, tick, env_update, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C handleEffects_TickZero ft2_replayer.c:1304-1315: the vol-column
+    /// handlers rewrite a copy of the vol column (newVolCol) and the Rxy
+    /// setup reads that copy, so e.g. an 8xx fine slide down landing on 0
+    /// still fires the immediate multi-retrig even though the raw vol
+    /// column byte is not 0.
+    #[test]
+    fn rxy_immediate_retrig_reads_the_rewritten_vol_column() {
+        let mut eng = Engine::new(48000);
+        {
+            let ch = &mut eng.channels[0];
+            ch.real_vol = 1;
+            ch.out_vol = 1;
+            ch.vol_column_vol = 0x81; // fine slide down 1: newVolCol = 1 - 1 = 0
+            ch.efx = 27;
+            ch.efx_data = 0x91; // speed 1, vol step +1
+        }
+        eng.handle_effects_tick_zero(0);
+        let ch = &eng.channels[0];
+        assert_eq!(ch.note_retrig_speed, 1);
+        assert_eq!(ch.note_retrig_vol, 9);
+        // the immediate retrig ran: 0 + 1 clamped into range
+        assert_eq!(ch.real_vol, 1);
+    }
+
+    /// The same path with a rewritten vol column that is not 0 must NOT
+    /// fire the immediate retrig (ft2_replayer.c:1295 gate).
+    #[test]
+    fn rxy_without_zero_rewrite_skips_the_immediate_retrig() {
+        let mut eng = Engine::new(48000);
+        {
+            let ch = &mut eng.channels[0];
+            ch.real_vol = 1;
+            ch.out_vol = 1;
+            ch.vol_column_vol = 0x91; // fine slide up 1: newVolCol = 2
+            ch.efx = 27;
+            ch.efx_data = 0x91;
+        }
+        eng.handle_effects_tick_zero(0);
+        let ch = &eng.channels[0];
+        assert_eq!(ch.real_vol, 2); // only the fine slide touched it
+        assert_eq!(ch.note_retrig_counter, 0);
+    }
+
+    /// An empty vol column keeps the raw zero and still fires (C's plain
+    /// Rxy quirk, unchanged by the rewrite).
+    #[test]
+    fn rxy_empty_vol_column_still_fires_immediate() {
+        let mut eng = Engine::new(48000);
+        {
+            let ch = &mut eng.channels[0];
+            ch.real_vol = 1;
+            ch.out_vol = 1;
+            ch.vol_column_vol = 0x00;
+            ch.efx = 27;
+            ch.efx_data = 0x91;
+        }
+        eng.handle_effects_tick_zero(0);
+        let ch = &eng.channels[0];
+        assert_eq!(ch.real_vol, 2); // immediate retrig stepped +1
+    }
 }
