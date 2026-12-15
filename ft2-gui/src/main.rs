@@ -10078,6 +10078,12 @@ impl eframe::App for Ft2App {
                             });
                             let len = len.unwrap_or(0);
                             samp_ed::edit_sample_press(&mut self.samp_ed_state, len, lx as i32, ly as i32);
+                            if std::env::var_os("FT2_RECDBG").is_some() {
+                                eprintln!(
+                                    "[recdbg] hand-edit press len={len} lx={lx} ly={ly} armed={:?}",
+                                    self.samp_ed_state.edit_draw.is_some()
+                                );
+                            }
                             // user-ordered deviation from C: C's editSampleData
                             // press runs pauseAudio() (ft2_audio.c:767) and the
                             // song freezes while hand-drawing; here the music
@@ -10091,7 +10097,11 @@ impl eframe::App for Ft2App {
                                         if let Some(pcm) = s.pcm.as_mut() {
                                             let pcm = std::sync::Arc::make_mut(pcm);
                                             let is16 = s.flags & ft2_core::consts::SAMPLE_16BIT != 0;
-                                            samp_ed::edit_sample_drag(&mut self.samp_ed_state, pcm, is16, s.length.max(0), lx as i32, ly as i32, shift);
+                                            let changed =
+                                                samp_ed::edit_sample_drag(&mut self.samp_ed_state, pcm, is16, s.length.max(0), lx as i32, ly as i32, shift);
+                                            if std::env::var_os("FT2_RECDBG").is_some() && changed {
+                                                eprintln!("[recdbg] hand-edit drag painted is16={is16} len={}", s.length.max(0));
+                                            }
                                         }
                                     }
                                 }
