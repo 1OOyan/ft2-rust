@@ -1263,3 +1263,11 @@ pub static ALL_BUTTONS: [&PushButton; 243] = [
 pub fn btn_is_held(held: Option<[u16; 4]>, b: &PushButton) -> bool {
     held == Some([b.x, b.y, b.w, b.h])
 }
+
+/// C checkboxes and radios carry a pressed frame too (ft2_checkboxes.c:152
+/// adds one sprite row while CHECKBOX_PRESSED; ft2_radiobuttons.h:205-207
+/// makes RADIOBUTTON_PRESSED its own frame). They are not pushbuttons, so
+/// the held scan matches these raw rects instead of the button tables.
+pub fn rect_held(held: Option<[u16; 4]>, r: [u16; 4]) -> bool {
+    held == Some(r)
+}

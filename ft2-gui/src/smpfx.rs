@@ -717,7 +717,13 @@ pub fn draw_smpfx(v: &mut crate::video::Video, st: &SfxState, held: Option<[u16;
     v.text_out_shadow(Font::Font1, 135, 386, PAL_FORGRND, PAL_DSKTOP2, "Normalization");
     v.text_out_shadow(Font::Font1, 235, 352, PAL_FORGRND, PAL_DSKTOP2, "Bass");
     v.text_out_shadow(Font::Font1, 235, 369, PAL_FORGRND, PAL_DSKTOP2, "Treb.");
-    crate::inst_ed::draw_checkbox(v, SFX_NORM_CB.0 as usize, SFX_NORM_CB.1 as usize, st.normalization);
+    crate::inst_ed::draw_checkbox(
+        v,
+        SFX_NORM_CB.0 as usize,
+        SFX_NORM_CB.1 as usize,
+        st.normalization,
+        crate::framework::rect_held(held, [SFX_NORM_CB.0, SFX_NORM_CB.1, SFX_NORM_CB.2, SFX_NORM_CB.3]),
+    );
     for b in SFX_BUTTONS.iter() {
         crate::framework::draw_push_button(v, b, crate::framework::btn_is_held(held, b));
     }

@@ -31,6 +31,46 @@ mod trim;
 mod video;
 mod wav;
 
+/// C checkbox/radio widget rects: pressed frame while held (ft2_checkboxes.c:152,
+/// ft2_radiobuttons.h:205-207), commit on release. Order matters for
+/// widget_release: trim 6, IE checkboxes 6 + auto-vib radios 4, WAV radios 2 +
+/// individual checkbox, smpfx normalization, echo add-memory, help subjects 6,
+/// sample-editor loop/depth radios 5.
+static WIDGET_RECTS: [[u16; 4]; 32] = [
+    [3, 107, 113, 12],
+    [3, 120, 132, 12],
+    [3, 133, 110, 12],
+    [3, 146, 115, 12],
+    [3, 159, 130, 12],
+    [139, 94, 149, 12],
+    [3, 175, 118, 12],
+    [341, 192, 64, 12],
+    [341, 217, 70, 12],
+    [3, 262, 123, 12],
+    [341, 279, 64, 12],
+    [341, 304, 70, 12],
+    [442, 279, 25, 11],
+    [472, 279, 25, 11],
+    [502, 279, 25, 11],
+    [532, 279, 25, 11],
+    [130, 95, 52, 11],
+    [195, 95, 93, 11],
+    [62, 157, 159, 12],
+    [119, 384, 95, 12],
+    [176, 268, 146, 12],
+    [5, 18, 69, 11],
+    [5, 34, 60, 11],
+    [5, 50, 86, 11],
+    [5, 66, 109, 11],
+    [5, 82, 101, 11],
+    [5, 98, 86, 11],
+    [357, 351, 58, 11],
+    [357, 368, 62, 11],
+    [357, 385, 67, 11],
+    [431, 368, 44, 11],
+    [431, 383, 50, 11],
+];
+
 /// NUL-terminated byte buffer to &str.
 fn cstr(b: &[u8]) -> String {
     let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
@@ -2194,6 +2234,7 @@ impl Ft2App {
             let scr = [(5, 18, 48), (5, 34, 57), (5, 50, 97), (5, 66, 72)];
             for (i, r) in scr.iter().enumerate() {
                 if inrect(r.0, r.1, r.2, 11) {
+                    self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, 11]);
                     self.config_state.screen = i as u8;
                     break;
                 }
@@ -2204,6 +2245,7 @@ impl Ft2App {
                 let prev_lat = st.latency;
                 for (i, r) in [(390, 2, 104), (390, 16, 104), (390, 30, 99)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, 12) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, 12]);
                         st.latency = i as u8;
                         break;
                     }
@@ -2215,13 +2257,16 @@ impl Ft2App {
                     self.pending_audio_reinit = true;
                 }
                 if inrect(390, 59, 51, 12) {
+                    self.cfg_held = Some([390, 59, 51, 12]);
                     st.bit_depth32 = false;
                 }
                 if inrect(453, 59, 51, 12) {
+                    self.cfg_held = Some([453, 59, 51, 12]);
                     st.bit_depth32 = true;
                 }
                 for i in 0..6u8 {
                     if inrect(390, 75 + i as i32 * 14, 100, 12) {
+                        self.cfg_held = Some([390, (75 + i as i32 * 14) as u16, 100, 12]);
                         st.interp = i;
                         break;
                     }
@@ -2229,6 +2274,7 @@ impl Ft2App {
                 let prev_rate = st.out_rate;
                 for (i, r) in [(523, 16, 65), (523, 30, 65), (523, 44, 65)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, 12) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, 12]);
                         st.out_rate = i as u8;
                         break;
                     }
@@ -2242,23 +2288,29 @@ impl Ft2App {
                 }
                 for (i, r) in [(180, 156, 60), (251, 156, 60), (322, 156, 60)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, 12) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, 12]);
                         st.input_rate = i as u8;
                         break;
                     }
                 }
                 if inrect(523, 74, 49, 12) {
+                    self.cfg_held = Some([523, 74, 49, 12]);
                     st.freq_slides = 0;
                 }
                 if inrect(523, 88, 107, 12) {
+                    self.cfg_held = Some([523, 88, 107, 12]);
                     st.freq_slides = 1;
                 }
                 if inrect(3, 91, 77, 12) {
+                    self.cfg_held = Some([3, 91, 77, 12]);
                     st.autosave = !st.autosave;
                 }
                 if inrect(389, 158, 121, 12) {
+                    self.cfg_held = Some([389, 158, 121, 12]);
                     st.precise_bpm = !st.precise_bpm;
                 }
                 if inrect(522, 158, 106, 12) {
+                    self.cfg_held = Some([522, 158, 106, 12]);
                     st.vol_ramp = !st.vol_ramp;
                 }
                 // audio device list arrows + rescan + row selects
@@ -2390,9 +2442,11 @@ impl Ft2App {
             // Layout page widgets (C ft2_checkboxes.c / ft2_radiobuttons.c)
             if st.screen == config::SCREEN_LAYOUT {
                 if inrect(237, 108, 13, 12) {
+                    self.cfg_held = Some([237, 108, 13, 12]);
                     st.custom_pointer = !st.custom_pointer;
                 }
                 if inrect(255, 158, 111, 12) {
+                    self.cfg_held = Some([255, 158, 111, 12]);
                     st.software_mouse = !st.software_mouse;
                 }
                 for (i, r) in [
@@ -2409,6 +2463,7 @@ impl Ft2App {
                 .enumerate()
                 {
                     if inrect(r.0, r.1, r.2, r.3) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]);
                         match i {
                             0 => st.patt_stretch = !st.patt_stretch,
                             1 => st.hex_lines = !st.hex_lines,
@@ -2424,36 +2479,43 @@ impl Ft2App {
                 }
                 for (i, r) in [(115, 120, 41, 11), (178, 120, 41, 11), (115, 134, 47, 11), (178, 134, 55, 11)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]);
                         st.mouse = i as u8;
                         break;
                     }
                 }
                 if inrect(115, 159, 51, 11) {
+                    self.cfg_held = Some([115, 159, 51, 11]);
                     st.mouse_busy = 0;
                 }
                 if inrect(178, 159, 45, 11) {
+                    self.cfg_held = Some([178, 159, 45, 11]);
                     st.mouse_busy = 1;
                 }
                 for (i, r) in [(305, 145, 38, 11), (346, 145, 46, 11)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]);
                         st.scope = i as u8;
                         break;
                     }
                 }
                 for (i, r) in [(257, 42, 78, 11), (257, 56, 78, 11), (257, 70, 78, 11), (257, 84, 85, 11)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]);
                         st.max_chans = i as u8;
                         break;
                     }
                 }
                 for (i, r) in [(257, 114, 62, 11), (323, 114, 68, 11), (257, 129, 54, 11), (323, 129, 40, 11)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]);
                         st.font = i as u8;
                         break;
                     }
                 }
                 for i in 0..6u8 {
                     if inrect(399, 2 + i as i32 * 14, 90, 11) {
+                        self.cfg_held = Some([399, (2 + i as i32 * 14) as u16, 90, 11]);
                         st.pal_entries = i;
                         break;
                     }
@@ -2476,6 +2538,7 @@ impl Ft2App {
                 ];
                 for (i, r) in preset_rects.iter().enumerate() {
                     if inrect(r.0, r.1, r.2, 11) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, 11]);
                         st.active_pal = config::PRESET_PAL[i];
                         st.reset_contrast_bar();
                         break;
@@ -2484,6 +2547,7 @@ impl Ft2App {
                 // palette entry selector (C RB_GROUP_CONFIG_PAL_ENTRIES)
                 for i in 0..6u8 {
                     if inrect(399, 2 + i as i32 * 14, 90, 11) {
+                        self.cfg_held = Some([399, (2 + i as i32 * 14) as u16, 90, 11]);
                         st.pal_edit_sel = i;
                         st.reset_contrast_bar();
                         break;
@@ -2540,9 +2604,11 @@ impl Ft2App {
             // Misc page widgets + nudge arrows (C ft2_config.c testConfigScreen)
             if st.screen == config::SCREEN_MISC {
                 if inrect(114, 15, 75, 12) {
+                    self.cfg_held = Some([114, 15, 75, 12]);
                     st.dir_sort = 0;
                 }
                 if inrect(114, 29, 67, 12) {
+                    self.cfg_held = Some([114, 29, 67, 12]);
                     st.dir_sort = 1;
                 }
                 for (i, r) in [
@@ -2563,6 +2629,7 @@ impl Ft2App {
                 .enumerate()
                 {
                     if inrect(r.0, r.1, r.2, r.3) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]);
                         match i {
                             0 => st.samp_cut = !st.samp_cut,
                             1 => st.patt_cut = !st.patt_cut,
@@ -2582,6 +2649,7 @@ impl Ft2App {
                 }
                 for (i, r) in [(411, 119, 121, 12), (411, 132, 109, 12), (411, 145, 124, 12), (530, 106, 29, 12)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]);
                         match i {
                             3 => st.midi_all_chn = !st.midi_all_chn,
                             0 => st.midi_transp_on = !st.midi_transp_on,
@@ -2596,12 +2664,14 @@ impl Ft2App {
                     .enumerate()
                 {
                     if inrect(r.0, r.1, r.2, r.3) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]);
                         st.window_size = i as u8;
                         break;
                     }
                 }
                 for (i, r) in [(113, 115, 75, 12), (113, 128, 78, 12), (113, 141, 75, 12), (113, 154, 78, 12)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
+                        self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]);
                         match i {
                             0 => st.vsync = !st.vsync,
                             1 => {
@@ -5218,6 +5288,90 @@ impl Ft2App {
         shown_at_press && (b.x as i32) < 353 && (b.y as i32) >= 346
     }
 
+    /// C pushbutton + checkbox/radio held rect: the press frame follows the
+    /// held pointer over the button universe or a widget rect. Widget rects
+    /// are screen-gated like their input arms - C hides the other screens'
+    /// widgets, so e.g. the smpfx normalization checkbox only competes for
+    /// the pointer while the effects screen is up (ft2_mouse.c:754-757).
+    fn held_scan(&self, lx: usize, ly: usize) -> Option<[u16; 4]> {
+        let hit = |r: [u16; 4]| lx >= r[0] as usize && lx < (r[0] + r[2]) as usize && ly >= r[1] as usize && ly < (r[1] + r[3]) as usize;
+        let mut cand: Vec<usize> = Vec::new();
+        if self.trim_shown {
+            cand.extend(0..6);
+        }
+        if self.inst_ed_shown {
+            cand.extend(6..16);
+        }
+        if self.wav_shown {
+            cand.extend(16..19);
+        }
+        if self.smpfx_shown {
+            cand.push(19);
+        }
+        if self.smp_tool == 2 {
+            cand.push(20);
+        }
+        if self.help_shown {
+            cand.extend(21..27);
+        }
+        if self.samp_ed_shown {
+            cand.extend(27..32);
+        }
+        if let Some(i) = cand.into_iter().find(|&i| hit(WIDGET_RECTS[i])) {
+            return Some(WIDGET_RECTS[i]);
+        }
+        let ext_list: &[&framework::PushButton] = if self.extended { &framework::EXT_CHROME_BUTTONS } else { &[] };
+        ext_list
+            .iter()
+            .chain(framework::ALL_BUTTONS.iter())
+            .find(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
+            .map(|b| [b.x, b.y, b.w, b.h])
+    }
+
+    /// C commits checkbox/radio widgets on mouse RELEASE (ft2_checkboxes.c
+    /// :222-246 toggles on up; a radio group commits its member on up) - the
+    /// press only arms the held rect for the pressed frame.
+    fn widget_release(&mut self, lx: usize, ly: usize) {
+        let held = match self.held_btn {
+            Some(r) => r,
+            None => return,
+        };
+        let inside = lx >= held[0] as usize && lx < (held[0] + held[2]) as usize && ly >= held[1] as usize && ly < (held[1] + held[3]) as usize;
+        if !inside {
+            return;
+        }
+        let i = match WIDGET_RECTS.iter().position(|r| *r == held) {
+            Some(i) => i,
+            None => return,
+        };
+        match i {
+            0..=5 => self.trim_toggle(i),
+            6..=8 => {
+                if let Some(ins) = self.module.as_mut().and_then(|m| m.instrument_mut(self.cur_instr as usize)) {
+                    ins.vol_env.flags ^= [1u8, 2, 4][i - 6];
+                }
+            }
+            9..=11 => {
+                if let Some(ins) = self.module.as_mut().and_then(|m| m.instrument_mut(self.cur_instr as usize)) {
+                    ins.pan_env.flags ^= [1u8, 2, 4][i - 9];
+                }
+            }
+            12..=15 => {
+                if let Some(ins) = self.module.as_mut().and_then(|m| m.instrument_mut(self.cur_instr as usize)) {
+                    ins.auto_vib.typ = (i - 12) as u8;
+                }
+            }
+            16 => self.wav_state.bit_depth = 16,
+            17 => self.wav_state.bit_depth = 32,
+            18 => self.wav_state.individual = !self.wav_state.individual,
+            19 => self.sfx_state.normalization = !self.sfx_state.normalization,
+            20 => self.tool_state.add_memory = !self.tool_state.add_memory,
+            21..=26 => help::set_help_subject(&mut self.help_state, i - 21),
+            27..=29 => self.samp_ed_set_loop_type(i - 27),
+            _ => self.samp_ed_set_depth(i - 27 == 3),
+        }
+    }
+
     fn sfx_click(&mut self, lx: usize, ly: usize, pressed: bool) {
         if std::env::var_os("FT2_RECDBG").is_some() && pressed {
             eprintln!("[recdbg] sfx_click lx={lx} ly={ly}");
@@ -5231,10 +5385,6 @@ impl Ft2App {
                 self.sfx_press(i);
                 return;
             }
-        }
-        let (cx, cy, cw, ch) = smpfx::SFX_NORM_CB;
-        if inrect(cx, cy, cw, ch) {
-            self.sfx_state.normalization = !self.sfx_state.normalization;
         }
     }
 
@@ -6066,12 +6216,6 @@ impl Ft2App {
             self.wav_state.end_up(len);
         } else if inrect(270, 142, 18, 13) {
             self.wav_state.end_down();
-        } else if inrect(130, 95, 52, 11) {
-            self.wav_state.bit_depth = 16;
-        } else if inrect(195, 95, 93, 11) {
-            self.wav_state.bit_depth = 32;
-        } else if inrect(62, 157, 159, 12) {
-            self.wav_state.individual = !self.wav_state.individual;
         }
     }
 
@@ -6321,8 +6465,6 @@ impl Ft2App {
                     self.tool_sb = Some((1, self.tool_sb_bias(1, lx)));
                 } else if inrect(smp_tools::ECHO_F_SB.0, smp_tools::ECHO_F_SB.1, smp_tools::ECHO_F_SB.2, smp_tools::ECHO_F_SB.3) {
                     self.tool_sb = Some((2, self.tool_sb_bias(2, lx)));
-                } else if inrect(smp_tools::ECHO_CB.0, smp_tools::ECHO_CB.1, smp_tools::ECHO_CB.2, smp_tools::ECHO_CB.3) {
-                    st.add_memory = !st.add_memory;
                 } else if inrect(smp_tools::ECHO_APPLY.0, smp_tools::ECHO_APPLY.1, smp_tools::ECHO_APPLY.2, smp_tools::ECHO_APPLY.3) {
                     self.tool_apply();
                 } else if inrect(smp_tools::ECHO_EXIT.0, smp_tools::ECHO_EXIT.1, smp_tools::ECHO_EXIT.2, smp_tools::ECHO_EXIT.3) {
@@ -9442,7 +9584,13 @@ impl eframe::App for Ft2App {
                 (139, 94, 149, 12),
             ];
             for (i, r) in rects.iter().enumerate() {
-                crate::inst_ed::draw_checkbox(v, r.0, r.1, checks[i]);
+                crate::inst_ed::draw_checkbox(
+                    v,
+                    r.0,
+                    r.1,
+                    checks[i],
+                    crate::framework::rect_held(self.held_btn, [r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]),
+                );
             }
             for b in framework::TRIM_BUTTONS {
                 crate::framework::draw_push_button(v, &b, framework::btn_is_held(self.held_btn, &b));
@@ -9960,20 +10108,15 @@ impl eframe::App for Ft2App {
             // C pushbutton pressed state: remember the held button's rect so
             // the draw passes pressed=true, clear on release
             if pressed && !swallowed {
-                // C's single pushButtons table covers every screen: the hit
-                // test walks the ext chrome (when shown) plus the universe
-                // list so each screen's buttons keep their pressed frame
-                let ext_list: &[&framework::PushButton] = if self.extended { &framework::EXT_CHROME_BUTTONS } else { &[] };
-                self.held_btn = ext_list
-                    .iter()
-                    .chain(framework::ALL_BUTTONS.iter())
-                    .find(|b| lx >= b.x as usize && lx < (b.x + b.w) as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
-                    .map(|b| [b.x, b.y, b.w, b.h]);
+                self.held_btn = self.held_scan(lx, ly);
             }
             // release always clears pressed feedback: C clears it regardless
             // of which screen swallowed the press (the zap modal used to
             // leave the button stuck in its pressed frame)
             if released_primary {
+                // C commits checkbox/radio widgets on release (ft2_checkboxes.c
+                // :222-246), after the press frame has been showing
+                self.widget_release(lx, ly);
                 self.held_btn = None;
                 self.sys_held = None;
                 self.pos_sb_drag = None;
@@ -10145,20 +10288,6 @@ impl eframe::App for Ft2App {
             }
             if self.trim_shown && pressed {
                 let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
-                let cbs = [
-                    (3, 107, 113, 12, 0usize),
-                    (3, 120, 132, 12, 1),
-                    (3, 133, 110, 12, 2),
-                    (3, 146, 115, 12, 3),
-                    (3, 159, 130, 12, 4),
-                    (139, 94, 149, 12, 5),
-                ];
-                for (x, y, w, h, idx) in cbs {
-                    if inrect(x, y, w, h) {
-                        self.trim_toggle(idx);
-                        break;
-                    }
-                }
                 if inrect(139, 155, 74, 16) {
                     self.trim_calc();
                 } else if inrect(214, 155, 74, 16) {
@@ -10304,13 +10433,6 @@ impl eframe::App for Ft2App {
                         help::help_scroll_up(&mut self.help_state);
                     } else if inrect(611, 158, 18, 13) {
                         help::help_scroll_down(&mut self.help_state);
-                    } else {
-                        for i in 0..6usize {
-                            let (rx, ry, rw) = help::HELP_RADIOS[i];
-                            if inrect(rx as i32, ry as i32, rw as i32, 11) {
-                                help::set_help_subject(&mut self.help_state, i);
-                            }
-                        }
                     }
                 }
                 // subject scrollbar drag (611,15,18,143, page 15, end subjLen)
@@ -10382,19 +10504,6 @@ impl eframe::App for Ft2App {
                             if inrect(b.x as i32, b.y as i32, b.w as i32, b.h as i32) {
                                 self.samp_ed_press(i);
                                 break;
-                            }
-                        }
-                        // radio groups: loop type + bit depth
-                        for i in 0..3usize {
-                            let (rx, ry, rw) = samp_ed::RADIOS[i];
-                            if inrect(rx, ry, rw, 11) {
-                                self.samp_ed_set_loop_type(i);
-                            }
-                        }
-                        for i in 3..5usize {
-                            let (rx, ry, rw) = samp_ed::RADIOS[i];
-                            if inrect(rx, ry, rw, 11) {
-                                self.samp_ed_set_depth(i == 4);
                             }
                         }
                     }
@@ -11020,18 +11129,6 @@ impl eframe::App for Ft2App {
                             act!(inrect(416, 318, 19, 13), inst_ed::env_reps_down(ins, 1));
                             act!(inrect(398, 332, 19, 13), inst_ed::env_repe_up(ins, 1));
                             act!(inrect(416, 332, 19, 13), inst_ed::env_repe_down(ins, 1));
-                            // checkboxes (clickable width includes the label)
-                            act!(inrect(3, 175, 118, 12), ins.vol_env.flags ^= 1);
-                            act!(inrect(341, 192, 64, 12), ins.vol_env.flags ^= 2);
-                            act!(inrect(341, 217, 70, 12), ins.vol_env.flags ^= 4);
-                            act!(inrect(3, 262, 123, 12), ins.pan_env.flags ^= 1);
-                            act!(inrect(341, 279, 64, 12), ins.pan_env.flags ^= 2);
-                            act!(inrect(341, 304, 70, 12), ins.pan_env.flags ^= 4);
-                            // auto-vibrato waveform radios
-                            act!(inrect(442, 279, 25, 11), ins.auto_vib.typ = 0);
-                            act!(inrect(472, 279, 25, 11), ins.auto_vib.typ = 1);
-                            act!(inrect(502, 279, 25, 11), ins.auto_vib.typ = 2);
-                            act!(inrect(532, 279, 25, 11), ins.auto_vib.typ = 3);
                         }
                     }
                     if edited {
@@ -17475,6 +17572,73 @@ fn app_icon_assets_are_well_formed() {
     assert_eq!(&ico[0..4], &[0, 0, 1, 0]);
     let png = include_bytes!("../assets/icon/ft2-clone.png");
     assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+}
+
+#[test]
+fn checkbox_radio_held_scan_and_release_commit_match_c() {
+    let mut a = btn_tests::app_pub();
+    // the held scan reaches widget rects: C carries pressed states on
+    // checkboxes and radios too (ft2_checkboxes.c:152), gated to their own
+    // screen like the input arms
+    a.smpfx_shown = true;
+    assert_eq!(a.held_scan(200, 390), Some([119, 384, 95, 12]));
+    a.smpfx_shown = false;
+    // with the effects screen hidden the sample-editor buttons own that
+    // pixel again (C hides the widgets of the screen behind)
+    assert_ne!(a.held_scan(200, 390), Some([119, 384, 95, 12]));
+    a.wav_shown = true;
+    assert_eq!(a.held_scan(63, 158), Some([62, 157, 159, 12]));
+    a.wav_shown = false;
+    a.help_shown = true;
+    assert_eq!(a.held_scan(6, 19), Some([5, 18, 69, 11]));
+    a.help_shown = false;
+    // sfx normalization checkbox commits on release, not on press
+    a.held_btn = Some([119, 384, 95, 12]);
+    a.widget_release(200, 390);
+    assert!(a.sfx_state.normalization, "release commits the toggle");
+    a.widget_release(500, 500);
+    assert!(a.sfx_state.normalization, "a release outside commits nothing");
+    a.widget_release(200, 390);
+    assert!(!a.sfx_state.normalization, "the second release toggles back");
+    // help subject radio
+    a.held_btn = Some([5, 50, 86, 11]);
+    a.widget_release(6, 51);
+    assert_eq!(a.help_state.subj, 2);
+    // wav individual-tracks checkbox
+    a.held_btn = Some([62, 157, 159, 12]);
+    a.widget_release(63, 158);
+    assert!(a.wav_state.individual);
+    // instrument-editor checkbox flips its env flag on release (the
+    // fixture's cursor sits on instrument 1, not 0)
+    let ci = a.cur_instr as usize;
+    let before = a.module.as_ref().unwrap().instrument(ci).unwrap().vol_env.flags;
+    a.held_btn = Some([3, 175, 118, 12]);
+    a.widget_release(4, 176);
+    let ins = a.module.as_ref().unwrap().instrument(ci).unwrap();
+    assert_ne!(ins.vol_env.flags, before, "IE checkbox toggled on release");
+}
+
+#[test]
+fn widget_blits_switch_pressed_frames() {
+    let mut a = crate::video::Video::new();
+    crate::inst_ed::draw_checkbox(&mut a, 0, 0, false, false);
+    let mut b = crate::video::Video::new();
+    crate::inst_ed::draw_checkbox(&mut b, 0, 0, false, true);
+    assert!(a.fb != b.fb, "checkbox pressed frame differs from idle");
+    let mut c = crate::video::Video::new();
+    crate::inst_ed::draw_checkbox(&mut c, 0, 0, true, false);
+    assert!(a.fb != c.fb, "checked differs from unchecked");
+    let mut d = crate::video::Video::new();
+    crate::inst_ed::draw_checkbox(&mut d, 0, 0, true, true);
+    assert!(c.fb != d.fb, "checked+pressed differs");
+    let mut e = crate::video::Video::new();
+    crate::inst_ed::draw_radio(&mut e, 0, 0, false, false);
+    let mut f = crate::video::Video::new();
+    crate::inst_ed::draw_radio(&mut f, 0, 0, false, true);
+    assert!(e.fb != f.fb, "radio pressed frame differs from idle");
+    let mut g = crate::video::Video::new();
+    crate::inst_ed::draw_radio(&mut g, 0, 0, true, false);
+    assert!(e.fb != g.fb, "radio checked differs from unchecked");
 }
 
 #[cfg(test)]

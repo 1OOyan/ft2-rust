@@ -534,16 +534,41 @@ pub fn draw_sample_editor(v: &mut Video, st: &SampEdState, module: &Module, cur_
     // radio groups: loop type + bit depth
     let loop_type = s.map(|s| get_loop_type(s.flags)).unwrap_or(0);
     let is16 = s.map(|s| s.is_16bit()).unwrap_or(false);
-    crate::inst_ed::draw_radio(v, RADIOS[0].0 as usize, RADIOS[0].1 as usize, loop_type == LOOP_DISABLED);
-    crate::inst_ed::draw_radio(v, RADIOS[1].0 as usize, RADIOS[1].1 as usize, loop_type == ft2_core::consts::LOOP_FORWARD);
+    crate::inst_ed::draw_radio(
+        v,
+        RADIOS[0].0 as usize,
+        RADIOS[0].1 as usize,
+        loop_type == LOOP_DISABLED,
+        crate::framework::rect_held(held, [RADIOS[0].0 as u16, RADIOS[0].1 as u16, RADIOS[0].2 as u16, 11]),
+    );
+    crate::inst_ed::draw_radio(
+        v,
+        RADIOS[1].0 as usize,
+        RADIOS[1].1 as usize,
+        loop_type == ft2_core::consts::LOOP_FORWARD,
+        crate::framework::rect_held(held, [RADIOS[1].0 as u16, RADIOS[1].1 as u16, RADIOS[1].2 as u16, 11]),
+    );
     crate::inst_ed::draw_radio(
         v,
         RADIOS[2].0 as usize,
         RADIOS[2].1 as usize,
         loop_type != LOOP_DISABLED && loop_type != ft2_core::consts::LOOP_FORWARD,
+        crate::framework::rect_held(held, [RADIOS[2].0 as u16, RADIOS[2].1 as u16, RADIOS[2].2 as u16, 11]),
     );
-    crate::inst_ed::draw_radio(v, RADIOS[3].0 as usize, RADIOS[3].1 as usize, !is16);
-    crate::inst_ed::draw_radio(v, RADIOS[4].0 as usize, RADIOS[4].1 as usize, is16);
+    crate::inst_ed::draw_radio(
+        v,
+        RADIOS[3].0 as usize,
+        RADIOS[3].1 as usize,
+        !is16,
+        crate::framework::rect_held(held, [RADIOS[3].0 as u16, RADIOS[3].1 as u16, RADIOS[3].2 as u16, 11]),
+    );
+    crate::inst_ed::draw_radio(
+        v,
+        RADIOS[4].0 as usize,
+        RADIOS[4].1 as usize,
+        is16,
+        crate::framework::rect_held(held, [RADIOS[4].0 as u16, RADIOS[4].1 as u16, RADIOS[4].2 as u16, 11]),
+    );
 
     // sample data scrollbar (26,331,580,13, dynamic thumb)
     let len = s.map(|s| s.length.max(0)).unwrap_or(0);

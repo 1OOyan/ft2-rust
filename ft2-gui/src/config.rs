@@ -12,6 +12,10 @@ pub const SCREEN_MISC: u8 = 2;
 pub const SCREEN_MIDI: u8 = 3;
 
 /// C ft2_config.h PAL_* enum: UI preset order maps to these palTable indices
+/// Click widths of C's 12 palette preset radios (ft2_radiobuttons.c table,
+/// same order as PRESET_PAL); h is 11 at every preset.
+pub const PRESET_RECT_W: [u16; 12] = [50, 81, 105, 45, 47, 77, 40, 56, 87, 87, 54, 90];
+
 pub const PRESET_PAL: [usize; 12] = [
     0,  // Arctic
     6,  // LiTHe dark
@@ -312,12 +316,19 @@ pub fn draw_config(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usi
     v.text_out_shadow(Font::Font1, 4, 4, PAL_FORGRND, PAL_DESKTOP, "Configuration:");
     let screens = ["Audio", "Layout", "Miscellaneous", "MIDI input"];
     let sy = [18, 34, 50, 66];
+    let sw = [48, 57, 97, 72];
     for (i, label) in screens.iter().enumerate() {
-        blit_radio(v, 5, sy[i], st.screen as usize == i);
+        blit_radio(
+            v,
+            5,
+            sy[i],
+            st.screen as usize == i,
+            crate::framework::rect_held(st.held, [5, sy[i] as u16, sw[i] as u16, 11]),
+        );
         v.text_out_shadow(Font::Font1, 21, sy[i] + 1, PAL_FORGRND, PAL_DESKTOP, label);
     }
 
-    blit_checkbox(v, 3, 91, st.autosave);
+    blit_checkbox(v, 3, 91, st.autosave, crate::framework::rect_held(st.held, [3, 91, 77, 12]));
     v.text_out_shadow(Font::Font1, 20, 93, PAL_FORGRND, PAL_DESKTOP, "Auto save");
 
     let held = st.held;
@@ -363,16 +374,23 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
     // latency radios
     let lat = ["Smaller latency", "Medium latency", "Bigger latency"];
     let lat_y = [2, 16, 30];
+    let lw = [104, 104, 99];
     for (i, l) in lat.iter().enumerate() {
-        blit_radio(v, 390, lat_y[i], st.latency as usize == i);
+        blit_radio(
+            v,
+            390,
+            lat_y[i],
+            st.latency as usize == i,
+            crate::framework::rect_held(st.held, [390, lat_y[i] as u16, lw[i] as u16, 12]),
+        );
         v.text_out_shadow(Font::Font1, 405, lat_y[i] + 1, PAL_FORGRND, PAL_DESKTOP, l);
     }
 
     // bit depth radios, under C's group label at (390,47)
     v.text_out_shadow(Font::Font1, 390, 47, PAL_FORGRND, PAL_DESKTOP, "Audio bit depth:");
-    blit_radio(v, 390, 59, !st.bit_depth32);
+    blit_radio(v, 390, 59, !st.bit_depth32, crate::framework::rect_held(st.held, [390, 59, 51, 12]));
     v.text_out_shadow(Font::Font1, 405, 60, PAL_FORGRND, PAL_DESKTOP, "16-bit");
-    blit_radio(v, 453, 59, st.bit_depth32);
+    blit_radio(v, 453, 59, st.bit_depth32, crate::framework::rect_held(st.held, [453, 59, 51, 12]));
     v.text_out_shadow(Font::Font1, 468, 60, PAL_FORGRND, PAL_DESKTOP, "32-bit");
 
     // interpolation radios
@@ -385,25 +403,37 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
         "Sinc (16 point)",
     ];
     for (i, l) in itp.iter().enumerate() {
-        blit_radio(v, 390, 75 + i * 14, st.interp as usize == i);
+        blit_radio(
+            v,
+            390,
+            75 + i * 14,
+            st.interp as usize == i,
+            crate::framework::rect_held(st.held, [390, (75 + i * 14) as u16, 100, 12]),
+        );
         v.text_out_shadow(Font::Font1, 406, 76 + i * 14, PAL_FORGRND, PAL_DESKTOP, l);
     }
-    blit_checkbox(v, 389, 158, st.precise_bpm);
+    blit_checkbox(v, 389, 158, st.precise_bpm, crate::framework::rect_held(st.held, [389, 158, 121, 12]));
     v.text_out_shadow(Font::Font1, 389 + 16, 160, PAL_FORGRND, PAL_DESKTOP, "More precise BPM");
 
     // output rate radios, under C's group label at (523,3)
     v.text_out_shadow(Font::Font1, 523, 3, PAL_FORGRND, PAL_DESKTOP, "Audio output rate:");
     let rates = ["44100Hz", "48000Hz", "96000Hz"];
     for (i, l) in rates.iter().enumerate() {
-        blit_radio(v, 523, 16 + i * 14, st.out_rate as usize == i);
+        blit_radio(
+            v,
+            523,
+            16 + i * 14,
+            st.out_rate as usize == i,
+            crate::framework::rect_held(st.held, [523, (16 + i * 14) as u16, 65, 12]),
+        );
         v.text_out_shadow(Font::Font1, 538, 17 + i * 14, PAL_FORGRND, PAL_DESKTOP, l);
     }
 
     // frequency slides radios, under C's group label at (523,61)
     v.text_out_shadow(Font::Font1, 523, 61, PAL_FORGRND, PAL_DESKTOP, "Frequency slides:");
-    blit_radio(v, 523, 74, st.freq_slides == 0);
+    blit_radio(v, 523, 74, st.freq_slides == 0, crate::framework::rect_held(st.held, [523, 74, 49, 12]));
     v.text_out_shadow(Font::Font1, 538, 75, PAL_FORGRND, PAL_DESKTOP, "Amiga");
-    blit_radio(v, 523, 88, st.freq_slides == 1);
+    blit_radio(v, 523, 88, st.freq_slides == 1, crate::framework::rect_held(st.held, [523, 88, 107, 12]));
     v.text_out_shadow(Font::Font1, 538, 89, PAL_FORGRND, PAL_DESKTOP, "Linear (default)");
 
     // amplification + master volume readouts (C configDrawAmp/configDrawMasterVol)
@@ -414,7 +444,7 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
     v.fill_rect(607, 133, 20, 8, PAL_DESKTOP);
     v.text_out_fixed(Font::Font1, 607, 133, PAL_FORGRND, PAL_DESKTOP, &format!("{:3}", st.master_vol));
 
-    blit_checkbox(v, 522, 158, st.vol_ramp);
+    blit_checkbox(v, 522, 158, st.vol_ramp, crate::framework::rect_held(st.held, [522, 158, 106, 12]));
     v.text_out_shadow(Font::Font1, 538, 160, PAL_FORGRND, PAL_DESKTOP, "Volume ramping");
 
     // C: Re-scan button + device list arrows + dynamic scrollbars
@@ -490,7 +520,13 @@ fn draw_audio_page(v: &mut Video, st: &ConfigState) {
     crate::framework::draw_scrollbar_v(v, 365, 116, 18, 21, 4, st.dev_in.len().max(1) as u32, st.dev_in_scroll.max(0) as u32);
     // input rate radios (C RB_GROUP_CONFIG_AUDIO_INPUT_FREQ)
     for i in 0..3usize {
-        blit_radio(v, [180, 251, 322][i], 156, st.input_rate as usize == i);
+        blit_radio(
+            v,
+            [180, 251, 322][i],
+            156,
+            st.input_rate as usize == i,
+            crate::framework::rect_held(st.held, [[180u16, 251, 322][i], 156, 60, 12]),
+        );
     }
     // amp + master volume horizontal scrollbars (fixed thumb)
     draw_hscroll(v, 543, 117, 65, 13, st.amp as i32 - 1, 31, 31, st.sb_pressed == Some(2));
@@ -571,45 +607,51 @@ fn draw_layout_page(v: &mut Video, st: &ConfigState) {
 /// the ft2_checkboxes.c / ft2_radiobuttons.c tables).
 fn layout_widgets(v: &mut Video, st: &ConfigState) {
     let checks = [
-        (113, 14, st.patt_stretch),
-        (113, 27, st.hex_lines),
-        (113, 40, st.accidental),
-        (113, 53, st.show_zeroes),
-        (113, 66, st.framework),
-        (113, 79, st.line_colors),
-        (113, 92, st.chan_nums),
-        (255, 14, st.show_vol_col),
-        (237, 108, st.custom_pointer),
-        (255, 158, st.software_mouse),
+        (113, 14, 108, 12, st.patt_stretch),
+        (113, 27, 117, 12, st.hex_lines),
+        (113, 40, 81, 12, st.accidental),
+        (113, 53, 92, 12, st.show_zeroes),
+        (113, 66, 81, 12, st.framework),
+        (113, 79, 128, 12, st.line_colors),
+        (113, 92, 126, 12, st.chan_nums),
+        (255, 14, 136, 12, st.show_vol_col),
+        (237, 108, 13, 12, st.custom_pointer),
+        (255, 158, 111, 12, st.software_mouse),
     ];
-    for (x, y, on) in checks {
-        blit_checkbox(v, x, y, on);
+    for (x, y, w, h, on) in checks {
+        blit_checkbox(v, x, y, on, crate::framework::rect_held(st.held, [x as u16, y as u16, w as u16, h as u16]));
     }
     let radios = [
-        (115, 120, st.mouse == 0),
-        (178, 120, st.mouse == 1),
-        (115, 134, st.mouse == 2),
-        (178, 134, st.mouse == 3),
-        (115, 159, st.mouse_busy == 0),
-        (178, 159, st.mouse_busy == 1),
-        (305, 145, st.scope == 0),
-        (346, 145, st.scope == 1),
-        (257, 42, st.max_chans == 0),
-        (257, 56, st.max_chans == 1),
-        (257, 70, st.max_chans == 2),
-        (257, 84, st.max_chans == 3),
-        (257, 114, st.font == 0),
-        (323, 114, st.font == 1),
-        (257, 129, st.font == 2),
-        (323, 129, st.font == 3),
+        (115, 120, 41, 11, st.mouse == 0),
+        (178, 120, 41, 11, st.mouse == 1),
+        (115, 134, 47, 11, st.mouse == 2),
+        (178, 134, 55, 11, st.mouse == 3),
+        (115, 159, 51, 11, st.mouse_busy == 0),
+        (178, 159, 45, 11, st.mouse_busy == 1),
+        (305, 145, 38, 11, st.scope == 0),
+        (346, 145, 46, 11, st.scope == 1),
+        (257, 42, 78, 11, st.max_chans == 0),
+        (257, 56, 78, 11, st.max_chans == 1),
+        (257, 70, 78, 11, st.max_chans == 2),
+        (257, 84, 85, 11, st.max_chans == 3),
+        (257, 114, 62, 11, st.font == 0),
+        (323, 114, 68, 11, st.font == 1),
+        (257, 129, 54, 11, st.font == 2),
+        (323, 129, 40, 11, st.font == 3),
     ];
-    for (x, y, on) in radios {
-        blit_radio(v, x, y, on);
+    for (x, y, w, h, on) in radios {
+        blit_radio(v, x, y, on, crate::framework::rect_held(st.held, [x as u16, y as u16, w as u16, h as u16]));
     }
     // palette entry colors + presets (C RB_GROUP_CONFIG_PAL_ENTRIES/PRESET)
     let pal_labels = ["Pattern text", "Block mark", "Text on block", "Mouse", "Desktop", "Buttons"];
     for (i, l) in pal_labels.iter().enumerate() {
-        blit_radio(v, 399, 2 + i * 14, st.pal_entries as usize == i);
+        blit_radio(
+            v,
+            399,
+            2 + i * 14,
+            st.pal_entries as usize == i,
+            crate::framework::rect_held(st.held, [399, (2 + i * 14) as u16, 90, 11]),
+        );
         v.text_out_shadow(Font::Font1, 414, 3 + i * 14, PAL_FORGRND, PAL_DESKTOP, l);
     }
     // C's 12 built-in theme presets (showPaletteEditor presets)
@@ -630,7 +672,13 @@ fn layout_widgets(v: &mut Video, st: &ConfigState) {
     for i in 0..12usize {
         let x = if i % 2 == 0 { 399 } else { 512 };
         let y = 89 + (i / 2) * 14;
-        blit_radio(v, x, y, PRESET_PAL[i] == st.active_pal);
+        blit_radio(
+            v,
+            x,
+            y,
+            PRESET_PAL[i] == st.active_pal,
+            crate::framework::rect_held(st.held, [x as u16, y as u16, PRESET_RECT_W[i], 11]),
+        );
         let lx = if i % 2 == 0 { 414 } else { 528 };
         v.text_out_shadow(Font::Font1, lx, 90 + (i / 2) * 14, PAL_FORGRND, PAL_DESKTOP, presets[i]);
     }
@@ -981,40 +1029,40 @@ fn draw_misc_page(v: &mut Video, st: &ConfigState, dir_edit: Option<(usize, usiz
     v.char_out_shadow(Font::Font1, 547, 160, PAL_FORGRND, PAL_DESKTOP, b'%');
 
     // radios + checkboxes (sprite rects per the C tables)
-    blit_radio(v, 114, 15, st.dir_sort == 0);
-    blit_radio(v, 114, 29, st.dir_sort == 1);
-    for (x, y, on) in [
-        (212, 2, st.samp_cut),
-        (212, 15, st.patt_cut),
-        (212, 28, st.kill_voices),
-        (212, 41, st.file_warn),
-        (212, 68, st.multi_rec),
-        (212, 81, st.multi_jazz),
-        (212, 94, st.multi_edit),
-        (212, 107, st.rec_keyoff),
-        (212, 120, st.rec_quant),
-        (212, 133, st.rec_true_insert),
-        (212, 159, st.alt_pattern),
-        (411, 93, st.midi_enable),
-        (530, 106, st.midi_all_chn),
-        (411, 119, st.midi_transp_on),
-        (411, 132, st.midi_vel_on),
-        (411, 145, st.midi_at_on),
-        (113, 115, !st.vsync),
-        (113, 128, st.fullscreen),
-        (113, 141, st.stretched),
-        (113, 154, st.pixel_filter),
+    blit_radio(v, 114, 15, st.dir_sort == 0, crate::framework::rect_held(st.held, [114, 15, 75, 12]));
+    blit_radio(v, 114, 29, st.dir_sort == 1, crate::framework::rect_held(st.held, [114, 29, 67, 12]));
+    for (x, y, w, h, on) in [
+        (212, 2, 150, 12, st.samp_cut),
+        (212, 15, 153, 12, st.patt_cut),
+        (212, 28, 159, 12, st.kill_voices),
+        (212, 41, 149, 12, st.file_warn),
+        (212, 68, 130, 12, st.multi_rec),
+        (212, 81, 157, 12, st.multi_jazz),
+        (212, 94, 114, 12, st.multi_edit),
+        (212, 107, 143, 12, st.rec_keyoff),
+        (212, 120, 89, 12, st.rec_quant),
+        (212, 133, 180, 24, st.rec_true_insert),
+        (212, 159, 174, 12, st.alt_pattern),
+        (411, 93, 83, 12, st.midi_enable),
+        (530, 106, 29, 12, st.midi_all_chn),
+        (411, 119, 121, 12, st.midi_transp_on),
+        (411, 132, 109, 12, st.midi_vel_on),
+        (411, 145, 124, 12, st.midi_at_on),
+        (113, 115, 75, 12, !st.vsync),
+        (113, 128, 78, 12, st.fullscreen),
+        (113, 141, 75, 12, st.stretched),
+        (113, 154, 78, 12, st.pixel_filter),
     ] {
-        blit_checkbox(v, x, y, on);
+        blit_checkbox(v, x, y, on, crate::framework::rect_held(st.held, [x as u16, y as u16, w as u16, h as u16]));
     }
-    for (x, y, on) in [
-        (114, 58, st.window_size == 0),
-        (114, 72, st.window_size == 1),
-        (156, 72, st.window_size == 3),
-        (114, 86, st.window_size == 2),
-        (156, 86, st.window_size == 4),
+    for (x, y, w, h, on) in [
+        (114, 58, 60, 12, st.window_size == 0),
+        (114, 72, 31, 12, st.window_size == 1),
+        (156, 72, 31, 12, st.window_size == 3),
+        (114, 86, 31, 12, st.window_size == 2),
+        (156, 86, 31, 12, st.window_size == 4),
     ] {
-        blit_radio(v, x, y, on);
+        blit_radio(v, x, y, on, crate::framework::rect_held(st.held, [x as u16, y as u16, w as u16, h as u16]));
     }
     // value readouts (C drawQuantValue/drawMIDIChanValue/drawMIDITransp/drawMIDISens)
     v.text_out_fixed(Font::Font1, 354, 122, PAL_FORGRND, PAL_DESKTOP, &format!("{:02}", st.quantize));
@@ -1092,9 +1140,16 @@ fn draw_midi_page(v: &mut Video, st: &ConfigState) {
     }
 }
 
-fn blit_radio(v: &mut Video, x: usize, y: usize, checked: bool) {
+fn blit_radio(v: &mut Video, x: usize, y: usize, checked: bool, pressed: bool) {
     let fh = RADIOBUTTON_GFX_H / 3;
-    let frame = if checked { 1 } else { 0 };
+    // C drawRadioButton blits the state enum UNCHECKED/CHECKED/PRESSED (0/1/2)
+    let frame = if pressed {
+        2
+    } else if checked {
+        1
+    } else {
+        0
+    };
     for py in 0..fh {
         for px in 0..RADIOBUTTON_GFX_W {
             let idx = RADIOBUTTON_GFX_PIXELS[frame * RADIOBUTTON_GFX_W * fh + py * RADIOBUTTON_GFX_W + px];
@@ -1105,8 +1160,10 @@ fn blit_radio(v: &mut Video, x: usize, y: usize, checked: bool) {
     }
 }
 
-fn blit_checkbox(v: &mut Video, x: usize, y: usize, checked: bool) {
-    let frame = if checked { 2 } else { 0 };
+fn blit_checkbox(v: &mut Video, x: usize, y: usize, checked: bool, pressed: bool) {
+    // C drawCheckBox: checked adds two sprite rows (ft2_checkboxes.c:149-150),
+    // the CHECKBOX_PRESSED state adds one more (:152-153)
+    let frame = if checked { 2 } else { 0 } + if pressed { 1 } else { 0 };
     let fh = CHECKBOX_GFX_H / 8;
     for py in 0..fh {
         for px in 0..CHECKBOX_GFX_W {
@@ -1121,6 +1178,32 @@ fn blit_checkbox(v: &mut Video, x: usize, y: usize, checked: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C drawCheckBox adds one sprite row while CHECKBOX_PRESSED and
+    /// drawRadioButton blits the PRESSED state frame (ft2_checkboxes.c:152,
+    /// ft2_radiobuttons.h:205-207); the config blits must switch on it
+    #[test]
+    fn config_widget_blits_switch_pressed_frames() {
+        let mut v0 = crate::video::Video::new();
+        blit_checkbox(&mut v0, 0, 0, false, false);
+        let mut v1 = crate::video::Video::new();
+        blit_checkbox(&mut v1, 0, 0, false, true);
+        assert!(v0.fb != v1.fb, "checkbox pressed frame differs");
+        let mut v2 = crate::video::Video::new();
+        blit_checkbox(&mut v2, 0, 0, true, false);
+        assert!(v0.fb != v2.fb, "checked differs from unchecked");
+        let mut v3 = crate::video::Video::new();
+        blit_checkbox(&mut v3, 0, 0, true, true);
+        assert!(v2.fb != v3.fb, "checked+pressed differs");
+        let mut r0 = crate::video::Video::new();
+        blit_radio(&mut r0, 0, 0, false, false);
+        let mut r1 = crate::video::Video::new();
+        blit_radio(&mut r1, 0, 0, false, true);
+        assert!(r0.fb != r1.fb, "radio pressed frame differs");
+        let mut r2 = crate::video::Video::new();
+        blit_radio(&mut r2, 0, 0, true, false);
+        assert!(r0.fb != r2.fb, "radio checked differs from unchecked");
+    }
 
     /// C showPaletteEditor runs on every layout page (ft2_config.c:1283):
     /// the R/G/B bars, the contrast row and the Palette: indicator are

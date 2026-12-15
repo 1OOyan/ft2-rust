@@ -305,9 +305,9 @@ pub fn draw_wav(v: &mut crate::video::Video, st: &WavState, held: Option<[u16; 4
     v.text_out_shadow(Font::Font1, 181, 144, PAL_FORGRND, PAL_DSKTOP2, "Stop pos");
     v.text_out_shadow(Font::Font1, 79, 159, PAL_FORGRND, PAL_DSKTOP2, "Render individual tracks");
     // bit-depth radios + individual-tracks checkbox
-    crate::inst_ed::draw_radio(v, 130, 95, st.bit_depth == 16);
-    crate::inst_ed::draw_radio(v, 195, 95, st.bit_depth == 32);
-    crate::inst_ed::draw_checkbox(v, 62, 157, st.individual);
+    crate::inst_ed::draw_radio(v, 130, 95, st.bit_depth == 16, crate::framework::rect_held(held, [130, 95, 52, 11]));
+    crate::inst_ed::draw_radio(v, 195, 95, st.bit_depth == 32, crate::framework::rect_held(held, [195, 95, 93, 11]));
+    crate::inst_ed::draw_checkbox(v, 62, 157, st.individual, crate::framework::rect_held(held, [62, 157, 159, 12]));
     // readouts
     v.fill_rect(194, 116, 56, 8, PAL_DESKTOP);
     v.text_out_fixed(Font::Font1, 194, 116, PAL_FORGRND, PAL_DESKTOP, &format!("{:6}", st.freq));

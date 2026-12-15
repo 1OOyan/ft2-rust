@@ -293,8 +293,8 @@ pub fn draw_help_screen(v: &mut Video, st: &HelpState, held: Option<[u16; 4]>) {
     draw_push_button(v, &HELP_SCROLL_DOWN, crate::framework::btn_is_held(held, &HELP_SCROLL_DOWN));
 
     // subject radios (C showRadioButtonGroup RB_GROUP_HELP)
-    for (i, &(x, y, _w)) in HELP_RADIOS.iter().take(6).enumerate() {
-        crate::inst_ed::draw_radio(v, x as usize, y as usize, i == st.subj);
+    for (i, &(x, y, w)) in HELP_RADIOS.iter().take(6).enumerate() {
+        crate::inst_ed::draw_radio(v, x as usize, y as usize, i == st.subj, crate::framework::rect_held(held, [x, y, w, 11]));
     }
 
     v.text_out_shadow(Font::Font1, 4, 4, PAL_FORGRND, PAL_DSKTOP2, "Subjects:");

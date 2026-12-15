@@ -109,3 +109,25 @@ scale-fade-volume family (ft2_edit.c:1875-1964 with the askForScaleFade
 pair dialog, wired to V alt/ctrl/shift). Macros stay session-scoped: C
 persists them inside FT2.CFG, the port keeps them out of the serialized
 layout to stay byte-compatible with C's file.
+
+## Pressed-state audit round (2026-12-15)
+
+Closed this round: every checkbox and radio blit now switches to C's pressed
+sprite (ft2_checkboxes.c:149-153 checked+pressed frame rows, ft2_radiobuttons.h
+:205-207 the PRESSED state frame; the port's inst_ed radio blit had been
+reading a stale two-frame local array, now it reads the three-frame
+gfxdata sheet), the held scan (Ft2App::held_scan) covers the 32 widget rects
+screen-gated like their input arms (C tests pushbuttons first and hides the
+other screens' widgets, ft2_mouse.c:754-757), and the non-config widget
+groups commit on mouse release like C (ft2_checkboxes.c:222-246, radio group
+up-commit) through Ft2App::widget_release.
+
+Known remaining deviations (deliberate, not yet fixed):
+- Commit timing: the port fires pushbutton actions and config-page widget
+  commits on mouse PRESS; C fires them on mouse RELEASE (funcOnUp / checkbox
+  up-commit). The pressed-frame animation is parity; only the instant of the
+  state change differs. Moving every press arm to a release path is a large
+  rework queued as its own round.
+- X11 window icon: eframe 0.38's runtime icon setter is Windows/macOS-only
+  (native/app_icon.rs) and its winit integration ignores the viewport icon,
+  so _NET_WM_ICON stays empty on Linux; the .desktop icon covers the menu.

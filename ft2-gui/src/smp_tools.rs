@@ -155,7 +155,13 @@ pub fn draw_echo_box(v: &mut crate::video::Video, st: &ToolState, tool_sb: Optio
     v.hex_out_fg(308, 240, PAL_FORGRND, (st.distance << 4) as u32, 5);
     v.text_out_fixed(Font::Font1, 312, 254, PAL_FORGRND, PAL_BUTTONS, &format!("{:03}", st.vol_change));
     v.char_out_shadow(Font::Font1, 334, 254, PAL_FORGRND, PAL_BUTTON2, b'%');
-    crate::inst_ed::draw_checkbox(v, ECHO_CB.0 as usize, ECHO_CB.1 as usize, st.add_memory);
+    crate::inst_ed::draw_checkbox(
+        v,
+        ECHO_CB.0 as usize,
+        ECHO_CB.1 as usize,
+        st.add_memory,
+        crate::framework::rect_held(held, [ECHO_CB.0, ECHO_CB.1, ECHO_CB.2, ECHO_CB.3]),
+    );
     for b in ECHO_BUTTONS {
         crate::framework::draw_push_button(v, &b, crate::framework::btn_is_held(held, &b));
     }
