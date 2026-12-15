@@ -4292,6 +4292,13 @@ impl Ft2App {
         match k {
             egui::Key::A => {
                 if ctrl {
+                    // C showAdvEdit: exit extended pattern editor, hideTopScreen
+                    self.extended = false;
+                    self.hide_top_left();
+                    self.about_shown = false;
+                    self.config_shown = false;
+                    self.help_shown = false;
+                    self.nibbles_shown = false;
                     self.adv_edit_shown = true;
                 } else if alt {
                     self.jump_to_channel(8);
@@ -10913,21 +10920,32 @@ impl eframe::App for Ft2App {
                     Some("ie_ext") => {
                         self.inst_ext_shown = !self.inst_ext_shown;
                         if self.inst_ext_shown {
-                            self.transpose_shown = false;
-                            self.adv_edit_shown = false;
+                            // C showInstEditorExt: exit extended pattern
+                            // editor, hideTopScreen (top-left residents and
+                            // the top screens drop, the bottom editor stays)
+                            self.extended = false;
+                            self.hide_top_left();
+                            self.about_shown = false;
+                            self.config_shown = false;
+                            self.help_shown = false;
+                            self.nibbles_shown = false;
                         }
                     }
                     Some("se_ext") => {
                         self.se_ext_shown = !self.se_ext_shown;
                         if self.se_ext_shown {
-                            self.transpose_shown = false;
-                            self.adv_edit_shown = false;
-                            self.inst_ext_shown = false;
-                            // C showSampleEditorExt opens the plain sample
-                            // editor underneath when it is not up
+                            // C showSampleEditorExt: hideTopScreen on every
+                            // open, then open the plain sample editor
+                            // underneath when it is not up (ft2_sample_ed.c
+                            // :3345-3355)
+                            self.extended = false;
+                            self.hide_top_left();
+                            self.about_shown = false;
+                            self.config_shown = false;
+                            self.help_shown = false;
+                            self.nibbles_shown = false;
                             if !self.samp_ed_shown {
                                 self.inst_ed_shown = false;
-                                self.hide_top_left();
                                 self.samp_ed_shown = true;
                             }
                         }
@@ -10935,15 +10953,25 @@ impl eframe::App for Ft2App {
                     Some("adv_edit") => {
                         self.adv_edit_shown = !self.adv_edit_shown;
                         if self.adv_edit_shown {
-                            self.transpose_shown = false;
-                            self.inst_ext_shown = false;
+                            // C showAdvEdit: hideTopScreen on every open
+                            self.extended = false;
+                            self.hide_top_left();
+                            self.about_shown = false;
+                            self.config_shown = false;
+                            self.help_shown = false;
+                            self.nibbles_shown = false;
                         }
                     }
                     Some("transps") => {
                         self.transpose_shown = !self.transpose_shown;
                         if self.transpose_shown {
-                            self.adv_edit_shown = false;
-                            self.inst_ext_shown = false;
+                            // C showTranspose: exit extended, hideTopScreen
+                            self.extended = false;
+                            self.hide_top_left();
+                            self.about_shown = false;
+                            self.config_shown = false;
+                            self.help_shown = false;
+                            self.nibbles_shown = false;
                         }
                     }
                     Some("about") => {
@@ -10956,9 +10984,11 @@ impl eframe::App for Ft2App {
                             // C showInstEditor hides the sample editor; without
                             // this the draw branch kept showing the sample
                             // editor and the toggle looked dead
+                            // C showInstEditor hides the sample editor and
+                            // its ext, but NOT the top-left residents or the
+                            // top screens: those panes are independent
                             self.samp_ed_shown = false;
                             self.se_ext_shown = false;
-                            self.hide_top_left();
                             self.inst_ed_shown = true;
                         }
                     }
@@ -14006,6 +14036,25 @@ mod btn_tests {
     /// residents (hideTopLeftMainScreen), so two of them can never take the
     /// same click; the config open also exits the extended editor like
     /// C's showConfigScreen
+    #[test]
+    fn hide_top_left_leaves_the_bottom_panes_alone() {
+        // C hideTopScreen hides top-left residents and the top screens; the
+        // bottom editor (pattern/inst/sample) is showBottomScreen's slot and
+        // survives untouched - the mini editors and the editors are
+        // independent panes in both directions
+        let mut a = app();
+        a.samp_ed_shown = true;
+        a.config_shown = true;
+        a.disk_op_shown = true;
+        a.transpose_shown = true;
+        a.hide_top_left();
+        assert!(!a.transpose_shown && !a.disk_op_shown, "top-left residents drop");
+        assert!(a.samp_ed_shown, "bottom editor survives");
+        // the top screens (config/about/help/nibbles) are cleared by the
+        // open arms themselves, mirroring C hideTopScreen at the call sites
+        assert!(a.config_shown, "hide_top_left is the top-left slot only");
+    }
+
     #[test]
     fn top_screen_open_drops_top_left_residents() {
         let mut a = app();
