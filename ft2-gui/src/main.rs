@@ -2193,10 +2193,12 @@ impl Ft2App {
             }
             4..=7 => {
                 let sel = st.pal_edit_sel as usize;
+                // the contrast bar draws pal_contrast_bar_pos (config.rs
+                // contrast row), so bias and on-thumb test must read the
+                // same field; reading the stored table diverged whenever a
+                // drag moved the bar on an entry that cannot store one
                 let cur = if (4..=6).contains(&id) {
                     st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] as i32
-                } else if (4..=5).contains(&sel) {
-                    st.pal_contrast_table[st.active_pal][sel - 4] as i32
                 } else {
                     st.pal_contrast_bar_pos as i32
                 };
@@ -2215,6 +2217,159 @@ impl Ft2App {
         }
     }
 
+    /// C testScrollBarMouseDown (ft2_scrollbars.c:495-530): a press on the
+    /// thumb grabs it, a press outside the thumb jumps the pos immediately
+    /// with bias = thumbW >> 1.
+    fn cfg_sb_on_thumb(st: &config::ConfigState, id: u8, lx: usize, ly: usize) -> bool {
+        match id {
+            0 | 1 => {
+                let (h, y0, page, end, cur) = if id == 0 {
+                    (43i32, 29i32, 6i32, st.dev_out.len() as i32, st.dev_out_scroll.max(0))
+                } else {
+                    (21i32, 116i32, 4i32, st.dev_in.len() as i32, st.dev_in_scroll.max(0))
+                };
+                let (ty, th, _orig) = framework::scrollbar_v_thumb(y0 as usize, h as usize, page as u32, end.max(1) as u32, cur.max(0) as u32);
+                (ly as i32) >= ty as i32 && (ly as i32) < (ty + th) as i32
+            }
+            2 | 3 => {
+                let (cur, end) = if id == 2 {
+                    ((st.amp as i32 - 1).clamp(0, 30), 31)
+                } else {
+                    (st.master_vol as i32, 256)
+                };
+                let tx = framework::sb_thumb_fixed_h(543, 65, cur, end);
+                (lx as i32) >= tx && (lx as i32) < tx + 15
+            }
+            4..=7 => {
+                let sel = st.pal_edit_sel as usize;
+                // drawn from pal_contrast_bar_pos, so the inside test reads
+                // the same field as the bias and the draw
+                let cur = if (4..=6).contains(&id) {
+                    st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] as i32
+                } else {
+                    st.pal_contrast_bar_pos as i32
+                };
+                let tx = framework::sb_thumb_fixed_h(536, 70, cur, if id == 7 { 100 } else { 63 });
+                (lx as i32) >= tx && (lx as i32) < tx + 15
+            }
+            8 => {
+                let (ty, th, _orig) = framework::scrollbar_v_thumb(15, 143, 15, st.midi_devs.len().max(1) as u32, st.midi_scroll.max(0) as u32);
+                (ly as i32) >= ty as i32 && (ly as i32) < (ty + th) as i32
+            }
+            _ => {
+                let tx = framework::sb_thumb_fixed_h(578, 29, st.midi_sens as i32, 200);
+                (lx as i32) >= tx && (lx as i32) < tx + 15
+            }
+        }
+    }
+
+    /// The grabbed config scrollbar follows the mouse (C
+    /// handleScrollBarsWhileMouseDown). Refusal messages are collected and
+    /// queued by the caller after the state borrow ends.
+    fn cfg_sb_drag_once(&mut self, lx: usize, ly: usize) {
+        let Some((id, bias)) = self.cfg_sb else { return };
+        let pal_guard = config::pal_edit_guard(&self.config_state);
+        let st = &mut self.config_state;
+        let mut err: Option<&'static str> = None;
+        match id {
+            0 => {
+                let end = st.dev_out.len() as i32;
+                let page = 6i32;
+                if end > page {
+                    let cur = st.dev_out_scroll.max(0) as u32;
+                    let (_, th, orig) = framework::scrollbar_v_thumb(29, 43, page as u32, end as u32, cur);
+                    let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 29, 43, th as i32, orig as i32, end, false);
+                    st.dev_out_scroll = pos.clamp(0, end - page);
+                }
+            }
+            1 => {
+                let end = st.dev_in.len() as i32;
+                let page = 4i32;
+                if end > page {
+                    let cur = st.dev_in_scroll.max(0) as u32;
+                    let (_, th, orig) = framework::scrollbar_v_thumb(116, 21, page as u32, end as u32, cur);
+                    let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 116, 21, th as i32, orig as i32, end, false);
+                    st.dev_in_scroll = pos.clamp(0, end - page);
+                }
+            }
+            2 => {
+                let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 543, 65, 15, 15, 31, true);
+                st.amp = (pos + 1).clamp(1, 31) as u8;
+            }
+            3 => {
+                let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 543, 65, 15, 15, 256, true);
+                st.master_vol = pos.clamp(0, 256) as u16;
+            }
+            4..=6 => {
+                // C sbPalRPos/sbPalGPos/sbPalBPos: the fixed thumb tracks the
+                // mouse, 0..63 per channel; C's paletteDragMoved
+                // (ft2_palette.c:122) refuses a standard palette with the
+                // error box on every changed value
+                let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 63, true);
+                let v = pos.clamp(0, 63) as u8;
+                let sel = st.pal_edit_sel as usize;
+                let cur = st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4];
+                if v != cur {
+                    match pal_guard {
+                        None => {
+                            st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] = v;
+                            config::pal_apply_shades(st);
+                        }
+                        Some(m) => {
+                            st.reset_contrast_bar();
+                            err = Some(m);
+                        }
+                    }
+                }
+            }
+            8 => {
+                // C sbMidiInputSetPos: dynamic thumb, page 15
+                let end = st.midi_devs.len() as i32;
+                let page = 15i32;
+                if end > page {
+                    let (_, th, orig) = framework::scrollbar_v_thumb(15, 143, page as u32, end as u32, st.midi_scroll.max(0) as u32);
+                    let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 15, 143, th as i32, orig as i32, end, false);
+                    st.midi_scroll = pos.clamp(0, end - page);
+                }
+            }
+            9 => {
+                // C sbMIDISens: fixed 15px thumb over 0..200
+                let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 578, 29, 15, 15, 200, true);
+                st.midi_sens = pos.clamp(0, 200) as u16;
+            }
+            7 => {
+                // C sbPalContrastPos: 0..100, same standard-palette refusal
+                // as the color bars
+                let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 100, true);
+                let v = pos.clamp(0, 100) as u8;
+                let sel = st.pal_edit_sel as usize;
+                // C's scrollbar keeps its own pos while dragging even for
+                // entries that cannot store a contrast
+                st.pal_contrast_bar_pos = v;
+                if (4..=5).contains(&sel) {
+                    let cur = st.pal_contrast_table[st.active_pal][sel - 4];
+                    if v != cur {
+                        match pal_guard {
+                            None => {
+                                st.pal_contrast_table[st.active_pal][sel - 4] = v;
+                                config::pal_apply_shades(st);
+                            }
+                            Some(m) => {
+                                st.reset_contrast_bar();
+                                err = Some(m);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if let Some(m) = err {
+            self.pal_err_flag = true;
+            self.pal_err_msg = m.to_string();
+        }
+    }
+
     fn config_input(&mut self, held_primary: bool, lx: usize, ly: usize, pressed: bool, released: bool) {
         // the chrome column is dead under the config page (C hides it, and
         // the user-ordered rule kills the whole lower layer while a panel is
@@ -2222,6 +2377,10 @@ impl Ft2App {
         let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
         // C palette-edit guards, precomputed before the config_state borrow
         let pal_guard = config::pal_edit_guard(&self.config_state);
+        // C testScrollBarMouseDown jumps the pos immediately when the press
+        // lands outside the thumb (ft2_scrollbars.c:505-530); recorded here
+        // and applied by cfg_sb_drag_once after the state borrow ends
+        let mut sb_jump = false;
         if pressed {
             // C config screen left-column buttons (ft2_pushbuttons.c:333-336);
             // their rects do not overlap any page widget
@@ -2764,108 +2923,19 @@ impl Ft2App {
         }
         // drag the grabbed config scrollbar (C handleScrollBarsWhileMouseDown:
         // the thumb follows the mouse only while the button is held)
-        let st = &mut self.config_state;
-        if held_primary {
-            if let Some((id, bias)) = self.cfg_sb {
-                match id {
-                    0 => {
-                        let end = st.dev_out.len() as i32;
-                        let page = 6i32;
-                        if end > page {
-                            let cur = st.dev_out_scroll.max(0) as u32;
-                            let (_, th, orig) = framework::scrollbar_v_thumb(29, 43, page as u32, end as u32, cur);
-                            let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 29, 43, th as i32, orig as i32, end, false);
-                            st.dev_out_scroll = pos.clamp(0, end - page);
-                        }
-                    }
-                    1 => {
-                        let end = st.dev_in.len() as i32;
-                        let page = 4i32;
-                        if end > page {
-                            let cur = st.dev_in_scroll.max(0) as u32;
-                            let (_, th, orig) = framework::scrollbar_v_thumb(116, 21, page as u32, end as u32, cur);
-                            let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 116, 21, th as i32, orig as i32, end, false);
-                            st.dev_in_scroll = pos.clamp(0, end - page);
-                        }
-                    }
-                    2 => {
-                        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 543, 65, 15, 15, 31, true);
-                        st.amp = (pos + 1).clamp(1, 31) as u8;
-                    }
-                    3 => {
-                        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 543, 65, 15, 15, 256, true);
-                        st.master_vol = pos.clamp(0, 256) as u16;
-                    }
-                    4..=6 => {
-                        // C sbPalRPos/sbPalGPos/sbPalBPos: the fixed thumb
-                        // tracks the mouse, 0..63 per channel; C's
-                        // paletteDragMoved (ft2_palette.c:122) refuses a
-                        // standard palette with the error box on every
-                        // changed value instead of arming nothing
-                        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 63, true);
-                        let v = pos.clamp(0, 63) as u8;
-                        let sel = st.pal_edit_sel as usize;
-                        let cur = st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4];
-                        if v != cur {
-                            match pal_guard {
-                                None => {
-                                    st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] = v;
-                                    config::pal_apply_shades(st);
-                                }
-                                Some(m) => {
-                                    // C paletteDragMoved resets the editor state
-                                    // before showing the refusal box
-                                    st.reset_contrast_bar();
-                                    self.pal_err_flag = true;
-                                    self.pal_err_msg = m.to_string();
-                                }
-                            }
-                        }
-                    }
-                    8 => {
-                        // C sbMidiInputSetPos: dynamic thumb, page 15
-                        let end = st.midi_devs.len() as i32;
-                        let page = 15i32;
-                        if end > page {
-                            let (_, th, orig) = framework::scrollbar_v_thumb(15, 143, page as u32, end as u32, st.midi_scroll.max(0) as u32);
-                            let pos = framework::sb_pos_from_scroll(ly as i32 - bias, 15, 143, th as i32, orig as i32, end, false);
-                            st.midi_scroll = pos.clamp(0, end - page);
-                        }
-                    }
-                    9 => {
-                        // C sbMIDISens: fixed 15px thumb over 0..200
-                        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 578, 29, 15, 15, 200, true);
-                        st.midi_sens = pos.clamp(0, 200) as u16;
-                    }
-                    7 => {
-                        // C sbPalContrastPos: 0..100, same standard-palette
-                        // refusal as the color bars
-                        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 100, true);
-                        let v = pos.clamp(0, 100) as u8;
-                        let sel = st.pal_edit_sel as usize;
-                        // C's scrollbar keeps its own pos while dragging even
-                        // for entries that cannot store a contrast
-                        st.pal_contrast_bar_pos = v;
-                        if (4..=5).contains(&sel) {
-                            let cur = st.pal_contrast_table[st.active_pal][sel - 4];
-                            if v != cur {
-                                match pal_guard {
-                                    None => {
-                                        st.pal_contrast_table[st.active_pal][sel - 4] = v;
-                                        config::pal_apply_shades(st);
-                                    }
-                                    Some(m) => {
-                                        st.reset_contrast_bar();
-                                        self.pal_err_flag = true;
-                                        self.pal_err_msg = m.to_string();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
+        if let Some((id, _)) = self.cfg_sb {
+            if pressed {
+                let st = &self.config_state;
+                if !Self::cfg_sb_on_thumb(st, id, lx, ly) {
+                    sb_jump = true;
                 }
             }
+        }
+        if held_primary && self.cfg_sb.is_some() {
+            self.cfg_sb_drag_once(lx, ly);
+        }
+        if sb_jump {
+            self.cfg_sb_drag_once(lx, ly);
         }
         if self.pal_err_flag {
             self.pal_err_flag = false;
@@ -8961,6 +9031,150 @@ impl Ft2App {
     }
 }
 
+/// The chrome hit scan: rect table, extended filter and zone-ownership gate
+/// in one place, so the regression suite drives the same code path ui()
+/// uses (the gate set is exactly what broke in the whack-a-mole rounds).
+fn chrome_hit(app: &Ft2App, lx: usize, ly: usize, hit_owner: Option<stack::Owner>) -> Option<&'static str> {
+    // C showPatternEditorExtended draws only the pos-ed arrows,
+    // swap, pattern arrows, pattern length and exit over the top
+    // band: the main-screen buttons behind it are not on screen
+    // and must not take clicks that land on the switcher or the
+    // extended chrome
+    const EXT_CLICKABLE: [&str; 15] = [
+        "pos_up",
+        "pos_down",
+        "ins",
+        "del",
+        "patt_up",
+        "patt_down",
+        "len_up",
+        "len_down",
+        "rep_up",
+        "rep_down",
+        "edit_patt_up",
+        "edit_patt_down",
+        "ptn_len_up",
+        "ptn_len_down",
+        "ext_exit",
+    ];
+    [
+        ("disk_op", &framework::DISK_OP),
+        ("logo", &framework::PB_LOGO),
+        ("badge", &framework::PB_BADGE),
+        ("config", &framework::CONFIG),
+        ("nibbles", &framework::NIBBLES),
+        ("play_song", &framework::PLAY_SONG),
+        ("play_patt", &framework::PLAY_PATT),
+        ("rec_sng", &framework::REC_SONG),
+        ("rec_patt", &framework::REC_PATT),
+        ("stop", &framework::STOP),
+        ("pos_up", &framework::POSED_POS_UP),
+        (
+            "pos_down",
+            if app.extended {
+                &framework::POSED_POS_DOWN_EXT
+            } else {
+                &framework::POSED_POS_DOWN
+            },
+        ),
+        ("ins", &framework::POSED_INS),
+        ("del", if app.extended { &framework::POSED_DEL_EXT } else { &framework::POSED_DEL }),
+        ("patt_up", if app.extended { &framework::POSED_PATT_UP_EXT } else { &framework::POSED_PATT_UP }),
+        (
+            "patt_down",
+            if app.extended {
+                &framework::POSED_PATT_DOWN_EXT
+            } else {
+                &framework::POSED_PATT_DOWN
+            },
+        ),
+        ("len_up", if app.extended { &framework::POSED_LEN_UP_EXT } else { &framework::POSED_LEN_UP }),
+        (
+            "len_down",
+            if app.extended {
+                &framework::POSED_LEN_DOWN_EXT
+            } else {
+                &framework::POSED_LEN_DOWN
+            },
+        ),
+        ("rep_up", if app.extended { &framework::POSED_REP_UP_EXT } else { &framework::POSED_REP_UP }),
+        (
+            "rep_down",
+            if app.extended {
+                &framework::POSED_REP_DOWN_EXT
+            } else {
+                &framework::POSED_REP_DOWN
+            },
+        ),
+        ("bpm_up", &framework::BPM_UP),
+        ("bpm_down", &framework::BPM_DOWN),
+        ("speed_up", &framework::SPEED_UP),
+        ("speed_down", &framework::SPEED_DOWN),
+        ("edit_patt_up", if app.extended { &framework::PATT_UP_EXT } else { &framework::EDIT_PATT_UP }),
+        ("edit_patt_down", if app.extended { &framework::PATT_DOWN_EXT } else { &framework::EDIT_PATT_DOWN }),
+        ("ptn_len_up", if app.extended { &framework::PTN_LEN_UP_EXT } else { &framework::PTN_LEN_UP }),
+        ("ptn_len_down", if app.extended { &framework::PTN_LEN_DOWN_EXT } else { &framework::PTN_LEN_DOWN }),
+        ("transps", &framework::TRANSPOSE),
+        ("ie_ext", &framework::INST_ED_EXT),
+        ("se_ext", &framework::SMP_ED_EXT),
+        ("adv_edit", &framework::ADV_EDIT),
+        ("about", &framework::ABOUT_MENU),
+        ("insted", &framework::INST_ED_MENU),
+        ("insted_exit", &inst_ed::INST_BUTTONS[inst_ed::INST_EXIT_IDX]),
+        ("help", &framework::HELP),
+        ("sampled", &framework::SMP_ED),
+        ("add_chan", &framework::ADD_CHAN),
+        ("sub_chan", &framework::SUB_CHAN),
+        ("rowadd_up", &framework::ADD_ROW_UP),
+        ("rowadd_down", &framework::ADD_ROW_DOWN),
+        ("smp_list_up", &framework::SAMPLE_LIST_UP),
+        ("smp_list_down", &framework::SAMPLE_LIST_DOWN),
+        ("trim", &framework::TRIM),
+        ("extend", &framework::EXTEND_VIEW),
+        ("ext_exit", &framework::EXIT_EXT_PATT),
+        ("zap", &framework::ZAP),
+        ("expand", &framework::EXPAND_PATT),
+        ("shrink", &framework::SHRINK_PATT),
+    ]
+    .iter()
+    // skip the ids the extended chrome does not draw BEFORE the
+    // rect scan: logo (112,0,154,32) and stop (359,36,59,16) sit
+    // on top of the extended len/rep arrows and ptn_len_down, and
+    // dropping them after find starved those arrows entirely
+    .filter(|(id, _)| {
+        if app.extended && !EXT_CLICKABLE.contains(id) {
+            return false;
+        }
+        // the tree decides: a chrome id fires only when its own
+        // zone leaf owns the pressed point, so a panel leaf on
+        // top silently wins the rect (user-ordered rule) and the
+        // top-left panels leave the col2/pos bands alive as C
+        match *id {
+            "logo" | "badge" => hit_owner == Some(stack::Owner::Main),
+            "disk_op" | "config" | "play_song" | "play_patt" | "rec_sng" | "rec_patt" | "stop" | "help" | "insted" | "sampled" => {
+                hit_owner == Some(stack::Owner::ChromeRight)
+            }
+            "about" | "nibbles" | "zap" | "trim" | "extend" | "transps" | "ie_ext" | "se_ext" | "adv_edit" | "add_chan" | "sub_chan" => {
+                hit_owner == Some(stack::Owner::ChromeLeft)
+            }
+            "pos_up" | "pos_down" | "ins" | "del" | "patt_up" | "patt_down" | "len_up" | "len_down" | "rep_up" | "rep_down" | "bpm_up" | "bpm_down" | "speed_up"
+            | "speed_down" | "edit_patt_up" | "edit_patt_down" | "ptn_len_up" | "ptn_len_down" | "rowadd_up" | "rowadd_down" => {
+                hit_owner == Some(stack::Owner::TopBand)
+            }
+            // Expd./Srnk. sit in the top band on the main screen
+            // (C PB_PATT_EXPAND/SHRINK, ft2_pushbuttons.c:82-83)
+            "expand" | "shrink" => hit_owner == Some(stack::Owner::TopBand),
+            // the extended chrome's Exit sits at (115,35) inside
+            // the top band leaf and only exists under extended
+            "ext_exit" => app.extended && hit_owner == Some(stack::Owner::TopBand),
+            "smp_list_up" | "smp_list_down" => app.stack_flags().chrome_live(),
+            _ => app.extended && hit_owner == Some(stack::Owner::Main),
+        }
+    })
+    .find(|(_, b)| lx >= b.x as usize && lx < b.x as usize + b.w as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
+    .map(|(id, _)| *id)
+}
+
 impl eframe::App for Ft2App {
     /// FT2 replica rendering: the 632x400 software framebuffer (chrome +
     /// pattern region) uploaded as a nearest-filtered texture, shown 1:1 at
@@ -11363,137 +11577,7 @@ impl eframe::App for Ft2App {
                 // band: the main-screen buttons behind it are not on screen
                 // and must not take clicks that land on the switcher or the
                 // extended chrome
-                const EXT_CLICKABLE: [&str; 15] = [
-                    "pos_up",
-                    "pos_down",
-                    "ins",
-                    "del",
-                    "patt_up",
-                    "patt_down",
-                    "len_up",
-                    "len_down",
-                    "rep_up",
-                    "rep_down",
-                    "edit_patt_up",
-                    "edit_patt_down",
-                    "ptn_len_up",
-                    "ptn_len_down",
-                    "ext_exit",
-                ];
-                let hit = [
-                    ("disk_op", &framework::DISK_OP),
-                    ("logo", &framework::PB_LOGO),
-                    ("badge", &framework::PB_BADGE),
-                    ("config", &framework::CONFIG),
-                    ("nibbles", &framework::NIBBLES),
-                    ("play_song", &framework::PLAY_SONG),
-                    ("play_patt", &framework::PLAY_PATT),
-                    ("rec_sng", &framework::REC_SONG),
-                    ("rec_patt", &framework::REC_PATT),
-                    ("stop", &framework::STOP),
-                    ("pos_up", &framework::POSED_POS_UP),
-                    (
-                        "pos_down",
-                        if self.extended {
-                            &framework::POSED_POS_DOWN_EXT
-                        } else {
-                            &framework::POSED_POS_DOWN
-                        },
-                    ),
-                    ("ins", &framework::POSED_INS),
-                    ("del", if self.extended { &framework::POSED_DEL_EXT } else { &framework::POSED_DEL }),
-                    ("patt_up", if self.extended { &framework::POSED_PATT_UP_EXT } else { &framework::POSED_PATT_UP }),
-                    (
-                        "patt_down",
-                        if self.extended {
-                            &framework::POSED_PATT_DOWN_EXT
-                        } else {
-                            &framework::POSED_PATT_DOWN
-                        },
-                    ),
-                    ("len_up", if self.extended { &framework::POSED_LEN_UP_EXT } else { &framework::POSED_LEN_UP }),
-                    (
-                        "len_down",
-                        if self.extended {
-                            &framework::POSED_LEN_DOWN_EXT
-                        } else {
-                            &framework::POSED_LEN_DOWN
-                        },
-                    ),
-                    ("rep_up", if self.extended { &framework::POSED_REP_UP_EXT } else { &framework::POSED_REP_UP }),
-                    (
-                        "rep_down",
-                        if self.extended {
-                            &framework::POSED_REP_DOWN_EXT
-                        } else {
-                            &framework::POSED_REP_DOWN
-                        },
-                    ),
-                    ("bpm_up", &framework::BPM_UP),
-                    ("bpm_down", &framework::BPM_DOWN),
-                    ("speed_up", &framework::SPEED_UP),
-                    ("speed_down", &framework::SPEED_DOWN),
-                    ("edit_patt_up", if self.extended { &framework::PATT_UP_EXT } else { &framework::EDIT_PATT_UP }),
-                    ("edit_patt_down", if self.extended { &framework::PATT_DOWN_EXT } else { &framework::EDIT_PATT_DOWN }),
-                    ("ptn_len_up", if self.extended { &framework::PTN_LEN_UP_EXT } else { &framework::PTN_LEN_UP }),
-                    ("ptn_len_down", if self.extended { &framework::PTN_LEN_DOWN_EXT } else { &framework::PTN_LEN_DOWN }),
-                    ("transps", &framework::TRANSPOSE),
-                    ("ie_ext", &framework::INST_ED_EXT),
-                    ("se_ext", &framework::SMP_ED_EXT),
-                    ("adv_edit", &framework::ADV_EDIT),
-                    ("about", &framework::ABOUT_MENU),
-                    ("insted", &framework::INST_ED_MENU),
-                    ("insted_exit", &inst_ed::INST_BUTTONS[inst_ed::INST_EXIT_IDX]),
-                    ("help", &framework::HELP),
-                    ("sampled", &framework::SMP_ED),
-                    ("add_chan", &framework::ADD_CHAN),
-                    ("sub_chan", &framework::SUB_CHAN),
-                    ("rowadd_up", &framework::ADD_ROW_UP),
-                    ("rowadd_down", &framework::ADD_ROW_DOWN),
-                    ("smp_list_up", &framework::SAMPLE_LIST_UP),
-                    ("smp_list_down", &framework::SAMPLE_LIST_DOWN),
-                    ("trim", &framework::TRIM),
-                    ("extend", &framework::EXTEND_VIEW),
-                    ("ext_exit", &framework::EXIT_EXT_PATT),
-                    ("zap", &framework::ZAP),
-                    ("expand", &framework::EXPAND_PATT),
-                    ("shrink", &framework::SHRINK_PATT),
-                ]
-                .iter()
-                // skip the ids the extended chrome does not draw BEFORE the
-                // rect scan: logo (112,0,154,32) and stop (359,36,59,16) sit
-                // on top of the extended len/rep arrows and ptn_len_down, and
-                // dropping them after find starved those arrows entirely
-                .filter(|(id, _)| {
-                    if self.extended && !EXT_CLICKABLE.contains(id) {
-                        return false;
-                    }
-                    // the tree decides: a chrome id fires only when its own
-                    // zone leaf owns the pressed point, so a panel leaf on
-                    // top silently wins the rect (user-ordered rule) and the
-                    // top-left panels leave the col2/pos bands alive as C
-                    match *id {
-                        "logo" | "badge" => hit_owner == Some(stack::Owner::Main),
-                        "disk_op" | "config" | "play_song" | "play_patt" | "rec_sng" | "rec_patt" | "stop" | "help" | "insted" | "sampled" => {
-                            hit_owner == Some(stack::Owner::ChromeRight)
-                        }
-                        "about" | "nibbles" | "zap" | "trim" | "extend" | "transps" | "ie_ext" | "se_ext" | "adv_edit" | "add_chan" | "sub_chan" => {
-                            hit_owner == Some(stack::Owner::ChromeLeft)
-                        }
-                        "pos_up" | "pos_down" | "ins" | "del" | "patt_up" | "patt_down" | "len_up" | "len_down" | "rep_up" | "rep_down" | "bpm_up" | "bpm_down"
-                        | "speed_up" | "speed_down" | "edit_patt_up" | "edit_patt_down" | "ptn_len_up" | "ptn_len_down" => hit_owner == Some(stack::Owner::TopBand),
-                        // Expd./Srnk. sit in the top band on the main screen
-                        // (C PB_PATT_EXPAND/SHRINK, ft2_pushbuttons.c:82-83)
-                        "expand" | "shrink" => hit_owner == Some(stack::Owner::TopBand),
-                        // the extended chrome's Exit sits at (115,35) inside
-                        // the top band leaf and only exists under extended
-                        "ext_exit" => self.extended && hit_owner == Some(stack::Owner::TopBand),
-                        "smp_list_up" | "smp_list_down" => self.stack_flags().chrome_live(),
-                        _ => self.extended && hit_owner == Some(stack::Owner::Main),
-                    }
-                })
-                .find(|(_, b)| lx >= b.x as usize && lx < b.x as usize + b.w as usize && ly >= b.y as usize && ly < b.y as usize + b.h as usize)
-                .map(|(id, _)| *id);
+                let hit = chrome_hit(self, lx, ly, hit_owner);
                 if std::env::var_os("FT2_RECDBG").is_some() && pressed {
                     eprintln!("[recdbg] chrome hit={hit:?} lx={lx} ly={ly}");
                 }
@@ -15065,6 +15149,206 @@ mod btn_tests {
         assert_eq!(a.pattern_data_bottom(), 382.0, "bar up: data region ends at 382");
         a.extended = true;
         assert_eq!(a.pattern_data_bottom(), 396.0, "no bar under the extended editor");
+    }
+
+    /// C testScrollBarMouseDown (ft2_scrollbars.c:505-530): a press outside
+    /// the thumb jumps the pos immediately, so the contrast bar's arrow
+    /// zones act on a click instead of doing nothing.
+    #[test]
+    fn config_scrollbar_press_jumps_outside_the_thumb() {
+        let mut a = app();
+        a.config_shown = true;
+        a.config_state.screen = config::SCREEN_LAYOUT;
+        a.config_state.active_pal = 11;
+        a.config_state.pal_edit_sel = 4;
+        a.config_state.pal_contrast_bar_pos = 0;
+        // right arrow zone: outside the thumb at pos 0 -> jumps to the end
+        a.config_input(true, 600, 77, true, false);
+        assert_eq!(a.config_state.pal_contrast_bar_pos, 100, "press outside the thumb jumps");
+        // a press on the thumb grabs without jumping: C's own grab-and-drag
+        // quantization (thumbX floor vs pos round-trip) moves it by at most a
+        // couple of units, never to an extreme
+        a.config_state.pal_contrast_bar_pos = 50;
+        let tx = 536 + (70 - 15) * 50 / 100;
+        a.config_input(true, tx as usize + 2, 77, true, false);
+        let pos = a.config_state.pal_contrast_bar_pos;
+        assert!((45..=55).contains(&pos), "thumb press grabs instead of jumping, got {pos}");
+    }
+
+    /// Full control-surface reachability: every chrome button id resolves on
+    /// its own rect on the main screen under its C visibility class, and the
+    /// gated classes stay dead when a panel owns the point (hit_owner None).
+    /// The rect table here is written from the framework constants, so a id
+    /// missing from chrome_hit's scan or with a wrong owner gate fails.
+    #[test]
+    fn chrome_every_button_reachable_and_gate_matrix() {
+        let a = app();
+        let zones = stack::build_zones(&a.stack_flags());
+        let owner_at = |x: usize, y: usize| stack::zone_at(&zones, x, y);
+        // (id, rect, C visibility class on the main screen)
+        let table: [(&str, [i32; 4], stack::Owner); 48] = [
+            ("disk_op", [359, 87, 59, 16], stack::Owner::ChromeRight),
+            ("logo", [112, 0, 154, 32], stack::Owner::Main),
+            ("badge", [266, 0, 25, 32], stack::Owner::Main),
+            ("config", [359, 138, 59, 16], stack::Owner::ChromeRight),
+            ("nibbles", [294, 19, 59, 16], stack::Owner::ChromeLeft),
+            ("play_song", [359, 2, 59, 16], stack::Owner::ChromeRight),
+            ("play_patt", [359, 19, 59, 16], stack::Owner::ChromeRight),
+            ("rec_sng", [359, 53, 59, 16], stack::Owner::ChromeRight),
+            ("rec_patt", [359, 70, 59, 16], stack::Owner::ChromeRight),
+            ("stop", [359, 36, 59, 16], stack::Owner::ChromeRight),
+            ("pos_up", [55, 2, 18, 13], stack::Owner::TopBand),
+            ("pos_down", [55, 36, 18, 13], stack::Owner::TopBand),
+            ("ins", [74, 2, 35, 16], stack::Owner::TopBand),
+            ("del", [74, 33, 35, 16], stack::Owner::TopBand),
+            ("patt_up", [74, 19, 18, 13], stack::Owner::TopBand),
+            ("patt_down", [91, 19, 18, 13], stack::Owner::TopBand),
+            ("len_up", [74, 50, 18, 13], stack::Owner::TopBand),
+            ("len_down", [91, 50, 18, 13], stack::Owner::TopBand),
+            ("rep_up", [74, 62, 18, 13], stack::Owner::TopBand),
+            ("rep_down", [91, 62, 18, 13], stack::Owner::TopBand),
+            ("bpm_up", [168, 34, 18, 13], stack::Owner::TopBand),
+            ("bpm_down", [185, 34, 18, 13], stack::Owner::TopBand),
+            ("speed_up", [168, 48, 18, 13], stack::Owner::TopBand),
+            ("speed_down", [185, 48, 18, 13], stack::Owner::TopBand),
+            ("edit_patt_up", [253, 34, 18, 13], stack::Owner::TopBand),
+            ("edit_patt_down", [270, 34, 18, 13], stack::Owner::TopBand),
+            ("ptn_len_up", [253, 48, 18, 13], stack::Owner::TopBand),
+            ("ptn_len_down", [270, 48, 18, 13], stack::Owner::TopBand),
+            ("transps", [294, 87, 59, 16], stack::Owner::ChromeLeft),
+            ("ie_ext", [294, 104, 59, 16], stack::Owner::ChromeLeft),
+            ("se_ext", [294, 121, 59, 16], stack::Owner::ChromeLeft),
+            ("adv_edit", [294, 138, 59, 16], stack::Owner::ChromeLeft),
+            ("about", [294, 2, 59, 16], stack::Owner::ChromeLeft),
+            ("add_chan", [294, 155, 30, 16], stack::Owner::ChromeLeft),
+            ("sub_chan", [323, 155, 30, 16], stack::Owner::ChromeLeft),
+            ("rowadd_up", [168, 62, 18, 13], stack::Owner::TopBand),
+            ("rowadd_down", [185, 62, 18, 13], stack::Owner::TopBand),
+            ("smp_list_up", [566, 99, 18, 13], stack::Owner::Main),
+            ("smp_list_down", [566, 140, 18, 13], stack::Owner::Main),
+            ("trim", [294, 53, 59, 16], stack::Owner::ChromeLeft),
+            ("extend", [294, 70, 59, 16], stack::Owner::ChromeLeft),
+            ("zap", [294, 36, 59, 16], stack::Owner::ChromeLeft),
+            ("expand", [209, 62, 40, 13], stack::Owner::TopBand),
+            ("shrink", [248, 62, 40, 13], stack::Owner::TopBand),
+            ("help", [359, 155, 59, 16], stack::Owner::ChromeRight),
+            ("insted", [359, 104, 59, 16], stack::Owner::ChromeRight),
+            ("sampled", [359, 121, 59, 16], stack::Owner::ChromeRight),
+            ("ext_exit", [115, 35, 46, 16], stack::Owner::TopBand),
+        ];
+        for (id, rect, owner) in table.iter() {
+            let cx = rect[0] + rect[2] / 2;
+            let cy = rect[1] + rect[3] / 2;
+            // ext_exit only exists under the extended chrome
+            if *id == "ext_exit" {
+                assert_eq!(chrome_hit(&a, cx as usize, cy as usize, Some(*owner)), None, "ext_exit dead on main");
+                continue;
+            }
+            assert_eq!(chrome_hit(&a, cx as usize, cy as usize, Some(*owner)), Some(*id), "{id} must resolve on its own rect");
+            // a panel leaf on top kills every owner-gated class; the
+            // sample-list arrows gate on chrome_live instead (pinned by
+            // switcher_arrows_and_chan_bar_gates_match_c)
+            if *id == "smp_list_up" || *id == "smp_list_down" {
+                assert_eq!(chrome_hit(&a, cx as usize, cy as usize, None), Some(*id), "{id} gates on chrome_live, not owner");
+                continue;
+            }
+            assert_eq!(chrome_hit(&a, cx as usize, cy as usize, None), None, "{id} must stay dead under a panel");
+        }
+        // extended chrome: the pos-ed family and exit live, the rest die
+        let mut ext = app();
+        ext.extended = true;
+        let ez = stack::build_zones(&ext.stack_flags());
+        let eowner = |x: usize, y: usize| stack::zone_at(&ez, x, y);
+        for (id, rect, _owner) in table.iter() {
+            let cx = rect[0] + rect[2] / 2;
+            let cy = rect[1] + rect[3] / 2;
+            let hit = chrome_hit(&ext, cx as usize, cy as usize, eowner(cx as usize, cy as usize));
+            if ["pos_up", "ins", "pos_down", "del", "patt_up", "patt_down", "ext_exit"].contains(id) {
+                // the extended chrome keeps its own rect for these; the ext
+                // rects overlap the main centers, so the ids resolve there
+                assert_eq!(hit, Some(*id), "{id} lives under extended at its ext rect");
+            } else {
+                assert_ne!(hit, Some(*id), "{id} dead under extended");
+            }
+        }
+    }
+
+    /// Config page widgets: every clickable on every page commits its field,
+    /// and the fixed-thumb bars jump on an outside-thumb press (C
+    /// testScrollBarMouseDown, ft2_scrollbars.c:505-530).
+    #[test]
+    fn config_page_widgets_commit_their_fields() {
+        let mut a = app();
+        a.config_shown = true;
+        // tabs
+        a.config_state.screen = config::SCREEN_LAYOUT;
+        a.config_input(true, 5 + 24, 18 + 5, true, false);
+        assert_eq!(a.config_state.screen, 0, "tab radio commits");
+        a.config_state.screen = config::SCREEN_MISC;
+        a.config_input(true, 5 + 24, 66 + 5, true, false);
+        assert_eq!(a.config_state.screen, 3, "misc tab commits");
+        // audio page radios
+        a.config_state.screen = config::SCREEN_AUDIO;
+        a.config_state.interp = 1;
+        a.config_input(true, 390 + 20, 75 + 6, true, false);
+        assert_eq!(a.config_state.interp, 0, "interpolation radio commits");
+        // layout page radios + checkboxes
+        a.config_state.screen = config::SCREEN_LAYOUT;
+        a.config_state.active_pal = 0;
+        a.config_input(true, 399 + 20, 103 + 5, true, false);
+        assert_eq!(a.config_state.active_pal, 1, "preset radio commits (PRESET_PAL[2] = Aurora)");
+        // amp / master arrows step (audio page)
+        a.config_state.screen = config::SCREEN_AUDIO;
+        a.config_state.amp = 10;
+        a.config_input(true, 522 + 5, 117 + 6, true, false);
+        assert_eq!(a.config_state.amp, 9, "amp down arrow");
+        a.config_input(true, 608 + 5, 117 + 6, true, false);
+        assert_eq!(a.config_state.amp, 10, "amp up arrow");
+        a.config_state.master_vol = 128;
+        a.config_input(true, 522 + 5, 143 + 6, true, false);
+        assert_eq!(a.config_state.master_vol, 120, "master down arrow");
+        a.config_input(true, 608 + 5, 143 + 6, true, false);
+        assert_eq!(a.config_state.master_vol, 128, "master up arrow");
+        // RGB bar jump outside the thumb
+        a.config_state.active_pal = 11;
+        a.config_state.pal_edit_sel = 0;
+        a.config_input(true, 600, 21, true, false);
+        assert!(a.config_state.user_pal[config::FTC_EDIT_ORDER[0]][0] > 0, "rgb bar jumps on outside press");
+        // midi sens bar jump
+        a.config_state.screen = config::SCREEN_MISC;
+        a.config_state.midi_sens = 0;
+        a.config_input(true, 600, 164, true, false);
+        assert!(a.config_state.midi_sens > 0, "midi sens bar jumps");
+    }
+
+    /// Drag surfaces that config_input owns: the grabbed bar follows the
+    /// pointer while held and the release clears the grab.
+    #[test]
+    fn config_bar_drags_follow_and_release_clears() {
+        let mut a = app();
+        a.config_shown = true;
+        a.config_state.screen = config::SCREEN_AUDIO;
+        // amp bar (543,117,65,13): grab the thumb, drag right, release
+        a.config_state.amp = 10;
+        let tx = 543 + (65 - 15) * ((a.config_state.amp as i32 - 1) * 31 / 31).clamp(0, 30) / 31;
+        a.config_input(true, tx as usize + 2, 123, true, false);
+        assert!(a.cfg_sb.is_some(), "amp bar grabs");
+        a.config_input(true, (tx + 20) as usize, 123, false, false);
+        assert!(a.config_state.amp > 10, "amp bar drag raises the level");
+        a.config_input(false, (tx + 20) as usize, 123, false, true);
+        assert!(a.cfg_sb.is_none(), "release clears the grab");
+        // contrast bar: drag from the thumb to the far end
+        a.config_state.screen = config::SCREEN_LAYOUT;
+        a.config_state.active_pal = 11;
+        a.config_state.pal_edit_sel = 4;
+        a.config_state.pal_contrast_bar_pos = 10;
+        let tx = 536 + (70 - 15) * 10 / 100;
+        a.config_input(true, tx as usize + 2, 77, true, false);
+        assert!(a.cfg_sb.is_some(), "contrast bar grabs");
+        a.config_input(true, 600, 77, false, false);
+        assert!(a.config_state.pal_contrast_bar_pos > 50, "contrast drag moves up");
+        a.config_input(false, 600, 77, false, true);
+        assert!(a.cfg_sb.is_none(), "release clears the contrast grab");
     }
 
     #[test]
