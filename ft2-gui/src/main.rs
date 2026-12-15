@@ -10838,7 +10838,9 @@ impl eframe::App for Ft2App {
                 let right = |side: egui::Key, pk: Option<egui::Key>| k == side || pk == Some(side);
                 // the event's own modifiers: the live i.modifiers can already
                 // show NONE when Alt releases in the same event batch
-                if k == egui::Key::Enter && emods.alt {
+                if self.sysreq_key(k) {
+                    // the dialog consumed the event (C ft2_keyboard.c:118)
+                } else if k == egui::Key::Enter && emods.alt {
                     // Alt+Enter toggles fullscreen; a port-side convenience
                     // since C carries no fullscreen binding. The parity pin
                     // keeps the window non-resizable, which the WM honors
@@ -10993,6 +10995,29 @@ impl eframe::App for Ft2App {
 
 impl Ft2App {
     // ---- C ft2_sysreqs.c okBox + ft2_pattern_ed.c zap/expand/shrink ----
+    /// C ft2_keyboard.c:118: while the okBox is up every key event belongs
+    /// to the dialog: Enter presses its first button (C's sysReqEnterPressed),
+    /// Escape closes it, anything else is swallowed
+    fn sysreq_key(&mut self, k: egui::Key) -> bool {
+        if self.sysreq.is_none() {
+            return false;
+        }
+        if k == egui::Key::Enter || k == egui::Key::Escape {
+            if k == egui::Key::Enter {
+                if let Some(sr) = self.sysreq.as_ref() {
+                    let action = sr.action.clone();
+                    self.sysreq = None;
+                    self.sysreq_press_consumed = true;
+                    self.run_sysreq_action(&action, 1);
+                }
+            } else {
+                self.sysreq = None;
+            }
+            self.drain_warns();
+        }
+        true
+    }
+
     fn open_sysreq(&mut self, buttons: Vec<&'static str>, action: SysAction, headline: &str, text: &str) {
         self.sysreq = Some(SysReq {
             y: 249,

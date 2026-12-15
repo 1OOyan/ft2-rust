@@ -46,7 +46,7 @@ ft2_gui.c:1257 `showBottomScreen`).
 | wheel, pattern rows | wheel block | predicate + `!playing` |
 | channel scrollbar drag / arrows | scrollbar block | te + predicate |
 | config page widgets | config click block | `config_shown` region gate (unchanged) |
-| sysreq dialog | sysreq_click | modal swallow sets lx/ly = MAX for later handlers |
+| sysreq dialog | sysreq_click + sysreq_key | modal: mouse swallow sets lx/ly = MAX; keys all consumed, Enter/Escape act |
 | textboxes | text_click | `!sysreq` + band swallows (stricter than C, intentional) |
 | pos scrollbar drag | scrollbar block | predicate + `!config_shown` |
 | sample tool panel | tool block | `smp_tool != 0` + SE screens shown; Ctrl+P/Ctrl+X clear the tool |
@@ -69,6 +69,11 @@ ft2_gui.c:1257 `showBottomScreen`).
    the main screen swallow every click into the invisible tool panel;
    main-screen textbox clicks and text drags stayed live under the
    config/nibbles/diskop bands where those boxes are not drawn.
+7. Third pass: the general key chain had no dialog arm at all, so note
+   entry, F-key jumps and modified-key actions fired behind an open
+   okBox; C gives the dialog every key (Enter = first button,
+   Escape = close). The chain now opens with `sysreq_key`, which also
+   restores the missing keyboard close/confirm for the dialog.
 
 Pre-existing stricter-than-C gates (pat_keys excluding help/about,
 text_click under sysreq) were kept: the audit's direction is that
