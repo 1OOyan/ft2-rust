@@ -1,0 +1,75 @@
+# Input routing table (spooky-action audit, 2026-12-15)
+
+Every control surface receives input only while it is actually visible.
+The port used to spread the gating across ~15 hand-written conditions
+that drifted apart from each other and from C; the 2026-12-15 audit
+converged them on one predicate, `Ft2App::tracker_surface_visible()`
+(ft2-gui/src/main.rs), pinned by the unit test
+`tracker_surface_visible_matrix`.
+
+## The predicate
+
+`tracker_surface_visible()` is false when any of these is up: the modal
+sysreq dialog, nibbles, trim, wav renderer, help, about, instrument
+editor, sample editor, transpose dialog, disk-op. The config screen is
+deliberately absent: C's `showConfigScreen` leaves `ui.patternEditorShown`
+true and `showBottomScreen` keeps drawing the pattern editor under the
+config band, so C clicks and keys the pattern surface while config is
+open - the port matches (see ft2_mouse.c:584 `testPatternDataMouseDown`,
+ft2_gui.c:1257 `showBottomScreen`).
+
+## C oracle
+
+- `ft2_mouse.c:762` - `if (ui.sysReqShown) return;` before the env/diskop/
+  piano/sampler/pattern/scopes/device-list tests: a modal dialog eats
+  every click that is not a widget click above it.
+- `ft2_keyboard.c:118` - `if (ui.sysReqShown)` consumes every key except
+  the dialog's own ENTER/ESCAPE.
+- `ft2_pattern_ed.c:468/480` + `ft2_gui.c:1257` - `ui.patternEditorShown`
+  tracks which bottom screen is up; the data-region tests gate on it.
+- Widget tests (textbox/pushbutton/checkbox/scrollbar/radio) run before
+  the sysreq return in C; the port swallows textbox clicks under a
+  dialog (`!self.sysreq` at the text_click gate), which is the stricter
+  and user-safer direction.
+
+## Entry points and their gate (after the audit)
+
+| entry point | location (main.rs ui()) | gate |
+|---|---|---|
+| pattern data click / mark seed | pattern click block | te + `tracker_surface_visible` |
+| pattern mark drag, right-click clear | held-mark block | `pattern_mode` = predicate |
+| arrow keys, PageUp/Down/Home/End, seek-on-key | keys block | te + `tracker_surface_visible` |
+| Insert / Backspace / Delete | `pat_keys` | predicate |
+| SPACE | space_key | `sysreq.is_none()` (C: general key, dialog eats it) |
+| wheel, extended branch | wheel block | predicate |
+| wheel, right/left chrome columns | wheel block | predicate |
+| wheel, pattern rows | wheel block | predicate + `!playing` |
+| channel scrollbar drag / arrows | scrollbar block | te + predicate |
+| config page widgets | config click block | `config_shown` region gate (unchanged) |
+| sysreq dialog | sysreq_click | modal swallow sets lx/ly = MAX for later handlers |
+| textboxes | text_click | `!sysreq` (stricter than C, intentional) |
+| instrument/sample editor widgets | IE/SE click blocks | their own shown flags (unchanged) |
+
+## Leaks the audit closed
+
+1. Clicks behind an open sysreq dialog seeded/extended the pattern mark
+   (the dialog swallow ran after the pattern blocks).
+2. Arrow/Page/seek keys moved the pattern cursor and re-seeked the song
+   behind every overlay and the modal dialog.
+3. Wheel scrolled pattern rows, the pos-editor column and the chrome
+   columns behind nibbles/trim/wav/help/about/IE/SE/diskop.
+4. The channel scrollbar and its arrows stayed clickable behind the
+   full-screen overlays and the instrument/sample editors.
+5. SPACE reached space_key behind a modal dialog.
+
+Pre-existing stricter-than-C gates (pat_keys excluding help/about,
+text_click under sysreq) were kept: the audit's direction is that
+controls never react while hidden, never that hidden controls must stay
+clickable for C-parity quirks.
+
+## Rule for future slices
+
+Any new clickable or key-handling surface must gate on
+`tracker_surface_visible()` (or on its own overlay flag when it belongs
+to an overlay), and the matrix test gains the flag. A control that can
+be clicked "through" another screen is a bug, not a quirk.

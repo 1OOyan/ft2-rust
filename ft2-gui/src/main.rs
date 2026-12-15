@@ -5506,6 +5506,28 @@ impl Ft2App {
         }
     }
 
+    /// The tracker surface (pattern editor plus the chrome widgets drawn on
+    /// the main screen) only receives input while it is actually visible.
+    /// C spreads the same rule over ui.patternEditorShown, the showBottom-
+    /// Screen dispatch and the sysReqShown early returns (ft2_mouse.c:762,
+    /// ft2_keyboard.c:118); one predicate keeps every entry point - keys,
+    /// clicks, wheel, drags - in lockstep so no overlay or dialog lets a
+    /// click land on the control hidden behind it. The config screen is
+    /// deliberately absent: C keeps the pattern editor and its widgets
+    /// visible and clickable under the config band.
+    fn tracker_surface_visible(&self) -> bool {
+        !(self.sysreq.is_some()
+            || self.nibbles_shown
+            || self.trim_shown
+            || self.wav_shown
+            || self.help_shown
+            || self.about_shown
+            || self.inst_ed_shown
+            || self.samp_ed_shown
+            || self.transpose_shown
+            || self.disk_op_shown)
+    }
+
     /// C wav-renderer widgets: arrows, radios, checkbox, Export/Exit
     fn wav_click(&mut self, lx: usize, ly: usize) {
         let inrect = |x: u16, y: u16, w: u16, h: u16| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
@@ -9001,7 +9023,7 @@ impl eframe::App for Ft2App {
             // arrows step the cursor slot (C cursorLeft/cursorRight); channel
             // movement lives on TAB (C cursorTabLeft/cursorTabRight)
             let (nch, chans_vis) = self.module.as_ref().map(|m| (m.song.num_channels, m.song.num_channels.min(8))).unwrap_or((32, 8));
-            if keys.0 && !te_was_active {
+            if keys.0 && !te_was_active && self.tracker_surface_visible() {
                 if self.cursor_slot == 0 {
                     self.cursor_slot = 7; // wrap to EFX2, step channel left
                     if self.cursor_ch == 0 {
@@ -9017,7 +9039,7 @@ impl eframe::App for Ft2App {
                     self.cursor_slot -= 1;
                 }
             }
-            if keys.1 && !te_was_active {
+            if keys.1 && !te_was_active && self.tracker_surface_visible() {
                 if self.cursor_slot == 7 {
                     self.cursor_slot = 0; // wrap to NOTE, step channel right
                     if self.cursor_ch + 1 >= nch {
@@ -9077,7 +9099,7 @@ impl eframe::App for Ft2App {
             // INSERT / BACKSPACE (C ft2_keyboard.c:573/582): shift variants
             // insert/delete a whole pattern line, plain variants work on the
             // cursor channel column; both gated on edit mode like C
-            let pat_keys = !self.disk_op_shown && !self.help_shown && !self.about_shown && !self.samp_ed_shown && !self.inst_ed_shown && !self.transpose_shown;
+            let pat_keys = self.tracker_surface_visible();
             if pat_keys && ui.input(|i| i.key_pressed(egui::Key::Insert)) {
                 if ui.input(|i| i.modifiers.shift) {
                     self.insert_pattern_line();
@@ -9098,7 +9120,7 @@ impl eframe::App for Ft2App {
                 self.delete_cell(mods.shift, mods.ctrl, mods.alt);
             }
             // SPACE: edit mode when idle, stop otherwise (C ft2_keyboard.c)
-            if ui.input(|i| i.key_pressed(egui::Key::Space)) {
+            if ui.input(|i| i.key_pressed(egui::Key::Space)) && self.sysreq.is_none() {
                 self.space_key();
             }
             let nrows = match self.module.as_ref() {
@@ -9115,7 +9137,7 @@ impl eframe::App for Ft2App {
             let shift = ui.input(|i| i.modifiers.shift);
             let alt = ui.input(|i| i.modifiers.alt);
             let nrows_us = nrows as usize;
-            if keys.2 && !te_was_active {
+            if keys.2 && !te_was_active && self.tracker_surface_visible() {
                 if shift {
                     self.dec_cur_ins();
                 } else if alt {
@@ -9124,7 +9146,7 @@ impl eframe::App for Ft2App {
                     self.cursor_row = ((self.cursor_row as usize + nrows_us - 1) % nrows_us) as u16;
                 }
             }
-            if keys.3 && !te_was_active {
+            if keys.3 && !te_was_active && self.tracker_surface_visible() {
                 if shift {
                     self.inc_cur_ins();
                 } else if alt {
@@ -9143,7 +9165,7 @@ impl eframe::App for Ft2App {
                     i.key_pressed(egui::Key::End),
                 )
             });
-            if page.0 || page.1 || page.2 || page.3 {
+            if (page.0 || page.1 || page.2 || page.3) && self.tracker_surface_visible() {
                 let row = if page.0 {
                     self.cursor_row.saturating_sub(16)
                 } else if page.1 {
@@ -9160,7 +9182,7 @@ impl eframe::App for Ft2App {
                     self.cursor_row = row;
                 }
             }
-            if (keys.0 || keys.1 || keys.2 || keys.3 || page.0 || page.1 || page.2 || page.3) && !te_was_active && !self.playing {
+            if (keys.0 || keys.1 || keys.2 || keys.3 || page.0 || page.1 || page.2 || page.3) && !te_was_active && !self.playing && self.tracker_surface_visible() {
                 let sp = self.position.map_or(0, |(p, _, _)| p);
                 self.seek(sp as i16, self.cursor_row as i16);
             }
@@ -9175,7 +9197,14 @@ impl eframe::App for Ft2App {
                         let upper_y = 175.0;
                         let lower_end = if chan_scroll { 383.0 } else { 398.0 };
                         let press_l = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
-                        if press_l && !te_was_active && lx >= 29.0 && lx < 29.0 + chans_vis as f32 * step && ly >= upper_y && ly < lower_end {
+                        if press_l
+                            && !te_was_active
+                            && self.tracker_surface_visible()
+                            && lx >= 29.0
+                            && lx < 29.0 + chans_vis as f32 * step
+                            && ly >= upper_y
+                            && ly < lower_end
+                        {
                             let curr = self.cursor_row as i32;
                             let row = pattern::row_at_y(ly as usize, curr, chan_scroll);
                             let ch = ((lx - 29.0) / step) as usize;
@@ -9203,7 +9232,7 @@ impl eframe::App for Ft2App {
             let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
             let locald = (pos - panel_resp.inner.rect.min) / egui::vec2(sx, sy);
             let (dlx, dly) = (locald.x, locald.y);
-            let pattern_mode = !self.help_shown && !self.about_shown && !self.samp_ed_shown && !self.inst_ed_shown && !self.transpose_shown;
+            let pattern_mode = self.tracker_surface_visible();
             if pattern_mode {
                 if let Some(m) = self.module.as_ref() {
                     let nch = m.song.num_channels as i32;
@@ -9842,7 +9871,7 @@ impl eframe::App for Ft2App {
                 let notches = ((wd.abs() / 40.0).round() as i32).clamp(1, 4);
                 let up = wd > 0.0;
                 for _ in 0..notches {
-                    if self.extended {
+                    if self.extended && self.tracker_surface_visible() {
                         if ly <= 52 {
                             if lx <= 111 {
                                 self.pos_ed_seek(up);
@@ -9885,7 +9914,11 @@ impl eframe::App for Ft2App {
                                 st.midi_scroll = (st.midi_scroll + if up { -1 } else { 1 }).max(0);
                             }
                         }
-                        if !self.about_shown && !self.help_shown && !self.config_shown && !self.nibbles_shown {
+                        // the chrome columns hide under the config band, so
+                        // the config screen blocks this wheel branch just
+                        // like the full-screen overlays (C: the config page
+                        // covers that strip of the screen)
+                        if self.tracker_surface_visible() && !self.config_shown {
                             if lx >= 421 && ly <= 173 {
                                 if ly <= 93 {
                                     if up {
@@ -9902,7 +9935,7 @@ impl eframe::App for Ft2App {
                                 self.pos_ed_seek(up);
                             }
                         }
-                    } else if !self.playing {
+                    } else if !self.playing && self.tracker_surface_visible() {
                         self.wheel_row_step(!up);
                     }
                 }
@@ -9914,7 +9947,7 @@ impl eframe::App for Ft2App {
                 self.dragging_chan = false;
                 self.ie_sb = None;
             }
-            if (28..604).contains(&lx) && (385..398).contains(&ly) && pressed && !te_was_active {
+            if (28..604).contains(&lx) && (385..398).contains(&ly) && pressed && !te_was_active && self.tracker_surface_visible() {
                 self.dragging_chan = true;
             }
             if held_primary && self.dragging_chan && (28..604).contains(&lx) && (385..398).contains(&ly) {
@@ -9936,7 +9969,7 @@ impl eframe::App for Ft2App {
             }
             // channel scroll arrows (3,385,25,13) / (604,385,25,13):
             // C scrollChannelLeft/Right = scrollBarScroll Left/Right 1
-            if pressed && !te_was_active && (385..398).contains(&ly) {
+            if pressed && !te_was_active && (385..398).contains(&ly) && self.tracker_surface_visible() {
                 if let Some(m) = self.module.as_ref() {
                     let end = m.song.num_channels as u32;
                     let page = 8u32;
@@ -13429,6 +13462,37 @@ mod btn_tests {
         buf[off + 1..off + 1 + padded.len()].copy_from_slice(padded);
         let l = config_io::load_config_plain(&buf).unwrap();
         assert_eq!(l.def_mods, "/tmp/padded path");
+    }
+
+    /// The spooky-action audit gate matrix: every full-screen overlay and
+    /// the modal dialog take the tracker surface away, the config band does
+    /// not (C keeps the pattern editor visible and clickable under it)
+    #[test]
+    fn tracker_surface_visible_matrix() {
+        let mut a = app();
+        assert!(a.tracker_surface_visible());
+        a.config_shown = true;
+        assert!(a.tracker_surface_visible());
+        a.config_shown = false;
+        macro_rules! check_overlay {
+            ($field:ident) => {{
+                a.$field = true;
+                assert!(!a.tracker_surface_visible(), stringify!($field));
+                a.$field = false;
+                assert!(a.tracker_surface_visible(), stringify!($field));
+            }};
+        }
+        check_overlay!(nibbles_shown);
+        check_overlay!(trim_shown);
+        check_overlay!(wav_shown);
+        check_overlay!(help_shown);
+        check_overlay!(about_shown);
+        check_overlay!(inst_ed_shown);
+        check_overlay!(samp_ed_shown);
+        check_overlay!(transpose_shown);
+        check_overlay!(disk_op_shown);
+        a.open_sysreq(vec!["OK"], SysAction::None, "t", "m");
+        assert!(!a.tracker_surface_visible(), "the modal dialog blocks tracker input");
     }
 
     #[test]
