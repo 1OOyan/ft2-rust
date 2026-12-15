@@ -2055,7 +2055,7 @@ impl Ft2App {
                     self.cfg_sb = Some((3, Self::cfg_sb_bias(st, 3, lx, ly)));
                 }
             }
-            if st.screen == config::SCREEN_LAYOUT && config::PRESET_PAL[st.pal_preset_idx()] == 11 {
+            if st.screen == config::SCREEN_LAYOUT {
                 if inrect(536, 15, 70, 13) {
                     self.cfg_sb = Some((4, Self::cfg_sb_bias(st, 4, lx, ly)));
                 }
@@ -2439,13 +2439,25 @@ impl Ft2App {
                     }
                     4..=6 => {
                         // C sbPalRPos/sbPalGPos/sbPalBPos: the fixed thumb
-                        // tracks the mouse, 0..63 per channel
-                        if pal_guard.is_none() {
-                            let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 63, true);
-                            let v = pos.clamp(0, 63) as u8;
-                            let sel = st.pal_edit_sel as usize;
-                            st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] = v;
-                            config::pal_apply_shades(st);
+                        // tracks the mouse, 0..63 per channel; C's
+                        // paletteDragMoved (ft2_palette.c:122) refuses a
+                        // standard palette with the error box on every
+                        // changed value instead of arming nothing
+                        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 63, true);
+                        let v = pos.clamp(0, 63) as u8;
+                        let sel = st.pal_edit_sel as usize;
+                        let cur = st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4];
+                        if v != cur {
+                            match pal_guard {
+                                None => {
+                                    st.user_pal[config::FTC_EDIT_ORDER[sel]][id as usize - 4] = v;
+                                    config::pal_apply_shades(st);
+                                }
+                                Some(m) => {
+                                    self.pal_err_flag = true;
+                                    self.pal_err_msg = m.to_string();
+                                }
+                            }
                         }
                     }
                     8 => {
@@ -2464,14 +2476,24 @@ impl Ft2App {
                         st.midi_sens = pos.clamp(0, 200) as u16;
                     }
                     7 => {
-                        // C sbPalContrastPos: 0..100
-                        if pal_guard.is_none() {
-                            let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 100, true);
-                            let v = pos.clamp(0, 100) as u8;
-                            let sel = st.pal_edit_sel as usize;
-                            if (4..=5).contains(&sel) {
-                                st.pal_contrast_table[st.active_pal][sel - 4] = v;
-                                config::pal_apply_shades(st);
+                        // C sbPalContrastPos: 0..100, same standard-palette
+                        // refusal as the color bars
+                        let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 536, 70, 15, 15, 100, true);
+                        let v = pos.clamp(0, 100) as u8;
+                        let sel = st.pal_edit_sel as usize;
+                        if (4..=5).contains(&sel) {
+                            let cur = st.pal_contrast_table[st.active_pal][sel - 4];
+                            if v != cur {
+                                match pal_guard {
+                                    None => {
+                                        st.pal_contrast_table[st.active_pal][sel - 4] = v;
+                                        config::pal_apply_shades(st);
+                                    }
+                                    Some(m) => {
+                                        self.pal_err_flag = true;
+                                        self.pal_err_msg = m.to_string();
+                                    }
+                                }
                             }
                         }
                     }
@@ -15069,6 +15091,46 @@ mod btn_tests {
     }
 
     #[test]
+    #[test]
+    fn cfg_fixed_thumb_drags_move_values_and_refuse_standard_palette() {
+        let mut a = app();
+        a.config_shown = true;
+        a.config_state.screen = config::SCREEN_AUDIO;
+        a.config_state.amp = 10;
+        a.config_state.master_vol = 128;
+        // amp thumb at pos 9: thumb_x = 543 + round(50*9/30) = 558
+        a.config_input(true, 565, 123, true, false);
+        assert!(a.cfg_sb.is_some());
+        a.config_input(true, 595, 123, false, false);
+        assert_ne!(a.config_state.amp, 10);
+        a.config_input(false, 0, 0, false, true);
+        assert!(a.cfg_sb.is_none());
+        // master vol thumb at pos 128: thumb_x = 543 + round(50*128/256) = 568
+        a.config_input(true, 575, 149, true, false);
+        assert!(a.cfg_sb.is_some());
+        a.config_input(true, 605, 149, false, false);
+        assert_ne!(a.config_state.master_vol, 128);
+        a.config_input(false, 0, 0, false, true);
+        // layout page, user palette: the color thumb drags
+        a.config_state.screen = config::SCREEN_LAYOUT;
+        a.config_state.active_pal = 11;
+        let sel = a.config_state.pal_edit_sel as usize;
+        a.config_state.user_pal[config::FTC_EDIT_ORDER[sel]][0] = 10;
+        // thumb_x = 536 + round(55*10/63) = 545
+        a.config_input(true, 550, 21, true, false);
+        assert!(a.cfg_sb.is_some());
+        a.config_input(true, 580, 21, false, false);
+        assert_ne!(a.config_state.user_pal[config::FTC_EDIT_ORDER[sel]][0], 10);
+        a.config_input(false, 0, 0, false, true);
+        // standard palette: C's paletteDragMoved refuses with the error box
+        a.config_state.active_pal = 0;
+        a.config_input(true, 550, 21, true, false);
+        a.config_input(true, 580, 21, false, false);
+        // C's paletteDragMoved shows the error box on the refused value; the
+        // per-frame drain turns pal_err_flag into that box
+        assert!(a.sysreq.is_some(), "standard palette drag must open C's error box");
+    }
+
     fn config_input_device_list_leads_with_default_per_c() {
         let (out, inp, _) = config::enumerate_devices();
         // C's list leads with DEFAULT_AUDIO_DEV_STR (ft2_audioselector.c:64)

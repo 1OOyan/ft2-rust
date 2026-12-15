@@ -800,10 +800,6 @@ impl ConfigState {
             0
         }
     }
-
-    pub fn pal_preset_idx(&self) -> usize {
-        PRESET_PAL.iter().position(|&p| p == self.active_pal).unwrap_or(0)
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
