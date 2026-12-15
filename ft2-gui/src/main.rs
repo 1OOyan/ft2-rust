@@ -7747,6 +7747,14 @@ impl Ft2App {
         }
     }
 
+    /// C keeps the chrome clickable under the top-left screens (the ext
+    /// editors, wav renderer, trim): the screen's own region (the scope band
+    /// strip, y 92..173 x 0..291) consumes the press, everything else falls
+    /// through to the chrome dispatch
+    fn top_left_region_hit(&self, lx: usize, ly: usize) -> bool {
+        (92..173).contains(&ly) && lx < 291
+    }
+
     /// C testScopesMouseDown (scopes/ft2_scopes.c): gated on ui.scopesShown,
     /// which the main pattern screen and the editor screens keep true while
     /// the top-left screens (transpose, adv edit, the ext editors), the help
@@ -9576,8 +9584,18 @@ impl eframe::App for Ft2App {
                 } else if pressed {
                     self.tool_sb = None;
                 }
-                lx = usize::MAX;
-                ly = usize::MAX;
+                // C keeps the chrome clickable under the modal boxes: only
+                // presses inside the box itself are consumed here
+                let (bx, by, bw, bh) = match self.smp_tool {
+                    1 => crate::smp_tools::RES_BOX,
+                    2 => crate::smp_tools::ECHO_BOX,
+                    3 => crate::smp_tools::MIX_BOX,
+                    _ => (0, 0, 0, 0),
+                };
+                if pressed && lx >= bx as usize && lx < (bx + bw) as usize && ly >= by as usize && ly < (by + bh) as usize {
+                    lx = usize::MAX;
+                    ly = usize::MAX;
+                }
             }
             if self.se_ext_shown && pressed {
                 let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
@@ -9661,13 +9679,20 @@ impl eframe::App for Ft2App {
                     0 | 4 | 6 | 7 | 8 | 9 => {}
                     _ => self.samp_ext_op(op),
                 }
-                lx = usize::MAX;
-                ly = usize::MAX;
+                // C: the ext editor replaces the top-left screen only; the
+                // chrome stays clickable outside its region
+                if self.top_left_region_hit(lx, ly) {
+                    lx = usize::MAX;
+                    ly = usize::MAX;
+                }
             }
             if self.wav_shown && pressed {
                 self.wav_click(lx, ly);
-                lx = usize::MAX;
-                ly = usize::MAX;
+                // C: the wav renderer replaces the top-left screen only
+                if self.top_left_region_hit(lx, ly) {
+                    lx = usize::MAX;
+                    ly = usize::MAX;
+                }
             }
             if self.trim_shown && pressed {
                 let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
@@ -9690,8 +9715,11 @@ impl eframe::App for Ft2App {
                 } else if inrect(214, 155, 74, 16) {
                     self.trim_request();
                 }
-                lx = usize::MAX;
-                ly = usize::MAX;
+                // C: the trim screen replaces the top-left screen only
+                if self.top_left_region_hit(lx, ly) {
+                    lx = usize::MAX;
+                    ly = usize::MAX;
+                }
             }
             // C advanced edit widgets: remap buttons + masking checkboxes
             if self.adv_edit_shown {
@@ -16620,6 +16648,17 @@ mod btn_tests {
         let mut v2 = crate::video::Video::new();
         crate::framework::draw_push_button(&mut v2, crate::framework::ALL_BUTTONS[0], true);
         assert!(idle != v2.fb, "the pressed frame must differ from the idle frame");
+    }
+
+    #[test]
+    fn top_left_region_consumes_only_its_own_strip() {
+        let a = app();
+        assert!(!a.top_left_region_hit(0, 91), "the top band stays chrome");
+        assert!(a.top_left_region_hit(0, 92));
+        assert!(a.top_left_region_hit(290, 172));
+        assert!(!a.top_left_region_hit(291, 100));
+        assert!(!a.top_left_region_hit(100, 173), "the lower pane stays live");
+        assert!(!a.top_left_region_hit(568, 120), "the chrome column stays clickable");
     }
 }
 
