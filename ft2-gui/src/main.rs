@@ -9425,11 +9425,13 @@ impl eframe::App for Ft2App {
                 eprintln!("[recdbg] press lx={lx} ly={ly} swallowed={swallowed}");
             }
             if cfg_swallowed {
-                self.config_input(released_primary, lx, ly, pressed, released_primary);
+                if (held_primary || pressed) && std::env::var_os("FT2_RECDBG").is_some() {
+                    eprintln!("FT2_HOLD cfg held={held_primary} pressed={pressed} lx={lx} ly={ly}");
+                }
+                self.config_input(held_primary, lx, ly, pressed, released_primary);
             }
             // (swallowed defined above with the nibbles term)
             // C scrollbars/drag gates: only a held primary button drives them
-            let held_primary = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
             if dp_swallowed {
                 self.diskop_input(ui, lx, ly, pressed, released_primary);
             }
