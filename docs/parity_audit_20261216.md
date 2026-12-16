@@ -183,3 +183,9 @@ Still open (queued, next rounds):
 - Remaining audit areas still running serially: config, disk-op,
   smpfx/WAV/trim, widget mechanics, transport/loops/VU/scope, keyboard,
   about/help/dialogs/events, MIDI, loaders.
+
+## Status after parity round 2 (commits 19e6f1a + inst-ed batch)
+- Pattern editor batch DONE: ext hit-test/row map, mark geometry, one-channel edge scroll, hex/dec rows, chan-bar page/shown, cursor tables, no-vol slot skip, UP/DOWN while playing, ext Swap B., sample-list thumb.
+- Instrument editor batch DONE: env Add tail shift (P0), selected-point lifecycle (reset on instr change, clamp on refresh/delete), song_modified on every edit path (env buttons, graph drag, field arrows, scrollbar drag, octave buttons, checkbox/radio release, preset read), empty-slot display falls back to instrument 0 with VOL 40/PAN 80 pins and "0Hz"/"C-3" readouts, editor stays fully live behind the transpose overlay, port-only envelope playback tick line removed (C has none).
+- Audit run stopped per user order after 5/14 areas (chrome, pattern-ed, edit-ops, samp-ed, inst-ed). Remaining un-audited: config, diskop, scope, sysreq, keyb, wav, trim, replayer, misc.
+- Fix queue left: chrome P1s (Expd./Srnk. row remap DONE in round 1; sample-list thumb DONE round 2; phantom Swap DONE round 2) -- chrome queue is now clear; samp-ed/inst-ed queues clear. Next: re-run the 9 missing audit areas (serial) when the user asks.

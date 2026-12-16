@@ -5689,19 +5689,14 @@ impl Ft2App {
         };
         match i {
             0..=5 => self.trim_toggle(i),
-            6..=8 => {
+            6..=15 => {
                 if let Some(ins) = self.module.as_mut().and_then(|m| m.instrument_mut(self.cur_instr as usize)) {
-                    ins.vol_env.flags ^= [1u8, 2, 4][i - 6];
-                }
-            }
-            9..=11 => {
-                if let Some(ins) = self.module.as_mut().and_then(|m| m.instrument_mut(self.cur_instr as usize)) {
-                    ins.pan_env.flags ^= [1u8, 2, 4][i - 9];
-                }
-            }
-            12..=15 => {
-                if let Some(ins) = self.module.as_mut().and_then(|m| m.instrument_mut(self.cur_instr as usize)) {
-                    ins.auto_vib.typ = (i - 12) as u8;
+                    match i {
+                        6..=8 => ins.vol_env.flags ^= [1u8, 2, 4][i - 6],
+                        9..=11 => ins.pan_env.flags ^= [1u8, 2, 4][i - 9],
+                        _ => ins.auto_vib.typ = (i - 12) as u8,
+                    }
+                    self.song_modified = true;
                 }
             }
             16 => self.wav_state.bit_depth = 16,
@@ -10503,10 +10498,24 @@ impl eframe::App for Ft2App {
                             }
                         }
                     }
-                    let env_live = self
-                        .player
-                        .as_ref()
-                        .and_then(|p| p.env().lock().ok().and_then(|ev| ev.iter().find(|e| e.0 == self.cur_instr).map(|e| (e.1, e.2))));
+                    // C updateNewInstrument + updateInstEditor: the selected
+                    // envelope point resets on instrument change and clamps to
+                    // the point count on every refresh
+                    {
+                        let (len_v, len_p) = m
+                            .instrument(self.cur_instr as usize)
+                            .map(|i| (i.vol_env.length, i.pan_env.length))
+                            .unwrap_or((0, 0));
+                        let st = &mut self.inst_ed_state;
+                        if st.last_instr != self.cur_instr as i16 {
+                            st.last_instr = self.cur_instr as i16;
+                            st.sel_point = [0, 0];
+                        } else {
+                            for (s, len) in st.sel_point.iter_mut().zip([len_v, len_p]) {
+                                *s = if len == 0 { 0 } else { (*s).min(len - 1) };
+                            }
+                        }
+                    }
                     inst_ed::draw_inst_editor(
                         &mut self.video,
                         m,
@@ -10515,7 +10524,6 @@ impl eframe::App for Ft2App {
                         self.inst_ed_state.sel_point,
                         &active,
                         self.held_btn,
-                        env_live,
                         self.inst_ed_state.sb_drag.map(|(i, _)| i),
                     );
                 }
@@ -11794,7 +11802,10 @@ impl eframe::App for Ft2App {
             // transpose modal overlays its top band, so the two blocks must
             // never both take a click
             // testInstrPanEnvMouseDown and the showInstEditor widgets)
-            if self.inst_ed_shown && !self.transpose_shown {
+            // C keeps every inst-editor widget live behind the transpose
+            // overlay: the panel covers only y 92..173 and its pushbuttons
+            // win the hit test first (ft2_mouse.c:745-767)
+            if self.inst_ed_shown {
                 let released = ui.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
                 let right_released = ui.input(|i| i.pointer.button_released(egui::PointerButton::Secondary));
                 let held = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
@@ -11841,6 +11852,7 @@ impl eframe::App for Ft2App {
                         }
                     }
                     if sb_changed {
+                        self.song_modified = true;
                         if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                             if let Some(ins) = m.instrument(self.cur_instr as usize) {
                                 p.sync_instr(self.cur_instr, ins);
@@ -11963,6 +11975,7 @@ impl eframe::App for Ft2App {
                             }
                         }
                         if edited {
+                            self.song_modified = true;
                             if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                                 if let Some(ins) = m.instrument(self.cur_instr as usize) {
                                     p.sync_instr(self.cur_instr, ins);
@@ -11989,6 +12002,7 @@ impl eframe::App for Ft2App {
                         eprintln!("[recdbg] env drag moved env={env} mx={mx} my={my}");
                     }
                     if changed {
+                        self.song_modified = true;
                         if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                             if let Some(ins) = m.instrument(self.cur_instr as usize) {
                                 p.sync_instr(self.cur_instr, ins);
@@ -12085,6 +12099,7 @@ impl eframe::App for Ft2App {
                         }
                     }
                     if edited {
+                        self.song_modified = true;
                         if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
                             if let Some(ins) = m.instrument(self.cur_instr as usize) {
                                 p.sync_instr(self.cur_instr, ins);

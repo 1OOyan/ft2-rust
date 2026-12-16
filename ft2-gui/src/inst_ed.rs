@@ -595,7 +595,6 @@ pub fn draw_inst_editor(
     sel: [u8; 2],
     active: &[bool; 96],
     held: Option<[u16; 4]>,
-    env_live: Option<(u16, u16)>,
     sb_pressed: Option<usize>,
 ) {
     // frameworks (C showInstEditor drawFramework calls)
@@ -635,13 +634,20 @@ pub fn draw_inst_editor(
     v.text_out_shadow(Font::Font1, 442, 299, PAL_FORGRND, PAL_DSKTOP2, "C-4=");
     v.text_out_shadow(Font::Font1, 537, 299, PAL_FORGRND, PAL_DSKTOP2, "Rel. note");
 
-    let ins = module.instruments.get(cur_instr as usize).and_then(|o| o.as_ref());
+    // C getCurDispInstr + drawVolume/drawPanning: a NULL slot (or the
+    // empty slot 0) displays instrument[0]'s data with default bars
+    let ins = module
+        .instruments
+        .get(cur_instr as usize)
+        .and_then(|o| o.as_ref())
+        .or_else(|| module.instruments.first().and_then(|o| o.as_ref()));
 
     // scrollbars
     let smp = ins.and_then(|i| i.samples.get(cur_smp as usize).or_else(|| i.samples.first()));
     let (vol, pan, ftune_pos) = match smp {
         Some(s) => (s.volume as u32, s.panning as u32, (128i32 + s.finetune as i32) as u32),
-        None => (0, 0, 128),
+        // C scrollBarPos callbacks pin VOL 0x40 / PAN 0x80 for empty slots
+        None => (0x40, 0x80, 128),
     };
     let positions = [
         vol,
@@ -668,19 +674,6 @@ pub fn draw_inst_editor(
     // pushbuttons
     for b in INST_BUTTONS.iter() {
         draw_push_button(v, b, crate::framework::btn_is_held(held, b));
-    }
-
-    // live envelope position line (extension beyond C: C has no live
-    // envelope marker; the ticks share the editor's 0..324 point-x space)
-    if let Some((vt, pt)) = env_live {
-        if vt <= 324 {
-            let x = (8 + vt as i32).clamp(7, 331) as usize;
-            v.v_line(x, 190, 66, crate::video::PAL_PATTEXT);
-        }
-        if pt <= 324 {
-            let x = (8 + pt as i32).clamp(7, 331) as usize;
-            v.v_line(x, 278, 66, crate::video::PAL_PATTEXT);
-        }
     }
 
     // checkboxes
@@ -764,7 +757,14 @@ pub fn draw_inst_editor(
         v.char_out_bg(Font::Font1, 608, 299, PAL_FORGRND, PAL_BCKGRND, SHARP_NOTE2[note_idx]);
         v.char_out_bg(Font::Font1, 616, 299, PAL_FORGRND, PAL_BCKGRND, octa);
     } else {
-        v.fill_rect(600, 299, 24, 8, PAL_BCKGRND);
+        // C drawRelativeNote: instrument 0 always prints C-3; NULL gaps stay blank
+        if cur_instr == 0 {
+            v.char_out_bg(Font::Font1, 600, 299, PAL_FORGRND, PAL_BCKGRND, SHARP_NOTE1[0]);
+            v.char_out_bg(Font::Font1, 608, 299, PAL_FORGRND, PAL_BCKGRND, SHARP_NOTE2[0]);
+            v.char_out_bg(Font::Font1, 616, 299, PAL_FORGRND, PAL_BCKGRND, b'3');
+        } else {
+            v.fill_rect(600, 299, 24, 8, PAL_BCKGRND);
+        }
     }
 
     // envelope point readouts (Sustain/Start/End numbers)
@@ -853,6 +853,9 @@ pub struct EdState {
     /// last-known scrollbar positions, refreshed from the module every frame
     /// (mirror of C updateInstEditor's setScrollBarPos inputs)
     pub sb_pos: [u32; 7],
+    /// C updateNewInstrument: instrument.currVolEnvPoint/currPanEnvPoint = 0
+    /// on every instrument change; this mirror detects the change
+    pub last_instr: i16,
 }
 
 /// C scrollBarScrollLeft/Right amount 1: left stops at 0, right at end.
@@ -922,6 +925,7 @@ mod sb_tests {
             drag: None,
             sb_drag: Some((0, 2)),
             sb_pos: [40, 0, 128, 0, 0, 0, 0],
+            last_instr: -1,
         };
         // a press that hits no bar disarms the stale drag (C drops
         // lastUsedObjectID on release, ft2_mouse.c:743)
@@ -1045,7 +1049,9 @@ pub fn env_add(ins: &mut ft2_core::data::Instrument, env: u8, sel: u8) {
     if e.points[i as usize].0 >= 323 {
         return;
     }
-    for j in (i as usize + 1..ant as usize).rev() {
+    // C ft2_inst_ed.c:864: for (j = ant; j > i; j--) pts[j] = pts[j-1] --
+    // the loop starts AT ant so the old last node lands on the new slot
+    for j in ((i as usize + 1)..=(ant as usize)).rev() {
         e.points[j] = e.points[j - 1];
     }
     if (e.sustain as i32) > i {
@@ -1680,7 +1686,7 @@ mod tests {
     fn draws_without_panic_and_marks_pixels() {
         let m = test_module();
         let mut v = Video::new();
-        draw_inst_editor(&mut v, &m, 1, 0, [0, 0], &[false; 96], None, None, None);
+        draw_inst_editor(&mut v, &m, 1, 0, [0, 0], &[false; 96], None, None);
         // envelope dot at point (0,64): 7+0=7, 64-64=0 +189 => (7,189)
         assert_eq!(v.fb[189 * 632 + 7], PAL_BLCKTXT);
         // checkbox gfx pixel (0,0) of the checked VENV box at (3,175)
@@ -1706,10 +1712,14 @@ mod tests {
     fn env_edit_ops_match_c_semantics() {
         let mut m = test_module();
         let ins = m.instruments[1].as_mut().unwrap();
+        let tail_before = ins.vol_env.points[ins.vol_env.length as usize - 1];
         // Add at point 0: midpoint insert, markers shift, length grows
         env_add(ins, 0, 0);
         assert_eq!(ins.vol_env.length, 5);
         assert_eq!(ins.vol_env.points[1].0, 5);
+        // C ft2_inst_ed.c:864 shifts the WHOLE tail including the last node,
+        // so the new last point repeats the old last one (not stale slots)
+        assert_eq!(ins.vol_env.points[4], tail_before);
         assert_eq!(ins.vol_env.sustain, 3);
         assert_eq!(ins.vol_env.loop_start, 2);
         // Del at point 0 reverses it
