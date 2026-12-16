@@ -250,8 +250,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          s=ops/publish-release.sh
-          [ -f "$s" ] || s=.main-side/ops/publish-release.sh
+          # the publisher is infrastructure: main's copy is authoritative, the
+          # tag's copy only answers when main's tree somehow lacks it
+          s=.main-side/ops/publish-release.sh
+          [ -f "$s" ] || s=ops/publish-release.sh
           sh "$s"
         # the JSON body is a file and the notes come from the tag itself:
         # argv through the windows ANSI code page mangled multibyte tag
