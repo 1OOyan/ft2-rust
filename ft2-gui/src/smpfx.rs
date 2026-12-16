@@ -478,7 +478,9 @@ pub fn wave_sample(kind: u8, len: usize, cycles: u32) -> Vec<i16> {
             let d_delta = (i16::MAX as f64 * 2.0) / len as f64;
             let mut d_point = 0.0f64;
             for o in out.iter_mut().take(total) {
-                *o = d_point.round() as i16;
+                // C stores (int16_t)dPoint: the int32 narrowing WRAPS, so the
+                // ramp keeps descending past +full-scale instead of clamping
+                *o = d_point.round() as i32 as i16;
                 d_point += d_delta;
             }
         }
@@ -592,21 +594,22 @@ pub fn xfade(s: &mut Sample, rx1: i32, rx2: i32) -> Result<(), &'static str> {
     };
     let mut buf16: Vec<i16> = pcm.as_i16().to_vec();
     let mut buf8: Vec<i8> = pcm.as_i8().to_vec();
-    if loop_type == (ft2_core::consts::LOOP_FORWARD | ft2_core::consts::LOOP_PINGPONG) || loop_type == ft2_core::consts::LOOP_PINGPONG {
-        // pingpong: blend at both loop points
-        for point in [s.loop_start, s.loop_start + s.loop_length] {
-            let y1 = point;
+    if loop_type == ft2_core::consts::LOOP_PINGPONG {
+        // C sampXFade: dispatch on x1 <= loopStart into exactly ONE branch
+        let mut y1 = s.loop_start;
+        if x1 <= y1 {
+            if x2 <= y1 || x2 >= s.loop_start + s.loop_length {
+                return Err("Error: No loop point found inside marked data.");
+            }
+        } else {
+            y1 += s.loop_length;
+            if x1 >= y1 || x2 <= y1 || x2 >= len_all as i32 {
+                return Err("Error: No loop point found inside marked data.");
+            }
+        }
+        {
             let dx1 = x1;
             let dx2 = x2;
-            if y1 == s.loop_start {
-                if dx2 <= y1 || dx2 >= s.loop_start + s.loop_length {
-                    return Err("Error: No loop point found inside marked data.");
-                }
-            } else {
-                if dx1 >= y1 || dx2 <= y1 || dx2 >= len_all as i32 {
-                    return Err("Error: No loop point found inside marked data.");
-                }
-            }
             let mut d1 = y1 - dx1;
             if dx2 - y1 > d1 {
                 d1 = dx2 - y1;

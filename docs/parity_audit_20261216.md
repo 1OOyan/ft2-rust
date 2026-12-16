@@ -189,3 +189,15 @@ Still open (queued, next rounds):
 - Instrument editor batch DONE: env Add tail shift (P0), selected-point lifecycle (reset on instr change, clamp on refresh/delete), song_modified on every edit path (env buttons, graph drag, field arrows, scrollbar drag, octave buttons, checkbox/radio release, preset read), empty-slot display falls back to instrument 0 with VOL 40/PAN 80 pins and "0Hz"/"C-3" readouts, editor stays fully live behind the transpose overlay, port-only envelope playback tick line removed (C has none).
 - Audit run stopped per user order after 5/14 areas (chrome, pattern-ed, edit-ops, samp-ed, inst-ed). Remaining un-audited: config, diskop, scope, sysreq, keyb, wav, trim, replayer, misc.
 - Fix queue left: chrome P1s (Expd./Srnk. row remap DONE in round 1; sample-list thumb DONE round 2; phantom Swap DONE round 2) -- chrome queue is now clear; samp-ed/inst-ed queues clear. Next: re-run the 9 missing audit areas (serial) when the user asks.
+
+## Second audit half (serial run ed199d0a): verdicts + round 3
+Areas: config, diskop, smpfx-wav-trim, widgets, replayer-gui, keyboard, about-help-sysreq, midi, loaders.
+P0 counts (verified against C before fixing): config 1, diskop 1, keyboard 2, midi 3, widgets 1, smpfx 2, about-help-sysreq 1. ALL FIXED in round 3:
+- diskop Ctrl+D now builds the state (was: stale pixels + dead clicks under a click-swallowing page).
+- SPACE inside a name box is text, never transport (C ft2_keyboard.c:143).
+- Instrument/sample name boxes bind through the bank offsets like C updateTextBoxPointers (row i edits instrument 1+bank+i); sample boxes dead for instrument 0 like C's NULL pointers.
+- Volume column types via C key2VolTab (0-4, '-', '+', d u s v p l r m -> 0..14; digits 5-9 are NOT valid there), effect column via key2EfxTab (a-f = 0..15, g-z = 0x10..0x23).
+- smpfx Saw: C's int16 narrowing WRAPS (full-range saw); X-Fade pingpong: C's single-branch dispatch on x1<=loopStart.
+- MIDI: Enable-MIDI checkbox now gates all input (drain+zero live pitch/vibrato like C's callback gate); device-list row click moved to the config dispatcher (was trapped in the Nibbles handler); note-off releases held channels via replayer key-off (recRelease cell write not carried; C default off = same behavior); pitch bend now bends the voice period in the replayer, both branches, after the 32000 check like ft2_replayer.c:1787.
+- File drag-and-drop loads: eframe dropped_files -> loadDroppedFile C flow (dialog-up ignore, 2GB box, 128MB confirm, INSTR-by-magic -> instrument, MODULE -> unsaved-confirm + load, else sample).
+P1 queue (75) is next; loaders report still pending when this landed.

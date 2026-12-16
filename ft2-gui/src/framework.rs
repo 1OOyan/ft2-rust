@@ -865,12 +865,15 @@ fn chrome_name_list(v: &mut Video, s: &ChromeState, cc: &mut Option<usize>, kind
     let names: &[&str] = if kind == 0 { &s.instr_names } else { &s.sample_names };
     for (i, name) in names.iter().take(rows).enumerate() {
         v.hex_out_fg(424, base_y + i * 11, PAL_FORGRND, (off + delta + i as u16) as u32, 2);
+        // name_edit carries the REAL instrument/sample index (C rebinds the
+        // box pointer through the bank offset every frame)
+        let real = (off + delta) as usize + i;
         let (offs, mark) = match s.name_edit {
-            Some((k, j, o, m)) if k == kind && j == i => (o, m),
+            Some((k, j, o, m)) if k == kind && j == real => (o, m),
             _ => (0, None),
         };
         let l = crate::box_text_scrolled(v, 447, base_y + i * 11, name, offs, name_w, PAL_FORGRND, 10, mark);
-        if matches!(s.name_edit, Some((k, j, _, _)) if k == kind && j == i) {
+        if matches!(s.name_edit, Some((k, j, _, _)) if k == kind && j == real) {
             *cc = Some(l);
         }
     }

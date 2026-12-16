@@ -47,6 +47,9 @@ pub enum Command {
     /// C midiInControlChange / midiInPitchBendChange: live channel vibrato
     /// depth and pitch values pushed from the GUI MIDI handler
     MidiChans { vib: [u16; 32], pitch: [i16; 32] },
+    /// C recordNote key-off path (ft2_edit.c:490): release one channel's
+    /// voice without touching the pattern.
+    KeyOff { ch: u8 },
     /// Overwrite one pattern cell (GUI editor).
     Edit { patt: u16, row: u16, ch: u8, cell: crate::data::PatternNote },
     /// C playTone from the GUI keyboard record/jam path (ft2_replayer.c:3056).
@@ -262,6 +265,11 @@ impl Player {
         let _ = self.cmd_tx.send(Command::MidiChans { vib, pitch });
     }
 
+    /// C keyOffTab release path: cut one channel's live voice (ft2_replayer.c:415)
+    pub fn key_off(&self, ch: u8) {
+        let _ = self.cmd_tx.send(Command::KeyOff { ch });
+    }
+
     pub fn set_gui_selection(&self, instr: u8, smp: u8) {
         if let Ok(mut sc) = self.scopes.lock() {
             sc.gui_cur_instr = instr;
@@ -429,6 +437,11 @@ impl AudioThread {
             Command::Load(bytes) => self.cmd_load(bytes),
             Command::Play { mode, row } => self.cmd_play(mode, row),
             Command::MidiChans { vib, pitch } => self.cmd_midi_chans(vib, pitch),
+            Command::KeyOff { ch } => {
+                if let Some(e) = self.engine.as_mut() {
+                    e.key_off(ch as usize);
+                }
+            }
             Command::SetMute { ch, off } => self.cmd_set_mute(ch, off),
             Command::SongEdits { .. } => self.cmd_song_edits(&cmd),
             Command::PatternEdit { patt, num_rows, notes } => self.cmd_pattern_edit(patt, num_rows, notes),

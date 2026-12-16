@@ -583,13 +583,16 @@ impl Engine {
             if !(0..32000).contains(&tmp_period) {
                 tmp_period = 0;
             }
-            // MIDI pitch bend omitted (no MIDI in phase 1)
+            // C ft2_replayer.c:1787: uint16 tmpPeriod -= ch->midiPitch AFTER
+            // the range check, so the bend wraps in 16-bit space like C
+            tmp_period = (tmp_period as u16).wrapping_sub(self.channels[ch_idx].midi_pitch as u16) as i32;
             let ch = &mut self.channels[ch_idx];
             ch.final_period = tmp_period as u16;
             ch.status |= CF_UPDATE_PERIOD;
         } else {
             let ch = &mut self.channels[ch_idx];
-            ch.final_period = ch.out_period;
+            // C ft2_replayer.c:1795: the idle branch still applies the bend
+            ch.final_period = ch.out_period.wrapping_sub(ch.midi_pitch as u16);
         }
     }
 

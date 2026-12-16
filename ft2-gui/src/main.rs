@@ -459,6 +459,8 @@ enum SysAction {
     DiskOpBigLoad(std::path::PathBuf),
     /// C unsaved-changes request before loading a new song: yes loads it
     LoadSongConfirm(std::path::PathBuf),
+    /// C loadDroppedFile size request: yes continues the drag-drop load
+    DropLoad(std::path::PathBuf),
     /// C SDL_QUIT on a modified song: yes quits anyway
     Quit,
     /// C stereo sample request: 1 left, 2 right, 3 mix
@@ -2283,15 +2285,6 @@ impl Ft2App {
     /// in-game direction keys (C SDL arrow / WASD -> nibblesAddBuffer).
     fn nibbles_input(&mut self, lx: usize, ly: usize, pressed: bool, released: bool) {
         let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
-        // C testMidiInputDeviceListMouseDown: clicking a device row selects
-        // and opens that input port
-        if released && self.config_state.screen == config::SCREEN_MIDI && inrect(114, 4, 365, 162) {
-            let idx = self.config_state.midi_scroll as usize + ((ly - 4) / 11);
-            if idx < self.config_state.midi_devs.len() {
-                self.midi_sel = idx;
-                self.midi_open_sel();
-            }
-        }
         if pressed {
             let st = &mut self.nibbles;
             if inrect(4, 105, 61, 11) {
@@ -2608,6 +2601,19 @@ impl Ft2App {
     }
 
     fn config_input(&mut self, held_primary: bool, lx: usize, ly: usize, pressed: bool, released: bool) {
+        // C testMidiInputDeviceListMouseDown (ft2_midi.c:468): a row click on
+        // the MIDI input list selects and reopens that port; the panel owns
+        // y 4..166 of the full-screen config page
+        {
+            let in_list = (114..=479).contains(&lx) && (4..=166).contains(&ly);
+            if released && self.config_state.screen == config::SCREEN_MIDI && in_list {
+                let idx = self.config_state.midi_scroll as usize + ((ly - 4) / 11);
+                if idx < self.config_state.midi_devs.len() {
+                    self.midi_sel = idx;
+                    self.midi_open_sel();
+                }
+            }
+        }
         // the chrome column is dead under the config page (C hides it, and
         // the user-ordered rule kills the whole lower layer while a panel is
         // up), so page widgets never compete with it for a press
@@ -3863,6 +3869,62 @@ impl Ft2App {
         }
     }
 
+    /// C loadDroppedFile (ft2_module_loader.c:658): ignore while a dialog is
+    /// up, size guards, then INSTR-by-magic / MODULE-by-magic / SAMPLE
+    fn load_dropped_file(&mut self, path: std::path::PathBuf) {
+        if self.sysreq.is_some() {
+            return;
+        }
+        let Ok(meta) = std::fs::metadata(&path) else { return };
+        let size = meta.len();
+        if size > 2 * 1024 * 1024 * 1024 {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "The file is too big and can't be loaded (over 2GB).",
+            );
+            return;
+        }
+        if size >= 128 * 1024 * 1024 {
+            self.open_sysreq(
+                vec!["Yes", "No"],
+                SysAction::DropLoad(path),
+                "System request",
+                "Are you sure you want to load such a big file?",
+            );
+            return;
+        }
+        self.drop_load_apply(path);
+    }
+
+    /// The loadDroppedFile dispatch after the size guards
+    fn drop_load_apply(&mut self, path: std::path::PathBuf) {
+        // C fileIsInstr (ft2_inst_ed.c:3491): .xi/.pat by header magic
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(_) => {
+                self.open_sysreq(
+                    vec!["OK"],
+                    SysAction::None,
+                    "System message",
+                    "General I/O error during loading! Is the file in use?",
+                );
+                return;
+            }
+        };
+        if bytes.starts_with(b"Extended Instrument: ") || bytes.starts_with(b"GF1PATCH110\0ID#000002\0") {
+            self.diskop_load_instr(&path, "");
+            return;
+        }
+        if ft2_core::loader::load_module_auto(&bytes).is_ok() {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            self.diskop_load_song(&path, &name);
+            return;
+        }
+        self.diskop_load_sample_bytes(bytes, &path);
+    }
+
     fn diskop_load_song(&mut self, path: &std::path::Path, name: &str) {
         if self.song_modified {
             // C ft2_diskop.c:742: unsaved-changes request before loadMusic
@@ -5101,7 +5163,20 @@ impl Ft2App {
                 if alt {
                     self.jump_to_channel(10);
                 } else if ctrl && !self.disk_op_shown {
-                    // C ft2_keyboard.c:873-874: opens only when closed
+                    // C ft2_keyboard.c:873-874: showDiskOpScreen opens AND
+                    // reads the directory, so build the state here too --
+                    // without it the page drew stale pixels and swallowed
+                    // every click
+                    let dir = if !self.config_state.def_mods.is_empty() && std::path::Path::new(&self.config_state.def_mods).is_dir() {
+                        std::path::PathBuf::from(&self.config_state.def_mods)
+                    } else {
+                        std::path::Path::new(&self.path)
+                            .parent()
+                            .map(|d| d.to_path_buf())
+                            .filter(|d| d.is_dir())
+                            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")))
+                    };
+                    self.disk_op_state = Some(diskop::DiskOpState::new(dir));
                     self.hide_top_left();
                     self.disk_op_shown = true;
                     self.mouse_busy_frames = 6;
@@ -5857,7 +5932,28 @@ impl Ft2App {
 
     /// C textBox rects: (x, y, w, h, tx, maxc); the instrument rows follow
     /// the switcher layout (ext uses C's two-column placement)
+    /// C updateTextBoxPointers: row i of the instrument list binds to
+    /// song.instrName[1+instrBankOffset+i] and the sample list to
+    /// curIns->smp[sampleBankOffset+i] -- convert the real index back to the
+    /// display row for the geometry
+    fn text_row_of(&self, kind: u8, real: usize) -> usize {
+        match kind {
+            0 => real.saturating_sub(1 + self.instr_bank_offset as usize),
+            1 => real.saturating_sub(self.sample_bank_offset as usize),
+            _ => real,
+        }
+    }
+
+    fn text_real_of(&self, kind: u8, row: usize) -> usize {
+        match kind {
+            0 => 1 + self.instr_bank_offset as usize + row,
+            1 => self.sample_bank_offset as usize + row,
+            _ => row,
+        }
+    }
+
     fn text_rect(&self, kind: u8, idx: usize) -> (usize, usize, usize, usize, usize, usize) {
+        let idx = self.text_row_of(kind, idx);
         match kind {
             0 => {
                 if self.extended {
@@ -6010,17 +6106,24 @@ impl Ft2App {
         }
         if right {
             for i in 0..8 {
-                let (x, y, w, h, tx, _) = self.text_rect(0, i);
+                // C updateTextBoxPointers: the box edits the instrument it
+                // DISPLAYS, which is bank+1+row, not the raw row
+                let real = self.text_real_of(0, i);
+                let (x, y, w, h, tx, _) = self.text_rect(0, real);
                 if lx >= x && lx < x + w && ly >= y && ly < y + h {
-                    self.text_activate(0, i, x, tx, lx);
+                    self.text_activate(0, real, x, tx, lx);
                     return;
                 }
             }
-            for i in 0..5 {
-                let (x, y, w, h, tx, _) = self.text_rect(1, i);
-                if lx >= x && lx < x + w && ly >= y && ly < y + h {
-                    self.text_activate(1, i, x, tx, lx);
-                    return;
+            // C NULLs the sample boxes while instrument 0 is current
+            if self.cur_instr != 0 {
+                for i in 0..5 {
+                    let real = self.text_real_of(1, i);
+                    let (x, y, w, h, tx, _) = self.text_rect(1, real);
+                    if lx >= x && lx < x + w && ly >= y && ly < y + h {
+                        self.text_activate(1, real, x, tx, lx);
+                        return;
+                    }
                 }
             }
         } else {
@@ -8777,6 +8880,21 @@ impl Ft2App {
     /// rtmidi thread and calls the handlers directly; here the GUI thread
     /// applies the same computations to its own state)
     fn midi_poll(&mut self) {
+        // C ft2_midi.c:102: the callback returns at once when MIDI is off.
+        // The port drains and discards, and zeroes the live pitch/vibrato so
+        // a bend that was mid-send cannot keep bending voices after the box
+        // goes off
+        if !self.config_state.midi_enable {
+            let mut q = ft2_core::mtx_lock(&self.midi_queue);
+            if !q.is_empty() {
+                q.clear();
+                drop(q);
+                self.midi_vib = [0; 32];
+                self.midi_pitch_arr = [0; 32];
+                self.sync_midi_chans();
+            }
+            return;
+        }
         let evs: Vec<[u8; 3]> = {
             let mut q = ft2_core::mtx_lock(&self.midi_queue);
             q.drain(..).collect()
@@ -8826,7 +8944,26 @@ impl Ft2App {
         if std::env::var_os("FT2_MIDIDBG").is_some() {
             eprintln!("[midi] raw={note_raw} mv={mv} vol={vol} m={m} valid={valid}");
         }
-        if (mv == 0 || vol != 0) && m > 0 && m < 96 && valid {
+        if mv == 0 {
+            // C recordNote(note, 0) (ft2_edit.c:490-536): release every
+            // channel whose keyOnTab entry is set -- the voice is cut via
+            // the replayer key-off. The optional note-off CELL write needs
+            // config.recRelease, which the port does not carry (C default:
+            // off, i.e. no cell write -- behavior matches the default).
+            if valid {
+                let nch = self.module.as_ref().map_or(0, |m| m.song.num_channels);
+                for c in 0..nch.min(32) {
+                    if self.key_on[c] != 0 {
+                        self.key_on[c] = 0;
+                        if let Some(p) = self.player.as_ref() {
+                            p.key_off(c as u8);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if vol != 0 && m > 0 && m < 96 && valid {
             self.record_note_v(m as u8, vol as i8);
         }
     }
@@ -9485,24 +9622,100 @@ impl Ft2App {
         if self.cursor_slot == 0 {
             return; // note slot is served by note_entry
         }
-        let i = match k {
-            egui::Key::Num0 => 0u8,
-            egui::Key::Num1 => 1,
-            egui::Key::Num2 => 2,
-            egui::Key::Num3 => 3,
-            egui::Key::Num4 => 4,
-            egui::Key::Num5 => 5,
-            egui::Key::Num6 => 6,
-            egui::Key::Num7 => 7,
-            egui::Key::Num8 => 8,
-            egui::Key::Num9 => 9,
-            egui::Key::A => 0xA,
-            egui::Key::B => 0xB,
-            egui::Key::C => 0xC,
-            egui::Key::D => 0xD,
-            egui::Key::E => 0xE,
-            egui::Key::F => 0xF,
-            _ => return,
+        // C key2VolTab (ft2_tables.c:723): the volume column is typed with
+        // its own letter codes -- 0-4, '-', '+' and d u s v p l r m give the
+        // nibbles 0..14 (digits 5-9 are NOT valid there)
+        let vol_tab = |k: egui::Key| -> Option<u8> {
+            match k {
+                egui::Key::Num0 => Some(0),
+                egui::Key::Num1 => Some(1),
+                egui::Key::Num2 => Some(2),
+                egui::Key::Num3 => Some(3),
+                egui::Key::Num4 => Some(4),
+                egui::Key::Minus => Some(5),
+                egui::Key::Equals => Some(6),
+                egui::Key::D => Some(7),
+                egui::Key::U => Some(8),
+                egui::Key::S => Some(9),
+                egui::Key::V => Some(10),
+                egui::Key::P => Some(11),
+                egui::Key::L => Some(12),
+                egui::Key::R => Some(13),
+                egui::Key::M => Some(14),
+                _ => None,
+            }
+        };
+        // C key2EfxTab (ft2_tables.c:729): the effect column takes 0-9 and
+        // a-z, the letters g..z selecting effects 0x10..0x23
+        let efx_tab = |k: egui::Key| -> Option<u8> {
+            match k {
+                egui::Key::Num0 => Some(0),
+                egui::Key::Num1 => Some(1),
+                egui::Key::Num2 => Some(2),
+                egui::Key::Num3 => Some(3),
+                egui::Key::Num4 => Some(4),
+                egui::Key::Num5 => Some(5),
+                egui::Key::Num6 => Some(6),
+                egui::Key::Num7 => Some(7),
+                egui::Key::Num8 => Some(8),
+                egui::Key::Num9 => Some(9),
+                egui::Key::A => Some(0xA),
+                egui::Key::B => Some(0xB),
+                egui::Key::C => Some(0xC),
+                egui::Key::D => Some(0xD),
+                egui::Key::E => Some(0xE),
+                egui::Key::F => Some(0xF),
+                egui::Key::G => Some(0x10),
+                egui::Key::H => Some(0x11),
+                egui::Key::I => Some(0x12),
+                egui::Key::J => Some(0x13),
+                egui::Key::K => Some(0x14),
+                egui::Key::L => Some(0x15),
+                egui::Key::M => Some(0x16),
+                egui::Key::N => Some(0x17),
+                egui::Key::O => Some(0x18),
+                egui::Key::P => Some(0x19),
+                egui::Key::Q => Some(0x1A),
+                egui::Key::R => Some(0x1B),
+                egui::Key::S => Some(0x1C),
+                egui::Key::T => Some(0x1D),
+                egui::Key::U => Some(0x1E),
+                egui::Key::V => Some(0x1F),
+                egui::Key::W => Some(0x20),
+                egui::Key::X => Some(0x21),
+                egui::Key::Y => Some(0x22),
+                egui::Key::Z => Some(0x23),
+                _ => None,
+            }
+        };
+        let i = match self.cursor_slot {
+            3 | 4 => match vol_tab(k) {
+                Some(v) => v,
+                None => return,
+            },
+            5 => match efx_tab(k) {
+                Some(v) => v,
+                None => return,
+            },
+            _ => match k {
+                egui::Key::Num0 => 0u8,
+                egui::Key::Num1 => 1,
+                egui::Key::Num2 => 2,
+                egui::Key::Num3 => 3,
+                egui::Key::Num4 => 4,
+                egui::Key::Num5 => 5,
+                egui::Key::Num6 => 6,
+                egui::Key::Num7 => 7,
+                egui::Key::Num8 => 8,
+                egui::Key::Num9 => 9,
+                egui::Key::A => 0xA,
+                egui::Key::B => 0xB,
+                egui::Key::C => 0xC,
+                egui::Key::D => 0xD,
+                egui::Key::E => 0xE,
+                egui::Key::F => 0xF,
+                _ => return,
+            },
         };
         let Some(m) = self.module.as_mut() else { return };
         let sp = m.song.song_pos.max(0) as usize;
@@ -9935,6 +10148,14 @@ impl eframe::App for Ft2App {
     /// pattern region) uploaded as a nearest-filtered texture, shown 1:1 at
     /// 2x upscale filling the 1264x800 window.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // C ft2_events.c:453 SDL_DROPFILE: restore/raise the window and run
+        // loadDroppedFile; eframe delivers the drop through the input state
+        let drops: Vec<std::path::PathBuf> =
+                        ui.input(|i| i.raw.dropped_files.iter().map(|d| d.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        if let Some(path) = drops.into_iter().next() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.load_dropped_file(path);
+        }
         // test hook: FT2_TEST_EDIT="kind:idx" opens that textbox without a
         // synthetic click (click synthesis on this desktop is unreliable,
         // which kept hiding repeat/caret behavior behind an unfocused box)
@@ -10991,7 +11212,9 @@ impl eframe::App for Ft2App {
                 self.delete_cell(mods.shift, mods.ctrl, mods.alt);
             }
             // SPACE: edit mode when idle, stop otherwise (C ft2_keyboard.c)
-            if ui.input(|i| i.key_pressed(egui::Key::Space)) && self.sysreq.is_none() {
+            // C ft2_keyboard.c:143-145: while a text box is in edit, SPACE is
+            // a text character (handleTextEditControl), never transport
+            if ui.input(|i| i.key_pressed(egui::Key::Space)) && self.sysreq.is_none() && self.text_edit.is_none() {
                 self.space_key();
             }
             let nrows = match self.module.as_ref() {
@@ -12970,6 +13193,10 @@ impl Ft2App {
                 if choice == 1 {
                     self.quit_confirmed = true;
                 }
+            }
+            SysAction::DropLoad(path) => {
+                let path = path.clone();
+                self.drop_load_apply(path)
             }
             SysAction::LoadSongConfirm(path) => {
                 if choice == 1 {
@@ -18535,15 +18762,21 @@ mod btn_tests {
         a.cursor_slot = 2; // INST2: low nibble completes the byte
         a.digit_entry(egui::Key::Num2);
         assert_eq!(cell0(&a).instr, 0x12);
-        a.cursor_slot = 3; // VOL1: (i+1)<<4 exactly as C computes it
+        a.cursor_slot = 3; // VOL1: key2VolTab -- digits 0-4 only, (i+1)<<4
         a.digit_entry(egui::Key::Num5);
-        assert_eq!(cell0(&a).vol, 0x60);
+        assert_eq!(cell0(&a).vol, 0, "C's key2VolTab has no digits 5-9 (ft2_tables.c:723)");
+        a.digit_entry(egui::Key::Num2);
+        assert_eq!(cell0(&a).vol, 0x30);
         a.cursor_slot = 4; // VOL2 low nibble
         a.digit_entry(egui::Key::Num3);
         assert_eq!(cell0(&a).vol & 0x0F, 3);
-        a.cursor_slot = 5; // EFX0
+        a.digit_entry(egui::Key::Minus); // '-' is nibble 5 in the volume column
+        assert_eq!(cell0(&a).vol & 0x0F, 5);
+        a.cursor_slot = 5; // EFX0: key2EfxTab, letters G-Z reach effects 0x10+
         a.digit_entry(egui::Key::A);
         assert_eq!(cell0(&a).efx, 0xA);
+        a.digit_entry(egui::Key::J);
+        assert_eq!(cell0(&a).efx, 0x13, "J selects effect 0x13 via key2EfxTab");
         a.cursor_slot = 6; // EFX1 high nibble
         a.digit_entry(egui::Key::Num4);
         a.cursor_slot = 7; // EFX2 low nibble
