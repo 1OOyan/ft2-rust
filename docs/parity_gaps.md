@@ -151,3 +151,30 @@ Known remaining deviations (deliberate, not yet fixed):
   input side. Pinned by right_menu_and_banks_survive_residents_but_die_under_pages,
   residents_keep_the_center_columns_extended_drops_them and the stack
   zone-tree tests.
+
+## Nibbles parity round (2026-12-16, 1:1 against ft2_nibbles.c + ft2_sysreqs.c)
+
+Resolved this round (all pinned in nibbles.rs tests or the btn_tests suite):
+levels now paint the NIBBLES_STAGES sprite column like C redrawNibblesScreen
+(the old "levels not ported" gap is closed; the 6px "empty boxes" in earlier
+screenshots were the unrendered sheet, not a color bug); P2 is drawn with
+body color like C (5/7 single, 6 pair death); the pair check bleeds BOTH
+lives when both heads die in the same tick; the level-up flow is C's:
+countdown 0 -> eating number blocks -> okBox "Level N finished!" -> bonus
+`0x10000 + (int16_t)((12 - NI_CurSpeed) * 0x2000)` (the Average/Expert wrap
+is reproduced, the old u32 bonus was a drift) -> level++, reset round,
+countdown from cur_speed (Novice is C's 17, the port had 6); player radios
+no longer reset a running game (C only flips config.NI_NumPlayers);
+NI_EternalLives is app-global now, it survives leaving the page (C global);
+Ctrl+N during play works (C nibblesKeyAdministrator); ESC on the screen runs
+C's quit confirmation instead of the app quit box; walls-dark warns and
+still starts; the level/cheat boxes pause the tick like C's blocking okBox;
+the name prompt is the full C inputBox dialog — window frame, shadow title,
+prompt text, real OK/Preview/Cancel pushbuttons with pressed frames drawn
+at SYSTEM_REQUEST_Y (91 under the extended editor, matching the input zone,
+for every sysreq dialog), release-time commit, Preview auditions the filter
+like C sfxPreviewFilter. Remaining Nibbles deltas, deliberate: the
+highscore table lives in memory only (C persists Nibbles.dat via
+nibblesWriteHighscores — table entries survive within a session, not across
+runs); the "cheated" guard uses the port's own insert path; the C config
+checkboxes Sur/Scl mirror config.NI_* per C, stored in NibblesState.

@@ -729,10 +729,59 @@ pub fn draw_smpfx(v: &mut crate::video::Video, st: &SfxState, held: Option<[u16;
     }
 }
 
-/// C inputBox modal: prompt over the value field
-pub fn draw_sfx_input(v: &mut crate::video::Video, inp: &SfxInput) {
-    use crate::video::{Font, PAL_DESKTOP, PAL_FORGRND};
-    crate::framework::draw_framework(v, 166, 180, 300, 40, true);
-    v.text_out_shadow(Font::Font1, 172, 186, PAL_FORGRND, PAL_DESKTOP, inp.prompt);
-    v.text_out(Font::Font1, 172, 200, PAL_FORGRND, &inp.buf);
+/// C inputBox button row by dialog type (ft2_sysreqs.c buttonText table):
+/// filters (port actions 4/5 = C type 6) get OK/Preview/Cancel, the
+/// Nibbles name prompts (12/13 = C type 0) get OK only, everything else
+/// is C type 1: OK/Cancel.
+pub fn dialog_buttons(inp: &SfxInput) -> Vec<&'static str> {
+    match inp.action {
+        4 | 5 => vec!["OK", "Preview", "Cancel"],
+        12 | 13 => vec!["OK"],
+        _ => vec!["OK", "Cancel"],
+    }
+}
+
+/// C inputBox (ft2_sysreqs.c:418): the full modal input dialog -- window
+/// at SYSTEM_REQUEST_Y (91 under the extended editor), headline shadowed
+/// in BUTTON2 at y+4, a 250x12 text box at (191, y+24) with C's border
+/// pair, and the type's pushbuttons at y+42.
+pub fn draw_sfx_input(v: &mut crate::video::Video, inp: &SfxInput, y: usize, held: Option<[u16; 4]>) {
+    use crate::framework::{draw_push_button, PushButton};
+    use crate::video::{Font, PAL_BCKGRND, PAL_BUTTON1, PAL_BUTTON2, PAL_FORGRND};
+    let buttons = dialog_buttons(inp);
+    let hlen = crate::video::text_width(Font::Font1, inp.prompt);
+    let mut wlen = hlen.max(250);
+    let tx = buttons.len() as i32 * 100 - 20;
+    if tx as usize > wlen {
+        wlen = tx as usize;
+    }
+    let wlen = (wlen + 100).min(600);
+    let x = (632 - wlen) / 2;
+    crate::framework::draw_framework(v, x as u16, y as u16, wlen as u16, 64, true);
+    v.text_out_shadow(Font::Font1, (632 - hlen) / 2, y + 4, PAL_FORGRND, PAL_BUTTON2, inp.prompt);
+    // text box: black field, BUTTON2 top/left, BUTTON1 bottom/right border
+    let tbx = (632 - 250) / 2;
+    let tby = y + 24;
+    v.fill_rect(tbx, tby, 250, 12, PAL_BCKGRND);
+    v.h_line(tbx - 1, tby - 1, 252, PAL_BUTTON2);
+    v.v_line(tbx - 1, tby, 13, PAL_BUTTON2);
+    v.h_line(tbx, tby + 12, 251, PAL_BUTTON1);
+    v.v_line(tbx + 250, tby, 12, PAL_BUTTON1);
+    v.text_out(Font::Font1, tbx + 2, tby + 1, PAL_FORGRND, &inp.buf);
+    // caret at the text end (C's blinking SPRITE_TEXT_CURSOR, held solid)
+    let cx = tbx + 2 + crate::video::text_width(Font::Font1, &inp.buf);
+    v.fill_rect(cx.min(tbx + 248), tby + 1, 2, 8, PAL_FORGRND);
+    // pushbuttons (80 wide, 100 apart, centered)
+    for (i, cap) in buttons.iter().enumerate() {
+        let bx = ((632 - tx) / 2 + i as i32 * 100) as u16;
+        let pb = PushButton {
+            x: bx,
+            y: (y + 42) as u16,
+            w: 80,
+            h: 16,
+            cap1: cap,
+            cap2: None,
+        };
+        draw_push_button(v, &pb, held == Some([bx, (y + 42) as u16, 80, 16]));
+    }
 }

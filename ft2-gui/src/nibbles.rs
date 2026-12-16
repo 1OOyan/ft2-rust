@@ -12,7 +12,9 @@
 //!  - growth via NoClear = len >> 1 after eating, skipped in surround mode
 //!  - direction buffer holds 8 entries (nibblesAddBuffer)
 //!
-//! Levels' wall sprites and the high-score table are not ported.
+//! Levels' wall sprites, the level-up box flow and the high-score table
+//! are ported; the table's config-file persistence is not (see
+//! docs/parity_gaps.md).
 
 use crate::framework::{draw_framework, draw_push_button, PushButton};
 use crate::gfxdata::{NIBBLES_LOGO_H, NIBBLES_LOGO_PIXELS, NIBBLES_LOGO_W, NIBBLES_STAGES_PIXELS, NIBBLES_STAGES_W};
@@ -108,6 +110,15 @@ pub struct NibblesState {
     pub number_live: bool,
     /// C NI_Level
     pub level: i32,
+    /// C NI_CurSpeed: the speed-table tick count latched at Play; difficulty
+    /// radios change the config only and take effect with the next game
+    pub cur_speed: i32,
+    /// C nibblesNewLevel's blocking "Level N finished!" okBox: the level
+    /// change itself waits until the box is acknowledged (finish_level)
+    pub level_box: Option<i32>,
+    /// C: after game over the framebuffer keeps the last game frame; the
+    /// port tracks it so the board stays painted behind the panels
+    pub board_live: bool,
     /// C NI_P1NoClear / NI_P2NoClear growth counters
     pub p1_no_clear: i32,
     pub p2_no_clear: i32,
@@ -156,6 +167,9 @@ impl Default for NibblesState {
             number_y: 0,
             number_live: false,
             level: 0,
+            cur_speed: SPEEDS[0],
+            level_box: None,
+            board_live: false,
             p1_no_clear: 0,
             p2_no_clear: 0,
             walls: Vec::new(),
@@ -211,6 +225,7 @@ const B_EXIT: PushButton = PushButton {
 /// else-branch, ft2_nibbles.c:524-529), so a dead snake respawns at the
 /// level start instead of continuing on its trail.
 pub fn respawn_round(st: &mut NibblesState) {
+    st.board_live = true;
     create_level(st, st.level);
     // C 402-404: the head dots are written onto the screen; they stay
     // behind as the body trail, which is what makes bodies lethal
@@ -231,10 +246,14 @@ pub fn new_game(st: &mut NibblesState) {
     // C nibblesPlay: five lives per player
     st.p1_lives = 5;
     st.p2_lives = 5;
+    // C latches NI_CurSpeed at start; radio changes only hit config.NI_Speed
+    // and take effect with the NEXT game, never mid-run
+    st.cur_speed = SPEEDS[st.speed as usize & 3];
     // C seeds the first countdown from NI_Speeds[2] regardless of the
     // configured difficulty, then every move reloads NI_CurSpeed60Hz
     st.tick_cd = scale60(6);
-    st.eternal = false;
+    // NI_EternalLives is NOT reset here: the TRITON cheat persists across
+    // games until toggled again (ft2_nibbles.c:1032)
     st.p1_score = 0;
     st.p2_score = 0;
     st.level = 0;
@@ -271,10 +290,13 @@ fn create_level(st: &mut NibblesState, level: i32) {
     st.p1_start = p1_start;
     st.p2_start = p2_start;
     st.p1 = vec![p1_start; 5];
-    if st.num_players == 1 {
-        st.p2 = vec![p2_start; 5];
-    } else {
-        st.p2.clear();
+    // C fills the P2 array unconditionally (the spawn markers are parsed
+    // even in one-player mode), so switching to 2 players mid-game has a
+    // live second body waiting
+    st.p2 = vec![p2_start; 5];
+    if st.num_players != 1 {
+        // C keeps the second snake entirely unhandled in one-player mode
+        // (the array exists, only the player logic skips it)
     }
     st.p1_dir = NIBBLES_STAGES_PIXELS[(dir_y as usize) * NIBBLES_STAGES_W + dir_x as usize + 1] as i32;
     st.p2_dir = NIBBLES_STAGES_PIXELS[(dir_y as usize) * NIBBLES_STAGES_W + dir_x as usize] as i32;
@@ -332,7 +354,7 @@ pub fn game_update(st: &mut NibblesState, dt: f64) {
         return;
     }
     st.acc += dt;
-    let period = scale60(SPEEDS[st.speed as usize]);
+    let period = scale60(st.cur_speed.max(1));
     while st.acc >= 1.0 / 60.0 {
         st.acc -= 1.0 / 60.0;
         st.tick_cd -= 1;
@@ -359,6 +381,11 @@ fn move_tick(st: &mut NibblesState) {
     let inv1 = invalid(st, st.p1[0].0, st.p1[0].1, st.p1_dir);
     if st.num_players == 1 {
         let inv2 = invalid(st, st.p2[0].0, st.p2[0].1, st.p2_dir);
+        // C checks the PAIR first: both heads in the wall bleeds both lives
+        if inv1 && inv2 {
+            dec_lives(st, 1, 1);
+            return;
+        }
         if inv1 {
             dec_lives(st, 1, 0);
             return;
@@ -498,11 +525,22 @@ fn invalid(st: &NibblesState, x: i32, y: i32, d: i32) -> bool {
     (1..=15).contains(&v)
 }
 
-/// C nibblesNewLevel: level bonus, lives +1 (max 99), number reset.
+/// C nibblesNewLevel: raises the blocking "Level N finished!" request; the
+/// actual level change happens in finish_level once the box is dismissed
+/// (C's okBox blocks before any of the bookkeeping runs).
 fn new_level(st: &mut NibblesState) {
-    // C casts (12 - NI_CurSpeed) * 0x2000 to int16: NI_CurSpeed is the
-    // difficulty value, not the config index
-    st.p1_score += 0x10000 + (12 - SPEEDS[st.speed as usize]) * 0x2000;
+    st.level_box = Some(st.level + 1);
+}
+
+/// The bookkeeping half of C nibblesNewLevel, run when the box closes:
+/// bonus, level++, one life back per player (max 99), fresh level board
+/// and the first number of the new level.
+pub fn finish_level(st: &mut NibblesState) {
+    st.level_box = None;
+    // C: 0x10000 + (int16_t)((12 - NI_CurSpeed) * 0x2000) -- the cast wraps
+    // the product at 16 bits (Average pays LESS than Novice in FT2)
+    let bonus = ((12 - st.cur_speed) * 0x2000) as i16 as i32 + 0x10000;
+    st.p1_score += bonus;
     if st.num_players == 1 {
         st.p2_score += 0x10000;
     }
@@ -517,6 +555,7 @@ fn new_level(st: &mut NibblesState) {
     st.number = 0;
     st.number_live = false;
     gen_number(st);
+    st.board_live = true;
 }
 
 /// C nibblesDecLives: lives drop with no reposition; at zero the game ends
@@ -575,7 +614,7 @@ pub fn draw_nibbles(v: &mut Video, st: &NibblesState, scores: &[HighScore]) {
         return;
     }
 
-    if !st.playing {
+    if !st.playing && !st.board_live {
         return;
     }
     nibbles_play_area(v, st);
@@ -693,6 +732,9 @@ fn nibbles_highs_panel(v: &mut Video, scores: &[HighScore]) {
                     }
                 }
             }
+            // C overwrites the two spawn-marker pixels with FORGRND
+            v.px(nx + 136, y - 9, PAL_FORGRND);
+            v.px(nx + 136 + 1, y - 9, PAL_FORGRND);
         }
     }
 }
@@ -713,20 +755,27 @@ fn nibbles_play_area(v: &mut Video, st: &NibblesState) {
             }
         }
     }
-    // C drawNibblesFoodNumber at (x*8+154, y*7+7), digit-indexed font8
-    if st.number_live {
+    // C drawNibblesFoodNumber at (x*8+154, y*7+7): font8 is a 1-bit mask,
+    // every set pixel paints PAL_FORGRND (numbers above 9 are not drawn)
+    if st.number_live && st.number <= 9 {
         let xs = (st.number_x * 8 + 154) as usize;
         let ys = (st.number_y * 7 + 7) as usize;
-        let glyph = (st.number.clamp(0, 9) as usize) * FONT8_CHAR_W;
+        let glyph = (st.number.max(0) as usize) * FONT8_CHAR_W;
         for gy in 0..FONT8_CHAR_H {
             for gx in 0..FONT8_CHAR_W {
                 let idx = crate::gfxdata::FONT8_PIXELS[gy * FONT8_ROW_STRIDE + glyph + gx];
-                if idx != 127 {
-                    v.px(xs + gx, ys + gy, idx);
+                if idx != 0 {
+                    v.px(xs + gx, ys + gy, PAL_FORGRND);
                 }
             }
         }
     }
+    // C redrawNibblesScreen's boundary fix: the grid variant paints the
+    // play area's right and bottom edge in BUTTON2, the plain one erases
+    // them back to the background
+    let fix = if st.grid { PAL_BUTTON2 } else { PAL_BCKGRND };
+    v.v_line(560, 7, 161, fix);
+    v.h_line(152, 168, 409, fix);
     let _ = (PAL_BUTTON1,);
 }
 
@@ -796,11 +845,15 @@ mod tests {
             ..NibblesState::default()
         };
         new_game(&mut st);
-        assert!(st.p2.is_empty(), "one-player mode must not spawn player 2");
+        // C fills the P2 array even in one-player mode (the spawn markers
+        // are parsed unconditionally); the player logic simply never moves
+        // or draws it, so it sits on the spawn point forever
+        let spawn = st.p2_start;
+        assert!(st.p2.iter().all(|&c| c == spawn));
         for _ in 0..600 {
             game_update(&mut st, 1.0 / 60.0);
         }
-        assert!(st.p2.is_empty());
+        assert!(st.p2.iter().all(|&c| c == spawn), "the second snake must stay untouched");
         // two players does spawn it
         st.num_players = 1;
         new_game(&mut st);
@@ -850,6 +903,11 @@ mod tests {
                 st.p1_queue.clear();
                 st.p1_queue.push(d);
                 game_update(&mut st, 1.0 / 60.0);
+                // C pops the blocking "Level finished!" box first, then
+                // finish_level applies the level change
+                if st.level_box.is_some() {
+                    finish_level(&mut st);
+                }
             }
             if expected == 9 {
                 // eating the 9th finishes the level: counter resets to 1
@@ -1061,6 +1119,50 @@ mod crosscheck_tests {
         for ch in b"SKIP" {
             assert_eq!(cheat_feed(&mut st, *ch), None);
         }
+        // C nibblesNewLevel blocks on its okBox; the level lands after it
+        assert_eq!(st.level_box, Some(lvl + 1), "SKIP pops the level box");
+        finish_level(&mut st);
         assert_eq!(st.level, lvl + 1, "SKIP skips to the next level");
+    }
+
+    #[test]
+    fn pair_death_and_wrapped_level_bonus_match_c() {
+        // C moveNibblesPlayers checks the PAIR first: both heads in a wall
+        // in the same tick bleeds both lives
+        let mut st = NibblesState {
+            num_players: 1,
+            ..NibblesState::default()
+        };
+        new_game(&mut st);
+        st.surround = true; // no tail writes, keeps the geometry simple
+        let h1 = st.p1[0];
+        let h2 = st.p2[0];
+        for (x, y) in [(h1.0 + 1, h1.1), (h2.0 + 1, h2.1)] {
+            if x < GRID_W {
+                st.walls[(y * GRID_W + x) as usize] = 4;
+            }
+        }
+        st.p1_dir = 0;
+        st.p2_dir = 0;
+        move_tick(&mut st);
+        assert_eq!(st.p1_lives, 4);
+        assert_eq!(st.p2_lives, 4, "both heads in walls bleeds BOTH lives (C pair check)");
+        assert_eq!(st.msg, Some("Both players died!"));
+
+        // C level bonus: 0x10000 + (int16_t)((12 - NI_CurSpeed) * 0x2000)
+        // -- Average (8) wraps the int16 and pays LESS than Novice
+        let mut st = NibblesState {
+            speed: 1,
+            ..NibblesState::default()
+        };
+        new_game(&mut st);
+        st.level_box = Some(1);
+        finish_level(&mut st);
+        assert_eq!(st.p1_score, 0x10000 - 32768, "Average bonus must wrap like C");
+        let mut st = NibblesState::default();
+        new_game(&mut st); // Novice (12): bonus is exactly 0x10000
+        st.level_box = Some(1);
+        finish_level(&mut st);
+        assert_eq!(st.p1_score, 0x10000);
     }
 }

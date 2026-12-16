@@ -419,6 +419,12 @@ struct Ft2App {
     transp_mask: [u8; 5],
     /// C ft2_sysreqs.c okBox modal (Zap / Shrink confirmations)
     sysreq: Option<SysReq>,
+    /// the dialog pushbutton the pointer currently holds down (C press
+    /// state inside inputBox)
+    sfx_held: Option<[u16; 4]>,
+    /// C NI_EternalLives lives on the app, not the per-page state: the
+    /// TRITON cheat survives leaving and re-entering the Nibbles page
+    nibbles_eternal: bool,
     sys_held: Option<[u16; 4]>,
 }
 
@@ -469,6 +475,9 @@ enum SysAction {
     WavRender(Box<wav::WavState>, std::path::PathBuf),
     /// C nibbles game-over: OK opens the highscore name prompt
     NibblesOver,
+    /// C nibblesNewLevel: dismissing "Level N finished!" applies the level
+    /// change (bonus, lives, new board, first number)
+    NibblesLevel,
     /// C decLives death message: OK chains into the GAME OVER box
     NibblesDied,
     /// C nibblesPlay restart confirmation: yes starts a fresh game
@@ -779,6 +788,8 @@ impl Ft2App {
             text_blink: 0,
             sysreq_press_consumed: false,
             sysreq: None,
+            sfx_held: None,
+            nibbles_eternal: false,
             sys_held: None,
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
             vol_box_shown: false,
@@ -2055,16 +2066,12 @@ impl Ft2App {
         if pressed {
             let st = &mut self.nibbles;
             if inrect(4, 105, 61, 11) {
+                // C nibblesSet1Player only touches the config; a running
+                // game keeps going and simply stops handling the P2 snake
                 st.num_players = 0;
-                if st.playing {
-                    nibbles::new_game(st);
-                }
             }
             if inrect(4, 119, 68, 11) {
                 st.num_players = 1;
-                if st.playing {
-                    nibbles::new_game(st);
-                }
             }
             for (i, r) in [(79, 117, 55), (79, 131, 63), (79, 145, 34), (79, 159, 50)].iter().enumerate() {
                 if inrect(r.0, r.1, r.2, 11) {
@@ -2146,13 +2153,13 @@ impl Ft2App {
             return;
         }
         if self.nibbles_walls_dark() {
+            // C warns and STILL starts: the okBox is informational
             self.open_sysreq(
                 vec!["OK"],
                 SysAction::None,
                 "Nibbles warning",
                 "The Desktop/Button colors are set to values that make the walls hard to see!",
             );
-            return;
         }
         nibbles::new_game(&mut self.nibbles);
     }
@@ -5462,9 +5469,9 @@ impl Ft2App {
         }
     }
 
-    fn sfx_click(&mut self, lx: usize, ly: usize, pressed: bool) {
+    fn sfx_panel_click(&mut self, lx: usize, ly: usize, pressed: bool) {
         if std::env::var_os("FT2_RECDBG").is_some() && pressed {
-            eprintln!("[recdbg] sfx_click lx={lx} ly={ly}");
+            eprintln!("[recdbg] sfx_panel_click lx={lx} ly={ly}");
         }
         if !pressed {
             return;
@@ -6865,6 +6872,117 @@ impl Ft2App {
     }
 
     /// C inputBox keys: digits type, Enter confirms, Backspace edits, Esc cancels
+    /// C inputBox pushbuttons: press arms the button, release over it
+    /// commits (C handlePushButtonsWhileMouseDown + funcOnUp). OK confirms
+    /// exactly like Enter, Cancel aborts like Escape, Preview auditions the
+    /// filter without closing (C sfxPreviewFilter).
+    fn sfx_click(&mut self, lx: usize, ly: usize, pressed: bool, released: bool) {
+        // the scale-fade prompt is the same dialog (C askForScaleFade runs
+        // the very same inputBox)
+        let Some(inp) = self.sfx_input.as_ref().or(self.scale_fade.as_ref()) else {
+            return;
+        };
+        let buttons = smpfx::dialog_buttons(inp);
+        let tx = buttons.len() as i32 * 100 - 20;
+        let by = (if self.extended { 91 } else { 249 }) + 42;
+        let mut hit: Option<(usize, &'static str)> = None;
+        for (i, cap) in buttons.iter().enumerate() {
+            let bx = (632 - tx) / 2 + i as i32 * 100;
+            if lx >= bx as usize && lx < (bx + 80) as usize && ly >= by as usize && ly < (by + 16) as usize {
+                hit = Some((i, cap));
+                break;
+            }
+        }
+        if pressed {
+            if let Some((i, _)) = hit {
+                let bx = ((632 - tx) / 2 + i as i32 * 100) as u16;
+                self.sfx_held = Some([bx, by as u16, 80, 16]);
+            }
+        }
+        if released {
+            let fire = match (self.sfx_held, hit) {
+                (Some(h), Some((i, _))) => {
+                    if h[0] as i32 == (632 - tx) / 2 + i as i32 * 100 {
+                        Some(i)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+            self.sfx_held = None;
+            match fire {
+                Some(0) => {
+                    if self.sfx_input.is_some() {
+                        self.sfx_input_key(egui::Key::Enter, egui::Modifiers::default());
+                    } else if self.scale_fade.is_some() {
+                        self.scale_fade_key(egui::Key::Enter, egui::Modifiers::default());
+                    }
+                }
+                // Preview: audition the filter at the entered cutoff, the
+                // dialog stays open (C keeps its loop running after
+                // sfxPreviewFilter)
+                Some(1) if buttons.len() == 3 => {
+                    self.sfx_preview();
+                }
+                Some(idx) if idx + 1 == buttons.len() => {
+                    if self.sfx_input.is_some() {
+                        self.sfx_input_key(egui::Key::Escape, egui::Modifiers::default());
+                    } else if self.scale_fade.is_some() {
+                        self.scale_fade = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// C sfxPreviewFilter: snapshot the sample, apply the filter with the
+    /// entered cutoff to the marked range (or the whole sample), play it,
+    /// restore -- the dialog stays open either way
+    fn sfx_preview(&mut self) {
+        let cutoff = self.sfx_input.as_ref().and_then(|i| i.buf.parse::<i32>().ok()).unwrap_or(0);
+        if !(1..=99999).contains(&cutoff) {
+            return;
+        }
+        let lp = self.sfx_input.as_ref().map(|i| i.action == 4).unwrap_or(false);
+        // C memcpy's the sample_t before the audition and restores it after
+        let backup = match self.samp_cur().and_then(|s| s.pcm.as_ref()) {
+            Some(arc) => match &**arc {
+                ft2_core::data::SamplePcm::I8(b) => ft2_core::data::SamplePcm::I8(b.clone()),
+                ft2_core::data::SamplePcm::I16(b) => ft2_core::data::SamplePcm::I16(b.clone()),
+            },
+            None => return,
+        };
+        let (res, rx1, rx2, norm) = (self.sfx_state.resonance, self.samp_ed_state.rx1, self.samp_ed_state.rx2, self.sfx_state.normalization);
+        if lp {
+            self.sfx_op(
+                move |s, lin| {
+                    let mut f = smpfx::setup_lp(s, lin, cutoff as f64, res, false);
+                    smpfx::apply_reso_filter(s, &mut f, rx1, rx2, norm);
+                },
+                false,
+            );
+        } else {
+            self.sfx_op(
+                move |s, lin| {
+                    let mut f = smpfx::setup_hp(s, lin, cutoff as f64, res, false);
+                    smpfx::apply_reso_filter(s, &mut f, rx1, rx2, norm);
+                },
+                false,
+            );
+        }
+        // C plays the filtered copy, then restores the original bytes
+        let (off, len) = if rx1 < rx2 { (rx1.max(0), rx2 - rx1.max(0)) } else { (0, 0) };
+        self.samp_play(off, len);
+        if let Some(s) = self.samp_cur_mut() {
+            if let Some(arc) = s.pcm.as_mut() {
+                *std::sync::Arc::make_mut(arc) = backup;
+            }
+        }
+        self.samp_sync();
+    }
+
     fn sfx_input_key(&mut self, k: egui::Key, mods: egui::Modifiers) {
         if self.sfx_input.as_ref().map(|i| i.text).unwrap_or(false) {
             match k {
@@ -7633,7 +7751,7 @@ impl Ft2App {
 
     /// C mouseWheelHandler (ft2_mouse.c:457) region dispatch.
     fn wheel_dispatch(&mut self, wd: f32, lx: usize, ly: usize) {
-        if wd == 0.0 || self.sysreq.is_some() || self.sfx_input.is_some() || self.text_edit.is_some() {
+        if wd == 0.0 || self.sysreq.is_some() || self.sfx_input.is_some() || self.scale_fade.is_some() || self.text_edit.is_some() {
             return;
         }
         let notches = ((wd.abs() / 40.0).round() as i32).clamp(1, 4);
@@ -9696,6 +9814,15 @@ impl eframe::App for Ft2App {
             self.nib_over_pending = false;
             self.open_sysreq(vec!["OK"], SysAction::NibblesOver, "Nibbles message", "GAME OVER");
         }
+        // C nibblesNewLevel pops the "Level N finished!" okBox before the
+        // level change; finish_level runs when the box is dismissed
+        if self.nibbles_shown && self.sysreq.is_none() {
+            let lb = self.nibbles.level_box;
+            if let Some(n) = lb {
+                let msg = format!("Level {} finished!", n);
+                self.open_sysreq(vec!["OK"], SysAction::NibblesLevel, "Nibbles message", &msg);
+            }
+        }
         let Some(module) = self.module.as_ref() else {
             ui.centered_and_justified(|ui| {
                 ui.label("No module loaded. Launch as: ft2-gui song.xm");
@@ -9792,7 +9919,7 @@ impl eframe::App for Ft2App {
         }
         // C okBox is a blocking modal loop: the death box freezes the game
         // until it is clicked, so the tick pauses while any box is up
-        if self.nibbles_shown && self.nibbles.playing && self.sysreq.is_none() && self.sfx_input.is_none() {
+        if self.nibbles_shown && self.nibbles.playing && self.sysreq.is_none() && self.sfx_input.is_none() && self.scale_fade.is_none() {
             nibbles::game_update(&mut self.nibbles, dt);
             // C decLives raises its message box before the GAME OVER box
             let died = self.nibbles.msg.take();
@@ -10010,7 +10137,8 @@ impl eframe::App for Ft2App {
                     if self.smpfx_shown {
                         smpfx::draw_smpfx(&mut self.video, &self.sfx_state, self.held_btn);
                         if let Some(inp) = self.sfx_input.as_ref() {
-                            smpfx::draw_sfx_input(&mut self.video, inp);
+                            let y = if self.extended { 91 } else { 249 };
+                            smpfx::draw_sfx_input(&mut self.video, inp, y, self.sfx_held);
                         }
                     } else if self.vol_box_shown {
                         samp_ed::draw_vol_box(&mut self.video, self.vol_start, self.vol_end, self.held_btn, self.vol_drag.map(|(s, _)| s));
@@ -10118,7 +10246,8 @@ impl eframe::App for Ft2App {
         }
 
         if let Some(inp) = self.scale_fade.as_ref() {
-            smpfx::draw_sfx_input(&mut self.video, inp);
+            let y = if self.extended { 91 } else { 249 };
+            smpfx::draw_sfx_input(&mut self.video, inp, y, self.sfx_held);
         }
         // C drawWavRenderer paints over the scope band region
         if self.wav_shown {
@@ -10202,7 +10331,8 @@ impl eframe::App for Ft2App {
         // lands here
         if let Some(inp) = self.sfx_input.as_ref() {
             if !self.smpfx_shown && self.scale_fade.is_none() {
-                smpfx::draw_sfx_input(&mut self.video, inp);
+                let y = if self.extended { 91 } else { 249 };
+                smpfx::draw_sfx_input(&mut self.video, inp, y, self.sfx_held);
             }
         }
         // C okBox modal paints over everything before the frame upload
@@ -10345,6 +10475,8 @@ impl eframe::App for Ft2App {
                             let st = &mut self.nibbles;
                             nibbles::cheat_feed(st, ch.to_ascii_uppercase() as u8)
                         };
+                        // NI_EternalLives is app-global: survive page reopen
+                        self.nibbles_eternal = self.nibbles.eternal;
                         if let Some(m) = msg {
                             self.open_sysreq(vec!["OK"], SysAction::None, "Triton productions declares:", m);
                         }
@@ -10586,7 +10718,7 @@ impl eframe::App for Ft2App {
             // up, the click dies with the dialog (the zone tree carries the
             // sfx prompt as a full-screen Sysreq leaf; the okBox itself is
             // handled right below and zeroes the coords)
-            let dialog_open = self.sfx_input.is_some();
+            let dialog_open = self.sfx_input.is_some() || self.scale_fade.is_some();
             if (pressed || pressed_r) && !self.sysreq.is_some() && !dialog_open && self.stack_flags().song_box_live() {
                 self.text_click(lx, ly, pressed_r);
             }
@@ -10603,11 +10735,11 @@ impl eframe::App for Ft2App {
                 lx = usize::MAX;
                 ly = usize::MAX;
             }
-            if dialog_open && pressed {
-                // C inputBox consumes the click too (its loop pumps only the
-                // dialog); the prompt itself is keyboard-driven, so the
-                // press simply dies here -- this is what kept the game-over
-                // name prompt open when a page button was clicked past it
+            if dialog_open {
+                // C inputBox pumps its own loop: the dialog takes the click
+                // (its pushbuttons commit on release, like every C push
+                // button) and everything behind it is swallowed
+                self.sfx_click(lx, ly, pressed, released_primary);
                 lx = usize::MAX;
                 ly = usize::MAX;
             }
@@ -10980,7 +11112,7 @@ impl eframe::App for Ft2App {
                 // stay swapped for the rest of the frame like C's table swap
                 let band_swapped_at_press = self.smpfx_shown;
                 if self.smpfx_shown {
-                    self.sfx_click(lx, ly, pressed);
+                    self.sfx_panel_click(lx, ly, pressed);
                 }
                 if self.vol_box_shown {
                     self.vol_box_input(lx, ly, pressed, held_primary);
@@ -11893,6 +12025,8 @@ impl eframe::App for Ft2App {
                         self.nibbles_shown = !self.nibbles_shown;
                         if self.nibbles_shown {
                             self.nibbles = nibbles::NibblesState::default();
+                            // eternal lives are not a per-page fact (C)
+                            self.nibbles.eternal = self.nibbles_eternal;
                         }
                     }
                     Some("config") => {
@@ -12045,11 +12179,24 @@ impl eframe::App for Ft2App {
                     self.fs_request();
                 } else if self.text_edit.is_some() {
                     self.text_edit_keys(k, mods);
-                } else if self.sfx_input.is_some() {
+                } else if self.sfx_input.is_some() || self.scale_fade.is_some() {
                     // C inputBox pumps its own key loop (ft2_sysreqs.c):
                     // Enter accepts, Escape cancels, chars edit the buffer;
                     // no page handler below may see the key
-                    self.sfx_input_key(k, mods);
+                    if self.sfx_input.is_some() {
+                        self.sfx_input_key(k, mods);
+                    } else {
+                        self.scale_fade_key(k, mods);
+                    }
+                } else if k == egui::Key::Escape && self.nibbles_shown {
+                    // C nibblesKeyAdministrator: ESC on the Nibbles screen
+                    // runs the exit confirmation, not the app quit box
+                    if self.nibbles.playing {
+                        self.open_sysreq(vec!["Yes", "No"], SysAction::NibblesQuit, "System request", "Quit current game of Nibbles?");
+                    } else {
+                        self.nibbles_shown = false;
+                        self.nib_held = None;
+                    }
                 } else if k == egui::Key::Escape {
                     // C ft2_keyboard.c:155: ESC opens the quit box
                     self.quit_box_open();
@@ -12354,7 +12501,9 @@ impl Ft2App {
 
     fn open_sysreq(&mut self, buttons: Vec<&'static str>, action: SysAction, headline: &str, text: &str) {
         self.sysreq = Some(SysReq {
-            y: 249,
+            // C okBox/inputBox sit at SYSTEM_REQUEST_Y, or Y_EXT under the
+            // extended pattern editor (ft2_sysreqs.c:112)
+            y: if self.extended { 91 } else { 249 },
             buttons,
             action,
             headline: headline.to_string(),
@@ -12436,6 +12585,7 @@ impl Ft2App {
                 }
             }
             SysAction::NibblesOver => self.sysreq_nibbles_over(),
+            SysAction::NibblesLevel => nibbles::finish_level(&mut self.nibbles),
             SysAction::NibblesDied => {
                 // C nibblesDecLives: the death box closes, then with lives
                 // remain the else-branch runs newNibblesGame (respawn at the
@@ -14051,6 +14201,8 @@ mod btn_tests {
             text_blink: 0,
             sysreq_press_consumed: false,
             sysreq: None,
+            sfx_held: None,
+            nibbles_eternal: false,
             sys_held: None,
             samp_ed_shown: std::env::var_os("FT2_SAMP_ED").is_some(),
             vol_box_shown: false,
@@ -15719,7 +15871,7 @@ mod btn_tests {
         a.samp_ed_shown = true;
         a.smpfx_shown = true;
         // Back... rect (300,382,50,16)
-        a.sfx_click(320, 390, true);
+        a.sfx_panel_click(320, 390, true);
         assert!(!a.smpfx_shown, "Back closes the effects panel");
         // and the data-area block must stay live under the open panel
         a.smpfx_shown = true;
