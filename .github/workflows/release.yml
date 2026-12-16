@@ -224,6 +224,12 @@ jobs:
         with:
           ref: main
           path: .main-side
+          # a dot-path checkout lands in sparse cone mode, which carries only
+          # root files: ops/ has to be asked for explicitly (measured 127
+          # 'No such file' against the v0.1.5 re-publish)
+          sparse-checkout: |
+            ops
+          sparse-checkout-cone-mode: false
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
