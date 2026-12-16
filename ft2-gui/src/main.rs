@@ -6873,7 +6873,18 @@ impl Ft2App {
                         inp.buf.pop();
                     }
                 }
-                egui::Key::Escape => self.sfx_input = None,
+                egui::Key::Escape => {
+                    // C ignores inputBox's return value for the Nibbles name
+                    // prompts (ft2_nibbles.c:473): Escape still inserts the
+                    // entry and shows the table. The disk-op/vol-box prompts
+                    // do check it (== 1), so there Escape aborts.
+                    let score_prompt = self.sfx_input.as_ref().map(|i| i.action == 12 || i.action == 13).unwrap_or(false);
+                    if score_prompt {
+                        self.sfx_input_confirm_text();
+                    } else {
+                        self.sfx_input = None;
+                    }
+                }
                 egui::Key::Enter => self.sfx_input_confirm_text(),
                 _ => {
                     if let Some(c) = key_to_char(k, mods.shift) {
@@ -10185,6 +10196,15 @@ impl eframe::App for Ft2App {
         } else if self.smp_tool == 3 {
             smp_tools::draw_mix_box(&mut self.video, &self.tool_state, self.tool_sb.map(|(i, _)| i), self.held_btn);
         }
+        // C okBox/inputBox modal paints over everything before the frame
+        // upload; the smpfx and scale-fade paths already painted their own
+        // prompt, everything else (the nibbles name prompt among them)
+        // lands here
+        if let Some(inp) = self.sfx_input.as_ref() {
+            if !self.smpfx_shown && self.scale_fade.is_none() {
+                smpfx::draw_sfx_input(&mut self.video, inp);
+            }
+        }
         // C okBox modal paints over everything before the frame upload
         if let Some(sr) = self.sysreq.clone() {
             sysreq_draw(&mut self.video, &sr, self.sys_held);
@@ -12025,6 +12045,11 @@ impl eframe::App for Ft2App {
                     self.fs_request();
                 } else if self.text_edit.is_some() {
                     self.text_edit_keys(k, mods);
+                } else if self.sfx_input.is_some() {
+                    // C inputBox pumps its own key loop (ft2_sysreqs.c):
+                    // Enter accepts, Escape cancels, chars edit the buffer;
+                    // no page handler below may see the key
+                    self.sfx_input_key(k, mods);
                 } else if k == egui::Key::Escape {
                     // C ft2_keyboard.c:155: ESC opens the quit box
                     self.quit_box_open();
@@ -12037,8 +12062,6 @@ impl eframe::App for Ft2App {
                     self.stop_sampling();
                 } else if self.scale_fade.is_some() {
                     self.scale_fade_key(k, mods);
-                } else if self.sfx_input.is_some() {
-                    self.sfx_input_key(k, mods);
                 } else if right(egui::Key::ControlRight, pk) {
                     // C ft2_keyboard.c:390 SDL_RCTRL -> startPlaying(PLAYMODE_SONG,
                     // 0): right Ctrl always starts the song from the current
@@ -13650,6 +13673,12 @@ mod btn_tests {
             Some(stack::Owner::Sysreq),
             "the modal input box swallows presses aimed at the page buttons"
         );
+        // Escape on a name prompt behaves like Enter: C ignores inputBox's
+        // return value, the entry still lands and the table shows
+        a.nibbles.p1_score = 5000;
+        a.sfx_input_key(egui::Key::Escape, egui::Modifiers::default());
+        assert!(a.sfx_input.is_none(), "the prompt closes");
+        assert!(a.nibbles.highs, "Escape still inserts and shows the table");
     }
 
     /// The extracted pointer surfaces: pattern mark anchor/extend/release,
