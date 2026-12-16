@@ -855,8 +855,9 @@ mod tests {
 
         let mut v = Video::new();
         let mut st = SampEdState::default();
-        st.on_sample_change(m.instruments[0].as_ref().and_then(|i| i.samples.first()));
-        draw_sample_editor(&mut v, &st, &m, 1, 0, None, None);
+        let smp_idx = (m.instruments[0].as_ref().map(|i| i.samples.len()).unwrap_or(1) - 1) as u8;
+        st.on_sample_change(m.instruments[0].as_ref().and_then(|i| i.samples.last()));
+        draw_sample_editor(&mut v, &st, &m, 0, smp_idx, None, None);
 
         // pins at smpPos2Scr(400)-8 and smpPos2Scr(600)-8, y 174..328
         let scr_l = st.smp_pos2_scr_pub(400, 1000);

@@ -354,7 +354,7 @@ fn envelope_line(v: &mut Video, env_num: i32, x1_in: i32, y1_in: i32, x2_in: i32
     let mut y = y1;
 
     if ax > ay {
-        let mut d = (ay - (ax >> 1)) as i32;
+        let mut d = ay as i32 - (ax >> 1) as i32;
         loop {
             let cur = v.fb[y as usize * 632 + x as usize];
             if cur != PAL_BLCKTXT {
@@ -371,7 +371,7 @@ fn envelope_line(v: &mut Video, env_num: i32, x1_in: i32, y1_in: i32, x2_in: i32
             d += ay as i32;
         }
     } else {
-        let mut d = (ax - (ay >> 1)) as i32;
+        let mut d = ax as i32 - (ay >> 1) as i32;
         loop {
             let cur = v.fb[y as usize * 632 + x as usize];
             if cur != PAL_BLCKTXT {

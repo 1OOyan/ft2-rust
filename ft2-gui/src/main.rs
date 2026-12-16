@@ -475,6 +475,19 @@ enum SysAction {
     WavRender(Box<wav::WavState>, std::path::PathBuf),
     /// C nibbles game-over: OK opens the highscore name prompt
     NibblesOver,
+    /// C doTranspose overflow confirm: yes applies the shift
+    Transpose(u8, i8, bool),
+    /// C pastePattern length-adjust confirm: yes resizes, then pastes
+    PastePattern(u16),
+    /// C sampPaste "not empty" confirmation: yes overwrites the sample
+    SfxPaste,
+    /// C clearSample "Clear sample?": yes frees the sample
+    SfxClear,
+    /// C sampMinimize "Minimize sample?": yes trims to the loop end
+    SfxMin,
+    /// C 8/16-bit radios "Pre-convert sample data?": yes converts, no
+    /// reinterprets the same bytes
+    SfxDepth(bool),
     /// C nibblesNewLevel: dismissing "Level N finished!" applies the level
     /// change (bonus, lives, new board, first number)
     NibblesLevel,
@@ -747,9 +760,9 @@ impl Ft2App {
             copy_size: 0,
             copy_bits: 8,
             copy_whole: false,
-            adv_mask_enable: false,
-            adv_copy_mask: [false; 5],
-            adv_paste_mask: [false; 5],
+            adv_mask_enable: true,
+            adv_copy_mask: [true; 5],
+            adv_paste_mask: [true; 5],
             adv_transp_mask: [false; 5],
             inst_ed_shown: std::env::var_os("FT2_INSTED").is_some(),
             piano_drag: false,
@@ -985,25 +998,6 @@ impl Ft2App {
         }
     }
 
-    /// C putSampleValue with the C's 16<->8 bit conversions on paste.
-    fn samp_put16(s: &mut ft2_core::data::Sample, idx: i32, v: i16) {
-        let Some(pcm) = s.pcm.as_mut().map(std::sync::Arc::make_mut) else {
-            return;
-        };
-        let i = (idx as usize).wrapping_add(ft2_core::consts::SMP_LEFT_PAD);
-        if s.flags & ft2_core::consts::SAMPLE_16BIT != 0 {
-            if let Some(a) = pcm.as_i16_mut() {
-                if i < a.len() {
-                    a[i] = v;
-                }
-            }
-        } else if let Some(a) = pcm.as_i8_mut() {
-            if i < a.len() {
-                a[i] = (v >> 8) as i8;
-            }
-        }
-    }
-
     /// C sampPlayWave/Range/Display: preview through the reserved sample
     /// slot (Engine::play_sample).
     fn samp_play(&self, offset: i32, length: i32) {
@@ -1013,9 +1007,6 @@ impl Ft2App {
         }
     }
 
-    /// C sampCopy / sampCut (ft2_sample_ed.c:1863/1832): copy the marked
-    /// range into the copy buffer (cut additionally zeroes it); a whole-
-    /// sample copy also saves the sample meta (C smpCopySample).
     /// C diskOpGoParent: the disk-op list walks one level up
     fn diskop_parent(&mut self) {
         if let Some(st) = self.disk_op_state.as_mut() {
@@ -1026,6 +1017,9 @@ impl Ft2App {
         }
     }
 
+    /// C sampCopy (ft2_sample_ed.c:1863): copy the marked range into the
+    /// copy buffer; a whole-sample copy also saves the sample meta
+    /// (C smpCopySample).
     fn samp_copy_range(&mut self, cut: bool) {
         let st = &self.samp_ed_state;
         let rx1 = st.rx1;
@@ -1042,13 +1036,6 @@ impl Ft2App {
             Some(s) => (0..n).map(|i| Self::samp_get16(s, rx1 + i)).collect(),
             None => Vec::new(),
         };
-        if cut {
-            if let Some(s) = self.samp_cur_mut() {
-                for i in 0..n {
-                    Self::samp_put16(s, rx1 + i, 0);
-                }
-            }
-        }
         self.samp_copy = buf;
         self.samp_copy_bits = if is16 { 16 } else { 8 };
         self.samp_copy_whole = rx1 == 0 && rx2 == len;
@@ -1069,7 +1056,89 @@ impl Ft2App {
             }
             let _ = m;
         }
+        if cut {
+            // C sampCutThread: cutRange(false, Rx1, Rx2) after the buffer
+            // copy -- a real delete, not a zero-out
+            if self.cut_range(rx1, rx2) {
+                self.samp_ed_state.rx2 = rx1;
+                self.song_modified = true;
+            }
+        }
         self.samp_sync();
+    }
+
+    /// C cutRange (ft2_sample_ed.c:1732): delete [r1,r2) from the current
+    /// sample, shrink the buffer and rebase the loop like C, including the
+    /// free-the-sample case when nothing is left
+    fn cut_range(&mut self, r1: i32, r2: i32) -> bool {
+        let (len, is16, v, mut loop_start, mut loop_end, mut flags) = match self.samp_cur() {
+            Some(s) if s.pcm.is_some() && s.length > 0 => {
+                let len = s.length;
+                let v: Vec<i16> = (0..len).map(|i| Self::samp_get16(s, i)).collect();
+                (
+                    len,
+                    s.flags & ft2_core::consts::SAMPLE_16BIT != 0,
+                    v,
+                    s.loop_start,
+                    s.loop_start + s.loop_length,
+                    s.flags,
+                )
+            }
+            _ => return false,
+        };
+        let n = r2 - r1;
+        let mut out = v[..r1 as usize].to_vec();
+        out.extend_from_slice(&v[r2 as usize..]);
+        let new_len = len - n;
+        if new_len > 0 {
+            // C loop rebase: both ends pull back past r1, then clamp
+            if loop_start > r1 {
+                loop_start -= n;
+                if loop_start < r1 {
+                    loop_start = r1;
+                }
+            }
+            if loop_end > r1 {
+                loop_end -= n;
+                if loop_end < r1 {
+                    loop_end = r1;
+                }
+            }
+            let mut loop_length = loop_end - loop_start;
+            if loop_length < 0 {
+                loop_length = 0;
+            }
+            if loop_start + loop_length > new_len {
+                loop_length = new_len - loop_start;
+            }
+            if loop_length <= 0 {
+                loop_start = 0;
+                flags &= !3;
+            }
+            if let Some(s) = self.samp_cur_mut() {
+                s.pcm = Some(std::sync::Arc::new(if is16 {
+                    ft2_core::data::SamplePcm::from_i16(&out)
+                } else {
+                    let v8: Vec<i8> = out.iter().map(|x| (*x >> 8) as i8).collect();
+                    ft2_core::data::SamplePcm::from_i8(&v8)
+                }));
+                s.length = new_len;
+                s.loop_start = loop_start;
+                s.loop_length = loop_length;
+                s.flags = flags;
+            }
+        } else {
+            // C freeSample + updateCurSmp
+            if let Some(s) = self.samp_cur_mut() {
+                s.pcm = None;
+                s.length = 0;
+            }
+            let st = &mut self.samp_ed_state;
+            st.rx1 = 0;
+            st.rx2 = 0;
+            st.sanitize(0);
+        }
+        true
     }
 
     /// C getNoteVolume (ft2_edit.c:1780): volume-column byte, then the Cxx
@@ -1336,9 +1405,8 @@ impl Ft2App {
     }
 
     /// C sampPaste (ft2_sample_ed.c:2096): no mark overwrites the whole
-    /// sample (restoring the saved meta when a whole sample was copied,
-    /// C's pasteOverwrite defaults otherwise); a mark pastes at Rx1 with
-    /// the C's bit conversions.
+    /// sample (with C's "not empty" confirmation), a mark splices the buffer
+    /// in: head + copy + tail with loop adjust, like C's sampPasteThread.
     fn samp_paste(&mut self) {
         if self.cur_instr == 0 || self.samp_copy.is_empty() {
             return;
@@ -1346,6 +1414,31 @@ impl Ft2App {
         let st = &self.samp_ed_state;
         let rx1 = st.rx1;
         let rx2 = st.rx2;
+        if rx2 < rx1 {
+            return;
+        }
+        if rx2 == 0 {
+            // C: overwriting a non-empty sample asks first
+            let nonempty = self.samp_cur().map(|s| s.pcm.is_some() && s.length > 0).unwrap_or(false);
+            if nonempty {
+                self.open_sysreq(
+                    vec!["Yes", "No"],
+                    SysAction::SfxPaste,
+                    "System request",
+                    "The current sample is not empty. Do you really want to overwrite it?",
+                );
+                return;
+            }
+        }
+        self.samp_paste_do();
+    }
+
+    fn samp_paste_do(&mut self) {
+        if self.cur_instr == 0 || self.samp_copy.is_empty() {
+            return;
+        }
+        let st = &self.samp_ed_state;
+        let (rx1, rx2) = (st.rx1, st.rx2);
         if rx2 < rx1 {
             return;
         }
@@ -1388,19 +1481,71 @@ impl Ft2App {
             }
         } else {
             let copy = self.samp_copy.clone();
-            if let Some(s) = self.samp_cur_mut() {
-                // C pastes at the mark; the GUI clamps to the sample end
-                let n = ((copy.len() as i32).min(s.length - rx1)).max(0);
-                for i in 0..n {
-                    Self::samp_put16(s, rx1 + i, copy[i as usize]);
+            let copy_size = copy.len() as i32;
+            let (len, is16, v, mut loop_start, mut loop_length) = match self.samp_cur() {
+                Some(s) if s.pcm.is_some() => {
+                    let len = s.length;
+                    let v: Vec<i16> = (0..len).map(|i| Self::samp_get16(s, i)).collect();
+                    (len, s.flags & ft2_core::consts::SAMPLE_16BIT != 0, v, s.loop_start, s.loop_length)
+                }
+                _ => return,
+            };
+            // C: both room checks before touching the data
+            if len + copy_size > ft2_core::consts::MAX_SAMPLE_LEN {
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Not enough room in sample!");
+                return;
+            }
+            let new_len = len + copy_size - (rx2 - rx1);
+            if new_len <= 0 {
+                return;
+            }
+            if new_len > ft2_core::consts::MAX_SAMPLE_LEN {
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Not enough room in sample!");
+                return;
+            }
+            // C: head + copied data + tail
+            let mut out = v[..rx1 as usize].to_vec();
+            out.extend_from_slice(&copy);
+            out.extend_from_slice(&v[rx2 as usize..]);
+            if rx2 - rx1 != copy_size {
+                let adj = copy_size - (rx1 - rx2);
+                if loop_start > rx2 {
+                    loop_start += adj;
+                    loop_length -= adj;
+                }
+                if loop_start + loop_length > rx2 {
+                    loop_length += adj;
+                }
+                if loop_start > new_len {
+                    loop_start = 0;
+                    loop_length = 0;
+                }
+                if loop_start + loop_length > new_len {
+                    loop_length = new_len - loop_start;
                 }
             }
+            if let Some(s) = self.samp_cur_mut() {
+                s.pcm = Some(std::sync::Arc::new(if is16 {
+                    ft2_core::data::SamplePcm::from_i16(&out)
+                } else {
+                    let v8: Vec<i8> = out.iter().map(|x| (*x >> 8) as i8).collect();
+                    ft2_core::data::SamplePcm::from_i8(&v8)
+                }));
+                s.length = new_len;
+                s.loop_start = loop_start;
+                s.loop_length = loop_length;
+            }
+            let st = &mut self.samp_ed_state;
+            st.rx2 = rx1 + copy_size;
+            st.sanitize(new_len);
         }
+        self.song_modified = true;
         self.samp_sync();
     }
 
-    /// C sampCrop (ft2_sample_ed.c:2157): drop the marked range (head +
-    /// tail kept), reset the mark to the new full extent.
+    /// C sampCrop (ft2_sample_ed.c:2157): KEEP only the marked range (C
+    /// cutRange(true,0,Rx1) + cutRange(true,Rx2-Rx1,length)), then the mark
+    /// spans the whole new sample
     fn samp_crop(&mut self) {
         let st = &self.samp_ed_state;
         let rx1 = st.rx1;
@@ -1408,36 +1553,36 @@ impl Ft2App {
         if rx1 == rx2 {
             return;
         }
-        let (len, is16) = match self.samp_cur() {
-            Some(s) if s.pcm.is_some() && s.length > 0 => (s.length, s.flags & ft2_core::consts::SAMPLE_16BIT != 0),
-            _ => return,
-        };
-        if rx1 == 0 && rx2 == len {
+        if self.samp_cur().map(|s| s.pcm.is_none() || s.length <= 0).unwrap_or(true) {
             return;
         }
-        let out: Vec<i16> = match self.samp_cur() {
-            Some(s) => (0..rx1).chain(rx2..len).map(|i| Self::samp_get16(s, i)).collect(),
-            None => Vec::new(),
-        };
-        if let Some(s) = self.samp_cur_mut() {
-            s.pcm = Some(std::sync::Arc::new(if is16 {
-                ft2_core::data::SamplePcm::from_i16(&out)
-            } else {
-                let v8: Vec<i8> = out.iter().map(|v| (*v >> 8) as i8).collect();
-                ft2_core::data::SamplePcm::from_i8(&v8)
-            }));
-            s.length = out.len() as i32;
+        if rx1 != 0 {
+            self.cut_range(0, rx1);
         }
+        let len2 = self.samp_cur().map(|s| s.length).unwrap_or(0);
+        if rx2 - rx1 != len2 {
+            self.cut_range(rx2 - rx1, len2);
+        }
+        let len = self.samp_cur().map(|s| s.length).unwrap_or(0);
         let st = &mut self.samp_ed_state;
         st.rx1 = 0;
-        st.rx2 = out.len() as i32;
-        st.sanitize(out.len() as i32);
+        st.rx2 = len;
+        st.sanitize(len);
+        self.song_modified = true;
         self.samp_sync();
     }
 
-    /// C clearSample (ft2_sample_ed.c:2630): free the sample data. C
-    /// confirms via okBox; this GUI applies it directly.
+    /// C clearSample (ft2_sample_ed.c:2630): free the sample data after the
+    /// "Clear sample?" confirmation
     fn samp_clear(&mut self) {
+        let ok = self.samp_cur().map(|s| s.pcm.is_some() && s.length > 0).unwrap_or(false);
+        if !ok {
+            return;
+        }
+        self.open_sysreq(vec!["Yes", "No"], SysAction::SfxClear, "System request", "Clear sample?");
+    }
+
+    fn samp_clear_do(&mut self) {
         if let Some(s) = self.samp_cur_mut() {
             if s.pcm.is_none() || s.length <= 0 {
                 return;
@@ -1449,18 +1594,33 @@ impl Ft2App {
         st.rx1 = 0;
         st.rx2 = 0;
         st.sanitize(0);
+        self.song_modified = true;
         self.samp_sync();
     }
 
     /// C sampMinimize (ft2_sample_ed.c:2644): trim a looped sample to its
-    /// loop end. C confirms via okBox; this GUI applies it directly.
+    /// loop end, with C's two refusal messages and the confirmation
     fn samp_minimize(&mut self) {
+        let ok = self.samp_cur().map(|s| s.pcm.is_some() && s.length > 0).unwrap_or(false);
+        if !ok {
+            return;
+        }
+        let Some(s) = self.samp_cur() else { return };
+        let looped = ft2_core::consts::get_loop_type(s.flags) != ft2_core::consts::LOOP_DISABLED;
+        if !looped {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Only a looped sample can be minimized!");
+            return;
+        }
+        if s.loop_start + s.loop_length >= s.length {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "This sample is already minimized.");
+            return;
+        }
+        self.open_sysreq(vec!["Yes", "No"], SysAction::SfxMin, "System request", "Minimize sample?");
+    }
+
+    fn samp_minimize_do(&mut self) {
         if let Some(s) = self.samp_cur_mut() {
             if s.pcm.is_none() || s.length <= 0 {
-                return;
-            }
-            let looped = ft2_core::consts::get_loop_type(s.flags) != ft2_core::consts::LOOP_DISABLED;
-            if !looped {
                 return;
             }
             let end = s.loop_start + s.loop_length;
@@ -1472,6 +1632,7 @@ impl Ft2App {
         let len = self.samp_cur().map_or(0, |s| s.length);
         let st = &mut self.samp_ed_state;
         st.sanitize(len);
+        self.song_modified = true;
         self.samp_sync();
     }
 
@@ -1722,6 +1883,9 @@ impl Ft2App {
             }
             21 => self.samp_clear(),
             22 => self.samp_minimize(),
+            // C pbShowRange: showRange, incl. the "Cannot show empty
+            // range!" box when nothing is marked
+            8 => self.show_range(),
             23 => self.samp_loop_nudge(true, false),
             24 => self.samp_loop_nudge(false, false),
             25 => self.samp_loop_nudge(true, true),
@@ -1737,6 +1901,10 @@ impl Ft2App {
     }
 
     fn samp_ed_set_loop_type(&mut self, t: usize) {
+        let ok = self.samp_cur().map(|s| s.pcm.is_some() && s.length > 0).unwrap_or(false);
+        if !ok {
+            return;
+        }
         if let Some(ins) = self
             .module
             .as_mut()
@@ -1750,49 +1918,98 @@ impl Ft2App {
                         2 => ft2_core::consts::LOOP_PINGPONG,
                         _ => 0,
                     };
-                // C sanitize: loop fields only meaningful with a loop
-                if t == 0 {
+                // C rbSampleForwardLoop/PingpongLoop: a loop-less sample
+                // defaults the loop to its whole extent when forward or
+                // pingpong is selected; rbSampleNoLoop only clears the type
+                // bits and keeps the loop fields
+                if t != 0 && s.loop_start + s.loop_length == 0 {
                     s.loop_start = 0;
-                    s.loop_length = 0;
+                    s.loop_length = s.length;
                 }
             }
         }
+        self.song_modified = true;
+        self.samp_sync();
     }
 
-    /// C rbSample8bit/rbSample16bit: rescale the PCM between depths
+    /// C rbSample8bit/rbSample16bit: ask "Pre-convert sample data?" first;
+    /// Yes converts the samples, No reinterprets the same bytes
     fn samp_ed_set_depth(&mut self, is16: bool) {
-        if let Some(ins) = self
-            .module
-            .as_mut()
-            .and_then(|m| m.instruments.get_mut(self.cur_instr as usize))
-            .and_then(|o| o.as_mut())
-        {
-            if let Some(s) = ins.samples.get_mut(self.cur_smp as usize) {
-                let cur16 = s.is_16bit();
-                if cur16 != is16 {
-                    if let Some(pcm) = s.pcm.as_mut() {
-                        if is16 {
-                            let old = pcm.as_i8();
-                            let n = old.len().saturating_sub(ft2_core::consts::SMP_LEFT_PAD + ft2_core::consts::SMP_RIGHT_PAD);
-                            let data: Vec<i16> = old[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + n]
-                                .iter()
-                                .map(|&v| (v as i16) << 8)
-                                .collect();
-                            *pcm = std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&data));
-                        } else {
-                            let old = pcm.as_i16();
-                            let n = old.len().saturating_sub(ft2_core::consts::SMP_LEFT_PAD + ft2_core::consts::SMP_RIGHT_PAD);
-                            let data: Vec<i8> = old[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + n]
-                                .iter()
-                                .map(|&v| (v >> 8) as i8)
-                                .collect();
-                            *pcm = std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(&data));
-                        }
-                    }
-                    s.flags = if is16 { s.flags | 16 } else { s.flags & !16 };
+        let ok = self.samp_cur().map(|s| s.pcm.is_some() && s.length > 0).unwrap_or(false);
+        if !ok {
+            return;
+        }
+        if self.samp_cur().map(|s| s.is_16bit() == is16).unwrap_or(false) {
+            return;
+        }
+        self.open_sysreq(vec!["Yes", "No"], SysAction::SfxDepth(is16), "System request", "Pre-convert sample data?");
+    }
+
+    /// C convSmp8Bit / convSmp16Bit: rescale the data between depths
+    fn samp_depth_convert(&mut self, is16: bool) {
+        if let Some(s) = self.samp_cur_mut() {
+            if let Some(pcm) = s.pcm.as_mut() {
+                if is16 {
+                    let old = pcm.as_i8();
+                    let n = old.len().saturating_sub(ft2_core::consts::SMP_LEFT_PAD + ft2_core::consts::SMP_RIGHT_PAD);
+                    let data: Vec<i16> = old[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + n]
+                        .iter()
+                        .map(|&v| (v as i16) << 8)
+                        .collect();
+                    *pcm = std::sync::Arc::new(ft2_core::data::SamplePcm::from_i16(&data));
+                } else {
+                    let old = pcm.as_i16();
+                    let n = old.len().saturating_sub(ft2_core::consts::SMP_LEFT_PAD + ft2_core::consts::SMP_RIGHT_PAD);
+                    let data: Vec<i8> = old[ft2_core::consts::SMP_LEFT_PAD..ft2_core::consts::SMP_LEFT_PAD + n]
+                        .iter()
+                        .map(|&v| (v >> 8) as i8)
+                        .collect();
+                    *pcm = std::sync::Arc::new(ft2_core::data::SamplePcm::from_i8(&data));
                 }
             }
+            s.flags = if is16 { s.flags | 16 } else { s.flags & !16 };
         }
+        self.song_modified = true;
+        self.samp_sync();
+    }
+
+    /// C rbSample8bit/16bit NO branch: reinterpret the same bytes, no
+    /// data conversion, length doubles/halves
+    fn samp_depth_reinterpret(&mut self, is16: bool) {
+        let ok = self.samp_cur().map(|s| s.pcm.is_some() && s.length > 0).unwrap_or(false);
+        if !ok {
+            return;
+        }
+        // pull the logical bytes out first, then rebuild the buffer
+        let bytes: Vec<u8> = {
+            let Some(s) = self.samp_cur() else { return };
+            match s.pcm.as_deref() {
+                Some(ft2_core::data::SamplePcm::I8(v)) => v.iter().map(|b| *b as u8).collect(),
+                Some(ft2_core::data::SamplePcm::I16(v)) => v.iter().flat_map(|w| (*w as u16).to_le_bytes()).collect(),
+                None => return,
+            }
+        };
+        if let Some(s) = self.samp_cur_mut() {
+            s.pcm = Some(std::sync::Arc::new(if is16 {
+                // pairs of bytes -> little-endian 16-bit words
+                let data: Vec<i16> = (0..bytes.len() / 2).map(|i| i16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]])).collect();
+                ft2_core::data::SamplePcm::from_i16(&data)
+            } else {
+                ft2_core::data::SamplePcm::from_i8(&bytes.iter().map(|b| *b as i8).collect::<Vec<i8>>())
+            }));
+            if is16 {
+                s.length >>= 1;
+                s.flags |= ft2_core::consts::SAMPLE_16BIT;
+            } else {
+                s.length <<= 1;
+                s.flags &= !ft2_core::consts::SAMPLE_16BIT;
+            }
+        }
+        let len = self.samp_cur().map_or(0, |s| s.length);
+        let st = &mut self.samp_ed_state;
+        st.sanitize(len);
+        self.song_modified = true;
+        self.samp_sync();
     }
 
     /// Screen x of the left/right loop pin (C fixLoopGadgets), if looping
@@ -1853,9 +2070,11 @@ impl Ft2App {
     /// C insertPatternNote (ft2_edit.c:712): shift the cursor channel's
     /// column down one row from the cursor row and clear the cell.
     fn insert_pattern_note(&mut self) {
-        if !self.edit_mode {
+        let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+        if !self.edit_mode && !recmode {
             return;
         }
+        self.song_modified = true;
         let Some(ep) = self.patt_idx() else { return };
         let row = self.cursor_row as i32;
         let ch = self.cursor_ch;
@@ -1885,9 +2104,11 @@ impl Ft2App {
     /// the cursor row and clear the row (config.recTrueInsert = 0 keeps the
     /// pattern length).
     fn insert_pattern_line(&mut self) {
-        if !self.edit_mode {
+        let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+        if !self.edit_mode && !recmode {
             return;
         }
+        self.song_modified = true;
         let Some(ep) = self.patt_idx() else { return };
         let row = self.cursor_row as i32;
         let num_rows = self
@@ -1924,9 +2145,11 @@ impl Ft2App {
     /// C deletePatternNote (ft2_edit.c:779): step the cursor up and shift
     /// the cursor channel column up, clearing the last cell.
     fn delete_pattern_note(&mut self) {
-        if !self.edit_mode {
+        let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+        if !self.edit_mode && !recmode {
             return;
         }
+        self.song_modified = true;
         let Some(ep) = self.patt_idx() else { return };
         let row = self.cursor_row as i32;
         let ch = self.cursor_ch;
@@ -1965,6 +2188,7 @@ impl Ft2App {
         if !self.edit_mode && !recmode {
             return;
         }
+        self.song_modified = true;
         let Some(ep) = self.patt_idx() else { return };
         // C editor.row follows the playback row while playing
         let row = if self.playing {
@@ -2013,9 +2237,14 @@ impl Ft2App {
     /// C deletePatternLine (ft2_edit.c:821): step the cursor up, shift every
     /// channel up and clear the last row.
     fn delete_pattern_line(&mut self) {
-        if !self.edit_mode {
+        let recmode = self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECSONG || self.play_mode as i8 == ft2_core::consts::PLAYMODE_RECPATT;
+        if !self.edit_mode && !recmode {
             return;
         }
+        self.song_modified = true;
+        // C row--; editor.row = song.row = row: the deleted row is the one
+        // above the old cursor, and the cursor steps up
+        self.cursor_row = self.cursor_row.saturating_sub(1);
         let Some(ep) = self.patt_idx() else { return };
         let row = self.cursor_row as i32;
         let num_rows = self
@@ -4372,16 +4601,31 @@ impl Ft2App {
         self.ptn_buf_len = (srcs.len() / 32) as u16;
     }
 
-    /// C pastePattern (ft2_edit.c:1477)
+    /// C pastePattern (ft2_edit.c:1477): a buffer of a different row count
+    /// asks "Adjust pattern length...?" first; the paste happens either way
     fn paste_pattern(&mut self) {
+        if self.ptn_buf_len == 0 {
+            return;
+        }
+        let ep = self.patt_idx().unwrap_or(0);
+        if self.pattern_num_rows_of(ep) as u16 != self.ptn_buf_len {
+            self.open_sysreq(
+                vec!["Yes", "No"],
+                SysAction::PastePattern(ep as u16),
+                "System request",
+                "Adjust pattern length to match copied pattern length?",
+            );
+            return;
+        }
+        self.paste_pattern_do();
+    }
+
+    fn paste_pattern_do(&mut self) {
         if self.ptn_buf_len == 0 {
             return;
         }
         self.song_modified = true;
         let ep = self.patt_idx().unwrap_or(0);
-        if self.pattern_num_rows_of(ep) as u16 != self.ptn_buf_len {
-            self.set_pattern_len(ep, self.ptn_buf_len);
-        }
         self.ensure_pattern(ep);
         let nch = {
             let Some(m) = self.module.as_ref() else { return };
@@ -4579,7 +4823,8 @@ impl Ft2App {
     fn check_modified_key(&mut self, k: egui::Key, shift: bool, ctrl: bool, alt: bool) {
         match k {
             egui::Key::Enter => {
-                if ctrl && !alt {
+                if ctrl {
+                    // C fires the ctrl branch regardless of Alt held too
                     if shift {
                         self.insert_pattern_line();
                     } else {
@@ -7943,6 +8188,13 @@ impl Ft2App {
                     if let Some(p) = self.player.as_ref() {
                         p.pattern_edit(pi, nr, notes);
                     }
+                    // C setPatternLen clamps the editor row and the block
+                    // mark into the new length and flags the song
+                    let hi = (nr - 1).max(0);
+                    self.cursor_row = self.cursor_row.min(hi as u16);
+                    self.patt_mark[2] = self.patt_mark[2].min(hi as i32);
+                    self.patt_mark[3] = self.patt_mark[3].min(hi as i32);
+                    self.song_modified = true;
                 }
                 return;
             }
@@ -8032,7 +8284,8 @@ impl Ft2App {
             if song.bpm < 255 {
                 song.bpm += 1;
             }
-        } else if song.bpm > 1 {
+        } else if song.bpm > 32 {
+            // C pbBPMDown floors at 32 (ft2_pattern_ed.c:1741)
             song.bpm -= 1;
         }
     }
@@ -8042,7 +8295,8 @@ impl Ft2App {
             if song.speed < 31 {
                 song.speed += 1;
             }
-        } else if song.speed > 1 {
+        } else if song.speed > 0 {
+            // C pbSpeedDown reaches 0 (ft2_pattern_ed.c:1792)
             song.speed -= 1;
         }
     }
@@ -8939,27 +9193,103 @@ impl Ft2App {
         }
     }
 
+    /// C doTranspose "note(s) will be erased!" pre-count (ft2_edit.c:989):
+    /// any shifted note leaving the 1..=96 range counts as erased
+    fn note_would_erase(n: &PatternNote, add: i8, all_ins: bool, cur_instr: u8) -> bool {
+        (1..=96).contains(&n.note) && (all_ins || n.instr == cur_instr) && (n.note as i16 + add as i16 > 96)
+    }
+
+    /// C doTranspose: count the notes the shift would erase; if any, ask
+    /// "%u note(s) will be erased! Proceed?" first (ft2_edit.c:989-1000)
+    fn transpose_notes(&mut self, mode: u8, add: i8, all_ins: bool) {
+        let erase_count = self.count_transpose_erase(mode, add, all_ins);
+        if erase_count > 0 {
+            self.open_sysreq(
+                vec!["Yes", "No"],
+                SysAction::Transpose(mode, add, all_ins),
+                "System request",
+                &format!("{erase_count} note(s) will be erased! Proceed?"),
+            );
+            return;
+        }
+        self.transpose_apply(mode, add, all_ins);
+    }
+
+    fn count_transpose_erase(&self, mode: u8, add: i8, all_ins: bool) -> usize {
+        let Some(m) = self.module.as_ref() else { return 0 };
+        let edit = self.patt_idx().unwrap_or(0);
+        let nch = m.song.num_channels;
+        let mut count = 0usize;
+        {
+            let mut scan = |p: &ft2_core::data::Pattern, rows: usize, cols: &dyn Fn(usize) -> bool| {
+                for row in 0..rows.min(p.num_rows) {
+                    for ch in 0..nch {
+                        if !cols(ch) {
+                            continue;
+                        }
+                        let idx = row * ft2_core::consts::MAX_CHANNELS + ch;
+                        if let Some(n) = p.notes.get(idx) {
+                            if Self::note_would_erase(n, add, all_ins, self.cur_instr) {
+                                count += 1;
+                            }
+                        }
+                    }
+                }
+            };
+            match mode {
+                0 => {
+                    if let Some(Some(p)) = m.patterns.get(edit) {
+                        let col = self.cursor_ch;
+                        scan(p, p.num_rows, &|c| c == col);
+                    }
+                }
+                1 => {
+                    if let Some(Some(p)) = m.patterns.get(edit) {
+                        scan(p, p.num_rows, &|_| true);
+                    }
+                }
+                3 => {
+                    if let Some((mx1, mx2, my1, my2, edit_pattern)) = self.transpose_block_mark() {
+                        if let Some(Some(p)) = m.patterns.get(edit_pattern) {
+                            let _ = my1;
+                            scan(p, my2.max(0) as usize, &|c| c as i32 >= mx1 && c as i32 <= mx2);
+                        }
+                    }
+                }
+                _ => {
+                    for p in m.patterns.iter().flatten() {
+                        scan(p, p.num_rows, &|_| true);
+                    }
+                }
+            }
+        }
+        count
+    }
+
     /// Transpose screen action (C doTranspose, ft2_edit.c): shift notes in the
     /// given scope by +/-1 or +/-12 semitones, filtered by the current
     /// instrument unless all-instruments; notes outside 1..=96 erase to 0
-    /// (u8 wrap handles underflow). The overflowing-notes okBox confirm is
-    /// skipped headless; block mode works over the pattern mark (alt+arrow
-    /// keys), with C's mark guards. Touched patterns sync to the engine.
-    fn transpose_notes(&mut self, mode: u8, add: i8, all_ins: bool) {
+    /// (u8 wrap handles underflow). Block mode works over the pattern mark
+    /// (alt+arrow keys), with C's mark guards. Touched patterns sync to the
+    /// engine and flag the song modified.
+    fn transpose_apply(&mut self, mode: u8, add: i8, all_ins: bool) {
         if mode == 3 {
             // C TRANSP_BLOCK (ft2_edit.c:1088): mark range, empty mark no-ops
             self.transpose_block(add, all_ins);
             return;
         }
         let touched = self.transpose_collect(mode, add, all_ins);
-        for patt in touched {
+        for patt in &touched {
             if let Some(m) = self.module.as_ref() {
-                if let Some(Some(p)) = m.patterns.get(patt) {
+                if let Some(Some(p)) = m.patterns.get(*patt) {
                     if let Some(pl) = self.player.as_ref() {
-                        pl.pattern_edit(patt as u16, p.num_rows as i16, p.notes.clone());
+                        pl.pattern_edit(*patt as u16, p.num_rows as i16, p.notes.clone());
                     }
                 }
             }
+        }
+        if !touched.is_empty() {
+            self.song_modified = true;
         }
     }
 
@@ -8972,6 +9302,7 @@ impl Ft2App {
         if let Some(m) = self.module.as_mut() {
             Self::transpose_block_apply(m, (mx1, mx2, my1, my2), edit_pattern, add, all_ins, self.cur_instr);
         }
+        self.song_modified = true;
         if let (Some(p), Some(m)) = (self.player.as_ref(), self.module.as_ref()) {
             if let Some(Some(patt)) = m.patterns.get(edit_pattern) {
                 p.pattern_edit(edit_pattern as u16, m.pattern_num_rows[edit_pattern], patt.notes.clone());
@@ -9007,9 +9338,9 @@ impl Ft2App {
         if mark_x1 < 0 || mark_y1 < 0 || mark_x2 < 0 || mark_y2 < 0 {
             return None;
         }
-        let m = self.module.as_ref()?;
-        let patt = m.song.song_pos.max(0) as usize % m.song.orders.len();
-        Some((mark_x1, mark_x2, mark_y1, mark_y2, m.song.orders[patt] as usize))
+        self.module.as_ref()?;
+        // C transposes the block in editor.editPattern
+        Some((mark_x1, mark_x2, mark_y1, mark_y2, self.patt_idx().unwrap_or(0)))
     }
 
     fn transpose_block_apply(m: &mut Module, (mx1, mx2, my1, my2): (i32, i32, i32, i32), edit_pattern: usize, add: i8, all_ins: bool, cur_instr: u8) {
@@ -9028,11 +9359,13 @@ impl Ft2App {
 
     /// C doTranspose non-block modes: collect the touched pattern indices.
     fn transpose_collect(&mut self, mode: u8, add: i8, all_ins: bool) -> Vec<usize> {
+        // C non-block transpose modes act on editor.editPattern
+        let edit = self.patt_idx().unwrap_or(0);
         let Some(m) = self.module.as_mut() else { return Vec::new() };
         let mut touched = Vec::new();
         match mode {
-            0 => Self::transpose_track(m, self.cursor_ch, add, all_ins, self.cur_instr, &mut touched),
-            1 => Self::transpose_pattern(m, add, all_ins, self.cur_instr, &mut touched),
+            0 => Self::transpose_track(m, edit, self.cursor_ch, add, all_ins, self.cur_instr, &mut touched),
+            1 => Self::transpose_pattern(m, edit, add, all_ins, self.cur_instr, &mut touched),
             _ => Self::transpose_song(m, add, all_ins, self.cur_instr, &mut touched),
         }
         touched.sort_unstable();
@@ -9051,9 +9384,7 @@ impl Ft2App {
     }
 
     /// track: cursor channel column, every row of the pattern
-    fn transpose_track(m: &mut Module, cursor_ch: usize, add: i8, all_ins: bool, cur_instr: u8, touched: &mut Vec<usize>) {
-        let sp = m.song.song_pos.max(0) as usize;
-        let patt = m.song.orders[sp] as usize;
+    fn transpose_track(m: &mut Module, patt: usize, cursor_ch: usize, add: i8, all_ins: bool, cur_instr: u8, touched: &mut Vec<usize>) {
         if let Some(Some(p)) = m.patterns.get_mut(patt) {
             let mut idx = cursor_ch;
             for _ in 0..p.num_rows {
@@ -9070,9 +9401,7 @@ impl Ft2App {
     }
 
     /// pattern: every channel, every row
-    fn transpose_pattern(m: &mut Module, add: i8, all_ins: bool, cur_instr: u8, touched: &mut Vec<usize>) {
-        let sp = m.song.song_pos.max(0) as usize;
-        let patt = m.song.orders[sp] as usize;
+    fn transpose_pattern(m: &mut Module, patt: usize, add: i8, all_ins: bool, cur_instr: u8, touched: &mut Vec<usize>) {
         let num_ch = m.song.num_channels;
         if let Some(Some(p)) = m.patterns.get_mut(patt) {
             let mut changed = false;
@@ -10938,18 +11267,26 @@ impl eframe::App for Ft2App {
                 let inrect = |x: i32, y: i32, w: i32, h: i32| lx >= x as usize && lx < (x + w) as usize && ly >= y as usize && ly < (y + h) as usize;
                 if pressed {
                     if inrect(113, 94, 105, 12) {
-                        self.adv_mask_enable = !self.adv_mask_enable;
+                        // C toggleCopyMaskEnable drives the real copy state
+                        self.copy_mask_enable = !self.copy_mask_enable;
+                        self.adv_mask_enable = self.copy_mask_enable;
                     }
                     for row in 0..5 {
                         let y = 107 + row as i32 * 13;
                         if inrect(237, y, 13, 12) {
-                            self.adv_copy_mask[row] = !self.adv_copy_mask[row];
+                            // C toggleCopyMaskN: the mask copyNote reads
+                            self.copy_mask[row] ^= 1;
+                            self.adv_copy_mask[row] = self.copy_mask[row] != 0;
                         }
                         if inrect(256, y, 13, 12) {
+                            // C pasteMask is toggled but never consumed
                             self.adv_paste_mask[row] = !self.adv_paste_mask[row];
                         }
                         if inrect(275, y, 13, 12) {
-                            self.adv_transp_mask[row] = !self.adv_transp_mask[row];
+                            // C toggleTranspMaskN: the paste-time
+                            // "keep destination over silent sources" mask
+                            self.transp_mask[row] ^= 1;
+                            self.adv_transp_mask[row] = self.transp_mask[row] != 0;
                         }
                     }
                     // C remapTrack/Pattern/Song/Block (ft2_edit.c)
@@ -12585,6 +12922,24 @@ impl Ft2App {
                 }
             }
             SysAction::NibblesOver => self.sysreq_nibbles_over(),
+            SysAction::SfxPaste if choice == 1 => self.samp_paste_do(),
+            SysAction::Transpose(mode, add, all_ins) if choice == 1 => self.transpose_apply(*mode, *add, *all_ins),
+            SysAction::PastePattern(ep) => {
+                if choice == 1 {
+                    let len = self.ptn_buf_len;
+                    self.set_pattern_len(*ep as usize, len);
+                }
+                self.paste_pattern_do();
+            }
+            SysAction::SfxClear if choice == 1 => self.samp_clear_do(),
+            SysAction::SfxMin if choice == 1 => self.samp_minimize_do(),
+            SysAction::SfxDepth(is16) => {
+                if choice == 1 {
+                    self.samp_depth_convert(*is16);
+                } else {
+                    self.samp_depth_reinterpret(*is16);
+                }
+            }
             SysAction::NibblesLevel => nibbles::finish_level(&mut self.nibbles),
             SysAction::NibblesDied => {
                 // C nibblesDecLives: the death box closes, then with lives
@@ -12616,6 +12971,7 @@ impl Ft2App {
                 }
             }
             SysAction::None => {}
+            _ => {}
         }
     }
 
@@ -12732,57 +13088,60 @@ impl Ft2App {
         }
         let mk = self.patt_mark;
         let cursor_ch = self.cursor_ch;
-        let edit_idx = self.edit_pattern_idx().unwrap_or(0);
+        // C operates on editor.editPattern (what the pattern area shows)
+        let edit_idx = self.patt_idx().unwrap_or(0);
         let pats: Vec<usize> = {
             let Some(m) = self.module.as_ref() else { return };
             match kind {
-                RemapRange::Song => m
-                    .song
-                    .orders
-                    .iter()
-                    .take(m.song.song_length as usize)
-                    .map(|o| *o as usize)
-                    .filter(|o| *o < m.patterns.len())
-                    .collect(),
+                // C remapSong walks every allocated pattern
+                RemapRange::Song => m.patterns.iter().enumerate().filter(|(_, p)| p.is_some()).map(|(i, _)| i).collect(),
+                // C remapBlock: the EDITED pattern, rows markY1..markY2
                 RemapRange::Block => {
                     if mk[2] == mk[3] {
-                        vec![edit_idx]
-                    } else {
-                        (mk[0] as usize..=mk[1] as usize).collect()
+                        return;
                     }
+                    vec![edit_idx]
                 }
                 _ => vec![edit_idx],
             }
         };
-        let Some(m) = self.module.as_mut() else { return };
-        let nch = m.song.num_channels;
-        for pi in pats {
-            let Some(Some(p)) = m.patterns.get_mut(pi) else { continue };
-            let rows = p.num_rows;
-            for row in 0..rows {
-                for ch in 0..nch {
-                    let idx = row * 32 + ch;
-                    if idx >= p.notes.len() {
-                        break;
+        let mut touched: Vec<usize> = Vec::new();
+        {
+            let Some(m) = self.module.as_mut() else { return };
+            let nch = m.song.num_channels;
+            for pi in pats {
+                let Some(Some(p)) = m.patterns.get_mut(pi) else { continue };
+                let rows = p.num_rows;
+                let mut changed = false;
+                for row in 0..rows {
+                    for ch in 0..nch {
+                        let idx = row * 32 + ch;
+                        if idx >= p.notes.len() {
+                            break;
+                        }
+                        let in_range = match kind {
+                            RemapRange::Track => ch == cursor_ch,
+                            RemapRange::Block => row >= mk[2] as usize && row < mk[3] as usize && ch >= mk[0] as usize && ch <= mk[1] as usize,
+                            _ => true,
+                        };
+                        if in_range && p.notes[idx].instr == src {
+                            p.notes[idx].instr = dst;
+                            changed = true;
+                        }
                     }
-                    let in_range = match kind {
-                        RemapRange::Track => ch == cursor_ch,
-                        RemapRange::Block => mk[2] != mk[3] && row >= mk[2] as usize && row <= mk[3] as usize && ch >= mk[0] as usize && ch <= mk[1] as usize,
-                        _ => true,
-                    };
-                    if in_range && p.notes[idx].instr == src {
-                        p.notes[idx].instr = dst;
-                    }
+                }
+                if changed {
+                    touched.push(pi);
                 }
             }
         }
-    }
-
-    fn edit_pattern_idx(&self) -> Option<usize> {
-        let m = self.module.as_ref()?;
-        let len = (m.song.song_length as usize).max(1);
-        let idx = (m.song.song_pos as usize) % len;
-        Some(m.song.orders[idx].clamp(0, 255) as usize)
+        if !touched.is_empty() {
+            // C remap*: setSongModifiedFlag plus a mixer refresh
+            self.song_modified = true;
+            for pi in touched {
+                self.sync_pattern_to_engine(pi);
+            }
+        }
     }
 
     fn pattern_note_copy(n: &ft2_core::data::PatternNote) -> ft2_core::data::PatternNote {
@@ -12895,20 +13254,23 @@ impl Ft2App {
         }
     }
 
-    /// C expandPattern: double the edited pattern's rows (old row i -> 2i).
+    /// C expandPattern: double the edited pattern's rows (old row i -> 2i),
+    /// remap the cursor row and the block mark, and restart playback from
+    /// the doubled row like C
     fn expand_pattern(&mut self) {
-        let idx = match self.edit_pattern_idx() {
+        let idx = match self.patt_idx() {
             Some(i) => i,
             None => return,
         };
-        let rows = match self.module.as_ref().and_then(|m| m.patterns.get(idx)).and_then(|p| p.as_ref()) {
-            Some(p) => p.num_rows,
+        let rows = match self.module.as_ref().and_then(|m| m.pattern_num_rows.get(idx)) {
+            Some(r) => *r as usize,
             None => return,
         };
         if rows > 256 / 2 {
             self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Pattern is too long to be expanded!");
             return;
         }
+        self.ensure_pattern(idx);
         if let Some(m) = self.module.as_mut() {
             if let Some(Some(p)) = m.patterns.get_mut(idx) {
                 let old = p.notes.clone();
@@ -12930,19 +13292,28 @@ impl Ft2App {
                 p.num_rows = rows * 2;
                 m.song.curr_num_rows = p.num_rows as i16;
             }
+            m.pattern_num_rows[idx] = (rows * 2) as i16;
         }
+        // C row remap with clamp, then editor.row = song.row = row
+        let nr = (rows * 2 - 1) as i16;
+        self.cursor_row = (self.cursor_row * 2).min(nr as u16);
+        self.patt_mark[2] = (self.patt_mark[2] * 2).min(nr as i32);
+        self.patt_mark[3] = (self.patt_mark[3] * 2).min(nr as i32);
+        if self.playing {
+            let (sp, _, _) = self.position.unwrap_or((0, 0, 0));
+            self.seek(sp as i16, self.cursor_row as i16);
+        }
+        self.song_modified = true;
+        self.sync_pattern_to_engine(idx);
     }
 
     /// C shrinkPattern guard: too short -> message; else yes/no dialog.
     fn shrink_guard(&mut self) {
-        let idx = match self.edit_pattern_idx() {
+        let idx = match self.patt_idx() {
             Some(i) => i,
             None => return,
         };
-        let rows = match self.module.as_ref().and_then(|m| m.patterns.get(idx)).and_then(|p| p.as_ref()) {
-            Some(p) => p.num_rows,
-            None => return,
-        };
+        let rows = self.module.as_ref().and_then(|m| m.pattern_num_rows.get(idx)).copied().unwrap_or(64);
         if rows <= 1 {
             self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Pattern is too short to be shrunk!");
         } else {
@@ -12950,9 +13321,10 @@ impl Ft2App {
         }
     }
 
-    /// C shrinkPattern: decimate rows (row i <- 2i), halve the length.
+    /// C shrinkPattern: decimate rows (row i <- 2i), halve the length, and
+    /// remap cursor row and block mark with C's /2 + clamp
     fn shrink_pattern(&mut self) {
-        let idx = match self.edit_pattern_idx() {
+        let idx = match self.patt_idx() {
             Some(i) => i,
             None => return,
         };
@@ -12969,7 +13341,20 @@ impl Ft2App {
                 p.num_rows = rows;
                 m.song.curr_num_rows = p.num_rows as i16;
             }
+            if let Some(nr) = m.pattern_num_rows.get_mut(idx) {
+                *nr = (*nr / 2).max(1);
+            }
         }
+        let nr = self.module.as_ref().and_then(|m| m.pattern_num_rows.get(idx)).copied().unwrap_or(1) - 1;
+        self.cursor_row = (self.cursor_row / 2).min(nr.max(0) as u16);
+        self.patt_mark[2] = (self.patt_mark[2] / 2).min(nr as i32);
+        self.patt_mark[3] = (self.patt_mark[3] / 2).min(nr as i32);
+        if self.playing {
+            let (sp, _, _) = self.position.unwrap_or((0, 0, 0));
+            self.seek(sp as i16, self.cursor_row as i16);
+        }
+        self.song_modified = true;
+        self.sync_pattern_to_engine(idx);
     }
 
     #[allow(dead_code)]
@@ -13333,9 +13718,9 @@ fn dump_pattern_state<'a>(module_owned: &'a Option<ft2_core::data::Module>, mute
         scopes_shown: true,
         adv_src_instr: 1,
         adv_cur_instr: 1,
-        adv_mask_enable: false,
-        adv_copy_mask: [false; 5],
-        adv_paste_mask: [false; 5],
+        adv_mask_enable: true,
+        adv_copy_mask: [true; 5],
+        adv_paste_mask: [true; 5],
         adv_transp_mask: [false; 5],
         about: false,
     }
@@ -14162,9 +14547,9 @@ mod btn_tests {
             copy_size: 0,
             copy_bits: 8,
             copy_whole: false,
-            adv_mask_enable: false,
-            adv_copy_mask: [false; 5],
-            adv_paste_mask: [false; 5],
+            adv_mask_enable: true,
+            adv_copy_mask: [true; 5],
+            adv_paste_mask: [true; 5],
             adv_transp_mask: [false; 5],
             inst_ed_shown: false,
             piano_drag: false,
@@ -14654,25 +15039,40 @@ mod btn_tests {
         a.samp_copy_range(false);
         assert_eq!(a.samp_copy.len(), 4);
         assert!(!a.samp_copy_whole);
-        // C sampCut zeroes the marked range too
+        // C sampCut deletes the marked range and shifts the tail over it
+        let orig: Vec<i16> = (0..len).map(|i| Ft2App::samp_get16(a.samp_cur().unwrap(), i)).collect();
         a.samp_ed_state.rx1 = 0;
         a.samp_ed_state.rx2 = 4;
         a.samp_copy_range(true);
-        for i in 0..4 {
-            assert_eq!(Ft2App::samp_get16(a.samp_cur().unwrap(), i), 0);
+        {
+            let s = a.samp_cur().unwrap();
+            assert_eq!(s.length, len - 4);
+            for i in 0..(len - 4) {
+                assert_eq!(Ft2App::samp_get16(s, i), orig[(i + 4) as usize]);
+            }
         }
-        // C sampCrop drops the marked range: len - 4
-        a.samp_ed_state.rx1 = 0;
-        a.samp_ed_state.rx2 = 4;
+        assert_eq!(a.samp_ed_state.rx2, 0);
+        // C sampCrop KEEPS only the marked range
+        let cur: Vec<i16> = (0..len - 4).map(|i| Ft2App::samp_get16(a.samp_cur().unwrap(), i)).collect();
+        a.samp_ed_state.rx1 = 2;
+        a.samp_ed_state.rx2 = 6;
         a.samp_crop();
-        assert_eq!(a.samp_cur().unwrap().length, len - 4);
+        {
+            let s = a.samp_cur().unwrap();
+            assert_eq!(s.length, 4);
+            for i in 0..4 {
+                assert_eq!(Ft2App::samp_get16(s, i), cur[(i + 2) as usize]);
+            }
+        }
         assert_eq!(a.samp_ed_state.rx1, 0);
-        assert_eq!(a.samp_ed_state.rx2, len - 4);
-        // C sampPaste with no mark overwrites with the buffer
+        assert_eq!(a.samp_ed_state.rx2, 4);
+        // C sampPaste with no mark overwrites after the "not empty" confirm
         let copy = a.samp_copy.clone();
         a.samp_ed_state.rx1 = 0;
         a.samp_ed_state.rx2 = 0;
         a.samp_paste();
+        assert!(a.sysreq.is_some());
+        a.run_sysreq_action(&SysAction::SfxPaste, 1);
         let s = a.samp_cur().unwrap();
         assert_eq!(s.length, copy.len() as i32);
         assert_eq!(Ft2App::samp_get16(s, 0), copy[0]);
@@ -15505,9 +15905,9 @@ mod btn_tests {
                 scopes_shown: scopes,
                 adv_src_instr: 1,
                 adv_cur_instr: 1,
-                adv_mask_enable: false,
-                adv_copy_mask: [false; 5],
-                adv_paste_mask: [false; 5],
+                adv_mask_enable: true,
+                adv_copy_mask: [true; 5],
+                adv_paste_mask: [true; 5],
                 adv_transp_mask: [false; 5],
                 help: false,
                 about: false,
@@ -17462,7 +17862,11 @@ mod btn_tests {
             p.num_rows = 32;
             p.notes.truncate(32 * 32);
         }
+        // C asks first: "Adjust pattern length to match copied pattern
+        // length?" -- yes resizes, then pastes
         a.paste_pattern();
+        assert!(a.sysreq.is_some());
+        a.run_sysreq_action(&SysAction::PastePattern(ep as u16), 1);
         {
             let m = a.module.as_ref().unwrap();
             assert_eq!(m.pattern_num_rows[ep], 64);
@@ -17676,9 +18080,9 @@ mod btn_tests {
                     scopes_shown: true,
                     adv_src_instr: 1,
                     adv_cur_instr: 1,
-                    adv_mask_enable: false,
-                    adv_copy_mask: [false; 5],
-                    adv_paste_mask: [false; 5],
+                    adv_mask_enable: true,
+                    adv_copy_mask: [true; 5],
+                    adv_paste_mask: [true; 5],
                     adv_transp_mask: [false; 5],
                     about: false,
                 },
@@ -18162,10 +18566,12 @@ mod btn_tests {
         a.samp_ed_shown = true;
         a.samp_ed_state.rx1 = 0;
         a.samp_ed_state.rx2 = 16;
+        let before = a.samp_cur().map(|s| s.length).unwrap_or(0);
         a.samp_copy_range(true);
-        let s = a.samp_cur().unwrap();
         assert!(a.samp_copy.len() >= 16);
-        assert_eq!(Ft2App::samp_get16(s, 0), 0);
+        // C cutRange deletes the range: the sample shrank and rx2 pulled back
+        assert_eq!(a.samp_cur().map(|s| s.length).unwrap_or(0), before - 16);
+        assert_eq!(a.samp_ed_state.rx2, 0);
     }
 
     #[test]
@@ -18258,6 +18664,27 @@ mod btn_tests {
     }
 
     #[test]
+    fn transpose_overflow_asks_before_erasing_per_c() {
+        let mut a = app();
+        a.edit_mode = true;
+        let ep = a.patt_idx().unwrap();
+        // a note at the top of the range shifted up overflows: C counts it
+        // and asks "%u note(s) will be erased! Proceed?" (ft2_edit.c:989)
+        {
+            let m = a.module.as_mut().unwrap();
+            let p = m.patterns.get_mut(ep).unwrap().as_mut().unwrap();
+            p.notes[a.cursor_row as usize * 32 + a.cursor_ch].note = 96;
+        }
+        a.song_modified = false;
+        a.transpose_notes(0, 12, true);
+        assert!(a.sysreq.is_some(), "overflow confirm must open first");
+        assert!(!a.song_modified, "nothing applied before the answer");
+        a.run_sysreq_action(&SysAction::Transpose(0, 12, true), 1);
+        assert_eq!(cell(&a, ep, a.cursor_row as usize, a.cursor_ch).note, 0);
+        assert!(a.song_modified);
+    }
+
+    #[test]
     fn bpm_speed_and_nudges_move_within_bounds() {
         let mut a = app();
         let bpm0 = a.module.as_ref().unwrap().song.bpm;
@@ -18272,8 +18699,9 @@ mod btn_tests {
             a.song_nudge(Some("speed_down"));
         }
         let m = a.module.as_ref().unwrap();
-        assert_eq!(m.song.bpm, 1);
-        assert_eq!(m.song.speed, 1);
+        // C floors: BPM stops at 32 (pbBPMDown), speed reaches 0
+        assert_eq!(m.song.bpm, 32);
+        assert_eq!(m.song.speed, 0);
     }
 
     #[test]
@@ -18817,9 +19245,9 @@ mod framework_gate_tests {
                     scopes_shown: true,
                     adv_src_instr: 1,
                     adv_cur_instr: 1,
-                    adv_mask_enable: false,
-                    adv_copy_mask: [false; 5],
-                    adv_paste_mask: [false; 5],
+                    adv_mask_enable: true,
+                    adv_copy_mask: [true; 5],
+                    adv_paste_mask: [true; 5],
                     adv_transp_mask: [false; 5],
                     about: false,
                 },
