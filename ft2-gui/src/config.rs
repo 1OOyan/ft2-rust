@@ -196,7 +196,7 @@ impl Default for ConfigState {
     fn default() -> Self {
         Self {
             screen: SCREEN_AUDIO,
-            amp: 10,
+            amp: 1, // C template boostLevel byte 0 clamps to 1
             master_vol: 256,
             vol_macro: [0; 10],
             com_macro: [0; 10],
@@ -219,10 +219,10 @@ impl Default for ConfigState {
             alt_pattern: true,
             max_chans: 2,
             font: 0,
-            scope: 0,
+            scope: 1, // C template byte 222 has LINED_SCOPES
             mouse: 0,
             mouse_busy: 0,
-            software_mouse: true,
+            software_mouse: false, // C template specialFlags2 has HARDWARE_MOUSE
             custom_pointer: true,
             pal_entries: 0,
             user_pal: crate::gfxdata::PAL_TABLE11,

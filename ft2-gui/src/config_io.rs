@@ -60,10 +60,19 @@ pub const OFF_BOOST_LEVEL: usize = 935;
 pub const OFF_PTN_MAX_CHANNELS: usize = 1695;
 pub const OFF_CFG_OVERWRITE_WARNING: usize = 1729;
 pub const OFF_AUDIO_INPUT_FREQ: usize = 1735;
+pub const OFF_MULTIREC: usize = 168;
+pub const OFF_MULTIJAZZ: usize = 169;
+pub const OFF_PTNCUT: usize = 220;
+pub const OFF_SORTPRI: usize = 1730;
 
 // C flag bits
 pub const NO_VOLRAMP_FLAG: u8 = 1;
 pub const BITDEPTH_32: u8 = 4;
+pub const BITDEPTH_16: u8 = 2;
+pub const BUFFSIZE_512: u8 = 8;
+pub const BUFFSIZE_1024: u8 = 16;
+pub const BUFFSIZE_2048: u8 = 32;
+pub const LINED_SCOPES: u8 = 128;
 pub const HARDWARE_MOUSE: u8 = 2;
 pub const STRETCH_IMAGE: u8 = 4;
 pub const USE_OS_MOUSE_POINTER: u8 = 8;
@@ -147,8 +156,20 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     if !c.vol_ramp {
         sf |= NO_VOLRAMP_FLAG;
     }
+    // C keeps exactly one depth bit set (ft2_config.c:176-181)
     if c.bit_depth32 {
         sf |= BITDEPTH_32;
+    } else {
+        sf |= BITDEPTH_16;
+    }
+    // latency radios write one buffer-size bit (C rbConfigAudio*Latency)
+    sf |= match c.latency {
+        0 => BUFFSIZE_512,
+        2 => BUFFSIZE_2048,
+        _ => BUFFSIZE_1024,
+    };
+    if c.scope == 1 {
+        sf |= LINED_SCOPES;
     }
     buf[OFF_SPECIAL_FLAGS] = sf;
     buf[OFF_PTN_STRETCH] = c.patt_stretch as u8;
@@ -162,6 +183,10 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     buf[OFF_REC_QUANT] = c.rec_quant as u8;
     buf[OFF_REC_QUANT_RES..OFF_REC_QUANT_RES + 2].copy_from_slice(&(c.quantize as i16).to_le_bytes());
     buf[OFF_REC_TRUE_INSERT] = c.rec_true_insert as u8;
+    buf[OFF_MULTIREC] = c.multi_rec as u8;
+    buf[OFF_MULTIJAZZ] = c.multi_jazz as u8;
+    buf[OFF_PTNCUT] = c.ptn_cut_to_buffer as u8;
+    buf[OFF_SORTPRI] = c.dir_sort;
     buf[OFF_REC_MIDI_CHN..OFF_REC_MIDI_CHN + 2].copy_from_slice(&(c.midi_chn as i16).to_le_bytes());
     buf[OFF_REC_MIDI_ALL_CHN] = c.midi_all_chn as u8;
     buf[OFF_REC_MIDI_TRANS] = c.midi_transp_on as u8;
@@ -236,6 +261,12 @@ pub struct LoadedCfg {
     pub interp: u8,
     pub special_flags: u8,
     pub special_flags2: u8,
+    pub latency: u8,
+    pub scope: u8,
+    pub multi_rec: u8,
+    pub multi_jazz: u8,
+    pub ptn_cut: u8,
+    pub dir_sort: u8,
     pub ptn_stretch: u8,
     pub ptn_hex: u8,
     pub ptn_instr_zero: u8,
@@ -315,6 +346,16 @@ fn parse_from(buf: &[u8]) -> Option<LoadedCfg> {
         interp: buf[OFF_INTERPOLATION],
         special_flags: buf[OFF_SPECIAL_FLAGS],
         special_flags2: buf[OFF_SPECIAL_FLAGS2],
+        latency: match buf[OFF_SPECIAL_FLAGS] & (BUFFSIZE_512 | BUFFSIZE_1024 | BUFFSIZE_2048) {
+            b if b & BUFFSIZE_512 != 0 => 0,
+            b if b & BUFFSIZE_2048 != 0 => 2,
+            _ => 1,
+        },
+        scope: if buf[OFF_SPECIAL_FLAGS] & LINED_SCOPES != 0 { 1 } else { 0 },
+        multi_rec: buf[OFF_MULTIREC],
+        multi_jazz: buf[OFF_MULTIJAZZ],
+        ptn_cut: buf[OFF_PTNCUT],
+        dir_sort: buf[OFF_SORTPRI],
         ptn_stretch: buf[OFF_PTN_STRETCH],
         ptn_hex: buf[OFF_PTN_HEX],
         ptn_instr_zero: buf[OFF_PTN_INSTR_ZERO],

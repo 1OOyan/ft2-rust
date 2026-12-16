@@ -2670,6 +2670,11 @@ impl Ft2App {
             }
             let st = &mut self.config_state;
             // audio page radios / checkboxes
+            if inrect(3, 91, 77, 12) {
+                // C draws and hit-tests Auto save on every page
+                self.cfg_held = Some([3, 91, 77, 12]);
+                st.autosave = !st.autosave;
+            }
             if st.screen == config::SCREEN_AUDIO {
                 let prev_lat = st.latency;
                 for (i, r) in [(390, 2, 104), (390, 16, 104), (390, 30, 99)].iter().enumerate() {
@@ -2729,10 +2734,6 @@ impl Ft2App {
                 if inrect(523, 88, 107, 12) {
                     self.cfg_held = Some([523, 88, 107, 12]);
                     st.freq_slides = 1;
-                }
-                if inrect(3, 91, 77, 12) {
-                    self.cfg_held = Some([3, 91, 77, 12]);
-                    st.autosave = !st.autosave;
                 }
                 if inrect(389, 158, 121, 12) {
                     self.cfg_held = Some([389, 158, 121, 12]);
@@ -3176,9 +3177,13 @@ impl Ft2App {
                     self.cfg_held = Some(r);
                     match name {
                         "reset" => {
-                            let screen = st.screen;
-                            *st = config::ConfigState::default();
-                            st.screen = screen;
+                            // C resetConfig asks first and only resets on Yes
+                            self.open_sysreq(
+                                vec!["Yes", "No"],
+                                SysAction::CfgReset,
+                                "System request",
+                                "Are you sure you want to reset your FT2 configuration?",
+                            );
                         }
                         "exit" => {
                             self.config_shown = false;
@@ -6596,13 +6601,16 @@ impl Ft2App {
     fn config_apply_loaded(&mut self, l: &config_io::LoadedCfg) {
         let st = &mut self.config_state;
         st.master_vol = l.master_vol.max(0) as u16;
-        st.interp = l.interp.min(5);
+        // C: interpolation >= NUM_INTERPOLATORS lands on SINC8 (index 4)
+        st.interp = if l.interp >= 6 { 4 } else { l.interp };
         st.software_mouse = l.special_flags2 & config_io::HARDWARE_MOUSE == 0;
         st.custom_pointer = l.special_flags2 & config_io::USE_OS_MOUSE_POINTER == 0;
         st.precise_bpm = l.special_flags2 & config_io::PRECISE_BPM != 0;
         st.stretched = l.special_flags2 & config_io::STRETCH_IMAGE != 0;
         st.vol_ramp = l.special_flags & config_io::NO_VOLRAMP_FLAG == 0;
-        st.bit_depth32 = l.special_flags & config_io::BITDEPTH_32 != 0;
+        st.bit_depth32 = l.special_flags & config_io::BITDEPTH_16 == 0;
+        st.latency = l.latency;
+        st.scope = l.scope;
         st.patt_stretch = l.ptn_stretch != 0;
         st.hex_lines = l.ptn_hex != 0;
         st.show_zeroes = l.ptn_instr_zero != 0;
@@ -6610,12 +6618,12 @@ impl Ft2App {
         st.line_colors = l.ptn_line_light != 0;
         st.show_vol_col = l.ptn_show_vol_col != 0;
         st.chan_nums = l.ptn_chn_numbers != 0;
-        st.font = l.ptn_font.clamp(0, 255) as u8;
+        st.font = l.ptn_font.clamp(0, 3) as u8;
         st.user_pal = l.user_pal;
         st.active_pal = l.std_pal.clamp(0, 11) as usize;
         st.autosave = l.autosave != 0;
         st.mouse = l.mouse_type.clamp(0, 3) as u8;
-        st.mouse_busy = l.mouse_anim_type.clamp(0, 1) as u8;
+        st.mouse_busy = if l.mouse_anim_type == 2 { 2 } else { 0 };
         st.amp = l.boost_level.clamp(1, 32) as u8;
         st.max_chans = l.max_chans.clamp(0, 3) as u8;
         st.file_warn = l.overwrite_warning != 0;
@@ -6628,7 +6636,11 @@ impl Ft2App {
         st.midi_at_on = l.midi_after != 0;
         st.midi_sens = l.midi_vol_sens.clamp(0, 200) as u16;
         st.rec_quant = l.rec_quant;
-        st.quantize = l.quantize;
+        st.quantize = if matches!(l.quantize, 1 | 2 | 4 | 8 | 16) { l.quantize } else { 16 };
+        st.multi_rec = l.multi_rec != 0;
+        st.multi_jazz = l.multi_jazz != 0;
+        st.ptn_cut_to_buffer = l.ptn_cut != 0;
+        st.dir_sort = l.dir_sort & 1;
         st.rec_true_insert = l.rec_true_insert;
         st.out_rate = match l.audio_freq {
             44100 => 0,
@@ -6664,6 +6676,8 @@ impl Ft2App {
         self.nibbles.surround = l.ni_surround != 0;
         self.nibbles.grid = l.ni_grid != 0;
         self.nibbles.wrap = l.ni_wrap != 0;
+        // C loadConfig calls setNewAudioSettings when a device is open
+        self.pending_audio_reinit = true;
         // C's mixer init reads the config's audio fields at startup, so the
         // engine must carry them from the first sample on; applying them
         // only while the config screen is open made the volume jump down
@@ -12868,6 +12882,10 @@ impl eframe::App for Ft2App {
                     eprintln!("[keydbg] frame events={n}: {kinds:?}");
                 }
             }
+            // C pumps key auto-repeat through the very same handler while
+            // anything but Nibbles is up (ft2_keyboard.c:129-139): a held note
+            // key keeps re-recording, arrows keep walking the cursor
+            let keys_allow_repeat = !self.nibbles_shown;
             let pressed_keys: Vec<_> = ui.input(|i| {
                 // C's SDL loop sees every queued key event, including the
                 // ones egui consumes itself for its built-in clipboard
@@ -12889,6 +12907,19 @@ impl eframe::App for Ft2App {
                         _ => None,
                     })
                     .collect();
+                if keys_allow_repeat {
+                    out.extend(i.raw.events.iter().filter_map(|e| match e {
+                        egui::Event::Key {
+                            key,
+                            pressed: true,
+                            physical_key,
+                            modifiers,
+                            repeat: true,
+                            ..
+                        } => Some((*key, *physical_key, *modifiers)),
+                        _ => None,
+                    }));
+                }
                 // egui-winit's clipboard_shortcuts turns Ctrl+C/X/V into
                 // Event::Copy/Cut/Paste and drops the key event entirely
                 // (egui-winit 0.38 lib.rs:1145), so C's Ctrl+C config
