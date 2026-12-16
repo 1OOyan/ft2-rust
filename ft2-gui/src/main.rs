@@ -3039,10 +3039,16 @@ impl Ft2App {
                 if inrect(114, 15, 75, 12) {
                     self.cfg_held = Some([114, 15, 75, 12]);
                     st.dir_sort = 0;
+                    if let Some(d) = self.disk_op_state.as_mut() {
+                        d.sort = 0;
+                    }
                 }
                 if inrect(114, 29, 67, 12) {
                     self.cfg_held = Some([114, 29, 67, 12]);
                     st.dir_sort = 1;
+                    if let Some(d) = self.disk_op_state.as_mut() {
+                        d.sort = 1;
+                    }
                 }
                 for (i, r) in [
                     (212, 2, 150, 12),
@@ -3245,6 +3251,10 @@ impl Ft2App {
                     if let Some(st) = self.disk_op_state.as_mut() {
                         if st.item != i as u8 {
                             st.item = i as u8;
+                            if st.save_as as usize >= diskop::DiskOpState::saveas_count(i as u8) {
+                                st.save_as = 0;
+                            }
+                            diskop::DiskOpState::change_filename_ext(&mut st.filename, diskop::DiskOpState::save_ext(st.item, st.save_as));
                             st.refresh();
                         }
                     }
@@ -3255,7 +3265,11 @@ impl Ft2App {
             for (i, r) in fmt_rects.iter().enumerate() {
                 if inrect(r.0, r.1, r.2, 11) {
                     if let Some(st) = self.disk_op_state.as_mut() {
-                        st.save_as = i as u8;
+                        // only the radios this item actually shows
+                        if i < diskop::DiskOpState::saveas_count(st.item) {
+                            st.save_as = i as u8;
+                            diskop::DiskOpState::change_filename_ext(&mut st.filename, diskop::DiskOpState::save_ext(st.item, st.save_as));
+                        }
                     }
                     break;
                 }
@@ -3336,9 +3350,6 @@ impl Ft2App {
                     }
                 }
             }
-        }
-        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            self.diskop_activate();
         }
     }
 
@@ -3672,7 +3683,13 @@ impl Ft2App {
                     text: true,
                 });
             }
-            "save" => self.diskop_save(),
+            "save" => {
+                self.diskop_save();
+                // C re-reads the directory after a write
+                if let Some(st) = self.disk_op_state.as_mut() {
+                    st.refresh();
+                }
+            }
             "parent" => self.diskop_parent(),
             "root" => {
                 if let Some(st) = self.disk_op_state.as_mut() {
@@ -3692,13 +3709,17 @@ impl Ft2App {
                 }
             }
             "setpath" => {
-                if let Some(st) = self.disk_op_state.as_mut() {
-                    let p = std::path::PathBuf::from(&st.filename);
-                    if p.is_dir() {
-                        st.cur_path = p;
-                        st.refresh();
-                    }
-                }
+                // C pbDiskOpSetPath: inputBox(1) prefilled with the directory
+                let pre = self.disk_op_state.as_ref().map(|st| st.cur_path.to_string_lossy().into_owned()).unwrap_or_default();
+                self.sfx_input = Some(smpfx::SfxInput {
+                    prompt: "Enter new directory path:",
+                    buf: pre,
+                    action: 11,
+                    min: 0,
+                    max: 0,
+                    even: false,
+                    text: true,
+                });
             }
             // save/delete/rename/make dir: not ported yet
             _ => {}
@@ -3721,7 +3742,6 @@ impl Ft2App {
             if let Some(st) = self.disk_op_state.as_mut() {
                 st.cur_path = path;
                 st.refresh();
-                st.filename.clear();
             }
         } else {
             // C openFile: readability check, size boxes, then the per-item load
@@ -7452,10 +7472,28 @@ impl Ft2App {
         let Some(inp) = self.sfx_input.take() else { return };
         match inp.action {
             8 => self.sfx_conf_mkdir(&inp.buf),
+            11 => self.sfx_conf_setpath(&inp.buf),
             9 => self.sfx_conf_rename(&inp.buf),
             10 => self.sfx_conf_saverange(&inp.buf),
             12 | 13 => self.sfx_conf_score(inp.action, &inp.buf),
             _ => {}
+        }
+    }
+
+    /// C pbDiskOpSetPath confirm (ft2_diskop.c:2434-2449)
+    fn sfx_conf_setpath(&mut self, buf: &str) {
+        if buf.is_empty() {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Name can\'t be empty!");
+            return;
+        }
+        let p = std::path::PathBuf::from(buf);
+        if p.is_dir() {
+            if let Some(st) = self.disk_op_state.as_mut() {
+                st.cur_path = p;
+                st.refresh();
+            }
+        } else {
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Couldn\'t set directory path!");
         }
     }
 
@@ -8189,8 +8227,10 @@ impl Ft2App {
                         help::help_scroll_down(&mut self.help_state);
                         help::help_scroll_down(&mut self.help_state);
                     }
-                } else if self.disk_op_shown {
-                    // C disk-op list scrolls at 3x speed
+                } else if self.disk_op_shown && lx <= 355 {
+                    // C disk-op list scrolls at 3x speed, but only over the
+                    // disk-op column (ft2_mouse.c:513); x>=421 keeps scrolling
+                    // the instrument/sample rows below
                     for _ in 0..3 {
                         self.diskop_list_wheel(up);
                     }

@@ -29,6 +29,8 @@ pub struct DiskOpState {
     pub item: u8,
     /// C FReq_FileFormat per item: 0 mod/raw, 1 xm, 2 wav
     pub save_as: u8,
+    /// C config.sortPriority: 0 = EXT.FILENAME, 1 = FILENAME
+    pub sort: u8,
     pub show_all: bool,
     pub filename: String,
     /// rect of the held button (C pushbutton pressed state)
@@ -133,6 +135,7 @@ impl DiskOpState {
             selected: -1,
             item: 0,
             save_as: 1,
+            sort: 0,
             show_all: false,
             filename: String::new(),
             held: None,
@@ -158,6 +161,10 @@ impl DiskOpState {
         if let Ok(rd) = std::fs::read_dir(&self.cur_path) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
+                // C's reader thread skips every dot entry
+                if name.starts_with('.') {
+                    continue;
+                }
                 let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
                 let size = if is_dir { 0 } else { e.metadata().map(|m| m.len() as i64).unwrap_or(0) };
                 if is_dir {
@@ -167,8 +174,22 @@ impl DiskOpState {
                 }
             }
         }
-        dirs.sort();
-        files.sort();
+        // C diskOp sort: case-insensitive, dirs first; files key by
+        // EXT.FILENAME unless sort priority is by filename (:1595-1669)
+        let sort = self.sort;
+        let fkey = |n: &str| -> String {
+            let lower = n.to_lowercase();
+            if sort == 0 {
+                match n.rfind('.') {
+                    Some(i) if i > 0 => format!("{}.{}", &lower[i + 1..], lower),
+                    _ => format!(".{lower}"),
+                }
+            } else {
+                lower
+            }
+        };
+        dirs.sort_by_key(|n| n.to_lowercase());
+        files.sort_by_key(|(n, _)| fkey(n));
         for d in dirs {
             list.push(Entry { name: d, is_dir: true, size: 0 });
         }
@@ -177,9 +198,40 @@ impl DiskOpState {
         }
         self.entries = list;
         self.selected = -1;
-        if self.dir_pos as usize >= self.entries.len() {
-            self.dir_pos = 0;
+        // C FReq_DirPos = 0 at the top of every read
+        self.dir_pos = 0;
+    }
+
+    /// C diskOpChangeFilenameExt
+    pub fn change_filename_ext(name: &mut String, ext: &str) {
+        if name.is_empty() {
+            return;
         }
+        if let Some(i) = name.rfind('.') {
+            name.truncate(i);
+        }
+        name.push('.');
+        name.push_str(ext);
+    }
+
+    /// The extension a save-as radio writes for (item, format)
+    pub fn save_ext(item: u8, save_as: u8) -> &'static str {
+        match (item, save_as) {
+            (0, 1) => "xm",
+            (0, 2) => "wav",
+            (0, _) => "mod",
+            (1, _) => "xi",
+            (2, 0) => "raw",
+            (2, 1) => "iff",
+            (2, _) => "wav",
+            (3, _) => "xp",
+            _ => "xt",
+        }
+    }
+
+    /// How many save-as radios an item shows (C drawSaveAsElements)
+    pub fn saveas_count(item: u8) -> usize {
+        [3usize, 1, 3, 1, 1][item as usize]
     }
 
     /// C per-item extension filter (module item: FT2 module formats).
@@ -274,9 +326,18 @@ pub fn draw_diskop(v: &mut Video, st: &DiskOpState, filename_offs: usize, filena
 
     // file format
     v.text_out_shadow(Font::Font1, 5, 89, PAL_FORGRND, PAL_DESKTOP, "Save as:");
-    let formats = ["MOD", "XM", "WAV"];
     let fy = [100, 114, 128];
+    let formats: &[&str] = match st.item {
+        1 => &["XI", "", ""],
+        2 => &["RAW", "IFF", "WAV"],
+        3 => &["XP", "", ""],
+        4 => &["XT", "", ""],
+        _ => &["MOD", "XM", "WAV"],
+    };
     for (i, label) in formats.iter().enumerate() {
+        if label.is_empty() {
+            continue;
+        }
         blit_radio(v, 4, fy[i], st.save_as as usize == i);
         v.text_out_shadow(Font::Font1, 19, fy[i] + 1, PAL_FORGRND, PAL_DESKTOP, label);
     }
