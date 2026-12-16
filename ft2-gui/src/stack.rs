@@ -51,6 +51,11 @@ pub enum Layer {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StackFlags {
     pub sysreq: bool,
+    /// C inputBox / the sfx prompts: a blocking modal loop that pumps only
+    /// the dialog (ft2_sysreqs.c), so while it is up every other surface is
+    /// dead. The okBox itself is dispatched earlier in ui() and needs no
+    /// zone; this flag contributes the keyboard-only input box to the tree.
+    pub sfx_modal: bool,
     pub config: bool,
     pub about: bool,
     pub help: bool,
@@ -161,6 +166,9 @@ impl StackFlags {
 /// rectangular zones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
+    /// the modal okBox/inputBox layer: consumes the whole screen (C's
+    /// blocking ft2_sysreqs.c loops)
+    Sysreq,
     Config,
     About,
     Help,
@@ -209,6 +217,9 @@ pub fn build_zones(f: &StackFlags) -> Vec<Zone> {
     let mut push = |owner: Owner, rect: [i32; 4], z: i32| {
         v.push(Zone { owner, rect, z });
     };
+    if f.sfx_modal {
+        push(Owner::Sysreq, [0, 0, 632, 400], 200);
+    }
     if f.config {
         push(Owner::Config, [0, 0, 632, 173], 100);
     }

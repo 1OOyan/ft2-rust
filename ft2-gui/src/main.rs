@@ -2081,7 +2081,6 @@ impl Ft2App {
             if inrect(3, 159, 45, 12) {
                 st.wrap = !st.wrap;
             }
-            let mut hit_btn = false;
             for (name, r) in [
                 ("play", [568u16, 104, 61, 16]),
                 ("help", [568, 121, 61, 16]),
@@ -2090,7 +2089,6 @@ impl Ft2App {
             ] {
                 if inrect(r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32) {
                     self.nib_held = Some(r);
-                    hit_btn = true;
                     match name {
                         "play" => {
                             // C nibblesPlay: restart confirm while a game runs
@@ -2109,12 +2107,15 @@ impl Ft2App {
                                 self.nib_held = None;
                             }
                         }
-                        // C nibblesHelp / nibblesHighScore: refused during play
+                        // C nibblesHelp / nibblesHighScore: refused during
+                        // play; while shown a re-press just repaints the same
+                        // panel (no toggle), Help and the table replace each
+                        // other, and only Play/Exit take the panel down
                         "help" => {
                             if self.nibbles.playing {
                                 self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Help is not available during play.");
                             } else {
-                                self.nibbles.help = !self.nibbles.help;
+                                self.nibbles.help = true;
                                 self.nibbles.highs = false;
                             }
                         }
@@ -2122,7 +2123,7 @@ impl Ft2App {
                             if self.nibbles.playing {
                                 self.open_sysreq(vec!["OK"], SysAction::None, "Nibbles message", "The highscore table is not available during play.");
                             } else {
-                                self.nibbles.highs = !self.nibbles.highs;
+                                self.nibbles.highs = true;
                                 self.nibbles.help = false;
                             }
                         }
@@ -2130,11 +2131,6 @@ impl Ft2App {
                     }
                     break;
                 }
-            }
-            // any other click closes an open help/highs panel
-            if !hit_btn && (self.nibbles.help || self.nibbles.highs) {
-                self.nibbles.help = false;
-                self.nibbles.highs = false;
             }
         }
         if released {
@@ -7626,7 +7622,7 @@ impl Ft2App {
 
     /// C mouseWheelHandler (ft2_mouse.c:457) region dispatch.
     fn wheel_dispatch(&mut self, wd: f32, lx: usize, ly: usize) {
-        if wd == 0.0 || self.sysreq.is_some() || self.text_edit.is_some() {
+        if wd == 0.0 || self.sysreq.is_some() || self.sfx_input.is_some() || self.text_edit.is_some() {
             return;
         }
         let notches = ((wd.abs() / 40.0).round() as i32).clamp(1, 4);
@@ -8750,6 +8746,7 @@ impl Ft2App {
     fn stack_flags(&self) -> stack::StackFlags {
         stack::StackFlags {
             sysreq: self.sysreq.is_some(),
+            sfx_modal: self.sfx_input.is_some(),
             config: self.config_shown,
             about: self.about_shown,
             help: self.help_shown,
@@ -10565,12 +10562,17 @@ impl eframe::App for Ft2App {
             let local = (pos - panel_resp.inner.rect.min) / egui::vec2(sx, sy);
             let (mut lx, mut ly) = (local.x as usize, local.y as usize);
             let pressed_r = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary));
-            if (pressed || pressed_r) && !self.sysreq.is_some() && self.stack_flags().song_box_live() {
+            // C okBox/inputBox run blocking loops: while either dialog is
+            // up, the click dies with the dialog (the zone tree carries the
+            // sfx prompt as a full-screen Sysreq leaf; the okBox itself is
+            // handled right below and zeroes the coords)
+            let dialog_open = self.sfx_input.is_some();
+            if (pressed || pressed_r) && !self.sysreq.is_some() && !dialog_open && self.stack_flags().song_box_live() {
                 self.text_click(lx, ly, pressed_r);
             }
             // C testTextBoxes drag: holding inside the box extends the mark
             let held_primary = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
-            if held_primary && self.text_edit.is_some() && !self.sysreq.is_some() && self.stack_flags().song_box_live() {
+            if held_primary && self.text_edit.is_some() && !self.sysreq.is_some() && !dialog_open && self.stack_flags().song_box_live() {
                 self.text_drag(lx, ly);
             }
             // C okBox is modal: the dialog consumes the click, everything
@@ -10578,6 +10580,14 @@ impl eframe::App for Ft2App {
             let sysreq_open = self.sysreq.is_some();
             if sysreq_open {
                 self.sysreq_click(lx, ly, pressed, released_primary);
+                lx = usize::MAX;
+                ly = usize::MAX;
+            }
+            if dialog_open && pressed {
+                // C inputBox consumes the click too (its loop pumps only the
+                // dialog); the prompt itself is keyboard-driven, so the
+                // press simply dies here -- this is what kept the game-over
+                // name prompt open when a page button was clicked past it
                 lx = usize::MAX;
                 ly = usize::MAX;
             }
@@ -12013,10 +12023,6 @@ impl eframe::App for Ft2App {
                     // lifts a frame before the request and returns after;
                     // requests arriving mid-pump are dropped by fs_request
                     self.fs_request();
-                } else if self.nibbles_shown && (self.nibbles.help || self.nibbles.highs) {
-                    // any key closes an open help/highs panel
-                    self.nibbles.help = false;
-                    self.nibbles.highs = false;
                 } else if self.text_edit.is_some() {
                     self.text_edit_keys(k, mods);
                 } else if k == egui::Key::Escape {
@@ -13610,6 +13616,39 @@ mod btn_tests {
             chrome_hit(&a, col2.0, col2.1, stack::zone_at(&ez, col2.0, col2.1)),
             None,
             "no menu button is live under the extended pattern editor"
+        );
+    }
+
+    /// Audit 2026-12-16: C's okBox/inputBox are blocking modals -- the
+    /// game-over name prompt must consume clicks, else page buttons fired
+    /// behind it and the text caret stuck after game over. The Help/table
+    /// buttons also repaint only (no toggle) and panels stay up under stray
+    /// clicks and keys (only Play/Help/Exit take them down, per C).
+    #[test]
+    fn nibbles_panels_and_the_name_prompt_match_c() {
+        let mut a = app();
+        a.nibbles_shown = true;
+        a.nibbles.highs = true;
+        a.nibbles_input(580, 146, true, false);
+        assert!(a.nibbles.highs, "re-pressing the highscore button keeps the table showing");
+        a.nibbles_input(200, 100, true, false);
+        assert!(a.nibbles.highs, "a stray click must not close the table");
+        // the game-over name prompt owns every pixel: a press aimed at the
+        // page buttons resolves to the Sysreq leaf, not Nibbles
+        a.sfx_input = Some(smpfx::SfxInput {
+            prompt: "Player 1 - Enter your name:",
+            buf: "Unknown".to_string(),
+            action: 12,
+            min: 0,
+            max: 0,
+            even: false,
+            text: true,
+        });
+        let zones = stack::build_zones(&a.stack_flags());
+        assert_eq!(
+            stack::zone_at(&zones, 580, 146),
+            Some(stack::Owner::Sysreq),
+            "the modal input box swallows presses aimed at the page buttons"
         );
     }
 
@@ -16528,7 +16567,9 @@ mod btn_tests {
         assert!(a.nibbles.highs && !a.nibbles.help);
         // any click closes the panel
         a.nibbles_input(300, 100, true, false);
-        assert!(!a.nibbles.highs);
+        assert!(a.nibbles.highs, "C keeps the table up: stray clicks do nothing");
+        a.nibbles_input(568 + 5, 138 + 5, true, false);
+        assert!(a.nibbles.highs, "re-pressing Higs repaints, it does not toggle off");
     }
 
     #[test]
