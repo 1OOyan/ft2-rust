@@ -27,6 +27,12 @@ OUT=${FT2_PKG_OUT:-$ROOT/build/packages}
 IMAGE=${FT2_PKG_IMAGE:-fedora:43}
 VERSION=${FT2_PKG_VERSION:-0.1.0}
 
+# the staging dir is only ever this round's output: a self-hosted workspace
+# can hand yesterday's packages to the cache (measured: fossil .deb/.rpm rode
+# into three consecutive releases with the names of older versions)
+mkdir -p "$OUT"
+find "$OUT" -mindepth 1 -delete
+
 WANT_DEB=1
 WANT_RPM=1
 for a in "$@"; do

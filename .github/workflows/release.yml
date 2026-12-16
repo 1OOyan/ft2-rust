@@ -49,7 +49,10 @@ permissions:
   contents: write # the publish job creates the release and uploads its assets
 
 concurrency:
-  group: release-${{ github.ref }}
+  # one release run at a time, period: both runners and their shared
+  # workspaces are a single-queue resource, and two tag runs interleaving
+  # their build/ trees is how fossil packages get into fresh releases
+  group: release-queue
   cancel-in-progress: false
 
 env:
@@ -213,6 +216,14 @@ jobs:
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: '*'
     steps:
+      # the publisher is release infrastructure, not product bytes: a tag
+      # older than this script gets the current one from main while the
+      # builds still carry the tag's own tree
+      - name: the publisher from main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: .main-side
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
@@ -235,7 +246,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: sh ops/publish-release.sh
+        run: |
+          s=ops/publish-release.sh
+          [ -f "$s" ] || s=.main-side/ops/publish-release.sh
+          sh "$s"
         # the JSON body is a file and the notes come from the tag itself:
         # argv through the windows ANSI code page mangled multibyte tag
         # messages when the POST still rode on -d (measured 2026-12-16)
