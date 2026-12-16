@@ -4160,10 +4160,11 @@ impl Ft2App {
 
     /// C checkMarkLimits (ft2_pattern_ed.c:740).
     fn check_mark_limits(&mut self) {
+        // C patternNumRows[editor.editPattern]: the pattern on screen, not
+        // whatever the stopped-state order points at
         let limit_y = self
-            .module
-            .as_ref()
-            .map(|m| m.pattern_num_rows[m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize] as i32)
+            .patt_idx()
+            .and_then(|ep| self.module.as_ref().and_then(|m| m.pattern_num_rows.get(ep)).map(|r| *r as i32))
             .unwrap_or(64);
         let limit_x = self.module.as_ref().map(|m| m.song.num_channels as i32 - 1).unwrap_or(7);
         self.patt_mark[2] = self.patt_mark[2].clamp(0, limit_y);
@@ -6526,7 +6527,8 @@ impl Ft2App {
     /// visibility set: main screen, residents, disk op -- dead under the
     /// full pages.
     fn chan_bar_visible(&self) -> bool {
-        !self.extended && self.module.as_ref().map(|m| m.song.num_channels > 8).unwrap_or(false)
+        // C pattChanScrollShown: numChannels > gate, kept under extended
+        self.module.as_ref().map(|m| m.song.num_channels > self.config_state.max_chans_gate() as usize).unwrap_or(false)
     }
 
     /// C ft2_mouse.c:755 runs testScrollBarMouseDown before :769
@@ -7852,34 +7854,50 @@ impl Ft2App {
     }
 
     /// C handlePatternDataMouseDown/Up (ft2_pattern_ed.c:832+, ft2_mouse.c:
-    /// 584): the mark anchor, the extend-while-held band and the release.
     fn pattern_mark_pointer(&mut self, dlx: f32, dly: f32, pressed_l: bool, pressed_r: bool, held: bool, te_was_active: bool) {
         if !self.tracker_surface_visible() {
             return;
         }
         let Some(m) = self.module.as_ref() else { return };
         let nch = m.song.num_channels as i32;
-        let chan_scroll = m.song.num_channels > 8;
+        // C pattChanScrollShown: numChannels > gate
+        let chan_scroll = nch as usize > self.config_state.max_chans_gate() as usize;
         let shown = {
             let chans = (self.config_state.max_chans_visible() as usize).clamp(4, 12);
             chans.min(m.song.num_channels).min(self.config_state.max_chans_gate() as usize)
         };
         let step = pattern::pattern_step_shown(shown) as f32;
-        // C mouseXToCh: column + channelOffset, clamped to the shown window
-        // and then to the song channel count
+        let stretch = self.config_state.patt_stretch;
+        let ext = self.extended;
+        let pattern_len = self
+            .patt_idx()
+            .and_then(|ep| m.pattern_num_rows.get(ep))
+            .map(|r| *r as i32)
+            .unwrap_or(64);
+        // C mouseXToCh: mouseX clamped 0..573, column = x/width + offset,
+        // clamped to the shown window then to the song channel count
         let mark_ch = |dlx: f32, off: usize| -> i32 {
-            let col = (((dlx - 29.0) / step) as i32).max(0);
+            let mx = (dlx - 29.0).clamp(0.0, 573.0);
+            let col = (mx / step) as i32;
             (off as i32 + col).min(off as i32 + shown as i32 - 1).clamp(0, nch - 1)
         };
-        let in_data = (29.0..=602.0).contains(&dlx) && (176.0..=self.pattern_data_bottom()).contains(&dly);
-        if pressed_r && !te_was_active && (176.0..=self.pattern_data_bottom()).contains(&dly) {
-            // C: right button removes pattern marking
+        // C testPatternDataMouseDown: y1 = extended?71:176, x 29..=602
+        let y1 = if ext { 71.0 } else { 176.0 };
+        let in_data = (29.0..=602.0).contains(&dlx) && (y1..=self.pattern_data_bottom()).contains(&dly);
+        if pressed_r && !te_was_active && in_data {
+            // C: right button removes pattern marking, only inside the area
             self.patt_mark = [0; 4];
             self.dragging_mark = false;
         } else if pressed_l && !te_was_active && in_data {
             self.dragging_mark = true;
-            let curr = self.cursor_row as i32;
-            let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
+            // C mouseYToRow reads editor.row, which tracks song.row while
+            // the song plays, so the press anchor is the live row
+            let curr = if self.playing {
+                self.position.map_or(0, |(_, _, r)| r as i32)
+            } else {
+                self.cursor_row as i32
+            };
+            let row = pattern::row_at_y2(dly as i32, curr, stretch, chan_scroll, ext, pattern_len);
             let ch = mark_ch(dlx, self.chan_offset);
             self.mark_anchor = (ch, row.clamp(0, 1023));
             // C first click marks the single cell under the pointer
@@ -7891,33 +7909,29 @@ impl Ft2App {
         }
         if self.dragging_mark && held {
             // C handlePatternDataMouseDown held edge scrolling: the channel
-            // window steps a page at the x edges while the bar shows, the
-            // row view steps one row at the y edges while stopped, and the
-            // mark keeps extending through the scroll (forceMarking)
+            // bar steps ONE channel per event at the x edges, the row view
+            // steps one row at the y edges while stopped, and the mark keeps
+            // extending through the scroll (forceMarking)
             let mut scrolled = false;
             if chan_scroll {
                 if dlx < 29.0 {
-                    self.chan_offset = self.chan_offset.saturating_sub(shown);
+                    self.chan_offset = self.chan_offset.saturating_sub(1);
                     scrolled = true;
                 } else if dlx > 604.0 {
-                    self.chan_offset = (self.chan_offset + shown).min((nch as usize).saturating_sub(shown));
+                    self.chan_offset = (self.chan_offset + 1).min((nch as usize).saturating_sub(shown));
                     scrolled = true;
                 }
             }
             if !self.playing {
-                let y1 = if self.extended { 71.0 } else { 176.0 };
-                let nrows = m.pattern_num_rows[m.song.orders[m.song.song_pos.max(0) as usize % m.song.orders.len()] as usize];
                 if dly < y1 && self.cursor_row > 0 {
                     self.cursor_row -= 1;
                     scrolled = true;
-                } else if dly > self.pattern_data_bottom() && (self.cursor_row as i32) < nrows as i32 - 1 {
+                } else if dly > self.pattern_data_bottom() && (self.cursor_row as i32) < pattern_len - 1 {
                     self.cursor_row += 1;
                     scrolled = true;
                 }
                 if scrolled {
-                    // C setSongPos(-1, row∓1, RESET_SONG_TICK): the edge
-                    // scroll repositions the song row, so the player stays
-                    // in sync like the arrow-key path
+                    // C setSongPos(-1, row-/+1, RESET_SONG_TICK)
                     let sp = self.position.map_or(0, |(p, _, _)| p);
                     self.seek(sp as i16, self.cursor_row as i16);
                 }
@@ -7936,7 +7950,7 @@ impl Ft2App {
                 } else {
                     self.cursor_row as i32
                 };
-                let row = pattern::row_at_y(dly as usize, curr, chan_scroll);
+                let row = pattern::row_at_y2(dly as i32, curr, stretch, chan_scroll, ext, pattern_len);
                 let ch2 = mark_ch(dlx, self.chan_offset);
                 let (ac, ar) = self.mark_anchor;
                 let row2 = row.clamp(0, 1023);
@@ -10319,6 +10333,7 @@ impl eframe::App for Ft2App {
             font: self.config_state.font,
             line_colors: self.config_state.line_colors,
             chan_nums: self.config_state.chan_nums,
+            hex: self.config_state.hex_lines,
             max_chans: self.config_state.max_chans_visible(),
             max_chans_gate: self.config_state.max_chans_gate(),
             mark: self.patt_mark,
@@ -10849,7 +10864,16 @@ impl eframe::App for Ft2App {
             }
             // arrows step the cursor slot (C cursorLeft/cursorRight); channel
             // movement lives on TAB (C cursorTabLeft/cursorTabRight)
-            let (nch, chans_vis) = self.module.as_ref().map(|m| (m.song.num_channels, m.song.num_channels.min(8))).unwrap_or((32, 8));
+            let (nch, chans_vis) = self
+                .module
+                .as_ref()
+                .map(|m| {
+                    let chans = (self.config_state.max_chans_visible() as usize).clamp(4, 12);
+                    let shown = chans.min(m.song.num_channels).min(self.config_state.max_chans_gate() as usize);
+                    (m.song.num_channels, shown)
+                })
+                .unwrap_or((8, 8));
+            let vol_hidden = !self.config_state.show_vol_col;
             if keys.0 && !te_was_active && self.tracker_surface_visible() {
                 if self.cursor_slot == 0 {
                     self.cursor_slot = 7; // wrap to EFX2, step channel left
@@ -10864,6 +10888,11 @@ impl eframe::App for Ft2App {
                     }
                 } else {
                     self.cursor_slot -= 1;
+                    // C cursorLeft: while (object==VOL1||VOL2) object-- when the
+                    // volume column is hidden
+                    if vol_hidden && (self.cursor_slot == 3 || self.cursor_slot == 4) {
+                        self.cursor_slot = 2;
+                    }
                 }
             }
             if keys.1 && !te_was_active && self.tracker_surface_visible() {
@@ -10880,6 +10909,11 @@ impl eframe::App for Ft2App {
                     }
                 } else {
                     self.cursor_slot += 1;
+                    // C cursorRight: while (object==VOL1||VOL2) object++ when the
+                    // volume column is hidden
+                    if vol_hidden && (self.cursor_slot == 3 || self.cursor_slot == 4) {
+                        self.cursor_slot = 5;
+                    }
                 }
             }
             // TAB / shift+TAB move the channel and reset the slot to NOTE;
@@ -10973,6 +11007,11 @@ impl eframe::App for Ft2App {
                     self.keyb_patt_mark_up();
                 } else if nrows_us > 0 {
                     self.cursor_row = ((self.cursor_row as usize + nrows_us - 1) % nrows_us) as u16;
+                    if self.playing {
+                        // C rowOneUpWrap edits song.row during playback
+                        let sp = self.position.map_or(0, |(p, _, _)| p);
+                        self.seek(sp as i16, self.cursor_row as i16);
+                    }
                 }
             }
             if keys.3 && !te_was_active && self.tracker_surface_visible() {
@@ -10982,6 +11021,11 @@ impl eframe::App for Ft2App {
                     self.keyb_patt_mark_down();
                 } else if nrows_us > 0 {
                     self.cursor_row = ((self.cursor_row as usize + 1) % nrows_us) as u16;
+                    if self.playing {
+                        // C rowOneDownWrap: song.tick = 2 forces the next row
+                        let sp = self.position.map_or(0, |(p, _, _)| p);
+                        self.seek(sp as i16, self.cursor_row as i16);
+                    }
                 }
             }
             // PageUp/PageDown/Home/End move the row by C's clamps (ft2_keyboard.c):
@@ -11685,7 +11729,11 @@ impl eframe::App for Ft2App {
             if (28..604).contains(&lx) && (385..398).contains(&ly) && pressed && !te_was_active && self.tracker_surface_visible() && self.chan_bar_visible() {
                 if let Some(m) = self.module.as_ref() {
                     let end = m.song.num_channels as i32;
-                    let page = 8i32;
+                    // C setScrollBarPageLength(SB_CHAN_SCROLL, ui.numChannelsShown)
+                    let page = {
+                        let chans = (self.config_state.max_chans_visible() as usize).clamp(4, 12);
+                        chans.min(m.song.num_channels).min(self.config_state.max_chans_gate() as usize) as i32
+                    };
                     if end > page {
                         let (thumb_x, thumb_w, _orig) = framework::sb_thumb_h(28, 576, self.chan_offset as i32, page, end);
                         let bias = framework::grab_bias(lx as i32, thumb_x, thumb_w);
@@ -11704,7 +11752,11 @@ impl eframe::App for Ft2App {
             if held_primary && self.dragging_chan.is_some() {
                 if let (Some((bias, last_x)), Some(m)) = (self.dragging_chan, self.module.as_ref()) {
                     let end = m.song.num_channels as i32;
-                    let page = 8i32;
+                    // C setScrollBarPageLength(SB_CHAN_SCROLL, ui.numChannelsShown)
+                    let page = {
+                        let chans = (self.config_state.max_chans_visible() as usize).clamp(4, 12);
+                        chans.min(m.song.num_channels).min(self.config_state.max_chans_gate() as usize) as i32
+                    };
                     if end > page {
                         let (_, thumb_w, orig) = framework::sb_thumb_h(28, 576, self.chan_offset as i32, page, end);
                         if lx as i32 != last_x || pressed {
@@ -11720,7 +11772,10 @@ impl eframe::App for Ft2App {
             if pressed && !te_was_active && (385..398).contains(&ly) && self.tracker_surface_visible() && self.chan_bar_visible() {
                 if let Some(m) = self.module.as_ref() {
                     let end = m.song.num_channels as u32;
-                    let page = 8u32;
+                    let page = {
+                        let chans = (self.config_state.max_chans_visible() as usize).clamp(4, 12);
+                        (chans.min(m.song.num_channels).min(self.config_state.max_chans_gate() as usize)) as u32
+                    };
                     if end > page {
                         let max_off = (end - page) as i32;
                         if (3..28).contains(&lx) {
@@ -13700,6 +13755,7 @@ fn dump_pattern_state<'a>(module_owned: &'a Option<ft2_core::data::Module>, mute
         font: 0,
         line_colors: true,
         chan_nums: true,
+            hex: true,
         max_chans: 8,
         max_chans_gate: 8,
         mark: [0; 4],
@@ -14302,20 +14358,13 @@ mod btn_tests {
         // held below the data band (the chan bar owns 382..396) steps down
         a.pattern_mark_pointer(300.0, 390.0, false, false, true, false);
         assert_eq!(a.cursor_row, row0, "y edge below scrolls the view down");
-        // held at the x edges steps the channel window a page
+        // held at the x edges steps the channel window ONE channel per
+        // event (C scrollBarScrollUp/Down(SB_CHAN_SCROLL, 1))
         a.chan_offset = 8;
-        let shown = {
-            let chans = (a.config_state.max_chans_visible() as usize).clamp(4, 12);
-            chans.min(16).min(a.config_state.max_chans_gate() as usize)
-        };
         a.pattern_mark_pointer(10.0, 200.0, false, false, true, false);
-        assert_eq!(a.chan_offset, 8usize.saturating_sub(shown), "x edge left scrolls the channel window back a page");
+        assert_eq!(a.chan_offset, 7, "x edge left scrolls the channel window back one channel");
         a.pattern_mark_pointer(610.0, 200.0, false, false, true, false);
-        assert_eq!(
-            a.chan_offset,
-            (8usize.saturating_sub(shown) + shown).min(16usize.saturating_sub(shown)),
-            "x edge right scrolls it forward a page"
-        );
+        assert_eq!(a.chan_offset, 8, "x edge right scrolls it forward one channel");
         // with the window at offset 8 the mark channels stay absolute and
         // clamp to the shown window
         a.pattern_mark_pointer(300.0, 200.0, true, false, true, false);
@@ -15887,6 +15936,7 @@ mod btn_tests {
                 font: 0,
                 line_colors: true,
                 chan_nums: true,
+            hex: true,
                 max_chans: 8,
                 max_chans_gate: 8,
                 mark: [0; 4],
@@ -16047,8 +16097,10 @@ mod btn_tests {
         a.config_shown = true;
         assert!(!a.stack_flags().chrome_live(), "the config page hides them");
         a.config_shown = false;
+        // C keeps pattChanScrollShown under the extended editor: the bar is
+        // gated on numChannels only, not on extended
         a.extended = true;
-        assert!(!a.chan_bar_visible(), "the extended editor has no chan bar");
+        assert!(a.chan_bar_visible(), "the extended editor keeps the chan bar");
         a.extended = false;
         assert!(a.chan_bar_visible());
     }
@@ -16062,7 +16114,7 @@ mod btn_tests {
         let mut a = app();
         assert_eq!(a.pattern_data_bottom(), 382.0, "bar up: data region ends at 382");
         a.extended = true;
-        assert_eq!(a.pattern_data_bottom(), 396.0, "no bar under the extended editor");
+        assert_eq!(a.pattern_data_bottom(), 382.0, "C keeps the chan bar under extended");
     }
 
     /// C testScrollBarMouseDown (ft2_scrollbars.c:505-530): a press outside
@@ -18062,6 +18114,7 @@ mod btn_tests {
                     font: 0,
                     line_colors: true,
                     chan_nums: true,
+            hex: true,
                     max_chans: 8,
                     max_chans_gate: 8,
                     mark: [0; 4],
@@ -19227,6 +19280,7 @@ mod framework_gate_tests {
                     font: 0,
                     line_colors: true,
                     chan_nums: true,
+            hex: true,
                     max_chans: 8,
                     max_chans_gate: 8,
                     mark: [0; 4],

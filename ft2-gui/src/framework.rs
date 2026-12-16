@@ -839,7 +839,7 @@ fn chrome_switcher_frame(v: &mut Video, s: &ChromeState) {
     if s.live {
         draw_push_button(v, &SAMPLE_LIST_UP, btn_is_held(s.held_btn, &SAMPLE_LIST_UP));
         draw_push_button(v, &SAMPLE_LIST_DOWN, btn_is_held(s.held_btn, &SAMPLE_LIST_DOWN));
-        draw_scrollbar_v(v, 566, 112, 18, 28, 5, 16, 0);
+        draw_scrollbar_v(v, 566, 112, 18, 28, 5, 16, s.sample_bank_offset as u32);
     }
 }
 
@@ -1033,10 +1033,10 @@ pub fn draw_main_chrome_ext(v: &mut Video, s: &ChromeState) {
     for b in BANK_BUTTONS_EXT[bstart..bstart + 8].iter() {
         draw_push_button(v, b, btn_is_held(s.held_btn, b));
     }
-    // C patternEditorExtended re-shows the normal swap button at (590,144)
-    // (showPushButton(PB_SWAP_BANK), ft2_pattern_ed.c:656) while the bank
-    // numbers stay hidden
-    draw_push_button(v, &SWAP_BANK, btn_is_held(s.held_btn, &SWAP_BANK));
+    // C patternEditorExtended re-shows PB_SWAP_BANK repositioned to
+    // (162,35,53,16) with the caption "Swap B." (ft2_pattern_ed.c:518-521,
+    // 656) while the bank numbers stay hidden
+    draw_push_button(v, &SWAP_BANK_EXT, btn_is_held(s.held_btn, &SWAP_BANK_EXT));
 }
 
 /// Every clickable pushbutton in the app, for pressed-state hit-testing.

@@ -197,7 +197,7 @@ fn blit_scroll_arrow_btn(v: &mut Video, x0: usize, y0: usize, mirror: bool) {
 
 /// C `drawRowNums`: two-digit row number at x=8 and x=608 (font4).
 /// config.ptnHex=1: raw hex digits.
-fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool, line_colors: bool) {
+fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool, line_colors: bool, hex: bool) {
     if std::env::var_os("FT2_GUITRACE").is_some() {
         eprintln!("GUITRACE draw_row_nums y={y} row={row}");
     }
@@ -209,6 +209,8 @@ fn draw_row_nums(v: &mut Video, y: usize, row: u8, selected: bool, line_colors: 
     } else {
         PAL_PATTEXT
     };
+    // C drawPatternRowNumber: if (!config.ptnHex) row = hex2Dec[row];
+    let row = if hex { row } else { HEX2DEC[row as usize] };
     for copy_x in [8usize, 608] {
         for (dx, digit) in [(0usize, row >> 4), (8, row & 15)] {
             let base = digit as usize * 8;
@@ -494,6 +496,8 @@ pub struct PatternState<'a> {
     pub line_colors: bool,
     /// config.ptnChnNumbers: channel numbering row
     pub chan_nums: bool,
+    /// C config.ptnHex: hex row numbers (false = decimal via hex2Dec)
+    pub hex: bool,
     /// config.ptnFrmWrk: the pattern framework border lines
     pub framework: bool,
     /// C specialFlags LINED_SCOPES: the lined scope draw routines
@@ -567,26 +571,104 @@ pub fn pattern_step_shown(shown: usize) -> usize {
     chan_width + 1
 }
 
+/// C markCoord_t (ft2_tables.c:655): the block-mark band geometry
+pub struct MarkCoord { pub upper_rows_y: i32, pub mid_row_y: i32, pub lower_rows_y: i32 }
+/// markCoordTable[stretch][chanScroll][ext]
+pub const MARK_COORD: [[[MarkCoord; 2]; 2]; 2] = [
+    [
+        [MarkCoord { upper_rows_y: 177, mid_row_y: 281, lower_rows_y: 293 }, MarkCoord { upper_rows_y: 73, mid_row_y: 225, lower_rows_y: 237 }],
+        [MarkCoord { upper_rows_y: 177, mid_row_y: 274, lower_rows_y: 286 }, MarkCoord { upper_rows_y: 73, mid_row_y: 225, lower_rows_y: 237 }],
+    ],
+    [
+        [MarkCoord { upper_rows_y: 176, mid_row_y: 275, lower_rows_y: 286 }, MarkCoord { upper_rows_y: 75, mid_row_y: 229, lower_rows_y: 240 }],
+        [MarkCoord { upper_rows_y: 175, mid_row_y: 274, lower_rows_y: 284 }, MarkCoord { upper_rows_y: 73, mid_row_y: 227, lower_rows_y: 238 }],
+    ],
+];
+
+/// C pattCoordMouse_t (ft2_tables.c:487): the mark hit-test bands
+pub struct MouseCoord { pub upper_rows_y: i32, pub mid_row_y: i32, pub lower_rows_y: i32, pub num_upper: i32 }
+/// pattCoordMouseTable[stretch][chanScroll][ext]
+pub const MOUSE_COORD: [[[MouseCoord; 2]; 2]; 2] = [
+    [
+        [MouseCoord { upper_rows_y: 177, mid_row_y: 281, lower_rows_y: 293, num_upper: 13 }, MouseCoord { upper_rows_y: 73, mid_row_y: 225, lower_rows_y: 237, num_upper: 19 }],
+        [MouseCoord { upper_rows_y: 177, mid_row_y: 274, lower_rows_y: 286, num_upper: 12 }, MouseCoord { upper_rows_y: 73, mid_row_y: 225, lower_rows_y: 237, num_upper: 19 }],
+    ],
+    [
+        [MouseCoord { upper_rows_y: 176, mid_row_y: 275, lower_rows_y: 286, num_upper: 9 }, MouseCoord { upper_rows_y: 75, mid_row_y: 229, lower_rows_y: 240, num_upper: 14 }],
+        [MouseCoord { upper_rows_y: 175, mid_row_y: 274, lower_rows_y: 283, num_upper: 9 }, MouseCoord { upper_rows_y: 73, mid_row_y: 277, lower_rows_y: 238, num_upper: 14 }],
+    ],
+];
+
+/// C ptnNumRows / ptnLineSub (ft2_pattern_ed.c:33), mode = ext*4 + stretch*2 + chanScroll
+pub const PTN_NUM_ROWS: [i32; 8] = [27, 25, 20, 19, 42, 40, 31, 30];
+pub const PTN_LINE_SUB: [i32; 8] = [13, 12, 9, 9, 20, 19, 15, 14];
+
+/// C mouseYToRow (ft2_pattern_ed.c:784) verbatim: clamp the pointer into the
+/// data region, walk the upper/middle/bottom bands of the mouse coord table
+/// and clamp into ptnNumRows[mode] and the pattern length.
+pub fn row_at_y2(y: i32, curr: i32, stretch: bool, chan_scroll: bool, ext: bool, pattern_len: i32) -> i32 {
+    let co = &MOUSE_COORD[stretch as usize][chan_scroll as usize][ext as usize];
+    let max_y = if chan_scroll { 382 } else { 396 };
+    let my = y.clamp(co.upper_rows_y, max_y);
+    let ch = if stretch { 11 } else { 8 };
+    if my < co.mid_row_y {
+        let row = curr - (co.num_upper - (my - co.upper_rows_y) / ch);
+        row.max(0)
+    } else if my >= co.mid_row_y && my <= co.mid_row_y + 10 {
+        curr
+    } else {
+        let mode = (ext as usize) * 4 + (stretch as usize) * 2 + chan_scroll as usize;
+        let mut row = (curr + 1) + (my - co.lower_rows_y) / ch;
+        let max_row = (PTN_NUM_ROWS[mode] + curr - PTN_LINE_SUB[mode]) - 1;
+        if row > max_row {
+            row = max_row;
+        }
+        if row >= pattern_len {
+            pattern_len - 1
+        } else {
+            row
+        }
+    }
+}
+
+/// C columnModeTab (ft2_pattern_draw.c:22)
+pub const COLUMN_MODE: [usize; 12] = [0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 3];
+/// C pattCursorXTab / pattCursorWTab (ft2_tables.c:693), index
+/// volCol*32 + columnModeTab[shown-1]*8 + cursor.object
+pub const CURSOR_XT: [u16; 64] = [
+    32, 88, 104, 0, 0, 120, 136, 152, 32, 80, 88, 0, 0, 96, 104, 112,
+    32, 56, 64, 0, 0, 72, 80, 88, 32, 52, 56, 0, 0, 60, 64, 68,
+    32, 96, 104, 120, 128, 144, 152, 160, 32, 56, 64, 80, 88, 96, 104, 112,
+    32, 60, 64, 72, 76, 84, 88, 92, 32, 60, 64, 72, 76, 84, 88, 92,
+];
+pub const CURSOR_WT: [u16; 64] = [
+    48, 16, 16, 0, 0, 16, 16, 16, 48, 8, 8, 0, 0, 8, 8, 8,
+    24, 8, 8, 0, 0, 8, 8, 8, 16, 4, 4, 0, 0, 4, 4, 4,
+    48, 8, 8, 8, 8, 8, 8, 8, 24, 8, 8, 8, 8, 8, 8, 8,
+    24, 4, 4, 4, 4, 4, 4, 4, 24, 4, 4, 4, 4, 4, 4, 4,
+];
+
 /// C writePatternBlockMark (ft2_pattern_draw.c:200): mark block drawn by
 /// XOR-ing each pixel's palette index with 2. rowHeight 8, markCoordTable
 /// [stretch 0][chanScroll][ext 0]; x uses the channel step (C
 /// patternChannelWidth), clamps per C.
 #[allow(clippy::too_many_arguments)]
-fn write_pattern_block_mark(v: &mut Video, mark: &[i32; 4], curr: i32, chan_scroll: bool, chan_offset: usize, step: usize, num_upper: i32, num_lower: i32) {
+fn write_pattern_block_mark(v: &mut Video, mark: &[i32; 4], curr: i32, chan_scroll: bool, stretch: bool, ext: bool, chan_offset: usize, step: usize, shown: usize, num_upper: i32, num_lower: i32, row_height: i32) {
     let (x1m, x2m, y1m, y2m) = (mark[0], mark[1], mark[2], mark[3]);
     if y1m > y2m {
         return;
     }
     let start_ch = chan_offset as i32;
-    let end_ch = chan_offset as i32 + 7; // numChannelsShown: 8 in normal editor
+    // C endCh = channelOffset + numChannelsShown - 1
+    let end_ch = start_ch + shown as i32 - 1;
     let start_row = curr - num_upper;
     let end_row = curr + num_lower;
     if x1m > end_ch || x2m < start_ch || y1m > end_row || y2m < start_row {
         return;
     }
 
-    let (upper_rows_y, mid_row_y, lower_rows_y) = if chan_scroll { (177i32, 274i32, 286i32) } else { (177i32, 281i32, 293i32) };
-    let patt_y_start = upper_rows_y;
+    let mc = &MARK_COORD[stretch as usize][chan_scroll as usize][ext as usize];
+    let patt_y_start = mc.upper_rows_y;
 
     let mut x1 = 32 + ((x1m - start_ch) * step as i32);
     if x1 < 32 {
@@ -598,21 +680,21 @@ fn write_pattern_block_mark(v: &mut Video, mark: &[i32; 4], curr: i32, chan_scro
     }
 
     let y1 = if y1m < curr {
-        let y = patt_y_start + ((y1m - start_row) * 8);
+        let y = patt_y_start + ((y1m - start_row) * row_height);
         y.max(patt_y_start)
     } else if y1m == curr {
-        mid_row_y
+        mc.mid_row_y
     } else {
-        lower_rows_y + ((y1m - (curr + 1)) * 8)
+        mc.lower_rows_y + ((y1m - (curr + 1)) * row_height)
     };
 
     let y2 = if y2m - 1 < curr {
-        upper_rows_y + ((y2m - start_row) * 8)
+        mc.upper_rows_y + ((y2m - start_row) * row_height)
     } else if y2m - 1 == curr {
-        mid_row_y + 11
+        mc.mid_row_y + 11
     } else {
-        let patt_y_end = lower_rows_y + (num_lower * 8);
-        let y = lower_rows_y + ((y2m - (curr + 1)) * 8);
+        let patt_y_end = mc.lower_rows_y + (num_lower * row_height);
+        let y = mc.lower_rows_y + ((y2m - (curr + 1)) * row_height);
         y.min(patt_y_end)
     };
 
@@ -625,18 +707,6 @@ fn write_pattern_block_mark(v: &mut Video, mark: &[i32; 4], curr: i32, chan_scro
             let idx = v.fb[(y as usize) * 632 + x as usize];
             v.fb[(y as usize) * 632 + x as usize] = idx ^ 2;
         }
-    }
-}
-
-/// Invert C's textY progression: map a pattern-region y to a row index.
-pub fn row_at_y(y: usize, curr: i32, chan_scroll: bool) -> i32 {
-    let (mid_text_y, lower_text_y) = if chan_scroll { (276, 286) } else { (283, 293) };
-    if y >= lower_text_y {
-        curr + 1 + (y - lower_text_y) as i32 / 8
-    } else if y >= mid_text_y {
-        curr
-    } else {
-        curr - (((mid_text_y - y) as i32 + 3) / 8)
     }
 }
 
@@ -1184,7 +1254,8 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     // C: ui.pattChanScrollShown = numChannelsShown > maxVisibleChannels;
     // the extended editor caps shown channels at maxVisible, so it never
     // scrolls (C's ext capture has no bottom bar on a 14-channel song)
-    let chan_scroll = !s.extended && s.num_channels > s.max_chans_gate as usize;
+    // C pattChanScrollShown: numChannels > gate, regardless of extended
+    let chan_scroll = s.num_channels > s.max_chans_gate as usize;
     let co = patt_coords(s, chan_scroll);
 
     // channel columns: C ft2_pattern_draw.c clamps ui.numChannelsShown to
@@ -1202,7 +1273,7 @@ pub fn draw_pattern_region(v: &mut Video, s: &mut PatternState) {
     pattern_rows(v, s, chans_vis, step, chan_scroll, &co, curr);
 
     // cursor block (C writeCursor, ft2_pattern_draw.c:180)
-    pattern_cursor(v, s, co.frm_lower_y - 9, chans_vis, step);
+    pattern_cursor(v, s, (co.lower_text_y - 10) as usize, chans_vis, step);
 }
 
 /// pattCoordTable[stretch][chanScroll][ext] + pattCoord2Table row-number
@@ -1453,19 +1524,19 @@ fn chan_scroll_visible(s: &PatternState) -> bool {
 fn pattern_rows(v: &mut Video, s: &mut PatternState, chans_vis: usize, step: usize, chan_scroll: bool, co: &PattCoord, curr: i32) {
     // C drawPatternEditor draws the mark block after writeCursor and before
     // the channel numbers (which therefore land on top of the mark).
+    let row_height = if s.stretch { 11 } else { 8 };
     if s.mark[2] != s.mark[3] {
-        write_pattern_block_mark(v, &s.mark, curr, chan_scroll, s.chan_offset, step, co.num_upper, co.num_lower);
+        write_pattern_block_mark(v, &s.mark, curr, chan_scroll, s.stretch, s.extended, s.chan_offset, step, chans_vis, co.num_upper, co.num_lower, row_height);
     }
     if s.chan_nums {
         draw_channel_numbering(v, co.frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
     }
     let mut row = curr - co.num_upper;
-    let row_height = if s.stretch { 11 } else { 8 };
     let mut text_y = co.rows_text_upper;
     for _ in 0..(co.num_upper + 1 + co.num_lower) {
         if row >= 0 && (row as usize) < s.num_rows {
             let color = if row == curr { PAL_FORGRND } else { PAL_PATTEXT };
-            draw_row_nums(v, text_y as usize, row as u8, row == curr, s.line_colors);
+            draw_row_nums(v, text_y as usize, row as u8, row == curr, s.line_colors, s.hex);
             for j in 0..chans_vis {
                 let idx = row as usize * 32 + s.chan_offset + j;
                 // C draws missing patterns from its static zeroed
@@ -1505,12 +1576,11 @@ fn pattern_rows(v: &mut Video, s: &mut PatternState, chans_vis: usize, step: usi
 fn pattern_cursor(v: &mut Video, s: &PatternState, band_y: usize, chans_vis: usize, step: usize) {
     let cx_vis = s.cursor_ch.saturating_sub(s.chan_offset);
     if cx_vis < chans_vis {
-        // columnModeTab[8-1] = 2 ("8 columns visible"); vol column shown
-        const CURSOR_X8: [u16; 8] = [32, 60, 64, 72, 76, 84, 88, 92];
-        const CURSOR_W8: [u16; 8] = [24, 4, 4, 4, 4, 4, 4, 4];
-        let slot = s.cursor_slot.min(7);
-        let wx = CURSOR_X8[slot] as i32;
-        let ww = CURSOR_W8[slot] as i32;
+        // C tabOffset = ptnShowVolColumn*32 + columnModeTab[numChannelsShown-1]*8 + object
+        let mode = COLUMN_MODE[chans_vis.clamp(4, 12) - 1];
+        let tab = (if s.show_vol { 32 } else { 0 }) + mode * 8 + s.cursor_slot.min(7);
+        let wx = CURSOR_XT[tab] as i32;
+        let ww = CURSOR_WT[tab] as i32;
         let cx = wx + cx_vis as i32 * step as i32;
         if ww > 0 {
             for y in 0..9usize {
@@ -1526,3 +1596,22 @@ fn pattern_cursor(v: &mut Video, s: &PatternState, band_y: usize, chans_vis: usi
         }
     }
 }
+
+pub const HEX2DEC: [u8; 256] = [
+    0,   1,   2,   3,   4,   5,   6,   7,   8,   9,  16,  17,  18,  19,  20,  21,
+   22,  23,  24,  25,  32,  33,  34,  35,  36,  37,  38,  39,  40,  41,  48,  49,
+   50,  51,  52,  53,  54,  55,  56,  57,  64,  65,  66,  67,  68,  69,  70,  71,
+   72,  73,  80,  81,  82,  83,  84,  85,  86,  87,  88,  89,  96,  97,  98,  99,
+  100, 101, 102, 103, 104, 105, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121,
+  128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 144, 145, 146, 147, 148, 149,
+  150, 151, 152, 153,   0,   1,   2,   3,   4,   5,   6,   7,   8,   9,  16,  17,
+   18,  19,  20,  21,  22,  23,  24,  25,  32,  33,  34,  35,  36,  37,  38,  39,
+   40,  41,  48,  49,  50,  51,  52,  53,  54,  55,  56,  57,  64,  65,  66,  67,
+   68,  69,  70,  71,  72,  73,  80,  81,  82,  83,  84,  85,  86,  87,  88,  89,
+   96,  97,  98,  99, 100, 101, 102, 103, 104, 105, 112, 113, 114, 115, 116, 117,
+  118, 119, 120, 121, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 144, 145,
+  146, 147, 148, 149, 150, 151, 152, 153,   0,   1,   2,   3,   4,   5,   6,   7,
+    8,   9,  16,  17,  18,  19,  20,  21,  22,  23,  24,  25,  32,  33,  34,  35,
+   36,  37,  38,  39,  40,  41,  48,  49,  50,  51,  52,  53,  54,  55,  56,  57,
+   64,  65,  66,  67,  68,  69,  70,  71,  72,  73,  80,  81,  82,  83,  84,  85,
+];

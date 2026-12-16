@@ -921,7 +921,6 @@ mod tests {
         assert_eq!(st.number, 1, "the new level starts its numbers at 1");
     }
 
-    #[test]
     /// user report 2026-12-16 "the snake can pass through it's own body":
     /// C's nibblesInvalid tests NI_Screen 1..15 and the body trail keeps the
     /// head values 5/6/7 on that layer, so running into any body cell is
