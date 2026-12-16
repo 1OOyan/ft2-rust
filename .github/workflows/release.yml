@@ -216,24 +216,21 @@ jobs:
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: '*'
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          fetch-depth: 0
       # the publisher is release infrastructure, not product bytes: a tag
       # older than this script gets the current one from main while the
-      # builds still carry the tag's own tree
+      # builds still carry the tag's own tree. It must be checked out after
+      # the tag checkout, whose clean pass deletes untracked leftovers like
+      # this nested directory (measured twice as a 127 'No such file')
       - name: the publisher from main
         uses: actions/checkout@v4
         with:
           ref: main
           path: .main-side
-          # a dot-path checkout lands in sparse cone mode, which carries only
-          # root files: ops/ has to be asked for explicitly (measured 127
-          # 'No such file' against the v0.1.5 re-publish)
-          sparse-checkout: |
-            ops
-          sparse-checkout-cone-mode: false
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-          fetch-depth: 0
+          clean: false
       - name: the packages from the linux job
         uses: actions/cache/restore@v4
         with:
