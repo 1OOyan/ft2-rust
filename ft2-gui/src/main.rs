@@ -7476,6 +7476,27 @@ impl Ft2App {
             }
             return;
         }
+        // C okBox(6)'s shortCut row: O/P/C select the dialog's buttons
+        let accel = self
+            .sfx_input
+            .as_ref()
+            .and_then(|inp| {
+                let buttons = smpfx::dialog_buttons(inp);
+                buttons
+                    .iter()
+                    .position(|l| Some(*l) == Self::sysreq_accel_label(k))
+                    .map(|idx| (idx, buttons.len() - 1))
+            });
+        if let Some((idx, last)) = accel {
+            if idx == last {
+                self.sfx_input = None;
+            } else if last == 2 && idx == 1 {
+                self.sfx_preview();
+            } else {
+                self.sfx_input_confirm_text();
+            }
+            return;
+        }
         let digit = match k {
             egui::Key::Num0 => Some('0'),
             egui::Key::Num1 => Some('1'),
@@ -12951,7 +12972,7 @@ impl eframe::App for Ft2App {
                 // ones egui consumes itself for its built-in clipboard
                 // shortcuts (Ctrl+C/V/X never surface in i.events), so the
                 // chain reads the raw backend stream like C does
-                let mut out: Vec<(egui::Key, Option<egui::Key>, egui::Modifiers)> = i
+                let mut out: Vec<(egui::Key, Option<egui::Key>, egui::Modifiers, bool)> = i
                     .raw
                     .events
                     .iter()
@@ -12963,7 +12984,7 @@ impl eframe::App for Ft2App {
                             modifiers,
                             repeat: false,
                             ..
-                        } => Some((*key, *physical_key, *modifiers)),
+                        } => Some((*key, *physical_key, *modifiers, false)),
                         _ => None,
                     })
                     .collect();
@@ -12976,7 +12997,7 @@ impl eframe::App for Ft2App {
                             modifiers,
                             repeat: true,
                             ..
-                        } => Some((*key, *physical_key, *modifiers)),
+                        } => Some((*key, *physical_key, *modifiers, true)),
                         _ => None,
                     }));
                 }
@@ -12994,8 +13015,8 @@ impl eframe::App for Ft2App {
                             egui::Event::Paste(_) => egui::Key::V,
                             _ => continue,
                         };
-                        if !out.iter().any(|(ok, _, _)| *ok == k) {
-                            out.push((k, None, mods));
+                        if !out.iter().any(|(ok, _, _, _)| *ok == k) {
+                            out.push((k, None, mods, false));
                         }
                     }
                 }
@@ -13005,7 +13026,7 @@ impl eframe::App for Ft2App {
             // C's SDL event loop consumes every queued key event per frame: a
             // chord whose presses or releases land in one frame must see them
             // all, and a single find_map dropped the second key of the pair
-            for (k, pk, emods) in pressed_keys {
+            for (k, pk, emods, krepeat) in pressed_keys {
                 if std::env::var_os("FT2_KEYTRACE").is_some() {
                     eprintln!("[keydbg] key={k:?} phys={pk:?} shift={} ctrl={} alt={}", mods.shift, mods.ctrl, mods.alt);
                 }
@@ -13014,7 +13035,7 @@ impl eframe::App for Ft2App {
                 let right = |side: egui::Key, pk: Option<egui::Key>| k == side || pk == Some(side);
                 // the event's own modifiers: the live i.modifiers can already
                 // show NONE when Alt releases in the same event batch
-                if self.sysreq_key(k) {
+                if self.sysreq_key(k, krepeat) {
                     // the dialog consumed the event (C ft2_keyboard.c:118)
                 } else if k == egui::Key::Enter && emods.alt {
                     // Alt+Enter toggles fullscreen; C carries the same
@@ -13318,20 +13339,44 @@ impl Ft2App {
     /// C ft2_keyboard.c:118: while the okBox is up every key event belongs
     /// to the dialog: Enter presses its first button (C's sysReqEnterPressed),
     /// Escape closes it, anything else is swallowed
-    fn sysreq_key(&mut self, k: egui::Key) -> bool {
-        if self.sysreq.is_none() {
-            return false;
-        }
-        if k == egui::Key::Enter || k == egui::Key::Escape {
-            if k == egui::Key::Enter {
-                if let Some(sr) = self.sysreq.as_ref() {
-                    let action = sr.action.clone();
-                    self.sysreq = None;
-                    self.sysreq_press_consumed = true;
-                    self.run_sysreq_action(&action, 1);
-                }
-            } else {
-                self.sysreq = None;
+    /// The button caption a letter key selects in a dialog, per C's
+    /// shortCut/buttonText tables (ft2_sysreqs.c:27-51)
+    fn sysreq_accel_label(k: egui::Key) -> Option<&'static str> {
+        Some(match k {
+            egui::Key::O => "OK",
+            egui::Key::C => "Cancel",
+            egui::Key::Y => "Yes",
+            egui::Key::N => "No",
+            egui::Key::E => "Everything",
+            egui::Key::S => "Song",
+            egui::Key::I => "Instruments",
+            egui::Key::L => "Left channel",
+            egui::Key::R => "Right channel",
+            egui::Key::M => "Mono",
+            egui::Key::P => "Preview",
+            _ => return None,
+        })
+    }
+
+    fn sysreq_key(&mut self, k: egui::Key, repeat: bool) -> bool {
+        let Some(sr) = self.sysreq.as_ref() else { return false };
+        // C's okBox key loop (ft2_sysreqs.c:311-341): RETURN selects button 1,
+        // ESC cancels but a held-down repeat must not close the box, and each
+        // button carries its accelerator letter from the shortCut table
+        let pick: Option<u8> = if k == egui::Key::Escape {
+            if repeat { return true; }
+            Some(0)
+        } else if k == egui::Key::Enter {
+            Some(1)
+        } else {
+            sr.buttons.iter().position(|l| Some(*l) == Self::sysreq_accel_label(k)).map(|i| (i + 1) as u8)
+        };
+        if let Some(choice) = pick {
+            let action = sr.action.clone();
+            self.sysreq = None;
+            if choice >= 1 {
+                self.sysreq_press_consumed = true;
+                self.run_sysreq_action(&action, choice);
             }
             self.drain_warns();
         }

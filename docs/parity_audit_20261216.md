@@ -217,3 +217,6 @@ Auto save hit-tests on every config page; the page-level Reset asks the okBox fi
 
 ## Round 4e (audio output device selection)
 Player::new_dev opens the CHOSEN cpal device by description name (C setNewAudioSettings opens audio.currOutputDevice); config row click on the output list now reopens the device, C's 'Couldn't open audio output device!' box on failure with fallback to the previously working device (C lastWorkingAudio); the selection persists through audiodev.ini next to FT2.CFG (line 1 out, line 2 in, space = none, C saveAudioDevicesToConfig) and is picked up at startup and on the Load button like C's init read.
+
+## Round 4f (dialog key accelerators)
+okBox-style dialogs answer to C's shortCut table: O (OK), C (Cancel/Mix-to-mono), Y/N, E/S/I (song-clear), L/R (stereo loader), M/S (sampling), P (Preview) — in sysreq dialogs and in the sample-effect filter dialog (O/P/C via its own button row). ESC ignores auto-repeat like C's guard against a held-down ESC closing a fresh box; Enter still selects button 1; letters that match no button are swallowed while a box is up, as in C's blocking loop.
