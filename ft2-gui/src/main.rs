@@ -341,6 +341,8 @@ struct Ft2App {
     quit_confirmed: bool,
     /// a rate radio landed and the device reinit queues for the next frame
     pending_audio_reinit: bool,
+    /// the device name the live Player was opened on (C audio.currOutputDevice)
+    audio_dev_used: Option<String>,
     /// last module bytes handed to the player: C setNewAudioSettings reopens
     /// the device under the song, so the reload after a rate change needs them
     module_bytes: Vec<u8>,
@@ -867,6 +869,7 @@ impl Ft2App {
             quit_confirmed: false,
             module_bytes: Vec::new(),
             pending_audio_reinit: false,
+            audio_dev_used: None,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],
@@ -2771,6 +2774,8 @@ impl Ft2App {
                     let e = st.dev_out_scroll + row as i32;
                     if (0..st.dev_out.len() as i32).contains(&e) {
                         st.dev_out_sel = e;
+                        // C testAudioDeviceListsMouseDown reopens the device
+                        self.pending_audio_reinit = true;
                     }
                 }
                 if (114..361).contains(&lx) && (105..149).contains(&ly) {
@@ -6543,6 +6548,29 @@ impl Ft2App {
             self.config_apply_loaded(&l);
             self.apply_saved_palette();
         }
+        self.sync_audiodev_sel();
+    }
+
+    /// The name of the selected output device; None means the system default
+    /// (C's DEFAULT_AUDIO_DEV_STR row)
+    fn out_dev_name(&self) -> Option<String> {
+        let st = &self.config_state;
+        if st.dev_out_sel < 0 {
+            return None;
+        }
+        st.dev_out
+            .get(st.dev_out_sel as usize)
+            .filter(|n| *n != config::DEFAULT_AUDIO_DEV)
+            .cloned()
+    }
+
+    /// C reads audiodev.ini at init: the stored name selects the list row
+    fn sync_audiodev_sel(&mut self) {
+        let (out, _inp) = config_io::load_audiodev();
+        let Some(name) = out else { return };
+        if let Some(i) = self.config_state.dev_out.iter().position(|n| *n == name) {
+            self.config_state.dev_out_sel = i as i32;
+        }
     }
 
     /// C loadConfig2: read FT2.CFG and apply it over the live state
@@ -6552,6 +6580,7 @@ impl Ft2App {
             Some(l) => {
                 self.config_apply_loaded(&l);
                 self.apply_saved_palette();
+                self.sync_audiodev_sel();
             }
             None => {
                 self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Error opening config file for reading!");
@@ -6570,6 +6599,8 @@ impl Ft2App {
             );
             return;
         };
+        let out_name = self.out_dev_name();
+        config_io::save_audiodev(out_name.as_deref(), None);
         let bytes = self.build_cfg_bytes();
         if std::fs::write(&path, bytes).is_err() {
             self.open_sysreq(
@@ -7861,8 +7892,37 @@ impl Ft2App {
         self.player = None;
         self.scopes = None;
         self.piano = None;
-        match Player::new_buf(rate, self.config_state.buffer_samples()) {
-            Ok(p) => {
+        let buf = self.config_state.buffer_samples();
+        let wanted = self.out_dev_name();
+        // C setNewAudioSettings failure keeps the lastWorkingAudio device and
+        // shows 'Couldn't open audio output device!'
+        let cands: Vec<Option<String>> = vec![wanted.clone(), self.audio_dev_used.clone(), None];
+        let mut opened: Option<(Player, Option<String>)> = None;
+        let mut failed = false;
+        for c in cands {
+            match Player::new_dev(rate, buf, c.as_deref()) {
+                Ok(p) => {
+                    opened = Some((p, c));
+                    break;
+                }
+                Err(_) => {
+                    if c == wanted {
+                        failed = true;
+                    }
+                }
+            }
+        }
+        if failed {
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "Couldn\'t open audio output device!",
+            );
+        }
+        match opened {
+            Some((p, used)) => {
+                self.audio_dev_used = used;
                 if !bytes.is_empty() {
                     p.load(bytes);
                 }
@@ -7877,8 +7937,8 @@ impl Ft2App {
                 self.player = Some(p);
                 self.push_audio_config();
             }
-            Err(e) => {
-                self.status = format!("audio reinit failed: {e}");
+            None => {
+                self.status = "audio reinit failed".to_string();
             }
         }
     }
@@ -14960,6 +15020,7 @@ mod btn_tests {
             quit_confirmed: false,
             module_bytes: Vec::new(),
             pending_audio_reinit: false,
+            audio_dev_used: None,
             midi_vib: [0; 32],
             midi_pitch_arr: [0; 32],
             key_off_time: [0; 32],

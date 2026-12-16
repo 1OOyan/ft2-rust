@@ -409,6 +409,32 @@ fn parse_from(buf: &[u8]) -> Option<LoadedCfg> {
 
 /// C Linux config path: FT2.CFG in the cwd, else $XDG_CONFIG_HOME or
 /// $HOME/.config under "FT2 clone"
+/// C audiodev.ini (next to FT2.CFG): line 1 output device name, line 2
+/// input device name, a single space meaning "none" (ft2_audioselector.c:126)
+pub fn audiodev_path() -> Option<std::path::PathBuf> {
+    Some(config_path()?.with_file_name("audiodev.ini"))
+}
+
+pub fn save_audiodev(out: Option<&str>, inp: Option<&str>) {
+    if let Some(p) = audiodev_path() {
+        let s = format!("{}\n{}", out.unwrap_or(" "), inp.unwrap_or(" "));
+        let _ = std::fs::write(p, s);
+    }
+}
+
+pub fn load_audiodev() -> (Option<String>, Option<String>) {
+    let empty = (None, None);
+    let Some(p) = audiodev_path() else { return empty };
+    let Ok(data) = std::fs::read(p) else { return empty };
+    let s = String::from_utf8_lossy(&data).replace('\r', "");
+    let mut lines = s.splitn(2, '\n');
+    let f = |x: Option<&str>| match x.unwrap_or("") {
+        "" | " " => None,
+        n => Some(n.to_string()),
+    };
+    (f(lines.next()), f(lines.next()))
+}
+
 pub fn config_path() -> Option<std::path::PathBuf> {
     let cwd = std::env::current_dir().ok()?;
     let p = cwd.join("FT2.CFG");

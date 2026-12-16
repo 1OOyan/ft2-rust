@@ -140,8 +140,25 @@ impl Player {
     /// C's latency radios (RB_GROUP_CONFIG_SOUND_BUFF_SIZE) pick 512/1024/
     /// 2048 through the specialFlags buffsize bits and setNewAudioSettings.
     pub fn new_buf(desired_rate: u32, buffer_samples: u32) -> Result<Self, String> {
+        Self::new_dev(desired_rate, buffer_samples, None)
+    }
+
+    /// Opens the device whose description name is `device_name` (C's
+    /// setNewAudioSettings opens audio.currOutputDevice by SDL device name;
+    /// None or an unknown name falls back to the system default like C's
+    /// DEFAULT_AUDIO_DEV_STR).
+    pub fn new_dev(desired_rate: u32, buffer_samples: u32, device_name: Option<&str>) -> Result<Self, String> {
         let host = cpal::default_host();
-        let device = host.default_output_device().ok_or_else(|| "no default output device found".to_string())?;
+        let want: Option<&str> = device_name.filter(|n| !n.is_empty() && *n != " ");
+        let device = want
+            .and_then(|n| {
+                host.devices()
+                    .ok()?
+                    .into_iter()
+                    .find(|d| d.description().map(|s| s.name() == n).unwrap_or(false))
+            })
+            .or_else(|| host.default_output_device())
+            .ok_or_else(|| "no default output device found".to_string())?;
         let supported = device.default_output_config().map_err(|e| format!("default output config: {e}"))?;
         let (stream_config, freq, channels) = Self::cpal_stream_config(&device, &supported, desired_rate, buffer_samples);
 

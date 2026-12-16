@@ -214,3 +214,6 @@ Set path = C inputBox(1) "Enter new directory path:" prompt (prefilled, empty-na
 
 ## Round 4d (config persistence + key repeat)
 Auto save hit-tests on every config page; the page-level Reset asks the okBox first and only resets on Yes; specialFlags now round-trips latency (BUFFSIZE_*), scope style (LINED_SCOPES) and BITDEPTH_16/32; multiRec/multiKeyJazz/ptnCutToBuffer/cfg_SortPriority persist at C's offsets; load sanitation matches C (interp>=6 -> Sinc8, quantize must be 1/2/4/8/16 else 16, font clamped 0..3, mouse-busy only CLOCK=0/GLASS=2); load re-opens the audio device like setNewAudioSettings; defaults move to C's template (software mouse unchecked, boost '01', lined scopes). Key auto-repeat now feeds the main handler exactly like C's SDL loop (everything but Nibbles): held note keys re-record, arrows walk.
+
+## Round 4e (audio output device selection)
+Player::new_dev opens the CHOSEN cpal device by description name (C setNewAudioSettings opens audio.currOutputDevice); config row click on the output list now reopens the device, C's 'Couldn't open audio output device!' box on failure with fallback to the previously working device (C lastWorkingAudio); the selection persists through audiodev.ini next to FT2.CFG (line 1 out, line 2 in, space = none, C saveAudioDevicesToConfig) and is picked up at startup and on the Load button like C's init read.
