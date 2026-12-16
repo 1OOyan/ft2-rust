@@ -205,17 +205,29 @@ const B_EXIT: PushButton = PushButton {
     cap2: None,
 };
 
-/// C newNibblesGame: snakes start at the left/right edges; the second snake
-/// exists only in two-player mode.
-pub fn new_game(st: &mut NibblesState) {
-    st.playing = true;
+/// C newNibblesGame: recreate the CURRENT level (score, lives and level
+/// survive), redraw the head dots onto the screen and seed the first number.
+/// C calls this after every death box while lives remain (nibblesDecLives
+/// else-branch, ft2_nibbles.c:524-529), so a dead snake respawns at the
+/// level start instead of continuing on its trail.
+pub fn respawn_round(st: &mut NibblesState) {
     create_level(st, st.level);
-    // C 402-404: the head dots are written onto the screen at game start;
-    // they stay behind as the body trail, which is what makes bodies lethal
+    // C 402-404: the head dots are written onto the screen; they stay
+    // behind as the body trail, which is what makes bodies lethal
     st.walls[(st.p1_start.1 * GRID_W + st.p1_start.0) as usize] = 6;
     if st.num_players == 1 {
         st.walls[(st.p2_start.1 * GRID_W + st.p2_start.0) as usize] = 7;
     }
+    // C: surround mode runs without a food number
+    st.number_live = false;
+    if !st.surround {
+        gen_number(st);
+    }
+}
+
+/// C startNibbles (the Play button): full reset, then newNibblesGame.
+pub fn new_game(st: &mut NibblesState) {
+    st.playing = true;
     // C nibblesPlay: five lives per player
     st.p1_lives = 5;
     st.p2_lives = 5;
@@ -226,15 +238,9 @@ pub fn new_game(st: &mut NibblesState) {
     st.p1_score = 0;
     st.p2_score = 0;
     st.level = 0;
-    st.p1_no_clear = 0;
-    st.p2_no_clear = 0;
     st.ticks = 0;
-    st.number = 0;
-    // C: surround mode starts without a food number
-    st.number_live = false;
-    if !st.surround {
-        gen_number(st);
-    }
+    st.highs = false;
+    respawn_round(st);
 }
 
 /// C nibblesGetLevel + nibblesCreateLevel: copy the 51x23 stage window from
@@ -883,6 +889,22 @@ mod tests {
         assert_eq!(st.p1_lives, lives - 1, "the own-body hit bleeds a life");
         assert_eq!(st.p1[0], (10, 10), "C's NoMove keeps the head on the fatal cell");
         assert_eq!(st.msg, Some("Player 1 died!"));
+        // user report 2026-12-16 + C nibblesDecLives else-branch: after the
+        // death box newNibblesGame respawns at the level start, keeping the
+        // bled lives, the score and the level
+        st.msg = None; // the GUI consumes it when the box opens
+        st.p1_score = 5000;
+        respawn_round(&mut st);
+        assert_eq!(st.p1[0], st.p1_start, "the snake respawns at the level start");
+        assert_eq!(st.p1_lives, lives - 1, "the bled life stays bled");
+        assert_eq!(st.p1_score, 5000, "the score survives the respawn");
+        assert!(st.playing, "the game continues from a fresh round");
+        assert!(st.number_live, "a fresh number is seeded");
+        assert_eq!(
+            st.walls.iter().filter(|&&v| v == 6).count(),
+            1,
+            "the old trail is gone: only the respawned head dot remains"
+        );
     }
 
     #[test]

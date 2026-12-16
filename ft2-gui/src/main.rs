@@ -7047,6 +7047,10 @@ impl Ft2App {
                 text: true,
             });
         }
+        // C: after the last prompt, nibblesHighScore() paints the table
+        if self.sfx_input.is_none() {
+            self.nibbles.highs = true;
+        }
     }
 
     /// C inputBox Enter: range checks with okBox messages, then the op
@@ -12404,11 +12408,14 @@ impl Ft2App {
             }
             SysAction::NibblesOver => self.sysreq_nibbles_over(),
             SysAction::NibblesDied => {
-                // C: the death box closes; if lives remain the game just
-                // continues from the wrapped head, otherwise the GAME
-                // OVER box follows
+                // C nibblesDecLives: the death box closes, then with lives
+                // remain the else-branch runs newNibblesGame (respawn at the
+                // level start, score and remaining lives kept); with none the
+                // GAME OVER box follows
                 if !self.nibbles.playing {
                     self.open_sysreq(vec!["OK"], SysAction::NibblesOver, "Nibbles message", "GAME OVER");
+                } else {
+                    nibbles::respawn_round(&mut self.nibbles);
                 }
             }
             SysAction::NibblesRestart => {
@@ -12467,6 +12474,11 @@ impl Ft2App {
                 even: false,
                 text: true,
             });
+        }
+        // C: the flow ends with nibblesHighScore() showing the table right
+        // on the game screen; when no name prompt opened it shows at once
+        if self.sfx_input.is_none() {
+            self.nibbles.highs = true;
         }
     }
 
