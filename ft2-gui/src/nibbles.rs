@@ -210,6 +210,12 @@ const B_EXIT: PushButton = PushButton {
 pub fn new_game(st: &mut NibblesState) {
     st.playing = true;
     create_level(st, st.level);
+    // C 402-404: the head dots are written onto the screen at game start;
+    // they stay behind as the body trail, which is what makes bodies lethal
+    st.walls[(st.p1_start.1 * GRID_W + st.p1_start.0) as usize] = 6;
+    if st.num_players == 1 {
+        st.walls[(st.p2_start.1 * GRID_W + st.p2_start.0) as usize] = 7;
+    }
     // C nibblesPlay: five lives per player
     st.p1_lives = 5;
     st.p2_lives = 5;
@@ -275,8 +281,8 @@ fn create_level(st: &mut NibblesState, level: i32) {
 
 /// C nibblesGenNewNumber: sequential counter, random free cell with the
 /// suitability check (cell + the cell below free, or the last row alone).
-/// The check reads the screen layer only: C does not exclude the snake
-/// bodies, so a number may land under one and be eaten on the next step
+/// The check reads the screen layer, which now carries bodies too -- so a
+/// number never spawns on a snake, exactly like C
 fn gen_number(st: &mut NibblesState) {
     for _ in 0..10000 {
         let x = rand_i32() % GRID_W;
@@ -378,6 +384,11 @@ fn move_tick(st: &mut NibblesState) {
         st.p2_no_clear = st.p2.len() as i32 >> 1;
     }
     let j = if p1_hit || p2_hit { 1 } else { 0 };
+    // C nibblesEraseNumber (!Surround): the eaten cell is written back to 0
+    // on the screen layer
+    if j == 1 && !st.surround {
+        st.walls[(st.number_y * GRID_W + st.number_x) as usize] = 0;
+    }
     // C: score decays 17 per move, clamped at 0
     st.p1_score = (st.p1_score - 17).max(0);
     if st.num_players == 1 {
@@ -387,6 +398,14 @@ fn move_tick(st: &mut NibblesState) {
     grow(st, 0);
     if st.num_players == 1 {
         grow(st, 1);
+    }
+    // C 716-718: the head dots are written to the screen after growth. The
+    // value STAYS where the head was, so the snake body is a trail of head
+    // values on NI_Screen -- and nibblesInvalid's 1..=15 range covers them,
+    // which is exactly why running into one's own body is fatal in C
+    st.walls[(st.p1[0].1 * GRID_W + st.p1[0].0) as usize] = 6;
+    if st.num_players == 1 {
+        st.walls[(st.p2[0].1 * GRID_W + st.p2[0].0) as usize] = 5;
     }
     if j == 1 && !st.surround {
         if st.number == 9 {
@@ -436,22 +455,32 @@ fn shift_move(st: &mut NibblesState, p: usize) {
     body.insert(0, (nx.rem_euclid(GRID_W), ny.rem_euclid(GRID_H)));
 }
 
-/// C growth: NoClear countdown keeps the tail, else the tail cell clears.
+/// C growth: NoClear countdown keeps the tail, else the tail cell clears --
+/// and writes 0 onto the screen layer, which is what makes the body a
+/// finite trail (and lets the other snake's tail wipe a shared cell).
 fn grow(st: &mut NibblesState, p: usize) {
     if st.surround {
         return;
     }
-    let body = if p == 0 { &mut st.p1 } else { &mut st.p2 };
-    let nc = if p == 0 { &mut st.p1_no_clear } else { &mut st.p2_no_clear };
-    if *nc > 0 && body.len() < 255 {
-        *nc -= 1;
-    } else {
-        body.pop();
+    let tail = {
+        let body = if p == 0 { &mut st.p1 } else { &mut st.p2 };
+        let nc = if p == 0 { &mut st.p1_no_clear } else { &mut st.p2_no_clear };
+        if *nc > 0 && body.len() < 255 {
+            *nc -= 1;
+            None
+        } else {
+            body.pop()
+        }
+    };
+    if let Some((tx, ty)) = tail {
+        st.walls[(ty * GRID_W + tx) as usize] = 0;
     }
 }
 
-/// C nibblesInvalid: edges when wrap is off, then NI_Screen 1..15 (walls;
-/// bodies are not stored in NI_Screen, so C has no self-collision).
+/// C nibblesInvalid: edges when wrap is off, then NI_Screen 1..15. Walls
+/// and snake bodies share the screen layer, and the body trail keeps the
+/// head values 5/6/7, all inside 1..15 -- so a head entering any body cell
+/// (own or enemy) is fatal, exactly like C.
 fn invalid(st: &NibblesState, x: i32, y: i32, d: i32) -> bool {
     if !st.wrap && ((x == 0 && d == 0) || (x == 50 && d == 2) || (y == 0 && d == 3) || (y == 22 && d == 1)) {
         return true;
@@ -694,16 +723,11 @@ fn nibbles_play_area(v: &mut Video, st: &NibblesState) {
     let _ = (PAL_BUTTON1,);
 }
 
-/// C NI_Screen values: 6 = P1 head, 5 = P2 head (move path), 1..15 bodies.
+/// C NI_Screen values: 6 = P1 head and trail, 5/7 = P2, 1..15 walls.
 fn cell_color(st: &NibblesState, x: i32, y: i32) -> u8 {
-    // C redrawNibblesScreen paints NI_Screen values: snake trails keep the
-    // head color (6 = P1, 5 = P2), walls keep their stage palette value.
-    if st.p1.iter().any(|&(a, b)| a == x && b == y) {
-        return 6;
-    }
-    if st.num_players == 1 && st.p2.iter().any(|&(a, b)| a == x && b == y) {
-        return 5;
-    }
+    // C redrawNibblesScreen paints the NI_Screen value directly: the body
+    // trail IS the screen layer (head values left behind by setNibbleDot,
+    // tail cells cleared to 0), so no separate body overlay exists
     st.walls[(y * GRID_W + x) as usize]
 }
 
@@ -833,6 +857,35 @@ mod tests {
     }
 
     #[test]
+    /// user report 2026-12-16 "the snake can pass through it's own body":
+    /// C's nibblesInvalid tests NI_Screen 1..15 and the body trail keeps the
+    /// head values 5/6/7 on that layer, so running into any body cell is
+    /// fatal. Drive a straight trail and fold the head back into it.
+    #[test]
+    fn running_into_ones_own_body_kills_like_c() {
+        let mut st = NibblesState::default();
+        new_game(&mut st);
+        st.num_players = 2;
+        st.wrap = true;
+        st.walls.iter_mut().for_each(|v| *v = 0);
+        st.p1 = vec![(10, 10), (9, 10), (8, 10)];
+        st.p1_no_clear = 4; // hold the tail so the trail persists
+        for (x, y) in [(10, 10), (9, 10), (8, 10)] {
+            st.walls[(y * GRID_W + x) as usize] = 6;
+        }
+        st.p1_dir = 1; // up, off the trail line
+        move_tick(&mut st);
+        assert_eq!(st.p1[0], (10, 9), "a free step survives");
+        assert_eq!(st.msg, None);
+        let lives = st.p1_lives;
+        st.p1_dir = 3; // down: straight back into the trail cell (10,10)
+        move_tick(&mut st);
+        assert_eq!(st.p1_lives, lives - 1, "the own-body hit bleeds a life");
+        assert_eq!(st.p1[0], (10, 10), "C's NoMove keeps the head on the fatal cell");
+        assert_eq!(st.msg, Some("Player 1 died!"));
+    }
+
+    #[test]
     fn death_warps_the_head_and_bleeds_a_life() {
         let mut st = NibblesState::default();
         new_game(&mut st);
@@ -880,8 +933,13 @@ mod tests {
     fn level_layouts_come_from_the_stage_sheet() {
         let mut st = NibblesState::default();
         new_game(&mut st);
-        // level 0 is an open maze: only the two start markers, no wall cells
-        assert!(!st.walls.iter().any(|&v| v != 0), "level 0 is open in C");
+        // level 0 is an open maze: no wall cells; after C 402-404 the only
+        // non-zero cells are the head dots written at game start
+        assert!(
+            st.walls.iter().all(|&v| v == 0 || v == 6 || v == 7),
+            "level 0 is open in C (only the start head dots are on screen)"
+        );
+        assert_eq!(st.walls[(st.p1_start.1 * GRID_W + st.p1_start.0) as usize], 6);
         assert_ne!(st.p1_start, st.p2_start, "markers seed distinct starts");
         assert_eq!(st.p1.len(), 5, "C seeds the bodies at length 5");
         assert_eq!(st.p1[0], st.p1_start);
