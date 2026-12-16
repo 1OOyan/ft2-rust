@@ -679,7 +679,8 @@ fn nibbles_highs_panel(v: &mut Video, scores: &[HighScore]) {
                 name.push(c);
             }
             v.text_out_shadow(Font::Font1, nx, y, PAL_FORGRND, PAL_DSKTOP2, &name);
-            v.hex_out_bg(nx + 76, y, PAL_FORGRND, PAL_DSKTOP2, hs.score.max(0) as u32, 8);
+            // C hexOutShadow (ft2_nibbles.c:329): drop-shadow, not a bg box
+            v.hex_out_shadow(nx + 76, y, PAL_FORGRND, PAL_DSKTOP2, hs.score.max(0) as u32, 8);
             // C nibbleWriteLevelSprite: 53x25 window of the stage sheet
             let lvl = (hs.level as usize).clamp(0, 29);
             let read_x = 53 * (lvl % 10);

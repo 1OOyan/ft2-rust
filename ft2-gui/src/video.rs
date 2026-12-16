@@ -328,6 +328,13 @@ impl Video {
         }
     }
 
+    /// Hex digits with a drop shadow (C `hexOutShadow`, ft2_gui.c:698):
+    /// font6 hex at +1/+1 in the shadow index, then at 0/0 in the
+    /// foreground; no background box.
+    pub fn hex_out_shadow(&mut self, x: usize, y: usize, fg: u8, shadow: u8, val: u32, num_digits: usize) {
+        self.hex_out_fg(x + 1, y + 1, shadow, val, num_digits);
+        self.hex_out_fg(x, y, fg, val, num_digits);
+    }
     /// Hex digits, foreground only (C `hexOut`).
     pub fn hex_out_fg(&mut self, mut x: usize, y: usize, fg: u8, val: u32, num_digits: usize) {
         let cw = Font::Font6.char_w();
