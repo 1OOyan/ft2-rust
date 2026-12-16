@@ -91,10 +91,13 @@ impl WavState {
         self.stop = self.start.max(self.stop).min(lim);
     }
 
-    pub fn end_down(&mut self) {
+    pub fn end_down(&mut self, song_length: u16) {
         if self.stop > 0 {
             self.stop -= 1;
         }
+        // C pbWavSongEndDown: stop = MIN(MAX(start,stop), songLength-1)
+        let lim = (song_length.saturating_sub(1)).min(255) as u8;
+        self.stop = self.start.max(self.stop).min(lim);
     }
 
     /// C wavRender clamps the range to the song length

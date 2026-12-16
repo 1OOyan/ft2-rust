@@ -2542,7 +2542,7 @@ impl Ft2App {
             }
             2 => {
                 let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 543, 65, 15, 15, 31, true);
-                st.amp = (pos + 1).clamp(1, 31) as u8;
+                st.amp = (pos + 1).clamp(1, 32) as u8;
             }
             3 => {
                 let pos = framework::sb_pos_from_scroll(lx as i32 - bias, 543, 65, 15, 15, 256, true);
@@ -2784,13 +2784,15 @@ impl Ft2App {
                     st.amp = st.amp.saturating_sub(1);
                 }
                 if inrect(608, 117, 21, 13) {
-                    st.amp = (st.amp + 1).min(31);
+                    // C: SB_AMP end 31, boostLevel = pos+1 -> max 32
+                    st.amp = (st.amp + 1).min(32);
                 }
                 if inrect(522, 143, 21, 13) {
-                    st.master_vol = st.master_vol.saturating_sub(8);
+                    // C configMasterVolDown: scrollBarScrollLeft(..., 1)
+                    st.master_vol = st.master_vol.saturating_sub(1);
                 }
                 if inrect(608, 143, 21, 13) {
-                    st.master_vol = (st.master_vol + 8).min(256);
+                    st.master_vol = (st.master_vol + 1).min(256);
                 }
                 // C scrollbars: press grabs the thumb/track, drag follows the
                 // mouse until release (handleScrollBarsWhileMouseDown)
@@ -3132,22 +3134,25 @@ impl Ft2App {
                 }
                 // C configMIDIChnUp/Down: ((c-1)&15)+1 wrap in 1..16
                 if inrect(594, 106, 18, 13) {
-                    st.midi_chn = ((st.midi_chn & 15) % 15) + 1;
+                    // C configMIDIChnUp: v++; ((v-1)&15)+1 -- 1..16 cycle
+                    st.midi_chn = (st.midi_chn & 15) + 1;
                 }
                 if inrect(611, 106, 18, 13) {
                     st.midi_chn = ((st.midi_chn + 14) & 15) + 1;
                 }
                 if inrect(594, 120, 18, 13) {
-                    st.midi_transp = (st.midi_transp + 1).min(12);
+                    // C configMIDITransUp: range -72..72
+                    st.midi_transp = (st.midi_transp + 1).min(72);
                 }
                 if inrect(611, 120, 18, 13) {
-                    st.midi_transp = (st.midi_transp - 1).max(-12);
+                    st.midi_transp = (st.midi_transp - 1).max(-72);
                 }
                 if inrect(556, 158, 22, 13) {
-                    st.midi_sens = st.midi_sens.saturating_sub(10);
+                    // C configMIDISensDown: scrollBarScrollLeft(SB_MIDI_SENS, 1)
+                    st.midi_sens = st.midi_sens.saturating_sub(1);
                 }
                 if inrect(607, 158, 22, 13) {
-                    st.midi_sens = (st.midi_sens + 10).min(200);
+                    st.midi_sens = (st.midi_sens + 1).min(200);
                 }
                 if inrect(578, 158, 29, 13) {
                     self.cfg_sb = Some((9, Self::cfg_sb_bias(st, 9, lx, ly)));
@@ -6591,7 +6596,7 @@ impl Ft2App {
         st.autosave = l.autosave != 0;
         st.mouse = l.mouse_type.clamp(0, 3) as u8;
         st.mouse_busy = l.mouse_anim_type.clamp(0, 1) as u8;
-        st.amp = l.boost_level.clamp(1, 31) as u8;
+        st.amp = l.boost_level.clamp(1, 32) as u8;
         st.max_chans = l.max_chans.clamp(0, 3) as u8;
         st.file_warn = l.overwrite_warning != 0;
         st.input_rate = l.audio_input_freq.min(2);
@@ -6721,7 +6726,8 @@ impl Ft2App {
         } else if inrect(253, 142, 18, 13) {
             self.wav_state.end_up(len);
         } else if inrect(270, 142, 18, 13) {
-            self.wav_state.end_down();
+            let sl = self.module.as_ref().map_or(1, |mm| mm.song.song_length.max(1));
+            self.wav_state.end_down(sl);
         }
     }
 
@@ -16597,7 +16603,8 @@ mod btn_tests {
         assert_eq!(a.config_state.amp, 10, "amp up arrow");
         a.config_state.master_vol = 128;
         a.config_input(true, 522 + 5, 143 + 6, true, false);
-        assert_eq!(a.config_state.master_vol, 120, "master down arrow");
+        // C configMasterVolDown: scrollBarScrollLeft(SB_MASTERVOL, 1)
+        assert_eq!(a.config_state.master_vol, 127, "master down arrow");
         a.config_input(true, 608 + 5, 143 + 6, true, false);
         assert_eq!(a.config_state.master_vol, 128, "master up arrow");
         // RGB bar jump outside the thumb
