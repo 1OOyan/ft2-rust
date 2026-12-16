@@ -1321,14 +1321,14 @@ dependencies = [
 
 [[package]]
 name = "ft2-cli"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "ft2-core",
 ]
 
 [[package]]
 name = "ft2-core"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "cpal",
  "symphonia",
@@ -1336,7 +1336,7 @@ dependencies = [
 
 [[package]]
 name = "ft2-gui"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
  "cpal",
  "eframe",

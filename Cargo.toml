@@ -4,7 +4,7 @@ members = ["ft2-core", "ft2-cli", "ft2-gui"]
 
 [workspace.package]
 edition = "2021"
-version = "0.1.0"
+version = "0.1.5"
 license = "BSD-3-Clause"
 
 # Lint standard adopted from ~/repo/endpoint_compliance: one lint set for the
