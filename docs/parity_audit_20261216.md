@@ -137,3 +137,49 @@ keyboard, about-help-sysreq, midi, loaders.
 7. Rest of the P1s per area.
 
 Remaining 10 areas will append to this file as their auditors land.
+
+## Status after parity round 1 (commit 06b2ae2, 2026-12-16)
+
+Fixed in 06b2ae2 (198 tests green, clippy 0, release 0/0):
+
+- samp-ed P0 x4: Cut deletes+rebases (was zero-out), Crop keeps ONLY the mark
+  (was inverted), Paste resizes head+copy+tail with C loop adjust and the
+  "Not enough room in sample!" box, depth radios ask "Pre-convert sample
+  data?" (No = reinterpret same bytes).
+- samp-ed P1: paste-overwrite confirm, Clear/Minimize confirms + the two
+  minimize messages, loop radios keep loop fields and default whole-sample
+  loops, "Show r." band button pops the empty-range box.
+- edit-ops P0 x2: Adv-edit masking page now drives the real copyMaskEnable/
+  copyMask/transpMask (P column mirrors C's decorative pasteMask) with C's
+  initial state; Remap Block now remaps the EDITED pattern rows markY1..markY2
+  (exclusive), and remap* re-syncs the engine + flags modified; remapSong
+  walks every allocated pattern.
+- edit-ops P1: pastePattern "Adjust pattern length...?" confirm; transpose
+  "%u note(s) will be erased! Proceed?" confirm; Shift+Backspace deletes the
+  row ABOVE the cursor (C row--); insert/delete row ops live in RECPATT/
+  RECSONG; all row/cell ops + expand/shrink/transpose flag modified;
+  expand/shrink use the edited-pattern override, remap cursor+mark, push to
+  the engine; Patt-len arrows clamp cursor/mark into the new length.
+- chrome P0 x2: BPM down floors at 32, speed down reaches 0.
+
+Still open (queued, next rounds):
+
+- pattern-ed P0/P1 cluster: extended-editor mouse map (press region y1=71,
+  ext row table), stretch row map, mark-block draw endCh/stretch bands,
+  x-edge drag scroll step (verify C branch first), row_at_y clamps, first-
+  click anchor while playing, numChannelsShown window rules, no-vol slot
+  skipping, UP/DOWN row move while playing.
+- chrome P1: Expd./Srnk. cursor remap is now FIXED (06b2ae2); remaining:
+  sample-list scrollbar thumb tracks sampleBankOffset, phantom Swap Bank in
+  extended, hex/dec row numbers from the config flag, channel scrollbar page
+  = numChannelsShown.
+- samp-ed P1: Shift+wheel scrolls sample data (plain wheel zooms), wheel dead
+  while a dialog is open, drags keep updating outside the waveform band, flat
+  note table with the flats flag, Get-max-scale uses the marked range,
+  Sign/Byte-swap always whole-sample, Resample sanitizes loop+rel-note.
+- inst-ed: 1 P0 (env point insert off-by-one), 4 P1 (selected-point
+  lifecycle, song-modified on editor edits, empty-slot display, transpose
+  overlay input) - see docs/parity_audit_raw/inst-ed.md.
+- Remaining audit areas still running serially: config, disk-op,
+  smpfx/WAV/trim, widget mechanics, transport/loops/VU/scope, keyboard,
+  about/help/dialogs/events, MIDI, loaders.
