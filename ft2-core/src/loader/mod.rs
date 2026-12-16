@@ -35,27 +35,77 @@ pub(crate) fn set_sample_c4_hz(s: &mut crate::data::Sample, d_c4_hz: i32) {
     s.relative_note = (((note & !31) >> 4) - crate::consts::NOTE_C4 as i32) as i8;
 }
 
+/// C setupLoadedModule (ft2_module_loader.c:431-477): every successful load
+/// passes through these fixups before the song is usable.
+pub fn setup_loaded_module(m: &mut crate::data::Module) {
+    // "support non-even channel numbers": odd -> even, then clamp 2..32
+    let mut n = m.song.num_channels;
+    if n & 1 == 1 {
+        n += 1;
+        if n > crate::consts::MAX_CHANNELS {
+            n = crate::consts::MAX_CHANNELS;
+        }
+    }
+    m.song.num_channels = n.clamp(2, crate::consts::MAX_CHANNELS);
+    m.song.song_length = m.song.song_length.clamp(1, crate::consts::MAX_ORDERS as u16);
+    m.song.bpm = m.song.bpm.clamp(32, 255);
+    let sp = m.song.speed.clamp(1, 31);
+    m.song.speed = sp;
+    m.song.initial_speed = sp;
+    if m.song.song_loop_start >= m.song.song_length {
+        m.song.song_loop_start = 0;
+    }
+    m.song.global_volume = 64;
+
+    // "remove overflown stuff in pattern data (FT2 doesn't do this)"
+    for p in &mut m.patterns {
+        let Some(patt) = p.as_mut() else { continue };
+        if patt.num_rows == 0 || patt.num_rows > 256 {
+            patt.num_rows = patt.num_rows.clamp(1, 256).max(if patt.num_rows == 0 { 64 } else { 1 });
+        }
+        for cell in &mut patt.notes {
+            if cell.note > 97 {
+                cell.note = 0;
+            }
+            if cell.instr > 128 {
+                cell.instr = 0;
+            }
+            if cell.efx > 35 {
+                cell.efx = 0;
+                cell.efx_data = 0;
+            }
+        }
+    }
+}
+
 /// Format sniffing: load XM, S3M, IT or MOD based on the file's magic bytes.
 pub fn load_module_auto(data: &[u8]) -> Result<crate::data::Module> {
     // XM: "Extended Module: " signature at offset 0
     if data.len() >= 17 && &data[..17] == b"Extended Module: " {
-        return load_xm(data);
+        return after_load(load_xm(data));
     }
     // IT: "IMPM" signature at offset 0
     if data.len() >= 4 && &data[..4] == b"IMPM" {
-        return load_it(data);
+        return after_load(load_it(data));
     }
     // S3M: "SCRM" ID at offset 44 and type byte 16 at offset 29
     // (ft2-clone's detectModule: memcmp("SCRM", &D[0x2C], 4) && D[0x1D] == 16)
     if data.len() >= 48 && &data[44..48] == b"SCRM" && data[29] == 16 {
-        return load_s3m(data);
+        return after_load(load_s3m(data));
     }
     // Everything else big enough: let the MOD loader sniff its ID table
     // (it rejects unknown IDs itself).
     if data.len() >= 1084 {
-        return load_mod(data);
+        return after_load(load_mod(data));
     }
     Err(LoadError::TooSmall)
+}
+
+fn after_load(r: Result<crate::data::Module>) -> Result<crate::data::Module> {
+    r.map(|mut m| {
+        setup_loaded_module(&mut m);
+        m
+    })
 }
 
 pub use mod_loader::load_mod;

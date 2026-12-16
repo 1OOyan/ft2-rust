@@ -113,6 +113,9 @@ pub struct Player {
     /// live song.speed published by the audio callback (C song.speed is
     /// mutated by the speed effects, so the GUI mirror must follow it)
     speed: Arc<AtomicU32>,
+    /// live song.bpm published by the audio callback (C setSyncedReplayerVars
+    /// copies the replayer BPM into the editor display every tick)
+    bpm: Arc<AtomicU32>,
     /// GUI-visible scope buffer (shared with the engine on the audio thread).
     scopes: crate::scope::SharedScopes,
     /// Shared playback-seconds mirror (C song.playbackSeconds) for the clock
@@ -174,6 +177,7 @@ impl Player {
             pos: shared.pos,
             tick: shared.tick,
             speed: shared.speed,
+            bpm: shared.bpm,
             scopes: shared.scopes,
             secs: shared.secs,
             env: shared.env,
@@ -335,6 +339,12 @@ impl Player {
         self.speed.load(Ordering::Relaxed) as u16
     }
 
+    /// Live song.bpm as the replayer last ran it (C setSyncedReplayerVars
+    /// ft2_replayer.c:3475 keeps editor.BPM in step with the live song)
+    pub fn live_bpm(&self) -> u16 {
+        self.bpm.load(Ordering::Relaxed) as u16
+    }
+
     pub fn position(&self) -> Option<(u16, u8, u8)> {
         let p = self.pos.load(Ordering::Relaxed);
         if p == 0 {
@@ -411,6 +421,7 @@ struct AudioThread {
     pos_c: Arc<AtomicU32>,
     tick_c: Arc<AtomicU32>,
     speed_c: Arc<AtomicU32>,
+    bpm_c: Arc<AtomicU32>,
     channels: usize,
     scratch_l: Vec<f32>,
     scratch_r: Vec<f32>,
@@ -480,6 +491,12 @@ impl AudioThread {
             Command::Seek { song_pos, row } => {
                 if let Some(e) = self.engine.as_mut() {
                     e.set_song_pos(song_pos, row, true);
+                    // C setNewSongPos FT2 fix (ft2_replayer.c:3271): a seek
+                    // while the song sits stopped at speed 0 restarts the
+                    // initial speed
+                    if e.module.song.speed == 0 {
+                        e.module.song.speed = e.module.song.initial_speed;
+                    }
                 }
             }
             Command::SetSongRow { row } => {
@@ -726,6 +743,7 @@ impl AudioThread {
             self.pos_c.store(((sp as u32) << 16) | ((pn as u32) << 8) | (row as u32), Ordering::Relaxed);
             self.tick_c.store(e.module.song.tick as u32, Ordering::Relaxed);
             self.speed_c.store(e.module.song.speed as u32, Ordering::Relaxed);
+            self.bpm_c.store(e.module.song.bpm as u32, Ordering::Relaxed);
         }
         if let Some(e) = self.engine.as_ref() {
             if e.song_playing != self.last_sp {
@@ -751,6 +769,7 @@ struct SharedAudioState {
     pos: Arc<AtomicU32>,
     tick: Arc<AtomicU32>,
     speed: Arc<AtomicU32>,
+    bpm: Arc<AtomicU32>,
     scopes: crate::scope::SharedScopes,
     secs: Arc<std::sync::atomic::AtomicU32>,
     piano: crate::scope::SharedPiano,
@@ -764,6 +783,7 @@ fn shared_audio_state() -> SharedAudioState {
         pos: Arc::new(AtomicU32::new(0)),
         tick: Arc::new(AtomicU32::new(0)),
         speed: Arc::new(AtomicU32::new(0)),
+        bpm: Arc::new(AtomicU32::new(0)),
         scopes: std::sync::Arc::new(std::sync::Mutex::new(crate::scope::Scopes::new(8))),
         secs: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
         piano: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -786,6 +806,7 @@ fn audio_thread(shared: &SharedAudioState, cmd_rx: std::sync::mpsc::Receiver<Com
         pos_c: shared.pos.clone(),
         tick_c: shared.tick.clone(),
         speed_c: shared.speed.clone(),
+        bpm_c: shared.bpm.clone(),
         channels,
         scratch_l: Vec::new(),
         scratch_r: Vec::new(),

@@ -879,11 +879,20 @@ impl Ft2App {
     }
 
     fn open_file(&mut self, path: &str) {
+        // C loadMusic: a failed load leaves the previously loaded song alone,
+        // reports through an okBox, and handleOldPlayMode (only wired for the
+        // disk-op/drag-drop events) resumes playback on the new song
+        let resume = self.playing && self.module.is_some();
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
-            Err(e) => {
-                self.status = format!("failed to read {path}: {e}");
-                self.module = None;
+            Err(_) => {
+                self.status = format!("failed to read {path}");
+                self.open_sysreq(
+                    vec!["OK"],
+                    SysAction::None,
+                    "System message",
+                    "General I/O error during loading! Is the file in use? Does it exist?",
+                );
                 return;
             }
         };
@@ -897,7 +906,12 @@ impl Ft2App {
             }
             Err(e) => {
                 self.status = format!("{path}: {e}");
-                self.module = None;
+                self.open_sysreq(
+                    vec!["OK"],
+                    SysAction::None,
+                    "System message",
+                    "This file is not a supported module!",
+                );
                 return;
             }
         }
@@ -924,6 +938,10 @@ impl Ft2App {
             self.piano = Some(p.piano());
             p.load(bytes);
             if std::env::var_os("FT2_PLAY").is_some() {
+                p.play();
+                self.playing = true;
+            } else if resume {
+                // C handleOldPlayMode(EVENT_LOADMUSIC_DISKOP/DRAGNDROP)
                 p.play();
                 self.playing = true;
             }
@@ -2896,12 +2914,14 @@ impl Ft2App {
                     }
                 }
                 if inrect(115, 159, 51, 11) {
+                    // C rbConfigMouseBusyVogue -> MOUSE_BUSY_SHAPE_GLASS (2)
                     self.cfg_held = Some([115, 159, 51, 11]);
-                    st.mouse_busy = 0;
+                    st.mouse_busy = 2;
                 }
                 if inrect(178, 159, 45, 11) {
+                    // C rbConfigMouseBusyMrH -> MOUSE_BUSY_SHAPE_CLOCK (0)
                     self.cfg_held = Some([178, 159, 45, 11]);
-                    st.mouse_busy = 1;
+                    st.mouse_busy = 0;
                 }
                 for (i, r) in [(305, 145, 38, 11), (346, 145, 46, 11)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
@@ -3586,12 +3606,12 @@ impl Ft2App {
         let sheet: &[u8];
         let offs: usize;
         if self.mouse_busy_frames > 0 {
-            if self.config_state.mouse_busy == 0 {
-                sheet = &crate::gfxdata::MOUSE_BUSY_CLOCK;
-                offs = (self.mouse_busy_frame as usize % 5) * 26 * 23;
-            } else {
+            if self.config_state.mouse_busy == 2 {
                 sheet = &crate::gfxdata::MOUSE_BUSY_GLASS;
                 offs = (self.mouse_busy_frame as usize % 22) * 26 * 23;
+            } else {
+                sheet = &crate::gfxdata::MOUSE_BUSY_CLOCK;
+                offs = (self.mouse_busy_frame as usize % 5) * 26 * 23;
             }
         } else if in_text {
             sheet = &crate::gfxdata::MOUSE_CURSORS;
@@ -3947,6 +3967,26 @@ impl Ft2App {
     /// C loadSampleThread's per-format dispatch; the stereo request defers
     /// the WAV load until the channel choice arrives
     fn diskop_load_sample_bytes(&mut self, bytes: Vec<u8>, path: &std::path::Path) {
+        if bytes.is_empty() {
+            // C ft2_sample_loader.c:123
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "Error loading sample: The file is empty!",
+            );
+            return;
+        }
+        if self.cur_instr == 0 {
+            // C ft2_sample_loader.c:247: the sampler needs a real instrument
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "The zero-instrument cannot hold instrument data!",
+            );
+            return;
+        }
         let name = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let name = name.as_str();
         let fmt = if name == "brr" && ft2_core::loader::smp_load::detect_brr(&bytes, path.to_string_lossy().as_ref()) {
@@ -5090,8 +5130,8 @@ impl Ft2App {
                 // C decSongPos (ft2_replayer.c:3282)
                 if let Some(m) = self.module.as_ref() {
                     if m.song.song_pos > 0 {
-                        let r = self.position.map_or(0, |(_, _, r)| r) as i16;
-                        self.seek(m.song.song_pos - 1, r);
+                        // C setNewSongPos always lands on row 0
+                        self.seek(m.song.song_pos - 1, 0);
                     }
                 }
             } else if ctrl {
@@ -5103,8 +5143,8 @@ impl Ft2App {
             // C incSongPos (ft2_replayer.c:3298)
             if let Some(m) = self.module.as_ref() {
                 if m.song.song_pos < (m.song.song_length as i16 - 1) {
-                    let r = self.position.map_or(0, |(_, _, r)| r) as i16;
-                    self.seek(m.song.song_pos + 1, r);
+                    // C setNewSongPos always lands on row 0
+                    self.seek(m.song.song_pos + 1, 0);
                 }
             }
         } else if ctrl {
@@ -5136,6 +5176,8 @@ impl Ft2App {
             egui::Key::B => {
                 if ctrl {
                     self.hide_top_left();
+                    // C showAboutScreen exits the extended editor first
+                    self.extended = false;
                     self.about_shown = true;
                 }
             }
@@ -5221,6 +5263,8 @@ impl Ft2App {
                     self.jump_to_channel(13);
                 } else if ctrl {
                     self.hide_top_left();
+                    // C showHelpScreen exits the extended editor first
+                    self.extended = false;
                     self.help_shown = true;
                 }
             }
@@ -7857,7 +7901,7 @@ impl Ft2App {
     /// the position lives in module.song.song_pos like C's songPos; playing,
     /// it is the player's polled position.
     fn pos_ed_seek(&mut self, up: bool) {
-        let (len, sp, r) = match self.module.as_ref() {
+        let (len, sp, _r) = match self.module.as_ref() {
             None => return,
             Some(m) => {
                 let len = m.song.song_length;
@@ -7866,12 +7910,12 @@ impl Ft2App {
                 } else {
                     m.song.song_pos.max(0) as u16
                 };
-                let r = if self.playing { self.position.map_or(0, |(_, _, r)| r) } else { 0 };
-                (len, sp, r)
+                (len, sp, 0u16)
             }
         };
         let np = if up { sp.saturating_sub(1) } else { (sp + 1).min(len.saturating_sub(1)) };
-        self.seek_song_pos(np, r as u16);
+        // C decSongPos/incSongPos -> setNewSongPos: the new order starts at row 0
+        self.seek_song_pos(np, 0);
     }
 
     /// C setNewSongPos tail: stopped the mirror carries the position and
@@ -8312,6 +8356,14 @@ impl Ft2App {
             }
             _ => return,
         }
+        // C: pbPosEdIns/Del/PattUp/PattDown/LenUp/LenDown/RepSUp/RepSDown
+        // all end with setSongModifiedFlag; pbBPM*/pbSpeed*/pbEditPatt* do not
+        if matches!(
+            hit,
+            "ins" | "del" | "patt_up" | "patt_down" | "len_up" | "len_down" | "rep_up" | "rep_down"
+        ) {
+            self.song_modified = true;
+        }
         self.nudge_apply(patt_override, editor_row, seek_delta);
     }
 
@@ -8372,6 +8424,14 @@ impl Ft2App {
             }
         } else if song.song_length > 1 {
             song.song_length -= 1;
+            // C pbPosEdLenDown: RepSt. and the play position follow inside
+            // the shortened song
+            if song.song_loop_start >= song.song_length {
+                song.song_loop_start = song.song_length - 1;
+            }
+            if song.song_pos >= song.song_length as i16 {
+                song.song_pos = (song.song_length - 1) as i16;
+            }
         }
     }
 
@@ -8508,9 +8568,9 @@ impl Ft2App {
         if let Some(d) = seek_delta {
             let len = self.module.as_ref().map_or(1, |m| (m.song.song_length as i32).max(1));
             let sp = self.module.as_ref().map_or(0, |m| m.song.song_pos.max(0) as i32);
-            let row = self.position.map_or(0, |(_, _, r)| r as i16);
             let np = (sp + d).clamp(0, len - 1);
-            self.seek(np as i16, row);
+            // C setNewSongPos lands on row 0
+            self.seek(np as i16, 0);
         }
         let Some(m2) = self.module.as_ref() else { return };
         if let Some(p) = self.player.as_ref() {
@@ -9792,6 +9852,16 @@ impl Ft2App {
                         m.song.speed = live;
                     }
                 }
+                // C setSyncedReplayerVars ft2_replayer.c:3475: editor.BPM
+                // follows the live replayer, so F xy tempo changes reach the
+                // chrome and a pos-editor push never stomps them with a
+                // stale mirror
+                let live_bpm = p.live_bpm();
+                if live_bpm != 0 {
+                    if let Some(m) = self.module.as_mut() {
+                        m.song.bpm = live_bpm;
+                    }
+                }
             }
         }
     }
@@ -10614,7 +10684,8 @@ impl eframe::App for Ft2App {
             // C showAboutScreen calls hideTopScreen (chrome and scopes off)
             // but the pattern editor stays visible below the overlay
             pattern::draw_pattern_region(&mut self.video, &mut pstate);
-            let text3 = format!("v{} (rust)", env!("CARGO_PKG_VERSION"));
+            // C ft2_about.c:255: "v%s (%s)" with FT2's version and __DATE__
+            let text3 = format!("v2.30 ({})", env!("BUILD_DATE"));
             about::draw_about_screen(&mut self.video, &mut self.about_state, &text3);
             framework::draw_push_button(&mut self.video, &framework::EXIT_ABOUT, framework::btn_is_held(self.held_btn, &framework::EXIT_ABOUT));
         } else {
@@ -12461,7 +12532,8 @@ impl eframe::App for Ft2App {
                             };
                             self.play_mode = mode as u8;
                             self.edit_mode = false;
-                            let row = self.position.map_or(0, |(_, _, r)| r);
+                            // C pbRecSng/pbRecPtn: startPlaying(mode, 0)
+                            let row = 0;
                             if std::env::var_os("FT2_RECDBG").is_some() {
                                 eprintln!("[recdbg] play arm mode={mode} row={row}");
                             }
@@ -12482,7 +12554,8 @@ impl eframe::App for Ft2App {
                             // happens in rec mode, but the GUI keeps the
                             // cursor-editing state so notes typed during
                             // playback still write cells (edit_note)
-                            let row = self.position.map_or(0, |(_, _, r)| r);
+                            // C pbPlaySong/pbPlayPtn: startPlaying(mode, 0)
+                            let row = 0;
                             if std::env::var_os("FT2_RECDBG").is_some() {
                                 eprintln!("[recdbg] play arm mode={mode} row={row}");
                             }
@@ -12547,6 +12620,10 @@ impl eframe::App for Ft2App {
                     }
                     Some("about") => {
                         self.about_shown = !self.about_shown;
+                        if self.about_shown {
+                            // C showAboutScreen exits the extended editor
+                            self.extended = false;
+                        }
                     }
                     Some("insted") => {
                         if self.inst_ed_shown {
@@ -12570,6 +12647,10 @@ impl eframe::App for Ft2App {
                     }
                     Some("help") => {
                         self.help_shown = !self.help_shown;
+                        if self.help_shown {
+                            // C showHelpScreen exits the extended editor
+                            self.extended = false;
+                        }
                     }
                     Some("sampled") => {
                         if std::env::var_os("FT2_RECDBG").is_some() {
@@ -13027,7 +13108,9 @@ impl Ft2App {
         }
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos() as usize;
         let (text, ty) = QUIT_MESSAGES[nanos % QUIT_MESSAGES.len()];
-        let buttons: Vec<&'static str> = if ty == 2 { vec!["Yes", "No"] } else { vec!["OK"] };
+        // C okBox type 2 = Yes/No, type 1 = OK/Cancel (ft2_sysreqs.c:33);
+        // the second button aborts the quit in both cases
+        let buttons: Vec<&'static str> = if ty == 2 { vec!["Yes", "No"] } else { vec!["OK", "Cancel"] };
         self.open_sysreq(buttons, SysAction::Quit, "System request", text);
     }
 
@@ -16633,7 +16716,10 @@ mod btn_tests {
         let sr = a.sysreq.clone().expect("quit box open");
         assert!(QUIT_MESSAGES.iter().any(|(t, _)| *t == sr.text));
         let (_, ty) = QUIT_MESSAGES.iter().find(|(t, _)| *t == sr.text).unwrap();
-        assert_eq!(sr.buttons.len(), if *ty == 2 { 2 } else { 1 });
+        // C okBox type 2 = Yes/No, type 1 = OK/Cancel (ft2_sysreqs.c:33)
+        assert_eq!(sr.buttons.len(), 2);
+        let want: &[&str] = if *ty == 2 { &["Yes", "No"] } else { &["OK", "Cancel"] };
+        assert_eq!(sr.buttons, want);
         // Yes/OK confirms, the WM close path then sends Close
         a.run_sysreq_action(&SysAction::Quit, 1);
         assert!(a.quit_confirmed);

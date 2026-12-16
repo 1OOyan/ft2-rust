@@ -379,6 +379,10 @@ impl Engine {
         if self.module.song.speed == 0 {
             self.module.song.speed = self.module.song.initial_speed;
         }
+        // C startPlaying calls resetPlaybackTime (ft2_replayer.c:2997)
+        self.module.song.playback_seconds = 0;
+        self.module.song.playback_seconds_frac56fp = 0;
+        self.secs.store(0, std::sync::atomic::Ordering::Relaxed);
         self.tick_sample_counter = 0;
         self.tick_sample_counter_frac = 0;
     }

@@ -162,7 +162,7 @@ impl DiskOpState {
                 let size = if is_dir { 0 } else { e.metadata().map(|m| m.len() as i64).unwrap_or(0) };
                 if is_dir {
                     dirs.push(name);
-                } else if self.show_all || Self::keeps(&name, self.item) {
+                } else if self.show_all || Self::keeps(&name, self.item, self.save_as) {
                     files.push((name, size));
                 }
             }
@@ -183,10 +183,25 @@ impl DiskOpState {
     }
 
     /// C per-item extension filter (module item: FT2 module formats).
-    fn keeps(name: &str, item: u8) -> bool {
+    fn keeps(name: &str, item: u8, save_as: u8) -> bool {
         let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        // C supportedModExtensions / supportedSmpExtensions + the per-item
+        // filters in ft2_diskop.c:1321-1360
         match item {
-            0 => matches!(ext.as_str(), "mod" | "xm" | "s3m" | "it"),
+            0 => {
+                matches!(
+                    ext.as_str(),
+                    "xm" | "ft" | "nst" | "stk" | "mod" | "s3m" | "stm" | "fst" | "digi" | "bem" | "it"
+                ) || (save_as == 2 && ext == "wav")
+            }
+            1 => ext == "xi",
+            2 => matches!(
+                ext.as_str(),
+                "iff" | "raw" | "wav" | "snd" | "smp" | "sam" | "aif" | "pat" | "aiff" | "flac" | "ogg"
+                    | "mp3" | "brr"
+            ),
+            3 => ext == "xp",
+            4 => ext == "xt",
             _ => true,
         }
     }

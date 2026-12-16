@@ -369,12 +369,20 @@ pub fn help_scroll_up(st: &mut HelpState) {
 
 pub fn help_scroll_down(st: &mut HelpState) {
     let subj_len = st.recs.get(st.subj).map(|r| r.len()).unwrap_or(0) as i32;
-    if st.line < subj_len - 1 {
+    // C scrollBarScrollDown(SB_HELP_SCROLL): endPos = end - page, the page
+    // being the 15 visible rows (ft2_scrollbars.c:682), so the last click
+    // still shows a full page
+    let hi = (subj_len - 15).max(0);
+    if st.line < subj_len - 1 && st.line < hi {
         st.line += 1;
     }
 }
 
 pub fn help_scroll_set_pos(st: &mut HelpState, pos: i32) {
+    let subj_len = st.recs.get(st.subj).map(|r| r.len()).unwrap_or(0) as i32;
+    // setScrollBarPos clamps the same way (end - page)
+    let hi = (subj_len - 15).max(0);
+    let pos = pos.clamp(0, hi.max(0));
     st.line = pos;
 }
 
