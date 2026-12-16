@@ -326,14 +326,14 @@ pub fn range(rx1: i32, rx2: i32, len_all: usize) -> (usize, usize) {
 }
 
 /// C pbSfxSubBass/SubTreble: single filter application
-pub fn sub_bass(s: &mut Sample, linear: bool) {
+pub fn sub_bass(s: &mut Sample, linear: bool, rx1: i32, rx2: i32) {
     let mut f = setup_hp(s, linear, 0.001, 0, true);
-    apply_reso_filter(s, &mut f, -1, -1, false);
+    apply_reso_filter(s, &mut f, rx1, rx2, false);
 }
 
-pub fn sub_treble(s: &mut Sample, linear: bool) {
+pub fn sub_treble(s: &mut Sample, linear: bool, rx1: i32, rx2: i32) {
     let mut f = setup_lp(s, linear, 0.33, 0, true);
-    apply_reso_filter(s, &mut f, -1, -1, false);
+    apply_reso_filter(s, &mut f, rx1, rx2, false);
 }
 
 /// C pbSfxAddBass/AddTreble: mix +/- 25% of the filtered copy, peak-scaling

@@ -459,7 +459,14 @@ fn blit_checkbox(v: &mut Video, checked: bool) {
 
 /// C printFormattedFilesize: right-aligned digits with the unit suffix.
 fn filesize_text(v: &mut Video, x: usize, y: usize, size: i64) {
-    let (num, suffix, min_digits): (i64, &str, usize) = if size >= 10 * 1024 * 1024 {
+    // C shows '>2GB' where its stat wrapper returns -1 (ft2_diskop.c:1706)
+    if size >= 2 * 1024 * 1024 * 1024 {
+        v.text_out(Font::Font1, x + 7, y, PAL_BLCKTXT, ">2GB");
+        return;
+    }
+    // the k-branch overflow jumps to MB (C's forceMB goto)
+    let kb = (size + 1023) / 1024;
+    let (num, suffix, min_digits): (i64, &str, usize) = if size >= 10 * 1024 * 1024 || kb >= 10000 {
         ((size + 1024 * 1024 - 1) / (1024 * 1024), "M", 4)
     } else if size >= 10 * 1024 {
         ((size + 1023) / 1024, "k", 4)

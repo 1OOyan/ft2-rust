@@ -95,6 +95,8 @@ pub struct ConfigState {
     pub active_pal: usize,
     // --- Misc page ---
     pub dir_sort: u8,
+    /// C dontShowAgainFlags bit 32: not-yet-applied warning suppressed
+    pub dont_show_applied: bool,
     pub samp_cut: bool,
     pub patt_cut: bool,
     pub kill_voices: bool,
@@ -231,6 +233,7 @@ impl Default for ConfigState {
             pal_contrast_bar_pos: 0,
             active_pal: crate::gfxdata::DEFAULT_PAL_NUM,
             dir_sort: 0,
+            dont_show_applied: false,
             samp_cut: true,
             patt_cut: true,
             kill_voices: true,
@@ -1160,7 +1163,7 @@ fn blit_radio(v: &mut Video, x: usize, y: usize, checked: bool, pressed: bool) {
     }
 }
 
-fn blit_checkbox(v: &mut Video, x: usize, y: usize, checked: bool, pressed: bool) {
+pub(crate) fn blit_checkbox(v: &mut Video, x: usize, y: usize, checked: bool, pressed: bool) {
     // C drawCheckBox: checked adds two sprite rows (ft2_checkboxes.c:149-150),
     // the CHECKBOX_PRESSED state adds one more (:152-153)
     let frame = if checked { 2 } else { 0 } + if pressed { 1 } else { 0 };

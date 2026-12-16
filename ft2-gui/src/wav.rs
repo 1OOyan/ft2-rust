@@ -12,6 +12,8 @@ pub const FREQ_STEPS: [u32; 10] = [8000, 11025, 16000, 22050, 32000, 44100, 4800
 pub struct WavState {
     pub freq: u32,
     pub amp: i16,
+    /// C config.masterVol fed to setAudioAmp at render time
+    pub master_vol: u16,
     pub bit_depth: u8,
     pub start: u8,
     pub stop: u8,
@@ -23,6 +25,7 @@ impl Default for WavState {
         Self {
             freq: 44100,
             amp: 10, // C: config.boostLevel
+            master_vol: 256,
             bit_depth: 16,
             start: 0,
             stop: 0,
@@ -147,7 +150,7 @@ fn render_offline_inner(module: &Module, st: &WavState, only: Option<usize>) -> 
     // C dump_Init sets the live song's global volume to 64 for the render
     m.song.global_volume = 64;
     eng.load_module(m);
-    eng.set_audio_amp(st.amp.max(0) as u8, 256, st.bit_depth == 32);
+    eng.set_audio_amp(st.amp.max(0) as u8, st.master_vol, st.bit_depth == 32);
     eng.set_song_pos(st.start as i16, 0, true);
     eng.start_playing(ft2_core::consts::PLAYMODE_SONG, 0);
     eng.stop_voices();

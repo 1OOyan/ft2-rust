@@ -245,6 +245,8 @@ struct Ft2App {
     /// C song.isModified: set by every edit entry point, cleared when a new
     /// song is loaded (C ft2_replayer.c:133/139)
     song_modified: bool,
+    /// last title sent to the WM (C updateWindowTitle's songIsModified cache)
+    wnd_title: String,
     /// C wav renderer (ft2_wav_renderer.c)
     wav_shown: bool,
     wav_state: wav::WavState,
@@ -447,6 +449,11 @@ struct SysReq {
     action: SysAction,
     headline: String,
     text: String,
+    /// C's okBox "Don't show again" checkbox (hasCheckbox dialogs)
+    checkbox: bool,
+    cb_state: bool,
+    x: usize,
+    w: usize,
 }
 
 #[derive(Clone)]
@@ -510,8 +517,8 @@ fn sysreq_draw(v: &mut video::Video, sr: &SysReq, held: Option<[u16; 4]>) {
     let tx = sr.buttons.len() as i32 * 100 - 20;
     let hlen = video::text_width(video::Font::Font1, &sr.headline);
     let tlen = video::text_width(video::Font::Font1, &sr.text);
-    let wlen = (hlen.max(tlen).max(tx.max(0) as usize) + 100).min(600);
-    let x = (632 - wlen) / 2;
+    let wlen = sr.w;
+    let x = sr.x;
     let y = sr.y as usize;
     framework::draw_framework(v, x as u16, y as u16, wlen as u16, 64, true);
     v.text_out_shadow(video::Font::Font1, x + (wlen - hlen) / 2, y + 8, video::PAL_FORGRND, video::PAL_DESKTOP, &sr.headline);
@@ -528,6 +535,11 @@ fn sysreq_draw(v: &mut video::Video, sr: &SysReq, held: Option<[u16; 4]>) {
         };
         let is_held = held == Some([bx as u16, (y + 42) as u16, 80, 16]);
         framework::draw_push_button(v, &pb, is_held);
+    }
+    if sr.checkbox {
+        // C okBox checkbox: box at x+5,y+50, 'Don't show again' at x+21,y+52
+        config::blit_checkbox(v, x + 5, y + 50, sr.cb_state, false);
+        v.text_out_shadow(video::Font::Font1, x + 21, y + 52, video::PAL_FORGRND, video::PAL_BUTTONS, "Don\'t show again");
     }
 }
 
@@ -818,6 +830,7 @@ impl Ft2App {
             trim_shown: false,
             extended: false,
             song_modified: false,
+            wnd_title: format!("{PROG_NAME} v2.30 - \"untitled\""),
             wav_shown: false,
             wav_state: wav::WavState::default(),
             trim_flags: trim::TrimFlags::default(),
@@ -2622,6 +2635,8 @@ impl Ft2App {
     }
 
     fn config_input(&mut self, held_primary: bool, lx: usize, ly: usize, pressed: bool, released: bool) {
+        // C cbVsyncOff/cbFullScreen defer the not-yet-applied okBox
+        let mut nya_now = false;
         // C testMidiInputDeviceListMouseDown (ft2_midi.c:468): a row click on
         // the MIDI input list selects and reopens that port; the panel owns
         // y 4..166 of the full-screen config page
@@ -3117,8 +3132,12 @@ impl Ft2App {
                 for (i, r) in [(113, 115, 75, 12), (113, 128, 78, 12), (113, 141, 75, 12), (113, 154, 78, 12)].iter().enumerate() {
                     if inrect(r.0, r.1, r.2, r.3) {
                         self.cfg_held = Some([r.0 as u16, r.1 as u16, r.2 as u16, r.3 as u16]);
+                        let mut nya = false;
                         match i {
-                            0 => st.vsync = !st.vsync,
+                            0 => {
+                                st.vsync = !st.vsync;
+                                nya = true;
+                            }
                             1 => {
                                 // fs_set_want cannot be called here: st holds
                                 // a &mut borrow of config_state across this
@@ -3130,9 +3149,13 @@ impl Ft2App {
                                 st.fullscreen = want;
                                 self.fullscreen = want;
                                 self.fs_pending = true;
+                                nya = true;
                             }
                             2 => st.stretched = !st.stretched,
                             _ => st.pixel_filter = !st.pixel_filter,
+                        }
+                        if nya && !st.dont_show_applied {
+                            nya_now = true;
                         }
                         break;
                     }
@@ -3226,6 +3249,12 @@ impl Ft2App {
             let msg = std::mem::take(&mut self.pal_err_msg);
             self.open_sysreq(vec!["OK"], SysAction::None, "System message", &msg);
         }
+    if nya_now {
+        self.open_sysreq_checkbox(
+            "System message",
+            "This setting is not applied until you close and reopen the program.",
+        );
+    }
     }
 
     /// Disk Op screen input (C testDiskOpScreen): buttons act on press,
@@ -3391,7 +3420,7 @@ impl Ft2App {
                 if self.diskop_mode != 0 {
                     // C fileListPressed delete/rename mouse modes
                     let is_parent = st.entries[idx].is_dir && st.entries[idx].name == "..";
-                    if !is_parent {
+                    if self.diskop_mode != 1 || !is_parent {
                         match self.diskop_mode {
                             1 => {
                                 let msg = if st.entries[idx].is_dir {
@@ -3481,6 +3510,9 @@ impl Ft2App {
             self.wav_shown = true;
             let len = self.module.as_ref().map(|m| m.song.song_length).unwrap_or(1);
             self.wav_state.reset(len);
+            // C wav-renderer init: WDAmp = config.boostLevel, master = config.masterVol
+            self.wav_state.amp = self.config_state.amp as i16;
+            self.wav_state.master_vol = self.config_state.master_vol;
             return;
         }
         let name = self.disk_op_state.as_ref().map(|st| st.filename.clone()).unwrap_or_default();
@@ -5888,13 +5920,19 @@ impl Ft2App {
             6 => self.sfx_state.resonance = (self.sfx_state.resonance + 1).min(smpfx::RESONANCE_RANGE),
             7 => self.sfx_state.resonance = self.sfx_state.resonance.saturating_sub(1),
             8 | 9 => self.sfx_cutoff_input(i == 8),
-            10 => self.sfx_op(smpfx::sub_bass, true),
+            10 => {
+                let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
+                self.sfx_op(move |s, lin| smpfx::sub_bass(s, lin, rx1, rx2), true);
+            }
             11 => {
                 let norm = self.sfx_state.normalization;
                 let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
                 self.sfx_op(move |s, lin| smpfx::shelf(s, lin, false, 1.0, norm, rx1, rx2), true);
             }
-            12 => self.sfx_op(smpfx::sub_treble, true),
+            12 => {
+                let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
+                self.sfx_op(move |s, lin| smpfx::sub_treble(s, lin, rx1, rx2), true);
+            }
             13 => {
                 let norm = self.sfx_state.normalization;
                 let (rx1, rx2) = (self.samp_ed_state.rx1, self.samp_ed_state.rx2);
@@ -6672,6 +6710,7 @@ impl Ft2App {
         st.multi_jazz = l.multi_jazz != 0;
         st.ptn_cut_to_buffer = l.ptn_cut != 0;
         st.dir_sort = l.dir_sort & 1;
+        st.dont_show_applied = l.dont_show_applied & config_io::DONT_SHOW_NOT_YET_APPLIED != 0;
         st.rec_true_insert = l.rec_true_insert;
         st.out_rate = match l.audio_freq {
             44100 => 0,
@@ -6806,22 +6845,28 @@ impl Ft2App {
             self.wav_export_individual();
             return;
         }
+        // C wavRender: diskOpChangeFilenameExt(".wav"), then the raw disk-op
+        // filename; the overwrite prompt honors cfg_OverwriteWarning
+        if let Some(st) = self.disk_op_state.as_mut() {
+            diskop::DiskOpState::change_filename_ext(&mut st.filename, "wav");
+        }
         let base = self
             .disk_op_state
             .as_ref()
             .map(|st| (st.cur_path.clone(), st.filename.clone()))
             .unwrap_or_else(|| (std::env::current_dir().unwrap_or_default(), String::new()));
-        let name = if base.1.is_empty() {
-            "render.wav".to_string()
-        } else {
-            let stem = match base.1.rfind('.') {
-                Some(dot) if !base.1[..dot].contains('/') => &base.1[..dot],
-                _ => &base.1,
-            };
-            format!("{stem}.wav")
-        };
-        let path = base.0.join(name);
-        if path.exists() {
+        if base.1.is_empty() {
+            // C: fopen("") simply fails into the same I/O box
+            self.open_sysreq(
+                vec!["OK"],
+                SysAction::None,
+                "System message",
+                "General I/O error while writing to WAV (is the file in use)?",
+            );
+            return;
+        }
+        let path = base.0.join(&base.1);
+        if path.exists() && self.config_state.file_warn {
             let msg = format!("Overwrite file \"{}\"?", path.display());
             self.open_sysreq(
                 vec!["Yes", "No"],
@@ -6891,6 +6936,15 @@ impl Ft2App {
             p.pause(true); // C pauseAudio around the render
         }
         match wav::render_offline(m, &self.wav_state) {
+            Ok(bytes) if bytes.len() > 2_000_000_000 => {
+                // C stops the render at the 2GB mark with this box
+                self.open_sysreq(
+                    vec!["OK"],
+                    SysAction::None,
+                    "System message",
+                    "Rendering stopped, file exceeded 2GB!",
+                );
+            }
             Ok(bytes) => {
                 if std::fs::write(&path, bytes).is_err() {
                     self.open_sysreq(
@@ -7325,6 +7379,8 @@ impl Ft2App {
                     self.samp_ed_state.rx2 = 0;
                 }
                 op(s, linear);
+                // C every pbSfx* applies with setSongModifiedFlag
+                self.song_modified = true;
             }
         }
         self.sync_cur_instrument();
@@ -7415,22 +7471,16 @@ impl Ft2App {
             None => return,
         };
         let (res, rx1, rx2, norm) = (self.sfx_state.resonance, self.samp_ed_state.rx1, self.samp_ed_state.rx2, self.sfx_state.normalization);
-        if lp {
-            self.sfx_op(
-                move |s, lin| {
-                    let mut f = smpfx::setup_lp(s, lin, cutoff as f64, res, false);
-                    smpfx::apply_reso_filter(s, &mut f, rx1, rx2, norm);
-                },
-                false,
-            );
-        } else {
-            self.sfx_op(
-                move |s, lin| {
-                    let mut f = smpfx::setup_hp(s, lin, cutoff as f64, res, false);
-                    smpfx::apply_reso_filter(s, &mut f, rx1, rx2, norm);
-                },
-                false,
-            );
+        let lin = self.module.as_ref().map(|m| m.linear_periods).unwrap_or(true);
+        // C sfxPreviewFilter applies to the live sample WITHOUT the undo
+        // snapshot or the mark clear, then restores the memcpy'ed copy
+        if let Some(s) = self.samp_cur_mut() {
+            let mut f = if lp {
+                smpfx::setup_lp(s, lin, cutoff as f64, res, false)
+            } else {
+                smpfx::setup_hp(s, lin, cutoff as f64, res, false)
+            };
+            smpfx::apply_reso_filter(s, &mut f, rx1, rx2, norm);
         }
         // C plays the filtered copy, then restores the original bytes
         let (off, len) = if rx1 < rx2 { (rx1.max(0), rx2 - rx1.max(0)) } else { (0, 0) };
@@ -7684,14 +7734,20 @@ impl Ft2App {
             return;
         }
         let v: i32 = inp.buf.parse().unwrap_or(0);
-        if v < inp.min || v > inp.max || (inp.even && v % 2 != 0) {
+        // C pbSfx*Amplitude has no range check at all (3-char box + atoi)
+        let bad_range = v < inp.min || v > inp.max;
+        let bad_even = inp.even && v % 2 != 0;
+        if inp.action != 6 && (bad_range || bad_even) {
+            // C square checks the range FIRST, the evenness second
             let msg = if inp.action <= 3 {
-                if inp.even {
-                    "Illegal length! Length must be an even number (2, 4, 6, 8, ...)"
-                } else if inp.action == 2 {
-                    "Illegal length! Allowed range is 6..9999"
+                if bad_range {
+                    match inp.action {
+                        2 => "Illegal length! Allowed range is 6..9999",
+                        3 => "Illegal length! Allowed range is 2..9999",
+                        _ => "Illegal length! Allowed range is 3..9999",
+                    }
                 } else {
-                    "Illegal length! Allowed range is 3..9999"
+                    "Illegal length! Length must be an even number (2, 4, 6, 8, ...)"
                 }
             } else if inp.action <= 5 {
                 "Illegal range! Allowed range is 1..99999"
@@ -10367,6 +10423,20 @@ impl eframe::App for Ft2App {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
             self.load_dropped_file(path);
         }
+        // C updateWindowTitle: 'Fasttracker II clone v2.30 - "file" (unsaved)'
+        let stem = self
+            .module
+            .as_ref()
+            .map(|_| std::path::Path::new(&self.path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default());
+        let t = format!(
+            "{PROG_NAME} v2.30 - \"{}\"{}",
+            stem.as_deref().filter(|s| !s.is_empty()).unwrap_or("untitled"),
+            if self.song_modified { " (unsaved)" } else { "" }
+        );
+        if t != self.wnd_title {
+            self.wnd_title = t.clone();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(t));
+        }
         // test hook: FT2_TEST_EDIT="kind:idx" opens that textbox without a
         // synthetic click (click synthesis on this desktop is unreliable,
         // which kept hiding repeat/caret behavior behind an unfocused box)
@@ -10821,9 +10891,10 @@ impl eframe::App for Ft2App {
         // screens: clear it every frame
         self.video.rgb_overlay.fill(0);
         let mut chrome_cc: Option<usize> = None;
-        if self.about_shown {
+        if self.about_shown && !self.help_shown {
             // C showAboutScreen calls hideTopScreen (chrome and scopes off)
-            // but the pattern editor stays visible below the overlay
+            // but the pattern editor stays visible below the overlay;
+            // handleRedrawing (ft2_video.c:1017) keeps About under Help
             pattern::draw_pattern_region(&mut self.video, &mut pstate);
             // C ft2_about.c:255: "v%s (%s)" with FT2's version and __DATE__
             let text3 = format!("v2.30 ({})", env!("BUILD_DATE"));
@@ -13395,6 +13466,22 @@ impl Ft2App {
     }
 
     fn open_sysreq(&mut self, buttons: Vec<&'static str>, action: SysAction, headline: &str, text: &str) {
+        self.open_sysreq_ex(buttons, action, headline, text, false);
+    }
+
+    /// C okBox with the optional 'Don't show again' checkbox (okBox's
+    /// checkBoxCallback variant)
+    fn open_sysreq_checkbox(&mut self, headline: &str, text: &str) {
+        self.open_sysreq_ex(vec!["OK"], SysAction::None, headline, text, true);
+    }
+
+    fn open_sysreq_ex(&mut self, buttons: Vec<&'static str>, action: SysAction, headline: &str, text: &str, checkbox: bool) {
+        let tx = buttons.len() as i32 * 100 - 20;
+        let hlen = video::text_width(video::Font::Font1, headline);
+        let tlen = video::text_width(video::Font::Font1, text);
+        let wlen = (hlen.max(tlen).max(tx.max(0) as usize) + 100).min(600);
+        let sysreq_x = (632 - wlen) / 2;
+        let sysreq_w = wlen;
         self.sysreq = Some(SysReq {
             // C okBox/inputBox sit at SYSTEM_REQUEST_Y, or Y_EXT under the
             // extended pattern editor (ft2_sysreqs.c:112)
@@ -13403,6 +13490,10 @@ impl Ft2App {
             action,
             headline: headline.to_string(),
             text: text.to_string(),
+            checkbox,
+            cb_state: self.config_state.dont_show_applied,
+            x: sysreq_x,
+            w: sysreq_w,
         });
         self.sys_held = None;
     }
@@ -13416,6 +13507,14 @@ impl Ft2App {
         }
         if pressed {
             if let Some(sr) = self.sysreq.as_ref() {
+                if sr.checkbox && lx >= sr.x + 5 && lx < sr.x + 121 && ly >= sr.y as usize + 50 && ly < sr.y as usize + 62 {
+                    // C's checkbox callback fires on click inside the loop
+                    self.config_state.dont_show_applied = !self.config_state.dont_show_applied;
+                    if let Some(sr) = self.sysreq.as_mut() {
+                        sr.cb_state = self.config_state.dont_show_applied;
+                    }
+                    return;
+                }
                 let tx = sr.buttons.len() as i32 * 100 - 20;
                 for i in 0..sr.buttons.len() {
                     let bx = (632 - tx) / 2 + i as i32 * 100;
@@ -15154,6 +15253,7 @@ mod btn_tests {
             trim_shown: false,
             extended: false,
             song_modified: false,
+            wnd_title: String::new(),
             wav_shown: false,
             wav_state: wav::WavState::default(),
             trim_flags: trim::TrimFlags::default(),

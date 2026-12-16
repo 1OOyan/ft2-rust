@@ -64,6 +64,9 @@ pub const OFF_MULTIREC: usize = 168;
 pub const OFF_MULTIJAZZ: usize = 169;
 pub const OFF_PTNCUT: usize = 220;
 pub const OFF_SORTPRI: usize = 1730;
+/// gcc-verified offsetof(config_t, dontShowAgainFlags)
+pub const OFF_DONT_SHOW_AGAIN: usize = 53;
+pub const DONT_SHOW_NOT_YET_APPLIED: u8 = 32;
 
 // C flag bits
 pub const NO_VOLRAMP_FLAG: u8 = 1;
@@ -187,6 +190,8 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     buf[OFF_MULTIJAZZ] = c.multi_jazz as u8;
     buf[OFF_PTNCUT] = c.ptn_cut_to_buffer as u8;
     buf[OFF_SORTPRI] = c.dir_sort;
+    buf[OFF_DONT_SHOW_AGAIN] = (buf[OFF_DONT_SHOW_AGAIN] & !DONT_SHOW_NOT_YET_APPLIED)
+        | if c.dont_show_applied { DONT_SHOW_NOT_YET_APPLIED } else { 0 };
     buf[OFF_REC_MIDI_CHN..OFF_REC_MIDI_CHN + 2].copy_from_slice(&(c.midi_chn as i16).to_le_bytes());
     buf[OFF_REC_MIDI_ALL_CHN] = c.midi_all_chn as u8;
     buf[OFF_REC_MIDI_TRANS] = c.midi_transp_on as u8;
@@ -267,6 +272,7 @@ pub struct LoadedCfg {
     pub multi_jazz: u8,
     pub ptn_cut: u8,
     pub dir_sort: u8,
+    pub dont_show_applied: u8,
     pub ptn_stretch: u8,
     pub ptn_hex: u8,
     pub ptn_instr_zero: u8,
@@ -356,6 +362,7 @@ fn parse_from(buf: &[u8]) -> Option<LoadedCfg> {
         multi_jazz: buf[OFF_MULTIJAZZ],
         ptn_cut: buf[OFF_PTNCUT],
         dir_sort: buf[OFF_SORTPRI],
+        dont_show_applied: buf[OFF_DONT_SHOW_AGAIN],
         ptn_stretch: buf[OFF_PTN_STRETCH],
         ptn_hex: buf[OFF_PTN_HEX],
         ptn_instr_zero: buf[OFF_PTN_INSTR_ZERO],
