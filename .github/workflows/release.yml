@@ -110,6 +110,9 @@ jobs:
               rid=$(curl -s "${hdr[@]}" "$api/tags/$TAG" | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
             fi
           fi
+          # a self-hosted workspace can carry yesterday's packages: only
+          # upload what this job actually built
+          find build/packages -maxdepth 1 -type f -amin +90 -delete 2>/dev/null || true
           curl -s "${hdr[@]}" "$api/$rid/assets" > /tmp/ft2_assets.json
           awk '/"id":/ { id = $2; gsub(/[",]/, "", id) } /"name":/ { n = $2; gsub(/[",]/, "", n); if (id != "") print id, n }' /tmp/ft2_assets.json > /tmp/ft2_pairs.txt
           for f in build/packages/*; do
@@ -265,6 +268,9 @@ jobs:
               rid=$(curl -s "${hdr[@]}" "$api/tags/$TAG" | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
             fi
           fi
+          # a self-hosted workspace can carry yesterday's packages: only
+          # upload what this job actually built
+          find build/msi -maxdepth 1 -type f -amin +90 -delete 2>/dev/null || true
           curl -s "${hdr[@]}" "$api/$rid/assets" > /tmp/ft2_assets.json
           awk '/"id":/ { id = $2; gsub(/[",]/, "", id) } /"name":/ { n = $2; gsub(/[",]/, "", n); if (id != "") print id, n }' /tmp/ft2_assets.json > /tmp/ft2_pairs.txt
           for f in build/msi/*; do
