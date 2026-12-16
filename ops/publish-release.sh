@@ -16,6 +16,10 @@ want=$(for d in build/packages build/msi; do
     [ -d "$d" ] || continue
     for f in "$d"/*; do [ -f "$f" ] && basename "$f"; done
 done | sort)
+# only this version's bytes count: staging noise from a shared workspace (an
+# older ft2_0.1.0_amd64.deb next to the real ones) is never part of a release
+VER=${TAG#v}
+want=$(echo "$want" | grep -E "^ft2[-_]${VER}[._-]|[.]msi$|[.]wixpdb$" | sort)
 [ -n "$want" ] || { echo 'publish: no assets staged in build/packages or build/msi'; exit 1; }
 echo "publish: assets to carry:"
 echo "$want"
@@ -52,6 +56,7 @@ awk '/"id":/ { id = $2; gsub(/[",]/, "", id) }
 for f in build/packages/* build/msi/*; do
     [ -f "$f" ] || continue
     b=$(basename "$f")
+    echo "$want" | grep -qx "$b" || continue
     aid=$(awk -v b="$b" '$2 == b { print $1 }' /tmp/ft2_pairs.txt | head -1)
     if [ -n "$aid" ]; then
         curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$api/assets/$aid" >/dev/null || true
@@ -64,7 +69,20 @@ for f in build/packages/* build/msi/*; do
     [ "$code" = "201" ] || { head -c 300 /tmp/ft2_up.json; echo; exit 1; }
 done
 
-# the final set check: the release now carries exactly the staged names
+# the final set check: the release now carries exactly the staged names,
+# and any extra the API still shows is deleted (a previous publisher's
+# fossil must not survive a re-publish either)
+curl -s -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+    "$api/$rid/assets" >/tmp/ft2_assets.json
+awk '/"id":/ { id = $2; gsub(/[",]/, "", id) }
+     /"name":/ { n = $2; gsub(/[",]/, "", n); if (id != "") print id, n }' \
+    /tmp/ft2_assets.json >/tmp/ft2_pairs2.txt
+while read -r aid aname; do
+    echo "$want" | grep -qx "$aname" || {
+        echo "publish: removing foreign asset $aname ($aid)"
+        curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$api/assets/$aid" >/dev/null || true
+    }
+done </tmp/ft2_pairs2.txt
 curl -s -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
     "$api/$rid/assets" >/tmp/ft2_assets.json
 got=$(awk '/"name":/ { n = $2; gsub(/[",]/, "", n); print n }' \
