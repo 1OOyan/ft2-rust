@@ -2,24 +2,38 @@
 # the Linux .deb/.rpm built from the tag's own commit.
 #
 # ─────────────────────────────────────────────────────────────────────────────────────
-# Two build jobs on the two self-hosted runners, each uploading its own bytes to the release:
-# an MSI cannot be built on Linux (WiX P/Invokes msi.dll, upstream wixtoolset/issues#7154),
-# and the cache hand-off to a single publisher died on the one crossing this stack cannot
-# read - a windows-saved entry never resolved from the linux runner across four measured
-# runs - so the publisher job is gone and the jobs that build the bytes carry them.
+# The task tree, one spine with no races on it:
 #
-# A tag push, or a hand-started run naming a tag: the second is how a tag published before
-# this workflow existed gets its release without cutting a new version. Both paths check the
-# named tag out below, so the bytes come from the tag being published and never from the tip
-# of main.
+#   linux-build ──(packages → cache)──────────────┐
+#   windows-cross ──(gnu exes → cache)──┐         │
+#                                       v         v
+#                                  windows-build (MSI → cache)
+#                                                │
+#                                                v
+#                                    publish (windows runner)
+#                          one create, every asset, verified set
 #
-# Bytes travel between the jobs on actions/cache, not on the Actions artifact service: this
+# Every build job only builds and hands its bytes on via actions/cache; the publish
+# job is the one and only writer of the release. Measured 2026-12-16 when both
+# jobs still created the release themselves: the windows POST died with
+# 'Problems parsing JSON' (argv through the ANSI code page) while linux won the
+# race, and yesterday's stale packages rode into today's asset list. One writer,
+# one upload script, one final verification of the exact asset set.
+#
+# The publish job runs on the Windows runner: bytes saved on Linux restore from
+# the windows runner (the crossing this fleet has proven since zstd landed), and
+# the MSI was built there anyway. An MSI cannot be built on Linux at all (WiX
+# P/Invokes msi.dll, upstream wixtoolset/issues#7154).
+#
+# Bytes travel on actions/cache, not on the Actions artifact service: this
 # account's artifact meter has been stuck at 0.5/0.5 GB since 2026-12-10 (measured in
 # endpoint_compliance, community #201519 class) while cache is a separate allowance.
 #
-# One publishing path: a release is a build with a name, and it carries the bytes its own
-# jobs built. Nothing is fetched from a previous run and called current.
-# ─────────────────────────────────────────────────────────────────────────────────────
+# A tag push, or a hand-started run naming a tag: the second is how a tag published before
+# this workflow existed gets its release re-published without cutting a new version. Both
+# paths check the named tag out below, so the bytes come from the tag being published and
+# never from the tip of main.
+# HT ─────────────────────────────────────────────────────────────────────────────────
 name: release
 
 on:
@@ -32,7 +46,7 @@ on:
         required: false
 
 permissions:
-  contents: write # create the release and upload its assets from both build jobs
+  contents: write # the publish job creates the release and uploads its assets
 
 concurrency:
   group: release-${{ github.ref }}
@@ -72,66 +86,11 @@ jobs:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
       - name: linux packages
         run: sh ops/build-packages.sh
-      - name: the release and its assets
-        # each build job uploads its own bytes straight to the release: the
-        # cache hand-off to a single publisher died on the one crossing this
-        # stack cannot read (a windows-saved entry never resolved from the
-        # linux runner, measured across four runs), and every job already
-        # holds the token
-        run: |
-          set -eu
-          api="https://api.github.com/repos/$GITHUB_REPOSITORY/releases"
-          hdr=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
-          rid=$(curl -s -o /tmp/ft2_tag.json -w "%{http_code}" "${hdr[@]}" "$api/tags/$TAG")
-          echo "GET release by tag: $rid"
-          head -c 200 /tmp/ft2_tag.json; echo
-          rid=$(sed -n 's/.*"id": \([0-9]*\).*/\1/p' /tmp/ft2_tag.json | head -1)
-          if [ -z "$rid" ]; then
-            # the other build job usually creates the release first: wait for
-            # it instead of racing a POST from two platforms
-            for _ in 1 2 3 4 5 6 7 8; do
-              sleep 20
-              rid=$(curl -s "${hdr[@]}" "$api/tags/$TAG" | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
-              [ -n "$rid" ] && break
-            done
-          fi
-          if [ -z "$rid" ]; then
-            # nobody created it: build the JSON as a file (windows curl argv
-            # passes through the ANSI code page and mangles multibyte notes)
-            { printf '{"tag_name":"%s","name":"%s","body":"' "$TAG"
-              git tag -l --format='%(contents)' "$TAG" | head -40 | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}'
-              printf '"}'; } > /tmp/ft2_body.json
-            rid=$(curl -s -o /tmp/ft2_post.json -w "%{http_code}" -X POST "${hdr[@]}" -H "Content-Type: application/json" "$api" --data-binary @/tmp/ft2_body.json)
-            echo "POST create: $rid"
-            head -c 200 /tmp/ft2_post.json; echo
-            rid=$(sed -n 's/.*"id": \([0-9]*\).*/\1/p' /tmp/ft2_post.json | head -1)
-            if [ -z "$rid" ]; then
-              # the other job won the create race: take its release id
-              rid=$(curl -s "${hdr[@]}" "$api/tags/$TAG" | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
-            fi
-          fi
-          # a self-hosted workspace can carry yesterday's packages: only
-          # upload what this job actually built
-          find build/packages -maxdepth 1 -type f -amin +90 -delete 2>/dev/null || true
-          curl -s "${hdr[@]}" "$api/$rid/assets" > /tmp/ft2_assets.json
-          awk '/"id":/ { id = $2; gsub(/[",]/, "", id) } /"name":/ { n = $2; gsub(/[",]/, "", n); if (id != "") print id, n }' /tmp/ft2_assets.json > /tmp/ft2_pairs.txt
-          for f in build/packages/*; do
-            b=$(basename "$f")
-            aid=$(awk -v b="$b" '$2 == b { print $1 }' /tmp/ft2_pairs.txt | head -1)
-            if [ -n "$aid" ]; then
-              curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$api/assets/$aid" > /dev/null || true
-            fi
-            code=$(curl -s --http1.1 --retry 3 --retry-delay 5 -o /tmp/ft2_up.json -w "%{http_code}" -X POST "${hdr[@]}" -H "Content-Type: application/octet-stream" \
-              --data-binary @"$f" \
-              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$rid/assets?name=$b")
-            echo "asset upload $(basename "$f"): $code"
-            [ "$code" = "201" ] || { head -c 300 /tmp/ft2_up.json; echo; exit 1; }
-            echo "uploaded $(basename "$f") to release $rid"
-          done
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-          ASSET_GLOB: build/packages/*
+      - name: hand the packages to the publish job
+        uses: actions/cache/save@v4
+        with:
+          path: build/packages
+          key: ft2-rel-pkg-${{ github.run_id }}
 
   windows-cross:
     # The ci-win guest carries no Visual Studio, so the exes cross-compile for the GNU ABI
@@ -229,64 +188,54 @@ jobs:
           FT2_ICO: ${{ github.workspace }}\ft2-gui\assets\icon\ft2-clone.ico
           WIX_DIR: C:\wix
         run: sh ops/build-msi.sh
-      - name: the release and its assets
+      - name: hand the MSI to the publish job
         shell: bash
-        # each build job uploads its own bytes straight to the release: the
-        # cache hand-off to a single publisher died on the one crossing this
-        # stack cannot read (a windows-saved entry never resolved from the
-        # linux runner, measured across four runs), and every job already
-        # holds the token
         run: |
-          set -eu
-          api="https://api.github.com/repos/$GITHUB_REPOSITORY/releases"
-          hdr=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json")
-          rid=$(curl -s -o /tmp/ft2_tag.json -w "%{http_code}" "${hdr[@]}" "$api/tags/$TAG")
-          echo "GET release by tag: $rid"
-          head -c 200 /tmp/ft2_tag.json; echo
-          rid=$(sed -n 's/.*"id": \([0-9]*\).*/\1/p' /tmp/ft2_tag.json | head -1)
-          if [ -z "$rid" ]; then
-            # the other build job usually creates the release first: wait for
-            # it instead of racing a POST from two platforms
-            for _ in 1 2 3 4 5 6 7 8; do
-              sleep 20
-              rid=$(curl -s "${hdr[@]}" "$api/tags/$TAG" | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
-              [ -n "$rid" ] && break
-            done
-          fi
-          if [ -z "$rid" ]; then
-            # nobody created it: build the JSON as a file (windows curl argv
-            # passes through the ANSI code page and mangles multibyte notes)
-            { printf '{"tag_name":"%s","name":"%s","body":"' "$TAG"
-              git tag -l --format='%(contents)' "$TAG" | head -40 | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{printf "%s\\n", $0}'
-              printf '"}'; } > /tmp/ft2_body.json
-            rid=$(curl -s -o /tmp/ft2_post.json -w "%{http_code}" -X POST "${hdr[@]}" -H "Content-Type: application/json" "$api" --data-binary @/tmp/ft2_body.json)
-            echo "POST create: $rid"
-            head -c 200 /tmp/ft2_post.json; echo
-            rid=$(sed -n 's/.*"id": \([0-9]*\).*/\1/p' /tmp/ft2_post.json | head -1)
-            if [ -z "$rid" ]; then
-              # the other job won the create race: take its release id
-              rid=$(curl -s "${hdr[@]}" "$api/tags/$TAG" | sed -n 's/.*"id": \([0-9]*\).*/\1/p' | head -1)
-            fi
-          fi
-          # a self-hosted workspace can carry yesterday's packages: only
-          # upload what this job actually built
+          # a self-hosted workspace can carry yesterday's packages: hand on
+          # only what this job actually built
           find build/msi -maxdepth 1 -type f -amin +90 -delete 2>/dev/null || true
-          curl -s "${hdr[@]}" "$api/$rid/assets" > /tmp/ft2_assets.json
-          awk '/"id":/ { id = $2; gsub(/[",]/, "", id) } /"name":/ { n = $2; gsub(/[",]/, "", n); if (id != "") print id, n }' /tmp/ft2_assets.json > /tmp/ft2_pairs.txt
-          for f in build/msi/*; do
-            b=$(basename "$f")
-            aid=$(awk -v b="$b" '$2 == b { print $1 }' /tmp/ft2_pairs.txt | head -1)
-            if [ -n "$aid" ]; then
-              curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" "$api/assets/$aid" > /dev/null || true
-            fi
-            code=$(curl -s --http1.1 --retry 3 --retry-delay 5 -o /tmp/ft2_up.json -w "%{http_code}" -X POST "${hdr[@]}" -H "Content-Type: application/octet-stream" \
-              --data-binary @"$f" \
-              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$rid/assets?name=$b")
-            echo "asset upload $(basename "$f"): $code"
-            [ "$code" = "201" ] || { head -c 300 /tmp/ft2_up.json; echo; exit 1; }
-            echo "uploaded $(basename "$f") to release $rid"
-          done
+      - name: cache the MSI
+        uses: actions/cache/save@v4
+        with:
+          path: build/msi
+          key: ft2-rel-msi-${{ github.run_id }}
+
+  publish:
+    # the one writer of the release: single create, all assets, verified set
+    if: github.ref_type == 'tag' ||
+      (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    needs: [linux-build, windows-build]
+    runs-on: ${{ fromJSON(vars.WIN_RUNNER_LABELS || '["self-hosted","Windows","ft2-win"]') }}
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: '*'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          fetch-depth: 0
+      - name: the packages from the linux job
+        uses: actions/cache/restore@v4
+        with:
+          path: build/packages
+          fail-on-cache-miss: true
+          key: ft2-rel-pkg-${{ github.run_id }}
+          # linux-saved, the proven direction
+          enableCrossOsArchive: true
+      - name: the MSI from the windows job
+        uses: actions/cache/restore@v4
+        with:
+          path: build/msi
+          fail-on-cache-miss: true
+          key: ft2-rel-msi-${{ github.run_id }}
+      - name: the release and every asset
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-          ASSET_GLOB: build/msi/*
+        run: sh ops/publish-release.sh
+        # the JSON body is a file and the notes come from the tag itself:
+        # argv through the windows ANSI code page mangled multibyte tag
+        # messages when the POST still rode on -d (measured 2026-12-16)

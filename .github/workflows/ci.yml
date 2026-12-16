@@ -53,6 +53,16 @@ jobs:
           sudo apt-get install -y -qq libasound2-dev pkg-config
       - name: format
         run: cargo fmt --all --check
+      - name: packaging lint
+        # the v0.1.5 tag learned this the hard way: a wxs-referenced file that
+        # only a 15-minute Windows MSI job could discover was missing
+        run: sh ops/lint-packaging.sh
+      - name: workflow yaml parses
+        run: |
+          if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
+            python3 -c "import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml')]"
+            echo 'workflow yaml parses ok'
+          fi
       - name: clippy
         # no -D warnings here: the ledger keeps too_many_lines at warn while the decompose
         # round runs (docs/DEBT.md), and -D warnings would promote those 110 sites to
