@@ -190,8 +190,7 @@ pub fn save_config(s: SavedCfg<'_>) -> Vec<u8> {
     buf[OFF_MULTIJAZZ] = c.multi_jazz as u8;
     buf[OFF_PTNCUT] = c.ptn_cut_to_buffer as u8;
     buf[OFF_SORTPRI] = c.dir_sort;
-    buf[OFF_DONT_SHOW_AGAIN] = (buf[OFF_DONT_SHOW_AGAIN] & !DONT_SHOW_NOT_YET_APPLIED)
-        | if c.dont_show_applied { DONT_SHOW_NOT_YET_APPLIED } else { 0 };
+    buf[OFF_DONT_SHOW_AGAIN] = (buf[OFF_DONT_SHOW_AGAIN] & !DONT_SHOW_NOT_YET_APPLIED) | if c.dont_show_applied { DONT_SHOW_NOT_YET_APPLIED } else { 0 };
     buf[OFF_REC_MIDI_CHN..OFF_REC_MIDI_CHN + 2].copy_from_slice(&(c.midi_chn as i16).to_le_bytes());
     buf[OFF_REC_MIDI_ALL_CHN] = c.midi_all_chn as u8;
     buf[OFF_REC_MIDI_TRANS] = c.midi_transp_on as u8;

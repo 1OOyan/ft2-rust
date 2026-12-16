@@ -922,12 +922,7 @@ impl Ft2App {
             }
             Err(e) => {
                 self.status = format!("{path}: {e}");
-                self.open_sysreq(
-                    vec!["OK"],
-                    SysAction::None,
-                    "System message",
-                    "This file is not a supported module!",
-                );
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "This file is not a supported module!");
                 return;
             }
         }
@@ -3249,12 +3244,9 @@ impl Ft2App {
             let msg = std::mem::take(&mut self.pal_err_msg);
             self.open_sysreq(vec!["OK"], SysAction::None, "System message", &msg);
         }
-    if nya_now {
-        self.open_sysreq_checkbox(
-            "System message",
-            "This setting is not applied until you close and reopen the program.",
-        );
-    }
+        if nya_now {
+            self.open_sysreq_checkbox("System message", "This setting is not applied until you close and reopen the program.");
+        }
     }
 
     /// Disk Op screen input (C testDiskOpScreen): buttons act on press,
@@ -3965,12 +3957,7 @@ impl Ft2App {
         let Ok(meta) = std::fs::metadata(&path) else { return };
         let size = meta.len();
         if size > 2 * 1024 * 1024 * 1024 {
-            self.open_sysreq(
-                vec!["OK"],
-                SysAction::None,
-                "System message",
-                "The file is too big and can't be loaded (over 2GB).",
-            );
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "The file is too big and can't be loaded (over 2GB).");
             return;
         }
         if size >= 128 * 1024 * 1024 {
@@ -3991,12 +3978,7 @@ impl Ft2App {
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
             Err(_) => {
-                self.open_sysreq(
-                    vec!["OK"],
-                    SysAction::None,
-                    "System message",
-                    "General I/O error during loading! Is the file in use?",
-                );
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "General I/O error during loading! Is the file in use?");
                 return;
             }
         };
@@ -4036,22 +4018,12 @@ impl Ft2App {
     fn diskop_load_sample_bytes(&mut self, bytes: Vec<u8>, path: &std::path::Path) {
         if bytes.is_empty() {
             // C ft2_sample_loader.c:123
-            self.open_sysreq(
-                vec!["OK"],
-                SysAction::None,
-                "System message",
-                "Error loading sample: The file is empty!",
-            );
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Error loading sample: The file is empty!");
             return;
         }
         if self.cur_instr == 0 {
             // C ft2_sample_loader.c:247: the sampler needs a real instrument
-            self.open_sysreq(
-                vec!["OK"],
-                SysAction::None,
-                "System message",
-                "The zero-instrument cannot hold instrument data!",
-            );
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "The zero-instrument cannot hold instrument data!");
             return;
         }
         let name = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -6596,10 +6568,7 @@ impl Ft2App {
         if st.dev_out_sel < 0 {
             return None;
         }
-        st.dev_out
-            .get(st.dev_out_sel as usize)
-            .filter(|n| *n != config::DEFAULT_AUDIO_DEV)
-            .cloned()
+        st.dev_out.get(st.dev_out_sel as usize).filter(|n| *n != config::DEFAULT_AUDIO_DEV).cloned()
     }
 
     /// C reads audiodev.ini at init: the stored name selects the list row
@@ -6779,7 +6748,10 @@ impl Ft2App {
     /// full pages.
     fn chan_bar_visible(&self) -> bool {
         // C pattChanScrollShown: numChannels > gate, kept under extended
-        self.module.as_ref().map(|m| m.song.num_channels > self.config_state.max_chans_gate() as usize).unwrap_or(false)
+        self.module
+            .as_ref()
+            .map(|m| m.song.num_channels > self.config_state.max_chans_gate() as usize)
+            .unwrap_or(false)
     }
 
     /// C ft2_mouse.c:755 runs testScrollBarMouseDown before :769
@@ -6938,12 +6910,7 @@ impl Ft2App {
         match wav::render_offline(m, &self.wav_state) {
             Ok(bytes) if bytes.len() > 2_000_000_000 => {
                 // C stops the render at the 2GB mark with this box
-                self.open_sysreq(
-                    vec!["OK"],
-                    SysAction::None,
-                    "System message",
-                    "Rendering stopped, file exceeded 2GB!",
-                );
+                self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Rendering stopped, file exceeded 2GB!");
             }
             Ok(bytes) => {
                 if std::fs::write(&path, bytes).is_err() {
@@ -7527,16 +7494,13 @@ impl Ft2App {
             return;
         }
         // C okBox(6)'s shortCut row: O/P/C select the dialog's buttons
-        let accel = self
-            .sfx_input
-            .as_ref()
-            .and_then(|inp| {
-                let buttons = smpfx::dialog_buttons(inp);
-                buttons
-                    .iter()
-                    .position(|l| Some(*l) == Self::sysreq_accel_label(k))
-                    .map(|idx| (idx, buttons.len() - 1))
-            });
+        let accel = self.sfx_input.as_ref().and_then(|inp| {
+            let buttons = smpfx::dialog_buttons(inp);
+            buttons
+                .iter()
+                .position(|l| Some(*l) == Self::sysreq_accel_label(k))
+                .map(|idx| (idx, buttons.len() - 1))
+        });
         if let Some((idx, last)) = accel {
             if idx == last {
                 self.sfx_input = None;
@@ -7990,12 +7954,7 @@ impl Ft2App {
             }
         }
         if failed {
-            self.open_sysreq(
-                vec!["OK"],
-                SysAction::None,
-                "System message",
-                "Couldn\'t open audio output device!",
-            );
+            self.open_sysreq(vec!["OK"], SysAction::None, "System message", "Couldn\'t open audio output device!");
         }
         match opened {
             Some((p, used)) => {
@@ -8206,11 +8165,7 @@ impl Ft2App {
         let step = pattern::pattern_step_shown(shown) as f32;
         let stretch = self.config_state.patt_stretch;
         let ext = self.extended;
-        let pattern_len = self
-            .patt_idx()
-            .and_then(|ep| m.pattern_num_rows.get(ep))
-            .map(|r| *r as i32)
-            .unwrap_or(64);
+        let pattern_len = self.patt_idx().and_then(|ep| m.pattern_num_rows.get(ep)).map(|r| *r as i32).unwrap_or(64);
         // C mouseXToCh: mouseX clamped 0..573, column = x/width + offset,
         // clamped to the shown window then to the song channel count
         let mark_ch = |dlx: f32, off: usize| -> i32 {
@@ -8555,10 +8510,7 @@ impl Ft2App {
         }
         // C: pbPosEdIns/Del/PattUp/PattDown/LenUp/LenDown/RepSUp/RepSDown
         // all end with setSongModifiedFlag; pbBPM*/pbSpeed*/pbEditPatt* do not
-        if matches!(
-            hit,
-            "ins" | "del" | "patt_up" | "patt_down" | "len_up" | "len_down" | "rep_up" | "rep_down"
-        ) {
+        if matches!(hit, "ins" | "del" | "patt_up" | "patt_down" | "len_up" | "len_down" | "rep_up" | "rep_down") {
             self.song_modified = true;
         }
         self.nudge_apply(patt_override, editor_row, seek_delta);
@@ -10417,17 +10369,25 @@ impl eframe::App for Ft2App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // C ft2_events.c:453 SDL_DROPFILE: restore/raise the window and run
         // loadDroppedFile; eframe delivers the drop through the input state
-        let drops: Vec<std::path::PathBuf> =
-                        ui.input(|i| i.raw.dropped_files.iter().map(|d| d.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        let drops: Vec<std::path::PathBuf> = ui.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|d| d.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
         if let Some(path) = drops.into_iter().next() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
             self.load_dropped_file(path);
         }
         // C updateWindowTitle: 'Fasttracker II clone v2.30 - "file" (unsaved)'
-        let stem = self
-            .module
-            .as_ref()
-            .map(|_| std::path::Path::new(&self.path).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default());
+        let stem = self.module.as_ref().map(|_| {
+            std::path::Path::new(&self.path)
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
         let t = format!(
             "{PROG_NAME} v2.30 - \"{}\"{}",
             stem.as_deref().filter(|s| !s.is_empty()).unwrap_or("untitled"),
@@ -11006,10 +10966,7 @@ impl eframe::App for Ft2App {
                     // envelope point resets on instrument change and clamps to
                     // the point count on every refresh
                     {
-                        let (len_v, len_p) = m
-                            .instrument(self.cur_instr as usize)
-                            .map(|i| (i.vol_env.length, i.pan_env.length))
-                            .unwrap_or((0, 0));
+                        let (len_v, len_p) = m.instrument(self.cur_instr as usize).map(|i| (i.vol_env.length, i.pan_env.length)).unwrap_or((0, 0));
                         let st = &mut self.inst_ed_state;
                         if st.last_instr != self.cur_instr as i16 {
                             st.last_instr = self.cur_instr as i16;
@@ -13435,7 +13392,9 @@ impl Ft2App {
         // ESC cancels but a held-down repeat must not close the box, and each
         // button carries its accelerator letter from the shortCut table
         let pick: Option<u8> = if k == egui::Key::Escape {
-            if repeat { return true; }
+            if repeat {
+                return true;
+            }
             Some(0)
         } else if k == egui::Key::Enter {
             Some(1)
@@ -14361,7 +14320,7 @@ fn dump_pattern_state<'a>(module_owned: &'a Option<ft2_core::data::Module>, mute
         font: 0,
         line_colors: true,
         chan_nums: true,
-            hex: true,
+        hex: true,
         max_chans: 8,
         max_chans_gate: 8,
         mark: [0; 4],
@@ -16544,7 +16503,7 @@ mod btn_tests {
                 font: 0,
                 line_colors: true,
                 chan_nums: true,
-            hex: true,
+                hex: true,
                 max_chans: 8,
                 max_chans_gate: 8,
                 mark: [0; 4],
@@ -18726,7 +18685,7 @@ mod btn_tests {
                     font: 0,
                     line_colors: true,
                     chan_nums: true,
-            hex: true,
+                    hex: true,
                     max_chans: 8,
                     max_chans_gate: 8,
                     mark: [0; 4],
@@ -19898,7 +19857,7 @@ mod framework_gate_tests {
                     font: 0,
                     line_colors: true,
                     chan_nums: true,
-            hex: true,
+                    hex: true,
                     max_chans: 8,
                     max_chans_gate: 8,
                     mark: [0; 4],

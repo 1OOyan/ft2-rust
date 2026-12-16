@@ -240,17 +240,11 @@ impl DiskOpState {
         // C supportedModExtensions / supportedSmpExtensions + the per-item
         // filters in ft2_diskop.c:1321-1360
         match item {
-            0 => {
-                matches!(
-                    ext.as_str(),
-                    "xm" | "ft" | "nst" | "stk" | "mod" | "s3m" | "stm" | "fst" | "digi" | "bem" | "it"
-                ) || (save_as == 2 && ext == "wav")
-            }
+            0 => matches!(ext.as_str(), "xm" | "ft" | "nst" | "stk" | "mod" | "s3m" | "stm" | "fst" | "digi" | "bem" | "it") || (save_as == 2 && ext == "wav"),
             1 => ext == "xi",
             2 => matches!(
                 ext.as_str(),
-                "iff" | "raw" | "wav" | "snd" | "smp" | "sam" | "aif" | "pat" | "aiff" | "flac" | "ogg"
-                    | "mp3" | "brr"
+                "iff" | "raw" | "wav" | "snd" | "smp" | "sam" | "aif" | "pat" | "aiff" | "flac" | "ogg" | "mp3" | "brr"
             ),
             3 => ext == "xp",
             4 => ext == "xt",

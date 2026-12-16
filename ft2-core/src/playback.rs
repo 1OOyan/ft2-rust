@@ -151,12 +151,7 @@ impl Player {
         let host = cpal::default_host();
         let want: Option<&str> = device_name.filter(|n| !n.is_empty() && *n != " ");
         let device = want
-            .and_then(|n| {
-                host.devices()
-                    .ok()?
-                    .into_iter()
-                    .find(|d| d.description().map(|s| s.name() == n).unwrap_or(false))
-            })
+            .and_then(|n| host.devices().ok()?.into_iter().find(|d| d.description().map(|s| s.name() == n).unwrap_or(false)))
             .or_else(|| host.default_output_device())
             .ok_or_else(|| "no default output device found".to_string())?;
         let supported = device.default_output_config().map_err(|e| format!("default output config: {e}"))?;

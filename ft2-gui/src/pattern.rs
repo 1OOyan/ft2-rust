@@ -572,30 +572,135 @@ pub fn pattern_step_shown(shown: usize) -> usize {
 }
 
 /// C markCoord_t (ft2_tables.c:655): the block-mark band geometry
-pub struct MarkCoord { pub upper_rows_y: i32, pub mid_row_y: i32, pub lower_rows_y: i32 }
+pub struct MarkCoord {
+    pub upper_rows_y: i32,
+    pub mid_row_y: i32,
+    pub lower_rows_y: i32,
+}
 /// markCoordTable[stretch][chanScroll][ext]
 pub const MARK_COORD: [[[MarkCoord; 2]; 2]; 2] = [
     [
-        [MarkCoord { upper_rows_y: 177, mid_row_y: 281, lower_rows_y: 293 }, MarkCoord { upper_rows_y: 73, mid_row_y: 225, lower_rows_y: 237 }],
-        [MarkCoord { upper_rows_y: 177, mid_row_y: 274, lower_rows_y: 286 }, MarkCoord { upper_rows_y: 73, mid_row_y: 225, lower_rows_y: 237 }],
+        [
+            MarkCoord {
+                upper_rows_y: 177,
+                mid_row_y: 281,
+                lower_rows_y: 293,
+            },
+            MarkCoord {
+                upper_rows_y: 73,
+                mid_row_y: 225,
+                lower_rows_y: 237,
+            },
+        ],
+        [
+            MarkCoord {
+                upper_rows_y: 177,
+                mid_row_y: 274,
+                lower_rows_y: 286,
+            },
+            MarkCoord {
+                upper_rows_y: 73,
+                mid_row_y: 225,
+                lower_rows_y: 237,
+            },
+        ],
     ],
     [
-        [MarkCoord { upper_rows_y: 176, mid_row_y: 275, lower_rows_y: 286 }, MarkCoord { upper_rows_y: 75, mid_row_y: 229, lower_rows_y: 240 }],
-        [MarkCoord { upper_rows_y: 175, mid_row_y: 274, lower_rows_y: 284 }, MarkCoord { upper_rows_y: 73, mid_row_y: 227, lower_rows_y: 238 }],
+        [
+            MarkCoord {
+                upper_rows_y: 176,
+                mid_row_y: 275,
+                lower_rows_y: 286,
+            },
+            MarkCoord {
+                upper_rows_y: 75,
+                mid_row_y: 229,
+                lower_rows_y: 240,
+            },
+        ],
+        [
+            MarkCoord {
+                upper_rows_y: 175,
+                mid_row_y: 274,
+                lower_rows_y: 284,
+            },
+            MarkCoord {
+                upper_rows_y: 73,
+                mid_row_y: 227,
+                lower_rows_y: 238,
+            },
+        ],
     ],
 ];
 
 /// C pattCoordMouse_t (ft2_tables.c:487): the mark hit-test bands
-pub struct MouseCoord { pub upper_rows_y: i32, pub mid_row_y: i32, pub lower_rows_y: i32, pub num_upper: i32 }
+pub struct MouseCoord {
+    pub upper_rows_y: i32,
+    pub mid_row_y: i32,
+    pub lower_rows_y: i32,
+    pub num_upper: i32,
+}
 /// pattCoordMouseTable[stretch][chanScroll][ext]
 pub const MOUSE_COORD: [[[MouseCoord; 2]; 2]; 2] = [
     [
-        [MouseCoord { upper_rows_y: 177, mid_row_y: 281, lower_rows_y: 293, num_upper: 13 }, MouseCoord { upper_rows_y: 73, mid_row_y: 225, lower_rows_y: 237, num_upper: 19 }],
-        [MouseCoord { upper_rows_y: 177, mid_row_y: 274, lower_rows_y: 286, num_upper: 12 }, MouseCoord { upper_rows_y: 73, mid_row_y: 225, lower_rows_y: 237, num_upper: 19 }],
+        [
+            MouseCoord {
+                upper_rows_y: 177,
+                mid_row_y: 281,
+                lower_rows_y: 293,
+                num_upper: 13,
+            },
+            MouseCoord {
+                upper_rows_y: 73,
+                mid_row_y: 225,
+                lower_rows_y: 237,
+                num_upper: 19,
+            },
+        ],
+        [
+            MouseCoord {
+                upper_rows_y: 177,
+                mid_row_y: 274,
+                lower_rows_y: 286,
+                num_upper: 12,
+            },
+            MouseCoord {
+                upper_rows_y: 73,
+                mid_row_y: 225,
+                lower_rows_y: 237,
+                num_upper: 19,
+            },
+        ],
     ],
     [
-        [MouseCoord { upper_rows_y: 176, mid_row_y: 275, lower_rows_y: 286, num_upper: 9 }, MouseCoord { upper_rows_y: 75, mid_row_y: 229, lower_rows_y: 240, num_upper: 14 }],
-        [MouseCoord { upper_rows_y: 175, mid_row_y: 274, lower_rows_y: 283, num_upper: 9 }, MouseCoord { upper_rows_y: 73, mid_row_y: 277, lower_rows_y: 238, num_upper: 14 }],
+        [
+            MouseCoord {
+                upper_rows_y: 176,
+                mid_row_y: 275,
+                lower_rows_y: 286,
+                num_upper: 9,
+            },
+            MouseCoord {
+                upper_rows_y: 75,
+                mid_row_y: 229,
+                lower_rows_y: 240,
+                num_upper: 14,
+            },
+        ],
+        [
+            MouseCoord {
+                upper_rows_y: 175,
+                mid_row_y: 274,
+                lower_rows_y: 283,
+                num_upper: 9,
+            },
+            MouseCoord {
+                upper_rows_y: 73,
+                mid_row_y: 277,
+                lower_rows_y: 238,
+                num_upper: 14,
+            },
+        ],
     ],
 ];
 
@@ -636,16 +741,12 @@ pub const COLUMN_MODE: [usize; 12] = [0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 3];
 /// C pattCursorXTab / pattCursorWTab (ft2_tables.c:693), index
 /// volCol*32 + columnModeTab[shown-1]*8 + cursor.object
 pub const CURSOR_XT: [u16; 64] = [
-    32, 88, 104, 0, 0, 120, 136, 152, 32, 80, 88, 0, 0, 96, 104, 112,
-    32, 56, 64, 0, 0, 72, 80, 88, 32, 52, 56, 0, 0, 60, 64, 68,
-    32, 96, 104, 120, 128, 144, 152, 160, 32, 56, 64, 80, 88, 96, 104, 112,
-    32, 60, 64, 72, 76, 84, 88, 92, 32, 60, 64, 72, 76, 84, 88, 92,
+    32, 88, 104, 0, 0, 120, 136, 152, 32, 80, 88, 0, 0, 96, 104, 112, 32, 56, 64, 0, 0, 72, 80, 88, 32, 52, 56, 0, 0, 60, 64, 68, 32, 96, 104, 120, 128, 144, 152,
+    160, 32, 56, 64, 80, 88, 96, 104, 112, 32, 60, 64, 72, 76, 84, 88, 92, 32, 60, 64, 72, 76, 84, 88, 92,
 ];
 pub const CURSOR_WT: [u16; 64] = [
-    48, 16, 16, 0, 0, 16, 16, 16, 48, 8, 8, 0, 0, 8, 8, 8,
-    24, 8, 8, 0, 0, 8, 8, 8, 16, 4, 4, 0, 0, 4, 4, 4,
-    48, 8, 8, 8, 8, 8, 8, 8, 24, 8, 8, 8, 8, 8, 8, 8,
-    24, 4, 4, 4, 4, 4, 4, 4, 24, 4, 4, 4, 4, 4, 4, 4,
+    48, 16, 16, 0, 0, 16, 16, 16, 48, 8, 8, 0, 0, 8, 8, 8, 24, 8, 8, 0, 0, 8, 8, 8, 16, 4, 4, 0, 0, 4, 4, 4, 48, 8, 8, 8, 8, 8, 8, 8, 24, 8, 8, 8, 8, 8, 8, 8, 24,
+    4, 4, 4, 4, 4, 4, 4, 24, 4, 4, 4, 4, 4, 4, 4,
 ];
 
 /// C writePatternBlockMark (ft2_pattern_draw.c:200): mark block drawn by
@@ -653,7 +754,20 @@ pub const CURSOR_WT: [u16; 64] = [
 /// [stretch 0][chanScroll][ext 0]; x uses the channel step (C
 /// patternChannelWidth), clamps per C.
 #[allow(clippy::too_many_arguments)]
-fn write_pattern_block_mark(v: &mut Video, mark: &[i32; 4], curr: i32, chan_scroll: bool, stretch: bool, ext: bool, chan_offset: usize, step: usize, shown: usize, num_upper: i32, num_lower: i32, row_height: i32) {
+fn write_pattern_block_mark(
+    v: &mut Video,
+    mark: &[i32; 4],
+    curr: i32,
+    chan_scroll: bool,
+    stretch: bool,
+    ext: bool,
+    chan_offset: usize,
+    step: usize,
+    shown: usize,
+    num_upper: i32,
+    num_lower: i32,
+    row_height: i32,
+) {
     let (x1m, x2m, y1m, y2m) = (mark[0], mark[1], mark[2], mark[3]);
     if y1m > y2m {
         return;
@@ -1526,7 +1640,20 @@ fn pattern_rows(v: &mut Video, s: &mut PatternState, chans_vis: usize, step: usi
     // the channel numbers (which therefore land on top of the mark).
     let row_height = if s.stretch { 11 } else { 8 };
     if s.mark[2] != s.mark[3] {
-        write_pattern_block_mark(v, &s.mark, curr, chan_scroll, s.stretch, s.extended, s.chan_offset, step, chans_vis, co.num_upper, co.num_lower, row_height);
+        write_pattern_block_mark(
+            v,
+            &s.mark,
+            curr,
+            chan_scroll,
+            s.stretch,
+            s.extended,
+            s.chan_offset,
+            step,
+            chans_vis,
+            co.num_upper,
+            co.num_lower,
+            row_height,
+        );
     }
     if s.chan_nums {
         draw_channel_numbering(v, co.frm_upper_y + 2, chans_vis, 30, step, s.chan_offset);
@@ -1598,20 +1725,11 @@ fn pattern_cursor(v: &mut Video, s: &PatternState, band_y: usize, chans_vis: usi
 }
 
 pub const HEX2DEC: [u8; 256] = [
-    0,   1,   2,   3,   4,   5,   6,   7,   8,   9,  16,  17,  18,  19,  20,  21,
-   22,  23,  24,  25,  32,  33,  34,  35,  36,  37,  38,  39,  40,  41,  48,  49,
-   50,  51,  52,  53,  54,  55,  56,  57,  64,  65,  66,  67,  68,  69,  70,  71,
-   72,  73,  80,  81,  82,  83,  84,  85,  86,  87,  88,  89,  96,  97,  98,  99,
-  100, 101, 102, 103, 104, 105, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121,
-  128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 144, 145, 146, 147, 148, 149,
-  150, 151, 152, 153,   0,   1,   2,   3,   4,   5,   6,   7,   8,   9,  16,  17,
-   18,  19,  20,  21,  22,  23,  24,  25,  32,  33,  34,  35,  36,  37,  38,  39,
-   40,  41,  48,  49,  50,  51,  52,  53,  54,  55,  56,  57,  64,  65,  66,  67,
-   68,  69,  70,  71,  72,  73,  80,  81,  82,  83,  84,  85,  86,  87,  88,  89,
-   96,  97,  98,  99, 100, 101, 102, 103, 104, 105, 112, 113, 114, 115, 116, 117,
-  118, 119, 120, 121, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 144, 145,
-  146, 147, 148, 149, 150, 151, 152, 153,   0,   1,   2,   3,   4,   5,   6,   7,
-    8,   9,  16,  17,  18,  19,  20,  21,  22,  23,  24,  25,  32,  33,  34,  35,
-   36,  37,  38,  39,  40,  41,  48,  49,  50,  51,  52,  53,  54,  55,  56,  57,
-   64,  65,  66,  67,  68,  69,  70,  71,  72,  73,  80,  81,  82,  83,  84,  85,
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 64, 65,
+    66, 67, 68, 69, 70, 71, 72, 73, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 112, 113, 114, 115, 116, 117, 118, 119,
+    120, 121, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19, 20,
+    21, 22, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 80, 81, 82, 83, 84,
+    85, 86, 87, 88, 89, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 128, 129, 130, 131, 132, 133, 134, 135, 136,
+    137, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    41, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 80, 81, 82, 83, 84, 85,
 ];
