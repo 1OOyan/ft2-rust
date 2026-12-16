@@ -213,6 +213,7 @@ jobs:
         shell: bash
         env:
           FT2_WIN_BIN: ${{ github.workspace }}\target\x86_64-pc-windows-gnu\release
+          FT2_ICO: ${{ github.workspace }}\ft2-gui\assets\icon\ft2-clone.ico
           WIX_DIR: C:\wix
         run: sh ops/build-msi.sh
       - name: the release and its assets

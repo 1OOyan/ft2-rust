@@ -11,7 +11,10 @@
     <!-- C ships src/gfxdata/icon/ft2-clone.ico for its release binaries; the
          port packs the same artwork for the MSI icon and the start-menu
          shortcut (the exe icon itself rides in the PE resource via winres) -->
-    <Icon Id="FT2Ico" SourceFile="..\..\ft2-gui\assets\icon\ft2-clone.ico" />
+    <!-- the path arrives as preprocessor env like FT2_WIN_BIN: candle resolves
+         bare relative paths against its CWD, which is the repo root on the
+         runner, so a wxs-relative path would land above the workspace -->
+    <Icon Id="FT2Ico" SourceFile="$(env.FT2_ICO)" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFilesFolder">

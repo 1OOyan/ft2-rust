@@ -23,6 +23,19 @@ BIN=${FT2_WIN_BIN:?FT2_WIN_BIN must point at the directory holding the built exe
 VERSION=${FT2_MSI_VERSION:?FT2_MSI_VERSION must carry the version string}
 WIX_DIR=${WIX_DIR:-C:/wix}
 
+# the MSI icon path handed to candle through the preprocessor env (the wxs
+# must not carry a bare relative path: candle resolves it against its CWD).
+# The workflow passes a Windows path directly; local runs convert.
+if [ -z "${FT2_ICO:-}" ]; then
+    _ico="$ROOT/ft2-gui/assets/icon/ft2-clone.ico"
+    if command -v cygpath >/dev/null 2>&1; then
+        FT2_ICO=$(cygpath -w "$_ico")
+    else
+        FT2_ICO=${_ico//\//\\}
+    fi
+    export FT2_ICO
+fi
+
 CANDLE=$WIX_DIR/candle.exe
 LIGHT=$WIX_DIR/light.exe
 [ -x "$CANDLE" ] || CANDLE=$(command -v candle.exe || command -v candle || true)
